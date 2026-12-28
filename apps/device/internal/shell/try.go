@@ -1,12 +1,10 @@
 package shell
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"time"
 
-	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -22,64 +20,22 @@ const (
 // tries has somebody do a job once, before they choose who does it. What they say then goes
 // to that one alone: not to their team, and not to who does it otherwise.
 func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
-	job, by := providers.Job(d.For), providers.Choice{By: d.By, Model: d.Text}
+	job := providers.Job(d.For)
 	t := Try{For: d.For, By: d.By, Model: d.Text, Went: WentOn}
 	s.tried(ctx, t)
-	f, theirs := c.File(job, d.Text)
-	if theirs = theirs && d.By == providers.Here && c.Of(job) != by; theirs {
-		go s.triesTheirs(ctx, t, f)
-		return
-	}
-	one, err := s.o.Who.Once(alone(c, job, by), s.o.Who.Own())
+	c.Hears, c.Decides, c.Says = providers.Choice{}, providers.Choice{}, providers.Choice{}
+	by, err := s.o.Who.Once(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
 	switch {
 	case err != nil:
 		t.not(err)
 		s.tried(ctx, t)
 	case job == providers.Decides:
-		go s.asksOnce(ctx, one, t)
-	case job == providers.Says && s.o.Speaker != nil:
-		s.hush()
-		go s.speaksOnce(ctx, one, t, c.Speaks)
+		go s.asksOnce(ctx, by, t)
+	case job == providers.Says && s.reads != nil:
+		go s.speaksOnce(ctx, by, t, c.Speaks)
 	case job == providers.Hears && s.o.Microphone != nil:
 		select {
-		case s.toHear <- wish{once: func() { s.hearsOnce(ctx, one, t) }}:
-		case <-ctx.Done():
-		}
-	}
-}
-
-// alone is what they chose, with one who does a job and nobody for the others.
-func alone(c providers.Chosen, job providers.Job, by providers.Choice) providers.Chosen {
-	c.Hears, c.Decides, c.Says = providers.Choice{}, providers.Choice{}, providers.Choice{}
-	return c.With(job, by)
-}
-
-// triesTheirs is a try of a model that they got, which runs for that alone, beside the one that
-// does the job.
-func (s *Shell) triesTheirs(ctx context.Context, t Try, f hub.File) {
-	runs, end := context.WithCancel(ctx)
-	defer end()
-	job := providers.Job(t.For)
-	t.Text = "It starts. The first time that takes a while."
-	s.tried(ctx, t)
-	t.Text = ""
-	own, over := s.o.Shelf.Runs(runs, job, f)
-	err := ready(ctx, own, over)
-	one, not := s.o.Who.Once(alone(s.o.Who.Chosen(), job, providers.Choice{By: t.By, Model: t.Model}), own)
-	switch err = cmp.Or(err, not); {
-	case err != nil:
-		t.not(err)
-		s.tried(ctx, t)
-	case job == providers.Decides:
-		s.asksOnce(ctx, one, t)
-	case s.o.Microphone != nil:
-		heard := make(chan struct{})
-		select {
-		case s.toHear <- wish{once: func() { defer close(heard); s.hearsOnce(ctx, one, t) }}:
-			select {
-			case <-heard:
-			case <-ctx.Done():
-			}
+		case s.toHear <- wish{once: func() { s.hearsOnce(ctx, by, t) }}:
 		case <-ctx.Done():
 		}
 	}
@@ -153,7 +109,7 @@ func (s *Shell) speaksOnce(ctx context.Context, by *providers.Set, t Try, speaks
 	s.tried(ctx, t)
 	most, over := context.WithTimeout(ctx, tryMost)
 	defer over()
-	err := s.o.Speaker.Play(most, by.Voice().Say(most, line, in))
+	err := s.reads.Once(most, line, by.Voice().Say(most, line, in))
 	took := by.Took(providers.Says)
 	t.Went, t.Text = WentWell, "It began after "+secs(took)+"."
 	switch {

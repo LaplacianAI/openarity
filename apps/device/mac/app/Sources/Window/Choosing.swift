@@ -28,12 +28,6 @@ extension Job {
 }
 
 extension Who {
-	/// Which row it is: several models of this Mac do the same job.
-	var row: String { id + (of ?? "") }
-
-	/// Whether it is the one that does a job.
-	func does(_ work: Work) -> Bool { id == work.by && (here != true || of == work.model) }
-
 	/// Its name inside a sentence.
 	var inside: String { at == true ? name.prefix(1).lowercased() + name.dropFirst() : name }
 }
@@ -61,7 +55,7 @@ struct Jobs: View {
 	}
 
 	static func says(_ work: Work) -> String {
-		guard let who = work.who.first(where: { $0.does(work) }) ?? work.does else { return "nobody yet" }
+		guard let who = work.does else { return "nobody yet" }
 		return who.id == "rules" || who.name.hasSuffix("macOS") ? who.name : who.here == true ? "\(who.name), on this Mac" : who.name + (work.model.map { ", \($0)" } ?? "")
 	}
 }
@@ -83,23 +77,15 @@ struct Could: View {
 				Quietly("Does your window go along with what you say? Do you have to be asked about a button that no rule knows? What a rule asks about is always asked.")
 			}
 			let here = work.who.filter { $0.here == true }, away = work.who.filter { $0.here != true }
-			let last = here.last { $0.id != "rules" } // of the models: what else there is stands after it
 			Group {
 				if !here.isEmpty {
 					Rows(title: "On this Mac", small: job.here) {
-						ForEach(here, id: \.row) { who in
-							if who.row != here.first?.row { Hair().padding(.leading, 41) }
-							Button { opens(who) } label: {
-								Row1(who: who, work: work) { if who.gets == true { Pill("Get") } else if job == .says || who.of != nil { Goes() } }
+						ForEach(here) { who in
+							if who.id != here.first?.id { Hair().padding(.leading, 41) }
+							Button { if job == .says { model.page = .who(who.id, for: job) } else { model.core.does(Does(.pick, by: who.id, for: job)) } } label: {
+								Row1(who: who, work: work) { if job == .says { Goes() } }
 							}
-							.buttonStyle(.plain).accessibilityAddTraits(who.does(work) ? .isSelected : [])
-							if now.shelf == true, job != .says, who.row == last?.row {
-								Hair().padding(.leading, 41)
-								Button { model.page = .look(job) } label: {
-									Row1(who: Who(id: "hugging face", name: "From Hugging Face", says: job == .hears ? "any Whisper file that runs here" : "any model that gives chances"), work: work) { Goes() }
-								}
-								.buttonStyle(.plain)
-							}
+							.buttonStyle(.plain).accessibilityAddTraits(who.id == work.by ? .isSelected : [])
 						}
 					}
 				}
@@ -108,7 +94,7 @@ struct Could: View {
 						if who.id != away.first?.id { Hair().padding(.leading, 41) }
 						Button { model.page = .who(who.id, for: job) } label: {
 							Row1(who: who, work: work) {
-								if who.key == true || who.at == true { Goes() } else { Pill("Add key") }
+								if who.key == true || who.at == true { Goes() } else { Text("Add key").font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(minHeight: 28).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.button)).overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.edge)) }
 							}
 						}
 						.buttonStyle(.plain).accessibilityAddTraits(who.id == work.by ? .isSelected : [])
@@ -119,42 +105,20 @@ struct Could: View {
 		}
 	}
 
-	/// One of this Mac is chosen at once where it comes with this app, and is tried first where
-	/// they got it, or could.
-	private func opens(_ who: Who) {
-		if let of = who.of {
-			model.page = .mine(of, for: job)
-		} else if job == .says {
-			model.page = .who(who.id, for: job)
-		} else {
-			model.core.does(Does(.pick, by: who.id, for: job))
-		}
-	}
-
-	/// What a row offers, which is pressed with the row.
-	private struct Pill: View {
-		let text: String
-		init(_ text: String) { self.text = text }
-		var body: some View {
-			Text(text).font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(minHeight: 28)
-				.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.button)).overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.edge))
-		}
-	}
-
 	/// One of them. The one that does it has its dot filled, and how long it took the last time.
 	private struct Row1<Control: View>: View {
 		let who: Who
 		let work: Work
 		@ViewBuilder let control: Control
 
-		private var on: Bool { who.does(work) }
+		private var on: Bool { who.id == work.by }
 
 		var body: some View {
 			HStack(spacing: 12) {
 				Circle().strokeBorder(on ? Look.mint : Look.edge, lineWidth: on ? 5 : 1.5).frame(width: 16, height: 16).accessibilityHidden(true)
 				VStack(alignment: .leading, spacing: 1) {
 					Text(who.name).fontWeight(.medium)
-					Text(who.says).font(.small12).foregroundStyle(who.failed == true ? Look.wrong : Look.dim)
+					Text(who.says).font(.small12).foregroundStyle(Look.dim)
 					if on, let why = work.why { Text(why).font(.small12).foregroundStyle(Look.wrong) }
 				}
 				.fixedSize(horizontal: false, vertical: true)
@@ -441,8 +405,7 @@ struct TryCard: View {
 		case (nil, .hears): "You see what it hears, and how long it takes. Your agents are told none of it."
 		case (nil, .says): "It says a sentence, and you see how soon it begins."
 		case (nil, .decides): "It is asked about a window that is made up, and you see how long it takes."
-		case (.on, _): `try`?.text ?? ""
-		case (.speaks, _): ""
+		case (.on, _), (.speaks, _): ""
 		case (.listens, _): quoted.isEmpty ? "Such as: reply to Priya that Friday works." : ""
 		case (.well, _), (.late, _), (.not, _): `try`?.text ?? ""
 		}
@@ -480,7 +443,7 @@ struct Speaks: View {
 }
 
 /// A menu, as a button of this window.
-struct Picks<Content: View>: View {
+private struct Picks<Content: View>: View {
 	let says: String
 	@ViewBuilder let content: Content
 
@@ -496,7 +459,7 @@ struct Picks<Content: View>: View {
 }
 
 /// A name, and what they write beside it.
-struct Field<Control: View>: View {
+private struct Field<Control: View>: View {
 	let name: String
 	let hint: String
 	@Binding var text: String
@@ -536,7 +499,7 @@ extension Field where Control == EmptyView {
 }
 
 /// The way back, and where they are.
-struct Back: View {
+private struct Back: View {
 	let to: String
 	let at: String
 	let goes: () -> Void
@@ -560,12 +523,12 @@ struct Back: View {
 }
 
 /// That a row leads somewhere.
-struct Goes: View {
+private struct Goes: View {
 	var body: some View { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.dim).accessibilityHidden(true) }
 }
 
 /// Something that is said in a page beside its rows.
-struct Quietly: View {
+private struct Quietly: View {
 	let text: String
 	init(_ text: String) { self.text = text }
 	var body: some View { Text(text).font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }

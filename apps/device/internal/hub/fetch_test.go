@@ -393,38 +393,28 @@ func TestADiskIsNotFilledUp(t *testing.T) {
 	}
 }
 
-// What is on no list goes, as another version that an older app of ours had. What they got
-// themselves stays, also where not all of it is there yet, and so does what is not ours.
-func TestWhatIsOnNoListGoes(t *testing.T) {
+// Each version takes as much as the one before.
+func TestOldVersionsGo(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
-	comes := of([]byte("another"))
-	comes.Name = "in/another.gguf"
-	names := []string{file.Sum[:12] + "-a model.gguf", "0123456789ab-a model.gguf", "ba9876543210-a model.gguf.part", comes.Sum[:12] + "-another.gguf.part", "another.gguf", "choices.json", "0123456789ab"}
-	for _, name := range names {
+	stay := []string{"another.gguf", "0123456789ab-another.gguf", "choices.json"}
+	for _, name := range append([]string{"0123456789ab-a model.gguf", "ba9876543210-a model.gguf.part"}, stay...) {
 		if err := os.WriteFile(filepath.Join(folder, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	left := func() (all []string) {
-		is, _ := os.ReadDir(folder)
-		for _, e := range is {
-			all = append(all, e.Name())
-		}
-		return all
+	if _, err := (&shelf{ways: []way{whole}}).from().get(t.Context(), file, folder, nobody); err != nil {
+		t.Fatal(err)
 	}
-	Tidy(folder, []File{file, comes})
-	want := []string{"0123456789ab", names[0], names[3], "another.gguf", "choices.json"}
-	if slices.Sort(want); !slices.Equal(left(), want) {
-		t.Errorf("the folder has %q, want %q", left(), want)
+	var got []string
+	all, _ := os.ReadDir(folder)
+	for _, is := range all {
+		got = append(got, is.Name())
 	}
-	for range 2 { // also where it is gone already
-		if err := errors.Join(Drop(folder, comes), Drop(folder, file)); err != nil {
-			t.Error(err)
-		}
-	}
-	if want := []string{"0123456789ab", "another.gguf", "choices.json"}; !slices.Equal(left(), want) {
-		t.Errorf("without them it has %q, want %q", left(), want)
+	want := append([]string{file.Sum[:12] + "-" + file.Name}, stay...)
+	slices.Sort(want)
+	if slices.Sort(got); !slices.Equal(got, want) {
+		t.Errorf("the folder has %q, want %q", got, want)
 	}
 }
 

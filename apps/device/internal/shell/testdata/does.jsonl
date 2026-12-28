@@ -23,6 +23,3 @@
 {"do":"read","yes":true}
 {"do":"read","yes":false}
 {"do":"hush"}
-{"do":"look","text":"whisper tamil","for":"hears"}
-{"do":"get","text":"a/b/ggml-model.bin","for":"hears"}
-{"do":"drop","text":"a/b/ggml-model.bin","for":"hears"}

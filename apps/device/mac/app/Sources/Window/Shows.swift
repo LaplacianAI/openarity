@@ -99,10 +99,8 @@ public struct Models: Decodable, Equatable, Sendable {
 	public var languages: [Language]
 	public var names: Bool
 	public var `try`: Try?
-	public var shelf: Bool?
-	public var look: Search?
 
-	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, try is: Try? = nil, shelf: Bool? = nil, look: Search? = nil) {
+	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, try is: Try? = nil) {
 		self.hears = hears
 		self.decides = decides
 		self.says = says
@@ -111,8 +109,6 @@ public struct Models: Decodable, Equatable, Sendable {
 		self.languages = languages
 		self.names = names
 		self.try = `is`
-		self.shelf = shelf
-		self.look = look
 	}
 
 	/// Who does a job, and who else could.
@@ -164,12 +160,6 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	public var name: String
 	public var says: String
 	public var here: Bool?
-	/// Which model of this Mac it is, if it is not the one that comes with this app.
-	public var of: String?
-	public var gets: Bool?
-	public var comes: Bool?
-	public var failed: Bool?
-	public var page: String?
 	public var models: [String]?
 	public var others: [String]?
 	public var voices: [AVoice]?
@@ -180,16 +170,11 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	public var `where`: String?
 	public var at: Bool?
 
-	public init(id: String, name: String, says: String, here: Bool? = nil, of model: String? = nil, gets: Bool? = nil, comes: Bool? = nil, failed: Bool? = nil, page: String? = nil, models: [String]? = nil, others: [String]? = nil, voices: [AVoice]? = nil, voiced: Bool? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
+	public init(id: String, name: String, says: String, here: Bool? = nil, models: [String]? = nil, others: [String]? = nil, voices: [AVoice]? = nil, voiced: Bool? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
 		self.id = id
 		self.name = name
 		self.says = says
 		self.here = here
-		self.of = model
-		self.gets = gets
-		self.comes = comes
-		self.failed = failed
-		self.page = page
 		self.models = models
 		self.others = others
 		self.voices = voices
@@ -216,49 +201,6 @@ public struct AVoice: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// Try is somebody who does a job once, before they choose who does it.
-/// Search is what they look for on Hugging Face, and what came of it.
-public struct Search: Decodable, Equatable, Sendable {
-	public struct File: Decodable, Equatable, Identifiable, Sendable {
-		public var id: String
-		public var name: String
-		public var size: String
-
-		public init(id: String, name: String, size: String) {
-			self.id = id
-			self.name = name
-			self.size = size
-		}
-	}
-
-	public var `for`: Job
-	public var text: String
-	public var went: Try.Went
-	public var why: String?
-	public var names: [String]?
-	public var of: String?
-	public var does: String?
-	public var size: String?
-	public var licence: String?
-	public var home: Bool?
-	public var page: String?
-	public var files: [File]?
-
-	public init(for job: Job, text: String, went: Try.Went, why: String? = nil, names: [String]? = nil, of model: String? = nil, does: String? = nil, size: String? = nil, licence: String? = nil, home: Bool? = nil, page: String? = nil, files: [File]? = nil) {
-		self.for = job
-		self.text = text
-		self.went = went
-		self.why = why
-		self.names = names
-		self.of = model
-		self.does = does
-		self.size = size
-		self.licence = licence
-		self.home = home
-		self.page = page
-		self.files = files
-	}
-}
-
 public struct Try: Decodable, Equatable, Sendable {
 	public enum Went: String, Decodable, Sendable { case on, listens, speaks, well, late, not }
 
@@ -308,8 +250,9 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 	public var ms: Int?
 	public var `do`: String?
 	public var of: String?
+	public var aloud: Bool?
 
-	public init(id: Int, kind: Kind, who: String? = nil, in app: String? = nil, title: String? = nil, text: String, ms: Int? = nil, do offers: String? = nil, of: String? = nil) {
+	public init(id: Int, kind: Kind, who: String? = nil, in app: String? = nil, title: String? = nil, text: String, ms: Int? = nil, do offers: String? = nil, of: String? = nil, aloud: Bool? = nil) {
 		self.id = id
 		self.kind = kind
 		self.who = who
@@ -319,6 +262,7 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 		self.ms = ms
 		self.do = offers
 		self.of = of
+		self.aloud = aloud
 	}
 }
 
@@ -383,7 +327,7 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush }
 
 	public var `do`: Deed
 	public var text: String?

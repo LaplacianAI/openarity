@@ -108,7 +108,7 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 				is.ends(stream.RunFinished{Status: stream.StatusSucceeded})
 			}()
 		})
-		s.stream(w, r, func() bool { return is.over })
+		s.stream(w, r, is.id, func() bool { return is.over })
 	})
 	mux.HandleFunc("POST /device/approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var a struct {
@@ -120,7 +120,7 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 			s.decided = append(s.decided, fmt.Sprintf("%s: %v %s", r.PathValue("id"), a.Approve, a.Reason))
 			s.put("r1", stream.ApprovalDecided{ApprovalID: r.PathValue("id"), Decision: "approved"})
 		})
-		s.stream(w, r, func() bool {
+		s.stream(w, r, "", func() bool {
 			select {
 			case <-s.goesOn:
 				return true
@@ -145,7 +145,7 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 		_ = json.NewDecoder(r.Body).Decode(&a)
 		s.change(func() { s.stopped = append(s.stopped, a.RunID) })
 	})
-	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, nil) })
+	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, "", nil) })
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		away, key, out := s.away, s.key, s.out
@@ -179,8 +179,9 @@ func (s *team) put(run string, e stream.Event) {
 }
 
 // stream gives the chat from after what was heard on, until it is over, or for as long as
-// someone listens and the key opens it.
-func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) {
+// someone listens and the key opens it. Who has some words is said on the stream of these alone,
+// which is by the run that has them.
+func (s *team) stream(w http.ResponseWriter, r *http.Request, by string, over func() bool) {
 	after, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
 	s.mu.Lock()
 	if err != nil {
@@ -215,8 +216,13 @@ func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) 
 			return
 		}
 		for _, env := range more {
-			write(env)
 			after = env.Seq
+			if is, custom := env.Event.(stream.Custom); custom && is.Name == agents.Delivered {
+				if id := agents.ReachOf(is).MessageID; id != "" && id != by+"m" {
+					continue
+				}
+			}
+			write(env)
 		}
 		if done {
 			write(stream.Envelope{Seq: after, At: time.Now(), Event: stream.Custom{Name: "over"}})

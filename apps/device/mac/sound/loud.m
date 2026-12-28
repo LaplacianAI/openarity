@@ -56,16 +56,21 @@ int loud_put(void *loud, const void *sound, int n) {
 	return goes(l);
 }
 
+// orOver is that it is over where it cannot go on: whoever waits for its end would for ever.
+static void orOver(OALoud *l, OSStatus e) {
+	if (e) loudOver(l->h);
+}
+
 void loud_end(void *loud) {
 	OALoud *l = (__bridge OALoud *)loud;
 	l->ended = true;
-	goes(l);
+	orOver(l, goes(l));
 }
 
 void loud_holds(void *loud, int yes) {
 	OALoud *l = (__bridge OALoud *)loud;
 	l->held = yes;
-	if (yes) AudioQueuePause(l->queue); else goes(l);
+	if (yes) AudioQueuePause(l->queue); else orOver(l, goes(l));
 }
 
 void loud_stop(void *loud) {

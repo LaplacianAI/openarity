@@ -221,7 +221,7 @@ struct Talk: View {
 		}
 		.accessibilityAction(named: "Put away") { model.enough(of: last) }
 		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all, unless it is read out to them
-			if was, !now, let answer, !(model.core.shows.voice?.on == true && reads) { tell(String(Answer.set(answer.text).characters)) }
+			if was, !now, let answer, answer.aloud != true { tell(String(Answer.set(answer.text).characters)) }
 		}
 		.onHover { over = $0 }
 		.task(id: Stay(last: last, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing || talks)) {
@@ -233,7 +233,6 @@ struct Talk: View {
 
 	private struct Stay: Equatable { let last, length: Int, stays: Bool }
 
-	private var reads: Bool { model.core.shows.models?.reads == true }
 	private var last: Int { talk.last?.id ?? 0 }
 
 	private func copy(_ text: String) -> some View {
@@ -269,7 +268,7 @@ struct Talk: View {
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
 		case .mic: ("Open System Settings", Does(.mic))
-		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, nil: nil
+		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, nil: nil
 		}
 	}
 }

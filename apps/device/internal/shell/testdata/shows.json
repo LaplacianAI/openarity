@@ -36,17 +36,6 @@
           "here": true
         },
         {
-          "id": "here",
-          "name": "Whisper large v3 turbo",
-          "says": "437 of 874 MB",
-          "here": true,
-          "of": "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin",
-          "gets": true,
-          "comes": true,
-          "failed": true,
-          "page": "https://huggingface.co/ggerganov/whisper.cpp"
-        },
-        {
           "id": "sarvam",
           "name": "Sarvam AI",
           "says": "22 Indian languages",
@@ -88,11 +77,6 @@
           "name": "Rules only",
           "says": "No model",
           "here": true,
-          "of": "a/b.bin",
-          "gets": true,
-          "comes": true,
-          "failed": true,
-          "page": "https://huggingface.co/a",
           "models": [
             "small"
           ],
@@ -131,11 +115,6 @@
           "id": "elevenlabs",
           "name": "ElevenLabs",
           "says": "Multilingual v2",
-          "of": "a/b.bin",
-          "gets": true,
-          "comes": true,
-          "failed": true,
-          "page": "https://huggingface.co/a",
           "models": [
             "eleven_v4"
           ],
@@ -182,29 +161,6 @@
       "title": "Open Slack",
       "text": "Heard in 1.4 s.",
       "do": "mic"
-    },
-    "shelf": true,
-    "look": {
-      "for": "hears",
-      "text": "a/b",
-      "went": "well",
-      "why": "It has PyTorch files.",
-      "names": [
-        "a/b"
-      ],
-      "of": "a/b/ggml-model.bin",
-      "does": "hearing, in Tamil",
-      "size": "1.5 GB",
-      "licence": "cc-by-nc-4.0",
-      "home": true,
-      "page": "https://huggingface.co/a/b",
-      "files": [
-        {
-          "id": "a/b/ggml-model.bin",
-          "name": "ggml-model.bin",
-          "size": "1.5 GB"
-        }
-      ]
     }
   },
   "lost": true,
@@ -221,7 +177,8 @@
       "id": 4,
       "kind": "agent",
       "who": "Max",
-      "text": "On it."
+      "text": "On it.",
+      "aloud": true
     },
     {
       "id": 5,

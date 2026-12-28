@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // Sentences cuts what an agent writes into what can be said, while it is written. Agents
@@ -145,11 +147,13 @@ func Aloud(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// scripts are the ways to write that tell a language, or a few.
-var scripts = []struct {
+// script is a way to write that tells a language, or a few.
+type script struct {
 	in    *unicode.RangeTable
 	codes []string // by their first letters, the likeliest first
-}{
+}
+
+var scripts = []script{
 	{unicode.Tamil, []string{"ta"}},
 	{unicode.Telugu, []string{"te"}},
 	{unicode.Kannada, []string{"kn"}},
@@ -170,9 +174,24 @@ var scripts = []struct {
 	{unicode.Thai, []string{"th"}},
 }
 
+// english are words that stand in nearly any sentence in English, and in few others.
+var english = strings.Fields("the and you that with this your they she have has from what there would could should it its is not about after before because when where which who been were them their his her our any please done now")
+
+// isEnglish is whether some words are English, as every eighth of them tells.
+func isEnglish(text string) bool {
+	all, n := words.Of(text), 0
+	for _, w := range all {
+		if slices.Contains(english, w) {
+			n++
+		}
+	}
+	return n > 0 && 8*n >= len(all)
+}
+
 // Written is the language a text is written in, as far as its letters tell: of those that
-// people speak, where one of these is written so, and else the likeliest. Where Latin
-// letters are most of it, it is the first they speak that is written in them, or English.
+// people speak, where one of these is written so, and else the likeliest. Where Latin letters
+// are most of it, it is English where its words are, else the first other one they speak that
+// is written in them, and else English too.
 func Written(text string, speaks []string) string {
 	most, best := 0, []string(nil)
 	latin := 0
@@ -209,17 +228,15 @@ func Written(text string, speaks []string) string {
 		}
 		return code(best[0])
 	}
-	for _, l := range speaks {
-		base := Base([]string{l})
-		if !slices.ContainsFunc(scripts, func(s struct {
-			in    *unicode.RangeTable
-			codes []string
-		},
-		) bool {
-			return slices.Contains(s.codes, base)
-		}) {
-			return l
-		}
+	latins := slices.DeleteFunc(slices.Clone(speaks), func(l string) bool {
+		return slices.ContainsFunc(scripts, func(s script) bool { return slices.Contains(s.codes, Base([]string{l})) })
+	})
+	of := func(l string) bool { return Base([]string{l}) == "en" == isEnglish(text) }
+	if i := slices.IndexFunc(latins, of); i >= 0 {
+		return latins[i]
+	}
+	if len(latins) > 0 && !isEnglish(text) {
+		return latins[0]
 	}
 	return "en-US"
 }

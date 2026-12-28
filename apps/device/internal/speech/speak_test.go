@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -268,6 +269,53 @@ func TestAMessageThatRests(t *testing.T) {
 	})
 }
 
+// lingers is a loudspeaker that takes a moment to be silent.
+type lingers struct {
+	*loud
+	on, most int
+}
+
+func (s *lingers) Play(ctx context.Context, sound iter.Seq2[[]byte, error]) error {
+	s.mu.Lock()
+	s.on++
+	s.most = max(s.most, s.on)
+	s.mu.Unlock()
+	err := s.loud.Play(ctx, sound)
+	if ctx.Err() != nil {
+		time.Sleep(3 * letter)
+	}
+	s.mu.Lock()
+	s.on--
+	s.mu.Unlock()
+	return err
+}
+
+// Something new waits until what was before it is silent.
+func TestOneVoiceAtATime(t *testing.T) {
+	t.Parallel()
+	l := &lingers{loud: &loud{}}
+	s, _ := speaking(l.loud)
+	s.Speaker = l
+	says := func(words string) {
+		t.Helper()
+		for began := time.Now(); !strings.HasSuffix(strings.Join(l.words(), " "), words); time.Sleep(time.Millisecond) {
+			if time.Since(began) > 5*time.Second {
+				t.Fatalf("it says %q, want %q", l.words(), words)
+			}
+		}
+	}
+	s.Writes("a", "This is a long sentence.\n")
+	says("Th")
+	s.Silent()
+	s.Writes("b", "New.\n")
+	says(" New.")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.most != 1 {
+		t.Errorf("%d voices are heard at once", l.most)
+	}
+}
+
 // Where no voice comes they are told once, and the rest of that message is not tried.
 func TestAVoiceThatFails(t *testing.T) {
 	t.Parallel()
@@ -370,6 +418,46 @@ func TestWhatItSaidOfLate(t *testing.T) {
 		passes(5 * time.Second)
 		if is := s.Said(time.Now().Add(-time.Second)); is != "" {
 			t.Errorf("long after that it says %q", is)
+		}
+	})
+}
+
+// Something that no agent wrote is said by itself, and what they write meanwhile after it. It is
+// its own voice as any other, and whoever has enough of it ends it.
+func TestSomethingElseIsSaidOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{}
+		s, _ := speaking(l)
+		once := func(words string) <-chan error {
+			over := make(chan error, 1)
+			go func() { over <- s.Once(t.Context(), words, l.Say(t.Context(), words, "en-IN")) }()
+			return over
+		}
+		s.Writes("a", "This is an answer that takes long.\n")
+		passes(300 * time.Millisecond)
+		over := once("A sample.")
+		passes(100 * time.Millisecond)
+		s.Writes("b", "Another answer.\n")
+		if passes(100 * time.Millisecond); !s.On() || !strings.HasSuffix(s.Said(time.Now().Add(-time.Millisecond)), "A sample.") {
+			t.Errorf("as it is said it says %q", s.Said(time.Now()))
+		}
+		if err := <-over; err != nil {
+			t.Error(err)
+		}
+		passes(5 * time.Second)
+		if got := l.words(); len(got) != 3 || got[1] != "A sample." || got[2] != "Another answer." || l.heard[0].whole || !l.heard[2].whole || l.heard[2].from < l.heard[1].from+9*letter {
+			t.Errorf("it said %q, at %+v", got, l.heard)
+		}
+		over = once("One that nobody wants to hear to its end.")
+		passes(200 * time.Millisecond)
+		s.Silent()
+		if err := <-over; err != nil || s.On() {
+			t.Errorf("they had enough: %v, and it goes on: %v", err, s.On())
+		}
+		l.fails = errors.New("no voice")
+		if err := <-once("Nobody says this."); !errors.Is(err, l.fails) || s.On() {
+			t.Errorf("what does not work is told as %v", err)
 		}
 	})
 }

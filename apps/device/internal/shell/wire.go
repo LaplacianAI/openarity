@@ -73,9 +73,6 @@ type Models struct {
 	Languages []speech.Language `json:"languages"`
 	Names     bool              `json:"names"` // names of the window in front go to one that hears them elsewhere
 	Try       *Try              `json:"try,omitempty"`
-	// Shelf is whether they can get models from Hugging Face, and Look what they look for there.
-	Shelf bool  `json:"shelf,omitempty"`
-	Look  *Look `json:"look,omitempty"`
 }
 
 // Work is one of these jobs: By of Who does it, by its Model where they chose one, and took
@@ -95,15 +92,6 @@ type Who struct {
 	Name string `json:"name"`
 	Says string `json:"says"` // what there is to say of it
 	Here bool   `json:"here,omitempty"`
-	// Of is which model of this computer it is (Work.Model), and with none the one that comes
-	// with this app. Gets is that they may get it, Comes that they did and not all of it is
-	// there yet, Failed why that does not go on, as Says has it, and Page where they can read
-	// about it.
-	Of     string `json:"of,omitempty"`
-	Gets   bool   `json:"gets,omitempty"`
-	Comes  bool   `json:"comes,omitempty"`
-	Failed bool   `json:"failed,omitempty"`
-	Page   string `json:"page,omitempty"`
 	// Models are those of its own that do this job, the usual one first, and Others what else
 	// it has: nobody says what these do. They may also name one that is in neither.
 	Models []string `json:"models,omitempty"`
@@ -120,33 +108,6 @@ type Who struct {
 	Wants string `json:"wants,omitempty"`
 	Where string `json:"where,omitempty"`
 	At    bool   `json:"at,omitempty"`
-}
-
-// Look is what they look for on Hugging Face, by its Text and to do the job For, and what came
-// of it. Of is the model that they may get then, as Who has it: what it Does, its Size, its
-// Licence, whether that is for use at Home alone, and the Page where they can read about it.
-// Files are all of its files that run here. Where they named no model, Names are some that run.
-// Why is why there is none.
-type Look struct {
-	For     string   `json:"for"`
-	Text    string   `json:"text"`
-	Went    Went     `json:"went"` // on, well or not
-	Why     string   `json:"why,omitempty"`
-	Names   []string `json:"names,omitempty"`
-	Of      string   `json:"of,omitempty"`
-	Does    string   `json:"does,omitempty"`
-	Size    string   `json:"size,omitempty"`
-	Licence string   `json:"licence,omitempty"`
-	Home    bool     `json:"home,omitempty"`
-	Page    string   `json:"page,omitempty"`
-	Files   []AFile  `json:"files,omitempty"`
-}
-
-// AFile is one file of a model.
-type AFile struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size string `json:"size"`
 }
 
 // AVoice is a voice, and what people call it. Of is the model that it speaks by, and with none
@@ -213,6 +174,8 @@ type Entry struct {
 	// Do is what a note offers to do (Does.Do), and Of the app that is for, or the job.
 	Do string `json:"do,omitempty"`
 	Of string `json:"of,omitempty"`
+	// Aloud is that it is read out to them.
+	Aloud bool `json:"aloud,omitempty"`
 }
 
 // Ask is a question. Its number is another one each time that something in it changes.
@@ -300,10 +263,6 @@ const (
 	DoNames = "names" // names of the window in front go to one that hears them elsewhere, or do not
 	DoRead  = "read"  // answers are read out, or are not
 	DoHush  = "hush"  // the one that is read out is not to go on
-
-	DoLook = "look" // they look for a model Text on Hugging Face, to do the job For, or for none any more
-	DoGet  = "get"  // the model Text (Who.Of) is to come
-	DoDrop = "drop" // and to go again
 )
 
 // asks is a question as it is shown.

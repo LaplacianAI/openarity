@@ -46,6 +46,9 @@ type Person interface {
 	// agents say as they write it, and how each of them is done. What they ask of
 	// the computer is not in it. The next event waits until it returns.
 	Hears(e agents.Event)
+	// Reaches is which runs have something they said, and so answer it, and whether they said
+	// it aloud. It comes as soon as that is known. Some of a run may have been heard before.
+	Reaches(runs []string, aloud bool)
 	// Lost is that something they said in place of a yes reached nobody. Nothing
 	// was done.
 	Lost(said string, err error)
@@ -139,6 +142,7 @@ type words struct {
 	// theirs is what of it the person said, which is what a job goes by. This
 	// computer tells an agent what went wrong in words of its own.
 	theirs string
+	aloud  bool // they said it, and did not type it
 	ours   bool
 	bot    string // whom this computer tells, or whose question they said it to
 	first  bool   // whether they said it by themselves, and not in place of a yes
@@ -161,12 +165,13 @@ type words struct {
 // question that is open (understand.To). What is quick is done at once, with no
 // agent, and the rest is said to them. It gives which it was: to hear nothing any
 // more (understand.Mute) is for whoever listens. Agents at work are not waited for:
-// it is as if they had used the trackpad, which they may at any moment.
-func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, error) {
+// it is as if they had used the trackpad, which they may at any moment. aloud is that they did
+// not type it.
+func (s *Session) Heard(ctx context.Context, text string, aloud bool) (understand.Quick, error) {
 	quick := understand.Quickly(text)
 	switch quick {
 	case understand.None:
-		return quick, s.Say(ctx, text)
+		return quick, s.says(ctx, text, agents.NewKey(), act.App{}, aloud)
 	case understand.Stop:
 		return quick, s.Stop(ctx)
 	case understand.Back:
@@ -183,12 +188,12 @@ func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, err
 // about that. No agent does another step before it is known whom it is for, and
 // those go by it from there.
 func (s *Session) Say(ctx context.Context, text string) error {
-	return s.says(ctx, text, agents.NewKey(), act.App{})
+	return s.says(ctx, text, agents.NewKey(), act.App{}, false)
 }
 
 // says is Say under a key, and in an app: the one in front, where it is none.
-func (s *Session) says(ctx context.Context, text, key string, in act.App) error {
-	w := &words{key: key, text: text, theirs: text, first: true, here: understand.Here(text), app: in}
+func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool) error {
+	w := &words{key: key, text: text, theirs: text, aloud: aloud, first: true, here: understand.Here(text), app: in}
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -212,7 +217,7 @@ type Talk struct {
 // Begin says the first words of something. What it gives sends them, and returns as Say
 // does. What they say from now on comes after that, whenever it is called.
 func (s *Session) Begin(first string) (*Talk, func(context.Context) error) {
-	w := &words{key: agents.NewKey(), text: first, theirs: first, first: true, here: understand.Here(first)}
+	w := &words{key: agents.NewKey(), text: first, theirs: first, aloud: true, first: true, here: understand.Here(first)}
 	s.lifts(w, nil)
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
@@ -220,7 +225,7 @@ func (s *Session) Begin(first string) (*Talk, func(context.Context) error) {
 // End says the rest of it, now that the whole is known, and returns as Say does. The first
 // words may have reached nobody. Then all of it goes out, as the rest alone makes no sense.
 func (t *Talk) End(ctx context.Context, rest, whole string) error {
-	w := &words{key: agents.NewKey(), text: rest, theirs: whole, here: understand.Here(rest), on: t.first}
+	w := &words{key: agents.NewKey(), text: rest, theirs: whole, aloud: true, here: understand.Here(rest), on: t.first}
 	t.s.lifts(w, nil)
 	return t.s.goesOut(ctx, w)
 }
@@ -244,7 +249,7 @@ func (e *UnsaidError) Unwrap() error { return e.err }
 // Again says what reached nobody once more, of the app they said it in. Where it did
 // reach someone after all, it is not said twice.
 func (s *Session) Again(ctx context.Context, e *UnsaidError) error {
-	return s.says(ctx, e.Text, e.key, e.in)
+	return s.says(ctx, e.Text, e.key, e.in, false)
 }
 
 // early is what was heard of a run before it was known that it has their words.
@@ -536,6 +541,9 @@ func (s *Session) hear(ctx context.Context, e agents.Event, w *words, did *doing
 	s.hearing.Lock()
 	defer s.hearing.Unlock()
 	if s.takes(ctx, e, w, did) {
+		if is, custom := e.Event.(stream.Custom); custom && e.Own && is.Name == agents.Delivered && w != nil && !w.ours {
+			s.who.Reaches(w.runs, w.aloud)
+		}
 		s.who.Hears(e)
 	}
 }

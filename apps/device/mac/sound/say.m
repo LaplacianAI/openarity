@@ -32,9 +32,11 @@ char *voice_of(const char *language) {
 }
 
 static void ends(OASay *s) {
-	if (s->over) return;
-	s->over = YES;
-	sayOver(s->h);
+	@synchronized(s) { // it may be stopped on another thread: then its handle is gone
+		if (s->over) return;
+		s->over = YES;
+		sayOver(s->h);
+	}
 }
 
 // says hands on what was made, as so many samples a second as is wanted.
@@ -51,7 +53,9 @@ static void says(OASay *s, AVAudioPCMBuffer *b, double rate) {
 		given = YES;
 		return gives;
 	}];
-	if (out.frameLength) sayMade(s->h, out.int16ChannelData[0], (int)out.frameLength * 2);
+	@synchronized(s) {
+		if (!s->over && out.frameLength) sayMade(s->h, out.int16ChannelData[0], (int)out.frameLength * 2);
+	}
 }
 
 // say_start has some words said, by the voice of a language. macOS does it in its main loop.
@@ -78,7 +82,9 @@ void *say_start(uintptr_t h, const char *words, const char *language, double rat
 void say_stop(void *say) {
 	OASay *s = CFBridgingRelease(say);
 	dispatch_block_t stops = ^{
-		s->over = YES;
+		@synchronized(s) {
+			s->over = YES;
+		}
 		[s->by stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
 		s->by = nil;
 	};

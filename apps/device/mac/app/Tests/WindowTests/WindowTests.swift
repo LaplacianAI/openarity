@@ -19,7 +19,7 @@ import Testing
 		#expect(now.linked == Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers."))
 		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.voice == Voice(on: true, comes: true, talks: true, words: "Reply to") && now.coming == Coming(many: 2, got: 412, of: 1076, waits: true, why: "no room", without: "You can type.") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
 		#expect(now.talk == [
-			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it."),
+			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it.", aloud: true),
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
 			Entry(id: 7, kind: .note, title: "Slack is off", text: "Agents may not use it.", do: "app", of: "Slack"),
 		])
@@ -31,18 +31,16 @@ import Testing
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
 				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
-				Who(id: "here", name: "Whisper large v3 turbo", says: "437 of 874 MB", here: true, of: "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/ggerganov/whisper.cpp"),
 				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "3f2a"),
 				Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", where: "https://gateway.example.com", at: true),
 			]),
-			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", models: ["small"], others: ["large"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], others: ["large"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
 			says: Work(by: "elevenlabs", model: "eleven_v4 x7", ms: 420, why: "there is no credit left", who: [
 				Who(id: "here", name: "Voices of macOS", says: "Rishi for English", here: true),
-				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
+				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
 			]), reads: true,
 			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
-			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic"), shelf: true,
-			look: Search(for: .hears, text: "a/b", went: .well, why: "It has PyTorch files.", names: ["a/b"], of: "a/b/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/a/b", files: [.init(id: "a/b/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB")])
+			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic")
 		))
 	}
 
@@ -62,7 +60,6 @@ import Testing
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
 			Does(.read, yes: true), Does(.read, yes: false), Does(.hush),
-			Does(.look, text: "whisper tamil", for: .hears), Does(.get, text: "a/b/ggml-model.bin", for: .hears), Does(.drop, text: "a/b/ggml-model.bin", for: .hears),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
 		let want = try String(contentsOf: Self.shared.appending(path: "does.jsonl"), encoding: .utf8).split(separator: "\n").map { try read(Data($0.utf8)) }
@@ -467,8 +464,8 @@ import Testing
 			(everywhere ? all : work).post(name: name, object: nil)
 			await b.until("it is muted") { b.core.shows.voice?.on == false }
 			(everywhere ? all : work).post(name: name, object: nil) // it may be about to hear them
-			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 2 }
-			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") })
+			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 4 }
+			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") || $0.contains("hush") }) // nor do they hear what is read out
 			withExtendedLifetime(leaving) { b.core.stop() }
 		}
 	}
@@ -744,67 +741,6 @@ import Testing
 		await u.click(410, 13 + 16) // “Use TypeSafe”, at the right of the last row
 		await b.until("it is told") { b.file("told").contains("pick") }
 		#expect(m.page == .job(.decides) && b.file("told").contains("typesafe"))
-		b.core.stop()
-	}
-
-	/// One of several models of this Mac does a job, and the list shows which.
-	@Test func whichOfThisMacDoesIt() {
-		let own = Who(id: "here", name: "qev 0.8B", says: "812 MB", here: true), kev = Who(id: "here", name: "Kev 4B", says: "3.0 GB", here: true, of: "a/kev.gguf"), cloud = Who(id: "typesafe", name: "TypeSafe", says: "Jev")
-		for (work, does) in [(Work(by: "here", who: []), "qev 0.8B"), (Work(by: "here", model: "a/kev.gguf", who: []), "Kev 4B"), (Work(by: "typesafe", model: "jev-2", who: []), "TypeSafe")] {
-			#expect([own, kev, cloud].filter { $0.does(work) }.map(\.name) == [does])
-		}
-		#expect(Set([own, kev, cloud].map(\.row)).count == 3)
-		#expect(Jobs.says(Work(by: "here", model: "a/kev.gguf", who: [own, kev, cloud])) == "Kev 4B, on this Mac")
-	}
-
-	/// By the words of its name another one is found.
-	@Test func theWordsOfAName() {
-		#expect(Finds.name("vasista22/whisper-tamil-medium") == "whisper tamil medium")
-		#expect(Finds.name("https://huggingface.co/openai/whisper-large-v3/tree/main") == "whisper large v3")
-		#expect(Finds.name("whisper tamil") == nil)
-	}
-
-	/// What runs here is got from its page, and its own page shows how it comes. Whoever leaves
-	/// looks for nothing any more.
-	@Test func whatWasFoundIsGot() async throws {
-		let b = try beneath(try: #","shelf":true,"look":{"for":"decides","text":"a/kev","went":"well","of":"a/kev/kev.gguf","does":"small decisions","size":"3.0 GB"}"#)
-		b.core.start()
-		await b.until("it is there") { b.core.shows.models?.look != nil }
-		let m = Model(core: b.core)
-		m.page = .look(.decides)
-		let u = Unseen(Settings(model: m).frame(width: 690, height: 430), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
-		defer { u.panel.orderOut(nil) }
-		try await Task.sleep(for: .milliseconds(200))
-		#expect(!b.file("told").contains("look"))
-		let below = 8 + 22 + 16 + 36 + 16 + 42 + 28 + 28 + 28 // the way back, the field, and what is said of it
-		await u.click(690 - 18 - 13 - 40, CGFloat(430 - below - 13 - 16)) // “Get it”
-		await b.until("it is told") { b.file("told").contains("get") && b.file("told").contains("look") }
-		#expect(m.page == .mine("a/kev/kev.gguf", for: .decides) && b.file("told").contains("kev.gguf"))
-		b.core.stop()
-	}
-
-	/// One that they got does the job once they tried it, and goes only once they said so twice.
-	@Test func oneOfTheirsIsTriedAndRemoved() async throws {
-		let kev = #"{"id":"here","name":"Kev 4B","says":"3.0 GB","here":true,"of":"a/kev.gguf"}"#
-		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"models":{"decides":{"by":"here","who":[\#(kev)]},"speaks":["en-IN"],"languages":[],"names":true,"shelf":true,"try":{"for":"decides","by":"here","model":"a/kev.gguf","went":"well","title":"It answers","text":"In 0.3 s."}}}'; cat > told"#)
-		b.core.start()
-		await b.until("it is there") { b.core.shows.models?.try != nil }
-		let m = Model(core: b.core)
-		m.page = .mine("a/kev.gguf", for: .decides)
-		let u = page(m, Mine(model: m, job: .decides, of: "a/kev.gguf"))
-		defer { u.panel.orderOut(nil) }
-		try await Task.sleep(for: .milliseconds(200))
-		await u.click(478 - 13 - 40, 24) // “Remove it…”
-		try await Task.sleep(for: .milliseconds(100))
-		#expect(!b.file("told").contains("drop"))
-		let last = u.view.fittingSize.height > 260 ? CGFloat(64) : 48
-		await u.click(478 - 13 - 28, last + 16 + 13 + 16) // “Use it”, above that
-		await b.until("it is told") { b.file("told").contains("pick") }
-		#expect(m.page == .job(.decides) && b.file("told").contains("kev.gguf"))
-		m.page = .mine("a/kev.gguf", for: .decides)
-		await u.click(478 - 13 - 40, last / 2) // “Remove it”
-		await b.until("it is told") { b.file("told").contains("drop") }
-		#expect(m.page == .job(.decides))
 		b.core.stop()
 	}
 

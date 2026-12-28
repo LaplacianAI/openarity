@@ -28,7 +28,14 @@ jobs:
           git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /tmp/w
           cmake -S /tmp/w -B /tmp/w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_METAL=OFF >/dev/null
           cmake --build /tmp/w/build --target whisper-server -j 4 2>&1 | tail -2
-      - name: A model of their own
+      - name: It reads out, and they talk over it
+        if: always()
         run: |
           mkdir -p /tmp/app/engine && cd apps/device && go build -o /tmp/app/openarity ./mac/cmd/openarity 2>/dev/null; go build -o /tmp/zzteam ./mac/cmd/zzteam; cp /tmp/w/build/bin/whisper-server /tmp/app/engine/; cd ../..
-          python3 try/own.py /tmp/app/openarity /tmp/zzteam
+          SwitchAudioSource -c -t output; SwitchAudioSource -c -t input
+          python3 try/reads.py /tmp/app/openarity /tmp/zzteam
+      - name: The sound itself, several times
+        if: always()
+        run: |
+          SwitchAudioSource -t output -s "BlackHole 2ch"; SwitchAudioSource -t input -s "BlackHole 2ch"; sleep 2; cd apps/device; go test -c -o /tmp/sound.test ./mac/sound 2>/dev/null; cd mac/sound; bad=0
+          for i in 1 2 3 4; do echo "== $i"; DEVICE_TEST_MICROPHONE=1 /tmp/sound.test -test.v -test.count=1 -test.timeout 100s 2>&1 || bad=1; done; exit $bad

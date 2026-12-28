@@ -13,12 +13,6 @@ var Qev = hub.File{
 	Size: 811846944, Sum: "5868295fabf7b987253b0a9bb548fcbefed9a0a2e382394f32afbe8132678756",
 }
 
-// Kev is a bigger one that decides.
-var Kev = hub.File{
-	Repo: "ggml-org/Kev-4B-GGUF", Version: "f4624b6bb7072f1bab726a622c1cad3f96030b9e", Name: "Kev-4B-Q4_K_M.gguf",
-	Size: 3033489824, Sum: "33ae6b18926502b2209a1bf7d3b61a350d65938441515c686bb87d226a19eff9",
-}
-
 // Small is the small model that decides, on this computer (understand.Model). The rules
 // decide alone until it is there.
 type Small struct{ *Kept }
@@ -29,9 +23,9 @@ func serves(engine, model string) []string {
 	return []string{engine, "-m", model, "--host", Socket, "--offline", "-ngl", "99", "-np", "1", "-c", "4096", "-b", "4096", "-ub", "4096"}
 }
 
-// Run gets a model and runs it, until ctx ends (Kept).
-func (s *Small) Run(ctx context.Context, of hub.File, told func(at int64, waits error)) error {
-	return s.run(ctx, of, serves, told)
+// Run gets the model and runs it, until ctx ends (Kept).
+func (s *Small) Run(ctx context.Context, told func(at int64, waits error)) error {
+	return s.run(ctx, serves, told)
 }
 
 // Ask asks the model, once it is there.

@@ -109,3 +109,41 @@ func (m model) far(ctx context.Context, f *far[understand.Model], state understa
 	worked(m.Set, f, err)
 	return likely, err
 }
+
+// While runs the model on this computer until ctx ends, but for while the rules decide
+// alone. What run says as it ends by itself comes back.
+func (s *Set) While(ctx context.Context, run func(context.Context) error) error {
+	state := func() (alone bool, changed <-chan struct{}) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.chosen.Decides.By == Rules, s.changed
+	}
+	for ctx.Err() == nil {
+		alone, changed := state()
+		if alone {
+			select {
+			case <-changed:
+			case <-ctx.Done():
+			}
+			continue
+		}
+		on, off := context.WithCancel(ctx)
+		go func() {
+			for alone := false; !alone; {
+				select {
+				case <-changed:
+					alone, changed = state()
+				case <-on.Done():
+					return
+				}
+			}
+			off()
+		}()
+		err := run(on)
+		stopped := on.Err() != nil
+		if off(); !stopped {
+			return err
+		}
+	}
+	return nil
+}

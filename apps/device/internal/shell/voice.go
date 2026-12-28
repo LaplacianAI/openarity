@@ -172,6 +172,7 @@ type talk struct {
 	d Does // what was on show as they began, as a line that they type has it
 
 	itself itself
+	stops  bool          // a first look heard a stop as it was read to them
 	first  string        // the words that went out already, if any did
 	on     *session.Talk // which are in there
 	rest   chan bool     // told whether more goes out, once they are done
@@ -193,7 +194,11 @@ func (t *talk) hears(ctx context.Context, h speech.Heard) {
 		t.theirs()
 	}
 	if h.Words != "" && t.s.reads != nil && t.s.reads.On() {
+		t.stops = understand.Quickly(h.Words) == understand.Stop
 		t.s.hush() // they say something, so nobody listens
+	}
+	if h.Done && t.stops && len(strings.Fields(h.Words)) == 1 { // which a second look may take for another word
+		h.Words, h.Unsure = "Stop.", false
 	}
 	switch {
 	case h.Done:
@@ -239,32 +244,29 @@ const goesOn = "…"
 
 // pauses has an agent begin on what they said so far, where that is enough to begin on.
 func (t *talk) pauses(said string) {
-	on, team, _ := t.s.session()
+	s := t.s // as the next talk may have begun by the time that this went out
+	on, team, _ := s.session()
 	if t.on != nil || t.d.Ask != 0 || on == nil || !understand.Begins(said) {
 		return
 	}
-	t.s.talked(true) // its answer may be there before they are done
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
 	t.on, sends = on.Begin(t.first)
-	t.s.change(func() { t.s.begins(t.first) })
+	s.change(func() { s.begins(t.first) })
 	go func(rest <-chan bool) {
 		err := sends(team)
 		if more := <-rest; more && errors.As(err, new(*session.UnsaidError)) {
 			return // all of it went out then
 		}
-		t.s.wentWrong(team, err)
+		s.wentWrong(team, err)
 	}(t.rest)
 }
 
 // done is that they said all of it.
 func (t *talk) done(ctx context.Context, h speech.Heard) {
 	s, whole := t.s, strings.TrimSpace(h.Words)
-	if whole != "" {
-		s.talked(true)
-		if s.aloud() { // before the answer to that is there
-			s.o.Microphone.LeaveOut()
-		}
+	if whole != "" && s.aloud() { // before the answer to that is there
+		s.o.Microphone.LeaveOut()
 	}
 	s.change(func() {
 		if s.talking != nil {
@@ -300,7 +302,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
 			return
 		}
-		s.does(ctx, t.d)
+		s.does(ctx, t.d, true)
 	case goes:
 		s.change(func() { s.saidOn(t.first, whole) })
 		on := t.on

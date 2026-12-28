@@ -9,10 +9,11 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 )
 
-// Kept is what runs a model on this computer. Its file is got once, and an engine of its own
-// runs it beside this program from then on. Before that, and where it does not come, nobody
-// is there to be asked. It runs one after the other, and never two at once.
+// Kept is a model on this computer. It is got once, and an engine of its own runs it
+// beside this program from then on. Before that, and where it does not come, nobody is
+// there to be asked.
 type Kept struct {
+	Of     hub.File
 	Folder string   // where models are kept
 	Engine string   // the program that runs it
 	Guard  []string // how this program is started as the guard of another (Guard)
@@ -31,16 +32,15 @@ func (k *Kept) There() bool {
 	return by != nil
 }
 
-// run gets a model and runs it by the command that serves gives, until ctx ends and its
+// run gets the model and runs it by the command that serves gives, until ctx ends and its
 // engine with it. told is as in hub.Get. An error is why there is no model.
-func (k *Kept) run(ctx context.Context, of hub.File, serves func(engine, model string) []string, told func(at int64, waits error)) error {
-	model, err := hub.Get(ctx, of, k.Folder, told)
+func (k *Kept) run(ctx context.Context, serves func(engine, model string) []string, told func(at int64, waits error)) error {
+	model, err := hub.Get(ctx, k.Of, k.Folder, told)
 	if err != nil {
 		return err
 	}
 	e := Start(ctx, k.Guard, serves(k.Engine, model), "/health")
 	k.by.Store(e)
-	defer k.by.Store(nil)
 	<-e.Over()
 	return nil
 }

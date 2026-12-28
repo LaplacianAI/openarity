@@ -59,7 +59,7 @@ apps/device/
       languages.go what people speak, as they know it and as an ear is told
       phantom.go   what ears hear in a noise that nobody says: "thank you for watching"
       lately.go    how they pause, and how long the ear takes, as it was of late
-      speak.go     Speaking: what agents write is said sentence by sentence, while they write it
+      speak.go     Speaking: what agents write is said sentence by sentence, while they write it. Nobody else plays anything
       aloud.go     what of a text can be said, where a sentence ends, and which language it is written in
       echo.go      what they said of what was heard, without what this computer said itself
       wav.go       sound in and out of a file
@@ -70,14 +70,11 @@ apps/device/
       decides.go   its model, so too; and that the one here rests while the rules decide alone
       says.go      its voice, so too: also where the one they chose has none for a language
       has.go       which models and voices one has at the moment, and which of them are shown first
-      here.go      which model of this computer does a job, of the one that comes with the app and those that people got; one runs at a time
       offer/       what one offers (Provider), how it is asked, and the six things that can go wrong. Whatever they share is here
       openai/ …    a folder for each. Another one is a folder and a line in All
       check/       what each of them has to do, whatever its request looks like. Only tests import it
-    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). Some decide (model.go, small.go), and some hear (whisper.go)
-      runs.go      whether a model from Hugging Face runs here, by the names of its files and how one begins
-      shelf.go     Shelf: looking for one, getting it, taking it away, and running it beside the one that does the job, for a try
-    hub/         Hugging Face: what there is under a name, before anything of it comes (look.go), and a file, got once: it goes on where it stopped, and has its name only once its sum was right (fetch.go)
+    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). One decides (model.go, small.go), and one hears (whisper.go)
+    hub/         a file from Hugging Face, got once: it goes on where it stopped, and has its name only once its sum was right
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, in the order they said it, the first words before the rest (Talk); one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
@@ -91,7 +88,6 @@ apps/device/
       models.go    the small models on their way to this computer, told of as one
       pick.go      who does the smaller jobs: what is shown of them, and what people choose
       try.go       one of them tried, with their own voice, before they choose it
-      mine.go      models that they got from Hugging Face, or could
       leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
@@ -109,14 +105,14 @@ apps/device/
       keys.go         keys, and the command of the menus they stand for
       apps.go         what is in front and what kind of app it is; opening apps and addresses
       ax.c, apps.m    the calls to macOS. Nothing is decided there
-    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens (sound.go, listen.m); the voices of macOS (voice.go, say.m), and the loudspeaker (speaker.go, loud.m)
+    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens (sound.go, listen.m), without what this Mac says once that matters (call.m); the voices of macOS (voice.go, say.m), and the loudspeaker (speaker.go, loud.m)
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
     app/            the app's window, in Swift, a package of its own. It draws what the program beneath it tells, and decides nothing
       Core.swift      that program: started, heard, told, and started again where it ends by itself
       Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
       Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
       Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
-      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Choosing.swift, Getting.swift, Menu.swift   what is seen
+      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Choosing.swift, Menu.swift   what is seen
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
@@ -242,13 +238,19 @@ compiler, and `depguard` refuses the import.
   what the microphone hears from the first time they said something: not before, as macOS hears
   nothing for half a second when that begins. Where a microphone cannot, nobody can tell the
   two voices apart: only "stop" and "mute" count while it reads, and then what comes after its
-  own words (`speech.Theirs`, `TestItDoesNotAnswerItself`).
-- **On a Mac there is one call** (`mac/sound/listen.m`), and it is kept: making one and
+  own words (`speech.Theirs`, `TestItDoesNotAnswerItself`). They may answer a question by its own
+  words where one can (`TestAnAnswerByItsOwnWords`).
+- **On a Mac there is one call** (`mac/sound/call.m`), and it is kept: making one and
   letting it go leaves every microphone deaf. As long as there is one macOS turns down everybody
   else, also what they hear of a device, so whatever measures that has to be in this program.
-- **Only what they asked aloud is answered aloud,** and for five minutes: what comes from a
-  schedule at night stays on the screen, and so do steps, questions and what this app says
-  itself.
+  `AudioDeviceDuck` undoes it for the others. Apple does not document that function, and Chrome
+  calls it too: it is linked weakly, and without it they are a little less loud.
+- **Only what they asked aloud is answered aloud,** and for five minutes. The session says which
+  runs have something they said, and whether they typed it (`session.Person.Reaches`). A run that
+  begins while one of these goes on is taken for a part of it, as agents hand work on. What a
+  schedule begins stays on the screen, and so do steps, questions and what this app says itself
+  (`TestOnlyAnAnswerIsReadOut`). Whoever types, had enough or leaves their computer hears nothing
+  more of any run (`Shell.quiet`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
   When it is wrong a window goes along for nothing, or an agent looks a second later,
   and work that goes on stays where it is: that follows only where they surely point
@@ -259,10 +261,6 @@ compiler, and `depguard` refuses the import.
 - **What it is told keeps its order** (`understand.Facts`): the same words in
   another order made 48 right of 55. Before another model, or another way to ask
   one, measure it: `TestTheModelItself` runs the real one.
-- **A model that a stranger made is a file, and never opened here.** What it is its repository and
-  its first 48 bytes tell (`local.Runs`, `local.Whispers`), it stays at the version that was
-  looked at, and has to have the sum that Hugging Face gave (`hub.Get`). An engine of its own
-  opens it. It does its job only once it was tried, and all of it is there (`Shell.here`).
 - **An engine ends with the app, however that ends.** It is started with this
   program as its guard (`local.Guard`), which sees the app go. So whatever starts
   an engine has a command for that.

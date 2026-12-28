@@ -22,8 +22,7 @@ func TestTheEarIsAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
-	of := hub.File{Name: "w.bin", Sum: sum, Size: 3}
-	w := &Whisper{Kept: &Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
+	w := &Whisper{Kept: &Kept{Of: hub.File{Name: "w.bin", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
 	if err := os.WriteFile(filepath.Join(w.Folder, "ba7816bf8f01-w.bin"), []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +32,7 @@ func TestTheEarIsAsked(t *testing.T) {
 	}
 	ctx, end := context.WithCancel(t.Context())
 	over := make(chan error, 1)
-	go func() { over <- w.Run(ctx, of, func(int64, error) {}) }()
+	go func() { over <- w.Run(ctx, func(int64, error) {}) }()
 	defer func() {
 		end()
 		if err := <-over; err != nil {

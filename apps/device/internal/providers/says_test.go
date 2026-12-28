@@ -206,7 +206,7 @@ func TestAVoiceIsChosen(t *testing.T) {
 		}
 	}
 	for model, want := range map[string]string{"": `says by ""`, "loud": `loud by ""`, "loud x7": `loud by "x7"`} { // a voice stands after the model
-		one, err := s.Once(Chosen{Says: Choice{By: "known", Model: model}, Where: map[string]string{"known": "42"}}, s.Own())
+		one, err := s.Once(Chosen{Says: Choice{By: "known", Model: model}, Where: map[string]string{"known": "42"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func TestAVoiceIsChosen(t *testing.T) {
 		}
 	}
 	for by, own := range map[string]bool{"elevenlabs": false, "": true, Here: true} {
-		if one, err := s.Once(Chosen{Says: Choice{By: by}}, s.Own()); err != nil || (one.own.Voice != nil) != own {
+		if one, err := s.Once(Chosen{Says: Choice{By: by}}); err != nil || (one.own.Voice != nil) != own {
 			t.Errorf("at a try of %q this computer speaks: %v (%v)", by, one.own.Voice != nil, err)
 		}
 	}

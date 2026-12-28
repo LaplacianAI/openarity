@@ -447,7 +447,7 @@ func TestATryIsOfOneAlone(t *testing.T) {
 	here := &one{says: "here", yes: .1}
 	s := New(Own{Ear: here, Model: here}, func(p string) (keys.Secret, error) { return kept[p], nil })
 	away := Chosen{Hears: Choice{By: "gateway", Model: "m"}, Decides: Choice{By: "gateway", Model: "m"}, Where: map[string]string{"gateway": "http://127.0.0.1:1"}, For: map[string]string{"gateway": "127.0.0.1:1"}}
-	one, err := s.Once(away, s.Own())
+	one, err := s.Once(away)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,12 +457,12 @@ func TestATryIsOfOneAlone(t *testing.T) {
 	if likely, err := one.Model().Ask(t.Context(), nil, understand.Question{}); err == nil {
 		t.Errorf("with nobody there it said %v", likely)
 	}
-	if one, err := s.Once(Chosen{}, s.Own()); err != nil {
+	if one, err := s.Once(Chosen{}); err != nil {
 		t.Error(err)
 	} else if words, _, err := one.Ear().Words(t.Context(), nil, speech.How{}); words != "here" || err != nil {
 		t.Errorf("the one here heard %q, %v", words, err)
 	}
-	if _, err := s.Once(Chosen{Decides: Choice{By: "typesafe"}}, s.Own()); err == nil {
+	if _, err := s.Once(Chosen{Decides: Choice{By: "typesafe"}}); err == nil {
 		t.Error("one with no key can be tried")
 	}
 	if far1(s.Ear()) || !reflect.DeepEqual(s.Chosen(), Chosen{}) {
@@ -475,7 +475,7 @@ func TestATryWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		slow, _ := set(&one{says: "far", yes: .9, takes: 3 * time.Second}, nil)
-		s, err := slow.Once(Chosen{}, slow.Own())
+		s, err := slow.Once(Chosen{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -590,6 +590,44 @@ func TestHowLongItTook(t *testing.T) {
 		_, _ = s.Model().Ask(t.Context(), nil, understand.Question{})
 		took(300*time.Millisecond, 300*time.Millisecond) // nobody was
 		time.Sleep(farMost)                              // for the question beside the others
+	})
+}
+
+// While the rules decide alone the model here does not run, and takes no room.
+func TestTheModelRestsWhileTheRulesDecideAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Own{}, func(string) (keys.Secret, error) { return "k", nil })
+		var runs, ran atomic.Int32
+		ctx, end := context.WithCancel(t.Context())
+		over := make(chan error, 1)
+		run := func(ctx context.Context) error {
+			runs.Add(1)
+			ran.Add(1)
+			defer runs.Add(-1)
+			<-ctx.Done()
+			return errors.New("it was ended")
+		}
+		go func() { over <- s.While(ctx, run) }()
+		for i, c := range []struct {
+			by        string
+			runs, ran int32
+		}{{"", 1, 1}, {"typesafe", 1, 1}, {Rules, 0, 1}, {Rules, 0, 1}, {Here, 1, 2}, {Rules, 0, 2}} {
+			_, _ = chooses(s, Chosen{Decides: Choice{By: c.by}})
+			synctest.Wait()
+			if runs.Load() != c.runs || ran.Load() != c.ran {
+				t.Errorf("%d, with %q: %d run, and %d ran, want %d and %d", i, c.by, runs.Load(), ran.Load(), c.runs, c.ran)
+			}
+		}
+		end()
+		if err := <-over; err != nil {
+			t.Errorf("it ended with %v", err)
+		}
+		no := errors.New("no room")
+		_, _ = chooses(s, Chosen{})
+		if err := s.While(t.Context(), func(context.Context) error { return no }); !errors.Is(err, no) {
+			t.Errorf("why it does not run is %v", err)
+		}
 	})
 }
 

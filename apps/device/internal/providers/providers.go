@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/cloudflare"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/deepgram"
@@ -78,9 +77,6 @@ type Chosen struct {
 	// key was given for: it goes to no other.
 	Where map[string]string `json:"where,omitempty"`
 	For   map[string]string `json:"for,omitempty"`
-	// Got is the models that they got for a job of this computer, beside the one that comes
-	// with this app. One of them does it by its name (Choice.Model).
-	Got map[Job][]hub.File `json:"got,omitempty"`
 }
 
 // of is where it stands who does a job.
@@ -152,22 +148,19 @@ func New(own Own, key func(string) (keys.Secret, error)) *Set {
 	return &Set{own: own, key: key, Told: func(Job, string, error) {}, changed: make(chan struct{}), took: map[Job]time.Duration{}}
 }
 
-// Own is what does them on this computer.
-func (s *Set) Own() Own { return s.own }
-
-// Once is one for a try of these, with who does them on this computer: where one that is
-// somewhere else does not answer nobody steps in, and it has all the time that it is given.
-func (s *Set) Once(c Chosen, own Own) (*Set, error) {
+// Once is one for a try of these: where one that is somewhere else does not answer nobody
+// steps in, and it has all the time that it is given.
+func (s *Set) Once(c Chosen) (*Set, error) {
 	one := New(Own{}, s.key)
 	one.once = true
 	if _, away := Find(c.Hears.By); !away {
-		one.own.Ear = own.Ear
+		one.own.Ear = s.own.Ear
 	}
 	if _, away := Find(c.Decides.By); !away {
-		one.own.Model = own.Model
+		one.own.Model = s.own.Model
 	}
 	if _, away := Find(c.Says.By); !away {
-		one.own.Voice = own.Voice
+		one.own.Voice = s.own.Voice
 	}
 	not := one.Choose(c)
 	return one, cmp.Or(not[Hears], not[Decides], not[Says])
@@ -210,7 +203,7 @@ func (s *Set) Choose(c Chosen) (not map[Job]error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c.Speaks, c.Where, c.For, c.Got = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For), maps.Clone(c.Got)
+	c.Speaks, c.Where, c.For = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For)
 	s.chosen, s.hears, s.decides, s.says, s.in = c, hears, decides, says, in
 	close(s.changed)
 	s.changed = make(chan struct{})
@@ -256,7 +249,7 @@ func (s *Set) Chosen() Chosen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.chosen
-	c.Speaks, c.Where, c.For, c.Got = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For), maps.Clone(c.Got)
+	c.Speaks, c.Where, c.For = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For)
 	return c
 }
 

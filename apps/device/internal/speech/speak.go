@@ -37,13 +37,15 @@ type Speaking struct {
 	// Failed is told why something was not said. It must not wait.
 	Failed func(error)
 
+	plays sync.Mutex // one thing at a time: what is over may take a moment to be silent
+
 	mu    sync.Mutex
 	said  []message // those of late, the oldest first
 	line  []line    // what is said next
 	on    *speaks   // what says it, while it does
 	now   string    // the message that is said, by its id
 	holds bool      // nothing more is begun for now
-	own   []aloud   // the sentences of late
+	own   []*aloud  // the sentences of late
 }
 
 // message is one, as far as it was written.
@@ -166,19 +168,13 @@ func (s *Speaking) says(on *speaks) {
 		}
 		l := s.line[0]
 		s.line, s.now = s.line[1:], l.of
-		s.own = append(s.own, aloud{words: l.words})
-		s.own = s.own[max(0, len(s.own)-2*saysMost):]
+		is := s.begins(l.words)
 		s.mu.Unlock()
 
 		context.AfterFunc(on.ctx, l.drop) // nor does it wait for a sound that is still to come
-		err := s.Speaker.Play(on.ctx, l.sound)
+		err := s.play(on.ctx, is, l.sound)
 		l.drop()
 		s.mu.Lock()
-		for i := range s.own {
-			if s.own[i].until.IsZero() {
-				s.own[i].until = time.Now()
-			}
-		}
 		failed := err != nil && on.ctx.Err() == nil
 		if failed { // nor is it tried with the next one, and the next
 			s.quiets("")
@@ -188,6 +184,54 @@ func (s *Speaking) says(on *speaks) {
 			s.Failed(err)
 		}
 	}
+}
+
+// begins puts down what is said from now on. The lock is held.
+func (s *Speaking) begins(words string) *aloud {
+	is := &aloud{words: words}
+	s.own = append(s.own, is)
+	s.own = s.own[max(0, len(s.own)-2*saysMost):]
+	return is
+}
+
+// play plays the sound of something, once what was before it is silent.
+func (s *Speaking) play(ctx context.Context, is *aloud, sound iter.Seq2[[]byte, error]) error {
+	s.plays.Lock()
+	defer s.plays.Unlock()
+	err := ctx.Err()
+	if err == nil {
+		err = s.Speaker.Play(ctx, sound)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	is.until = time.Now()
+	return err
+}
+
+// Once says something that no agent wrote, as at a try of a voice, and in place of all that
+// they wrote so far. It returns once that was heard, or nobody wanted to hear more of it: that is
+// no error.
+func (s *Speaking) Once(ctx context.Context, words string, sound iter.Seq2[[]byte, error]) error {
+	s.Silent()
+	ctx2, stop := context.WithCancel(ctx)
+	defer stop()
+	on := &speaks{ctx2, stop}
+	s.mu.Lock()
+	s.on, s.now = on, ""
+	is := s.begins(words)
+	s.mu.Unlock()
+	err := s.play(ctx2, is, sound)
+	s.mu.Lock()
+	enough := s.on != on
+	if !enough {
+		s.on = nil
+		s.goes() // what was written meanwhile
+	}
+	s.mu.Unlock()
+	if enough && ctx.Err() == nil {
+		return nil
+	}
+	return err
 }
 
 // makes is the sound of a sentence, which is made from now on, whoever waits for it.

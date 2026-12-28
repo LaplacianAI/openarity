@@ -15,7 +15,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
-	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -63,10 +62,6 @@ type Options struct {
 	Voice   speech.Voice
 	Speaker speech.Speaker
 	Voices  string
-	// Shelf is where models stand that they get themselves; none where they cannot. Others are
-	// some that they are told of.
-	Shelf  Shelf
-	Others []Other
 	// Called is what people call such a computer: "Mac".
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
@@ -107,9 +102,8 @@ type Shell struct {
 	coming []coming // how each of o.Models comes
 	picks  picks
 
-	reads *speech.Speaking // answers out, where that can be
-	spoke time.Time        // when they said something aloud last, and typed nothing since
-	wrote string           // the message that was written last, by its id
+	reads *speech.Speaking    // answers out, where that can be
+	outs  map[string]*readOut // the runs that go on, as far as they are read out
 }
 
 // going is whether a run goes on, and else it is over, whether it does a part of the work
@@ -128,8 +122,8 @@ func New(o Options) *Shell {
 	s := &Shell{
 		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
-		begun: map[string]int{}, runs: map[string]going{},
-		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
+		begun: map[string]int{}, runs: map[string]going{}, outs: map[string]*readOut{},
+		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}},
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
 	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
@@ -137,7 +131,7 @@ func New(o Options) *Shell {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
 	}
 	if o.Voice != nil && o.Speaker != nil {
-		s.reads = &speech.Speaking{Voice: o.Voice, Speaker: o.Speaker, Speaks: s.speaks, Failed: s.unread}
+		s.reads = &speech.Speaking{Voice: o.Voice, Speaker: o.Speaker, Speaks: s.theySpeak, Failed: s.unread}
 	}
 	if o.Who != nil {
 		o.Who.Told = func(job providers.Job, _ string, err error) { s.instead(job, err) }
@@ -300,7 +294,7 @@ func (s *Shell) forgets(why string) error {
 	if err := keys.Forget(); err != nil {
 		return err
 	}
-	s.hush()
+	s.quiet()
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
@@ -346,17 +340,17 @@ func (s *Shell) session() (on *session.Session, team context.Context, linked boo
 // Do is something they did. It returns at once: what comes of it is shown.
 func (s *Shell) Do(ctx context.Context, d Does) {
 	if d.Do == DoSay { // by their keyboard, so they read what comes of it
-		s.talked(false)
-		s.hush()
+		s.quiet()
 	}
-	s.does(ctx, d)
+	s.does(ctx, d, false)
 }
 
-func (s *Shell) does(ctx context.Context, d Does) {
+// does is Do, and aloud that they said it.
+func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	switch d.Do {
 	case DoSay:
-		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d) {
-			go s.says(ctx, text)
+		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
+			go s.says(ctx, text, aloud)
 		}
 	case DoAnswer:
 		s.presses(d)
@@ -376,10 +370,10 @@ func (s *Shell) does(ctx context.Context, d Does) {
 		s.lends(d.Text, d.Yes)
 	case DoHear:
 		s.hear(d.Yes)
-	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead, DoLook, DoGet, DoDrop:
+	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead:
 		s.picked(ctx, d)
 	case DoHush:
-		s.hush()
+		s.quiet()
 	case DoMic:
 		go s.shows(ctx, func(ctx context.Context) error { return s.o.Microphone.Allow(ctx) })
 	}
@@ -404,7 +398,7 @@ func sent[T any](ctx context.Context, to chan<- T, v T) {
 var errUnreached = errors.New("your team was not reached yet")
 
 // says is something they said, until all of it is done here.
-func (s *Shell) says(ctx context.Context, text string) {
+func (s *Shell) says(ctx context.Context, text string, aloud bool) {
 	quick := understand.Quickly(text)
 	switch on, team, linked := s.session(); {
 	case !linked:
@@ -419,7 +413,7 @@ func (s *Shell) says(ctx context.Context, text string) {
 		if quick == understand.None {
 			s.change(func() { s.begins(text) })
 		}
-		_, err := on.Heard(team, text)
+		_, err := on.Heard(team, text, aloud)
 		s.wentWrong(team, err)
 	}
 }
@@ -474,7 +468,7 @@ func (s *Shell) again() {
 // stops ends all that is on show as going on: what agents do here, and what they do in
 // the chat by themselves.
 func (s *Shell) stops(ctx context.Context) {
-	s.hush()
+	s.quiet()
 	s.mu.Lock()
 	on, runs := s.s, []string(nil)
 	for id, r := range s.runs {

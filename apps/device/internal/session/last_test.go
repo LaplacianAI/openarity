@@ -1799,7 +1799,7 @@ func TestTheRestDoesNotOvertakeTheFirstWords(t *testing.T) {
 				s.Allow(true)
 				began, out := time.Now(), time.Duration(0)
 				wait := later(100*time.Millisecond, func() {
-					if _, err := s.Heard(t.Context(), "that Friday works"); err != nil {
+					if _, err := s.Heard(t.Context(), "that Friday works", false); err != nil {
 						t.Error(err)
 					}
 				})

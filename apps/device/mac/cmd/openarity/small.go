@@ -24,9 +24,9 @@ const guards = "guard"
 func helped(o shell.Options, voices providers.Voices, self string) shell.Options {
 	var ear speech.Ear
 	var model understand.Model
-	whisper, hears := kept("whisper-server", o.Folder, self)
-	llama, decides := kept("llama-server", o.Folder, self)
-	hearing, deciding := &local.Whisper{Kept: whisper}, &local.Small{Kept: llama}
+	whisper, hears := kept(local.WhisperSmall, "whisper-server", o.Folder, self)
+	qev, decides := kept(local.Qev, "llama-server", o.Folder, self)
+	hearing, deciding := &local.Whisper{Kept: whisper}, &local.Small{Kept: qev}
 	if decides {
 		model = deciding
 	}
@@ -36,8 +36,13 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	who := providers.New(providers.Own{Ear: ear, Model: model, Voice: voices}, keys.Of)
 	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model()}, understand.Window{Model: who.Model()}
 	if decides {
-		o.Models = append(o.Models, comes(who, providers.Decides, "qev 0.8B", local.Qev, "Everything works without it, but you are asked a little more often.", deciding.Run))
-		o.Others = append(o.Others, shell.Other{Job: providers.Decides, Name: "Kev 4B", File: local.Kev})
+		o.Models = append(o.Models, comes(providers.Decides, "qev 0.8B", qev.Of, "Everything works without it, but you are asked a little more often.",
+			func(ctx context.Context, told func(int64, error)) error {
+				return who.While(ctx, func(ctx context.Context) error {
+					defer told(qev.Of.Size, nil) // nobody waits for the rest of it while it is not wanted
+					return deciding.Run(ctx, told)
+				})
+			}))
 	}
 	if o.Speaker != nil {
 		o.Voice, o.Voices = who.Voice(), "Voices of macOS"
@@ -45,55 +50,33 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	if o.Microphone != nil {
 		o.Ear = who.Ear()
 		if hears {
-			o.Models = append(o.Models, comes(who, providers.Hears, "Whisper small", local.WhisperSmall, "It can’t hear you without it, but you can type.", hearing.Run))
-			o.Others = append(o.Others, shell.Other{Job: providers.Hears, Name: "Whisper large v3 turbo", File: local.WhisperTurbo})
-		}
-	}
-	if len(o.Others) > 0 {
-		by := map[providers.Job]string{providers.Hears: "whisper-server", providers.Decides: "llama-server"}
-		o.Shelf = &local.Shelf{
-			Folder: whisper.Folder, Memory: memory(), Own: []hub.File{local.WhisperSmall, local.Qev},
-			By: func(job providers.Job) *local.Kept {
-				k, is := kept(by[job], o.Folder, self)
-				if !is || by[job] == "" {
-					return nil
-				}
-				return k
-			},
+			o.Models = append(o.Models, comes(providers.Hears, "Whisper small", whisper.Of, "It can’t hear you without it, but you can type.", hearing.Run))
 		}
 	}
 	return o
 }
 
-// kept is what runs a model by an engine of this app, and whether that is there.
-func kept(engine, folder, self string) (*local.Kept, bool) {
+// kept is a model of this app, and whether its engine is there to run it.
+func kept(of hub.File, engine, folder, self string) (*local.Kept, bool) {
 	engine = filepath.Join(filepath.Dir(self), "engine", engine)
 	_, err := os.Stat(engine)
-	return &local.Kept{Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}}, err == nil && folder != ""
+	return &local.Kept{Of: of, Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}}, err == nil && folder != ""
 }
 
-// comes is the model of this Mac that does a job: this one, or another that they got and chose.
-// How it comes is told on show, and what goes wrong with it in the log too.
-func comes(who *providers.Set, job providers.Job, name string, usual hub.File, without string, run func(context.Context, hub.File, func(at int64, waits error)) error) shell.Model {
-	return shell.Model{Job: job, Name: name, Size: usual.Size, Without: without, Run: func(ctx context.Context, told func(at, of int64, waits error)) error {
-		return who.While(ctx, job, func(ctx context.Context, model string) error {
-			of := usual
-			if theirs, is := who.Chosen().File(job, model); is {
-				of = theirs
+// comes is one that is told of on show, and what goes wrong with it in the log too.
+func comes(job providers.Job, name string, of hub.File, without string, run func(context.Context, func(at int64, waits error)) error) shell.Model {
+	return shell.Model{Job: job, Name: name, Size: of.Size, Without: without, Run: func(ctx context.Context, told func(at, of int64, waits error)) error {
+		waited := false
+		err := run(ctx, func(at int64, waits error) {
+			if waits != nil && !waited {
+				fmt.Fprintln(os.Stderr, of.Name, "waits:", waits)
 			}
-			defer told(of.Size, of.Size, nil) // nobody waits for the rest of it while it is not wanted
-			waited := false
-			err := run(ctx, of, func(at int64, waits error) {
-				if waits != nil && !waited {
-					fmt.Fprintln(os.Stderr, of.Name, "waits:", waits)
-				}
-				waited = waits != nil
-				told(at, of.Size, waits)
-			})
-			if err != nil && ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, of.Name, "does not come:", err)
-			}
-			return err
+			waited = waits != nil
+			told(at, of.Size, waits)
 		})
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, of.Name, "does not come:", err)
+		}
+		return err
 	}}
 }

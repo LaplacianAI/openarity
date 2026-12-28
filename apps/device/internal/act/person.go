@@ -47,8 +47,10 @@ type Question struct {
 // Answer is what the person said to a question.
 type Answer struct {
 	Yes bool
-	// Said is something other than a yes or a no: a change, or another wish.
-	Said string
+	// Said is something other than a yes or a no: a change, or another wish. Aloud is that they
+	// did not type it.
+	Said  string
+	Aloud bool
 	// Of is the question as it stood when they began to answer. They can only
 	// have meant what they saw by then.
 	Of Question
