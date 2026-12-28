@@ -47,14 +47,11 @@ static AudioObjectID chosen(const AudioObjectPropertyAddress *which) {
 	return is;
 }
 
-// aPart is one of several devices that are chosen as one, or the device itself. All of them
-// play the same, and a call takes no more than one.
-static AudioObjectID aPart(AudioObjectID device) {
-	static const AudioObjectPropertyAddress parts = {kAudioAggregateDevicePropertyActiveSubDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-	AudioObjectID all[32];
-	UInt32 size = sizeof all;
-	if (!AudioObjectHasProperty(device, &parts) || AudioObjectGetPropertyData(device, &parts, 0, NULL, &size, all) || size < sizeof *all) return device;
-	return all[0];
+// several is whether a device is made of others. No call takes one of those.
+static BOOL several(AudioObjectID device) {
+	static const AudioObjectPropertyAddress kind = {kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+	UInt32 is = 0, size = sizeof is;
+	return !AudioObjectGetPropertyData(device, &kind, 0, NULL, &size, &is) && is == kAudioDeviceTransportTypeAggregate;
 }
 
 static void heard(void *mic, AudioQueueRef queue, AudioQueueBufferRef b, const AudioTimeStamp *at, UInt32 n, const AudioStreamPacketDescription *d) {
@@ -111,7 +108,7 @@ static OAMic *by;              // who listens by it, on that queue
 extern OSStatus AudioDeviceDuck(AudioObjectID device, Float32 loud, const AudioTimeStamp *from, Float32 seconds) __attribute__((weak_import));
 
 static void othersAreLoud(void) {
-	if (AudioDeviceDuck) AudioDeviceDuck(aPart(call.out), 1, NULL, 0.1);
+	if (AudioDeviceDuck) AudioDeviceDuck(call.out, 1, NULL, 0.1);
 }
 
 // callHears is called on a thread that must not wait.
@@ -187,6 +184,7 @@ static OSStatus made(void) {
 	});
 	call.in = chosen(&input);
 	call.out = chosen(&output);
+	if (several(call.in) || several(call.out)) return kAudioHardwareBadDeviceError;
 	AudioComponentDescription is = {kAudioUnitType_Output, kAudioUnitSubType_VoiceProcessingIO, kAudioUnitManufacturer_Apple, 0, 0};
 	OSStatus e = AudioComponentInstanceNew(AudioComponentFindNext(NULL, &is), &call.unit);
 	if (e) {
@@ -194,11 +192,10 @@ static OSStatus made(void) {
 		return e;
 	}
 	enum { says = 0, hears = 1 };
-	AudioObjectID out = aPart(call.out);
 	AURenderCallbackStruct ear = {callHears, NULL}, mouth = {callSays, NULL};
 	AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin};
 	AudioUnitSetProperty(call.unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least);
-	if ((e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &out, sizeof out)) ||
+	if ((e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &call.out, sizeof call.out)) ||
 		(e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, hears, &call.in, sizeof call.in)) ||
 		(e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear)) ||
 		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, says, &mouth, sizeof mouth)) ||
