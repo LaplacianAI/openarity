@@ -7,7 +7,7 @@ permissions:
 jobs:
   sound:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -20,22 +20,9 @@ jobs:
           brew install --quiet --cask blackhole-2ch 2>&1 | tail -3 || true
           brew install --quiet --cask blackhole-16ch 2>&1 | tail -3 || true
           sudo killall coreaudiod || true; sleep 4
+          clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
-          clang -fobjc-arc -Wno-unguarded-availability-new -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework Foundation -o /tmp/call try/call.m; clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m; clang -fobjc-arc -framework Foundation -framework CoreAudio -framework AudioToolbox -o /tmp/meter try/meter.m
-      - name: whisper.cpp
-        if: always()
+      - name: Silent, and on from there, ten times
         run: |
-          git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /tmp/w
-          cmake -S /tmp/w -B /tmp/w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_METAL=OFF >/dev/null
-          cmake --build /tmp/w/build --target whisper-server -j 4 2>&1 | tail -2
-      - name: It reads out, and they talk over it
-        if: always()
-        run: |
-          mkdir -p /tmp/app/engine && cd apps/device && go build -o /tmp/app/openarity ./mac/cmd/openarity 2>/dev/null; go build -o /tmp/zzteam ./mac/cmd/zzteam; cp /tmp/w/build/bin/whisper-server /tmp/app/engine/; cd ../..
-          SwitchAudioSource -c -t output; SwitchAudioSource -c -t input
-          python3 try/reads.py /tmp/app/openarity /tmp/zzteam
-      - name: The sound itself, several times
-        if: always()
-        run: |
-          SwitchAudioSource -t output -s "BlackHole 2ch"; SwitchAudioSource -t input -s "BlackHole 2ch"; sleep 2; cd apps/device; go test -c -o /tmp/sound.test ./mac/sound 2>/dev/null; cd mac/sound; bad=0
-          for i in 1 2 3 4; do echo "== $i"; DEVICE_TEST_MICROPHONE=1 /tmp/sound.test -test.v -test.count=1 -test.timeout 100s 2>&1 || bad=1; done; exit $bad
+          SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 2; cd apps/device; go test -race -c -o /tmp/sound.test ./mac/sound 2>/dev/null; cd mac/sound; bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do echo "== $i"; DEVICE_TEST_MICROPHONE=1 /tmp/sound.test -test.v -test.count=1 -test.timeout 100s -test.run 'TestWhatIsPlayedIsHeard' 2>&1 || bad=1; done; exit $bad
