@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	}
 	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
 	of := hub.File{Name: "m.gguf", Sum: sum, Size: 3}
-	s := &Small{&Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
+	s := &Small{Kept: &Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
 	if err := os.WriteFile(filepath.Join(s.Folder, "ba7816bf8f01-m.gguf"), []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -63,5 +64,50 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	}
 	if _, err := s.Ask(t.Context(), nil, q); !errors.Is(err, errNotThere) || s.There() { // and nobody waits for it
 		t.Errorf("after it: %v, and it is there: %v", err, s.There())
+	}
+}
+
+// The part that sees comes after the model, which decides by words until then and is asked nothing
+// about a picture. Once it is here the model is started anew with it.
+func TestASmallModelGetsItsEyes(t *testing.T) { //nolint:paralleltest // it changes which model has any
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	of, see := hub.File{Name: "m.gguf", Sum: sum, Size: 3}, hub.File{Repo: "a/b", Name: "eyes.gguf", Sum: sum, Size: 3}
+	defer delete(eyes, sum)
+	s := &Small{Kept: &Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
+	if err := os.WriteFile(of.In(s.Folder), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	q := understand.Question{Text: "which?", Answers: understand.Facts{{Name: "a", Is: "one"}}, Pictures: [][]byte{[]byte("p")}}
+	for _, here := range []bool{false, true} {
+		eyes[sum] = see
+		if !here { // no disk has room for it, so nobody is asked for it
+			eyes[sum] = hub.File{Repo: see.Repo, Name: see.Name, Sum: sum, Size: 1 << 60}
+		} else {
+			if err := os.WriteFile(see.In(s.Folder), []byte("abc"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, end := context.WithCancel(t.Context())
+		over := make(chan error, 1)
+		go func() { over <- s.Run(ctx, of, func(int64, error) {}) }()
+		for began := time.Now(); !s.There(); time.Sleep(5 * time.Millisecond) {
+			if time.Since(began) > 20*time.Second {
+				t.Fatal("it is never there")
+			}
+		}
+		if _, err := s.Ask(t.Context(), nil, q); (err == nil) != here || !here && !errors.Is(err, errNoEyes) {
+			t.Errorf("with its eyes here: %v, it says %v", here, err)
+		}
+		if has := slices.Contains(s.by.Load().command, "--mmproj"); has != here {
+			t.Errorf("with its eyes here: %v, it is started with them: %v", here, has)
+		}
+		end()
+		if err := <-over; err != nil {
+			t.Error(err)
+		}
 	}
 }

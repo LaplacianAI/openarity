@@ -108,6 +108,9 @@ func (w ways) get(ctx context.Context, f File, folder string, told func(int64, e
 	}
 }
 
+// Here is whether all of a file is in a folder, and right.
+func (f File) Here(folder string) bool { return f.is(f.In(folder)) }
+
 // In is where a file is kept in a folder. It says itself which it is, whatever its name.
 func (f File) In(folder string) string { return filepath.Join(folder, f.Sum[:12]+"-"+f.base()) }
 

@@ -32,6 +32,7 @@ type choices struct {
 type choice struct {
 	May   bool   `json:"may"`
 	Since string `json:"since"`
+	Sees  *bool  `json:"sees,omitempty"` // agents may see its window; none before they were asked
 }
 
 // loadChoices is what was chosen before. Where that cannot be read nobody knows what they
@@ -74,11 +75,31 @@ func (c *choices) of(app string) (may, asked bool) {
 	return a.May, asked
 }
 
+// sees is what they said about seeing an app, and whether they did.
+func (c *choices) sees(app string) (yes, asked bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	is := c.Apps[app].Sees
+	return is != nil && *is, is != nil
+}
+
+func (c *choices) setSees(app string, yes bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a, asked := c.Apps[app]
+	if !asked {
+		return nil // nobody may use it, so nobody sees it
+	}
+	a.Sees = &yes
+	c.Apps[app] = a
+	return c.keep()
+}
+
 func (c *choices) set(app string, may bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if was, asked := c.Apps[app]; !asked || was.May != may {
-		c.Apps[app] = choice{may, time.Now().Format(time.DateOnly)}
+		c.Apps[app] = choice{may, time.Now().Format(time.DateOnly), was.Sees}
 	}
 	return c.keep()
 }
@@ -109,7 +130,8 @@ func (c *choices) apps() []App {
 	defer c.mu.Unlock()
 	out := []App{}
 	for _, name := range slices.SortedFunc(maps.Keys(c.Apps), func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
-		out = append(out, App{name, c.Apps[name].May, c.Apps[name].Since})
+		a := c.Apps[name]
+		out = append(out, App{Name: name, May: a.May, Since: a.Since, Sees: a.Sees != nil && *a.Sees, Seen: a.Sees != nil})
 	}
 	return out
 }

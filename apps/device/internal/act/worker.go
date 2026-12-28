@@ -72,6 +72,7 @@ type Worker struct {
 	asked []string        // the words they agreed to have looked up on the web
 	whose *whose
 	done  []string
+	shown *pictured // the last picture its agent has, if any
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -90,6 +91,9 @@ func New(on Computer, who Person, judge Judge, app App, said string) *Worker {
 // whose mail or chat was opened last. The second half of what they say may be another
 // request. Only one of them does a step at a time.
 func (w *Worker) Shares(with *Worker) { w.whose = with.whose }
+
+// Saw has it point in the picture that another worker took, which its agent has.
+func (w *Worker) Saw(with *Worker) { w.shown = with.shown }
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
@@ -231,8 +235,12 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 	case steps.Menu:
 		err = w.menu(ctx, s.Text)
 	case steps.Key:
-		err = w.keys(ctx, s.Text)
+		err = w.keys(ctx, s.Text, s.Why)
 	case steps.Scroll:
+		if s.On.Point {
+			err = w.point(ctx, s)
+			break
+		}
 		err = w.scroll(ctx, s.Text == "up")
 	case steps.Press:
 		v, it, err := w.find(ctx, list, s.On, false)
@@ -249,7 +257,10 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		err = w.put(ctx, v, it, s)
 		return w.app != was, err
 	case steps.Click, steps.DoubleClick, steps.RightClick, steps.Hover, steps.Drag:
-		return false, errors.New("the mouse cannot be used yet: press or open it by its number or name")
+		if !s.On.Point || s.Verb == steps.Drag && !s.To.Point {
+			return false, errors.New("the mouse goes by a place of the picture: press or open what has a number or a name")
+		}
+		err = w.point(ctx, s)
 	case steps.Look, steps.See, steps.Say: // they end a run before they come here (ends)
 	}
 	return w.app != was, err
@@ -311,7 +322,11 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 	may, asked := w.may[app.Name]
 	if !asked {
 		var err error
-		if may, err = w.who.MayUse(ctx, app); err != nil {
+		bare := false
+		if app.PID != 0 {
+			bare, _ = w.on.Bare(ctx, app) // of one that cannot be read nothing is said
+		}
+		if may, err = w.who.MayUse(ctx, app, bare); err != nil {
 			return err
 		}
 		w.may[app.Name] = may
@@ -583,6 +598,10 @@ type Sight struct {
 	Menus string
 	// Fits is what of a web page fits the request, wherever on it that is.
 	Fits string
+	// Picture is the window as it looks, where it tells nothing or the agent wants to see it, and
+	// NoPicture why there is none then.
+	Picture   *Picture
+	NoPicture string
 }
 
 const (
@@ -618,12 +637,13 @@ func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {
 }
 
 // Look is the window the work is in, for the agent to go on from. An app that
-// is open with no window has its menus alone.
-func (w *Worker) Look(ctx context.Context) (Sight, error) {
+// is open with no window has its menus alone. With sees it wants a picture too.
+func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 	out, v, err := w.glance(ctx)
 	if err != nil {
 		return out, err
 	}
+	out.Picture, out.NoPicture = w.sees(ctx, v, sees)
 	if m, err := w.on.Menus(ctx, w.app); err == nil {
 		out.Menus = m.String()
 	}
@@ -643,6 +663,13 @@ func (s Sight) String() string {
 		b.WriteString("(no window is open)\n")
 	}
 	b.WriteString(s.List.Text)
+	if s.Picture != nil {
+		d := s.Picture.Image.Bounds()
+		fmt.Fprintf(&b, "A picture of this window comes with it, %d dots wide and %d high.\n", d.Dx(), d.Dy())
+	}
+	if s.NoPicture != "" {
+		b.WriteString(s.NoPicture + "\n")
+	}
 	if s.Menus != "" {
 		b.WriteString("Its menus:\n" + s.Menus)
 	}

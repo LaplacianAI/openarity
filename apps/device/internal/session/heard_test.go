@@ -9,7 +9,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
-	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
@@ -241,7 +240,7 @@ func TestAnAppThatIsKeptOutIsNotRead(t *testing.T) {
 		if on.Reads("Mail") != 0 || len(m.told) != 0 {
 			t.Errorf("read %d times, and told %+v; want nothing of it", on.Reads("Mail"), m.told)
 		}
-		if b.said[0].Computer == nil || *b.said[0].Computer != (agents.Computer{}) {
+		if b.said[0].Computer == nil || b.said[0].Computer.Screen != "" || b.said[0].Computer.Picture != nil {
 			t.Errorf("the brain gets %+v, want leave and no window", b.said[0].Computer)
 		}
 	})
@@ -302,6 +301,29 @@ func TestOtherWordsThanAYesAreAloudToo(t *testing.T) {
 			unsent(t, mail)
 			if len(b.said) < 2 || len(sam.aloud) != 2 || strings.HasPrefix(sam.aloud[1], "not") == aloud {
 				t.Errorf("aloud %v: %q", aloud, sam.aloud)
+			}
+		})
+	}
+}
+
+// "Click the red ball" is about the drawing in front. Its picture goes along with the words, and the
+// agent points in that with no look before it.
+func TestAPictureGoesWithTheirWords(t *testing.T) {
+	t.Parallel()
+	for name, sees := range map[string][]string{"they let it be seen": {"Blender"}, "they do not": nil} {
+		synctest.Test(t, func(t *testing.T) {
+			d, m := pretend.NewDrawing(), &minds{}
+			m.Store("Click the red ball", true)
+			on := pretend.New(&d.Program)
+			b := newBrain(func(r *run) { r.does(`click 200,200 "the red ball"`); r.told(t) })
+			s := New(b, mac, on, &person{sees: sees}, calm{}, m)
+			s.Allow(true)
+			if err := s.tells(t.Context(), "Click the red ball", true); err != nil {
+				t.Fatal(err)
+			}
+			got := b.said[0].Computer
+			if seen := sees != nil; got == nil || (len(got.Picture) > 0) != seen || (len(on.Did()) == 1) != seen || strings.Contains(got.Screen, "No picture") == seen {
+				t.Errorf("%s: the brain gets %d bytes of it with %q, and %q is done", name, len(got.Picture), got.Screen, on.Did())
 			}
 		})
 	}

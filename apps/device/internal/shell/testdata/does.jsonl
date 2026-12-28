@@ -9,6 +9,8 @@
 {"do":"allow"}
 {"do":"may","yes":true}
 {"do":"app","text":"Slack","yes":true}
+{"do":"sees","text":"Blender","yes":true}
+{"do":"pictures"}
 {"do":"hear","yes":true}
 {"do":"hear"}
 {"do":"mic"}

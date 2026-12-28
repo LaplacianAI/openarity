@@ -63,6 +63,9 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`click (640, 380)`:                     {Verb: Click, On: at(640, 380)},
 		`click 0,0`:                            {Verb: Click, On: at(0, 0)},
 		`drag 12 to 15`:                        {Verb: Drag, On: item(12), To: item(15)},
+		`drag 200,300 480,300 "onto the cube"`: {Verb: Drag, On: at(200, 300), To: at(480, 300), Text: "onto the cube"},
+		`scroll down 412,300`:                  {Verb: Scroll, On: at(412, 300), Text: "down"},
+		`key "g" "move it"`:                    {Verb: Key, Text: "g", Why: "move it"},
 		`drag 200,300 to 480,300 "the slider"`: {Verb: Drag, On: at(200, 300), To: at(480, 300), Text: "the slider"},
 
 		`scroll down`:                       {Verb: Scroll, Text: "down"},

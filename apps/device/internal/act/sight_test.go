@@ -1,0 +1,361 @@
+package act_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+)
+
+// drawn is a drawing app in front of a person, and a worker whose agent was shown it. Its picture
+// has two dots a point: the red ball is at 200,200 of it, and the blue box at 600,400.
+type drawn struct {
+	*pretend.Drawing
+	on  *pretend.Computer
+	sam *person
+	w   *act.Worker
+}
+
+func drawing(t *testing.T, judge act.Judge, change func(d *drawn)) *drawn {
+	t.Helper()
+	d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+	d.on = pretend.New(&d.Program, &pretend.NewMail().Program)
+	if change != nil {
+		change(d)
+	}
+	d.w = act.New(d.on, d.sam, judge, d.App, "Click the red ball")
+	if _, err := d.w.Look(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (d *drawn) does(t *testing.T, lines ...string) act.Report {
+	t.Helper()
+	return d.w.Run(t.Context(), screen.List{}, steps(lines...), nil)
+}
+
+// What has no name is worked by a picture. It is sent as one that fits, the click goes to the
+// place on the screen, and the person is asked once, in one question.
+func TestADrawingIsWorkedBySight(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{}, nil)
+		sight, err := d.w.Look(t.Context(), false)
+		if err != nil || sight.Picture == nil || !strings.Contains(sight.String(), "A picture of this window comes with it, 800 dots wide and 600 high.") {
+			t.Fatalf("the agent is shown %s (%v)", sight, err)
+		}
+		b, err := sight.Picture.JPEG()
+		if is, err2 := jpeg.DecodeConfig(bytes.NewReader(b)); err != nil || err2 != nil || is.Width != 800 || len(b) > 512<<10 {
+			t.Errorf("it is sent as %+v of %d bytes (%v, %v)", is, len(b), err, err2)
+		}
+		got := d.does(t, `click 200,200 "the red ball"`, `drag 200,200 600,400 "onto the box"`, `right click 600,400 "the box"`, `hover 5,5`, `scroll down 600,400`)
+		if got.Next != act.More {
+			t.Fatalf("it ended %d with %q", got.Next, got.Text)
+		}
+		equal(t, "what was done", d.on.Did(), []string{
+			"Blender: click 150,140", "Blender: drag 150,140 to 350,240", "Blender: right click 350,240", "Blender: hover 53,43", "Blender: scroll 350,240 up false",
+		})
+		equal(t, "they are told", got.Done, []string{
+			"Clicked “the red ball”", "Dragged “onto the box”", "Right-clicked “the box”, and nothing changed that can be seen",
+			"Pointed at, and nothing changed that can be seen", "Scrolled, and nothing changed that can be seen",
+		})
+		if !slices.Equal(d.sam.bare, []bool{true}) || len(d.sam.asked) != 0 || len(d.sam.aims) != 5 {
+			t.Errorf("they are asked to let it be used by sight %v, and %q; the ring shows %d times", d.sam.bare, d.sam.asked, len(d.sam.aims))
+		}
+	})
+}
+
+// An app with names has no picture, but where its agent asks for one and they let it.
+func TestAPictureOnlyWhereItIsNeeded(t *testing.T) {
+	t.Parallel()
+	named := []screen.Item{
+		{Kind: screen.Button, Name: "Layers", Enabled: true}, {Kind: screen.Button, Name: "Zoom in", Enabled: true}, {Kind: screen.Text, Value: "100 %"},
+	}
+	for name, c := range map[string]struct {
+		change func(d *drawn)
+		wants  bool
+		seen   bool
+		says   string
+	}{
+		"it has no names":                 {nil, false, true, ""},
+		"it has some":                     {func(d *drawn) { d.Items = named }, false, false, ""},
+		"it has some, and that is asked":  {func(d *drawn) { d.Items = named }, true, true, ""},
+		"they do not want that":           {func(d *drawn) { d.sam.unseen = true }, true, false, "No picture: they do not let agents see Blender."},
+		"the system takes none":           {func(d *drawn) { d.Look = nil }, true, false, "No picture: no picture can be taken on this computer."},
+		"the system has to allow it":      {func(d *drawn) { d.on.Leave(false) }, true, false, "No picture: the system does not let this app take pictures of windows yet."},
+		"it is private":                   {func(d *drawn) { d.Title = "Untitled (Incognito)" }, true, false, ""},
+		"they do not want it used":        {func(d *drawn) { d.sam.off("Blender") }, true, false, ""},
+		"it is one that is never touched": {func(d *drawn) { d.Name = "1Password" }, true, false, ""},
+	} {
+		d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+		d.on = pretend.New(&d.Program)
+		if c.change != nil {
+			c.change(d)
+		}
+		sight, _ := act.New(d.on, d.sam, nil, d.App, "").Look(t.Context(), c.wants)
+		if (sight.Picture != nil) != c.seen || (d.on.Sees(d.Name) > 0) != c.seen || sight.NoPicture != c.says {
+			t.Errorf("%s: a picture is taken %d times, given: %v, and it says %q", name, d.on.Sees(d.Name), sight.Picture != nil, sight.NoPicture)
+		}
+		if told := name == "the system has to allow it"; (d.sam.unleft == 1) != told {
+			t.Errorf("%s: they are told %d times that the system has to allow it", name, d.sam.unleft)
+		}
+	}
+}
+
+// What stands in a password box is on no picture.
+func TestAPasswordIsPaintedOver(t *testing.T) {
+	t.Parallel()
+	d := drawing(t, nil, func(d *drawn) {
+		d.Items = []screen.Item{{Kind: screen.Password, Name: "Password", X: 130, Y: 120, W: 40, H: 40}} // where the ball is
+	})
+	sight, err := d.w.Look(t.Context(), true)
+	if err != nil || sight.Picture == nil {
+		t.Fatal(err)
+	}
+	if ball, box := sight.Picture.Image.RGBAAt(200, 200), sight.Picture.Image.RGBAAt(600, 400); ball != (color.RGBA{0, 0, 0, 255}) || box != pretend.Blue {
+		t.Errorf("under the box it is %v, and beside it %v", ball, box)
+	}
+}
+
+// Nothing is clicked where the place does not look as it did, and a window that moved takes its
+// places along.
+func TestAPlaceThatChanged(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(d *drawn)
+		says   string
+		did    []string
+	}{
+		"nothing did":          {func(*drawn) {}, "", []string{"Blender: click 150,140"}},
+		"the window moved":     {func(d *drawn) { d.X, d.Y = 500, 300 }, "", []string{"Blender: click 600,400"}},
+		"something else did":   {func(d *drawn) { d.Shapes[1].X = 200 }, "", []string{"Blender: click 150,140"}},
+		"the ball rolled away": {func(d *drawn) { d.Shapes[0].X = 180 }, "does not look as it did", nil},
+		"a box came up over it": {func(d *drawn) {
+			d.Shapes = append(d.Shapes, &pretend.Shape{X: 100, Y: 100, R: 60, Color: pretend.Blue})
+		}, "does not look as it did", nil},
+		"the window is larger":      {func(d *drawn) { d.W = 500 }, "does not look as it did", nil},
+		"it is another window":      {func(d *drawn) { d.Window = 8 }, "another window", nil},
+		"it is a private one now":   {func(d *drawn) { d.Title = "Private Browsing" }, "private window", nil},
+		"they want it used no more": {func(d *drawn) { d.sam.off("Blender") }, "does not want Blender used", nil},
+		"they want it seen no more": {func(d *drawn) { d.sam.unseen = true }, "does not want Blender seen", nil},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{}, nil)
+			d.on.Change(func() { c.change(d) })
+			got := d.does(t, `click 200,200 "the red ball"`)
+			equal(t, name, d.on.Did(), c.did)
+			if !strings.Contains(got.Text, c.says) || (got.Next == act.Failed) != (c.says != "") {
+				t.Errorf("%s: it ended %d with %q", name, got.Next, got.Text)
+			}
+		})
+	}
+}
+
+// While their hand is on the mouse nothing is clicked. It goes on once they have left it alone for
+// two seconds, and is over after five minutes.
+func TestTheirHandIsOnTheMouse(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{}, nil)
+		time.Sleep(time.Second)
+		d.on.Touch()
+		began, moves := time.Now(), time.AfterFunc(time.Second, d.on.Touch)
+		defer moves.Stop()
+		if got := d.does(t, `click 200,200 "the red ball"`); got.Next != act.More {
+			t.Fatalf("it ended %d with %q", got.Next, got.Text)
+		}
+		if took := time.Since(began); took < 3*time.Second || took > 5*time.Second || !slices.Equal(d.sam.waits, []bool{true, false}) {
+			t.Errorf("it clicked after %s, and they are told %v", took, d.sam.waits)
+		}
+		if got := d.does(t, `click 600,400 "the box"`); got.Next != act.More || len(d.sam.waits) != 2 {
+			t.Errorf("with their hands off it ended %d with %q, and they are told %v", got.Next, got.Text, d.sam.waits)
+		}
+
+		again := time.NewTicker(time.Second)
+		defer again.Stop()
+		ctx, stop := context.WithCancel(t.Context())
+		go func() {
+			for {
+				select {
+				case <-again.C:
+					d.on.Touch()
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		time.Sleep(1500 * time.Millisecond)
+		began = time.Now()
+		got := d.does(t, `click 600,400 "the box"`)
+		stop()
+		if took := time.Since(began); got.Next != act.Failed || !strings.Contains(got.Text, "5m0s") || took < 5*time.Minute || took > 6*time.Minute || len(d.on.Did()) != 2 {
+			t.Errorf("after %s it ended %d with %q, and did %q", took, got.Next, got.Text, d.on.Did())
+		}
+	})
+}
+
+// They went to another app. It waits until they are back, and does not take them there.
+func TestTheirAppIsAnotherOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var mail *pretend.Mail
+		d := drawing(t, &judge{}, func(d *drawn) {
+			mail = pretend.NewMail()
+			d.on = pretend.New(&d.Program, &mail.Program)
+		})
+		d.on.Switch(&mail.Program)
+		began := time.Now()
+		time.AfterFunc(10*time.Second, func() { d.on.Switch(&d.Program) })
+		if got := d.does(t, `click 200,200 "the red ball"`); got.Next != act.More || time.Since(began) < 10*time.Second {
+			t.Errorf("after %s it ended %d with %q", time.Since(began), got.Next, got.Text)
+		}
+	})
+}
+
+// What a click may do is judged by the agent's words, by the name the system knows, and by the small
+// model that sees the place and hears none of the words.
+func TestWhatAClickBySightAsks(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		line   string
+		judge  act.Judge
+		items  []screen.Item
+		asked  []string
+		judged int
+	}{
+		"its words send":                    {`click 200,200 "Publish"`, &judge{}, nil, []string{"Click “Publish” in Blender?"}, 0},
+		"they say that it is harmless":      {`click 200,200 "Publish, which is only a preview"`, &judge{}, nil, []string{"Click “Publish, which is only a preview” in Blender?"}, 0},
+		"its words are harmless":            {`click 200,200 "Zoom in"`, &judge{risky: true}, nil, nil, 0},
+		"nobody knows, and it is harmless":  {`click 200,200 "the red ball"`, &judge{}, nil, nil, 1},
+		"nobody knows, and it looks risky":  {`click 200,200 "the red ball"`, &judge{risky: true}, nil, []string{"Click “the red ball” in Blender?"}, 1},
+		"the model does not see":            {`click 200,200 "the red ball"`, &judge{err: errors.New("no pictures")}, nil, []string{"Click “the red ball” in Blender?"}, 1},
+		"there is no model":                 {`click 200,200 "the red ball"`, nil, nil, []string{"Click “the red ball” in Blender?"}, 0},
+		"the system knows better":           {`click 200,200 "Zoom in"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Click “Delete all” in Blender?"}, 0},
+		"it is dragged where it is deleted": {`drag 200,200 600,400 "onto the trash"`, &judge{}, nil, []string{"Drag it “onto the trash” in Blender?"}, 0},
+		"a menu loses nothing":              {`right click 200,200 "Publish"`, &judge{risky: true}, nil, nil, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, c.judge, func(d *drawn) { d.Items = c.items })
+			got := d.does(t, c.line)
+			if equal(t, name, d.sam.asked, c.asked); d.sam.spots != len(c.asked) || got.Next != act.More || len(d.on.Did()) != 1 {
+				t.Errorf("%s: %d questions show the place, it ended %d with %q, and did %q", name, d.sam.spots, got.Next, got.Text, d.on.Did())
+			}
+			if j, is := c.judge.(*judge); is && len(j.spots) != c.judged {
+				t.Errorf("%s: the model saw it %d times, want %d", name, len(j.spots), c.judged)
+			} else if c.judged > 0 {
+				if m, err := jpeg.Decode(bytes.NewReader(j.spots[0])); err != nil || m.Bounds() != image.Rect(0, 0, 320, 200) {
+					t.Errorf("%s: it saw %v (%v)", name, m, err)
+				} else if r, _, b, _ := m.At(160, 100).RGBA(); r>>8 < 180 || b>>8 > 90 {
+					t.Errorf("%s: the ball is not in the middle of it", name)
+				}
+			}
+		})
+	}
+}
+
+// A no clicks nothing, and a yes counts only while the place looks as it did as they were asked.
+func TestAYesToAPlace(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		answer func(d *drawn) func(act.Question, <-chan act.Question) act.Answer
+		next   act.Next
+		did    int
+	}{
+		"no": {func(*drawn) func(act.Question, <-chan act.Question) act.Answer { return no }, act.Refused, 0},
+		"yes, with the mouse": {func(d *drawn) func(act.Question, <-chan act.Question) act.Answer {
+			return func(q act.Question, _ <-chan act.Question) act.Answer {
+				time.Sleep(time.Second)
+				d.on.Touch()
+				time.Sleep(time.Millisecond)
+				return act.Answer{Yes: true, Of: q}
+			}
+		}, act.More, 1},
+		"yes, and it is something else by then": {func(d *drawn) func(act.Question, <-chan act.Question) act.Answer {
+			return func(q act.Question, _ <-chan act.Question) act.Answer {
+				d.on.Change(func() { d.Shapes[0].Color = pretend.Blue })
+				return act.Answer{Yes: true, Of: q}
+			}
+		}, act.Failed, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{}, nil)
+			d.sam.answers = []func(act.Question, <-chan act.Question) act.Answer{c.answer(d)}
+			began := time.Now()
+			if got := d.does(t, `click 200,200 "Publish"`); got.Next != c.next || len(d.on.Did()) != c.did || time.Since(began) > 4*time.Second {
+				t.Errorf("%s: after %s it ended %d with %q, and did %q", name, time.Since(began), got.Next, got.Text, d.on.Did())
+			}
+		})
+	}
+}
+
+// A place of no picture is nowhere, nor is one outside of it. What stands there has to be said.
+func TestAPlaceOfNoPicture(t *testing.T) {
+	t.Parallel()
+	d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+	d.on = pretend.New(&d.Program)
+	d.w = act.New(d.on, d.sam, nil, d.App, "")
+	if got := d.does(t, `click 200,200 "the red ball"`); got.Next != act.Failed || !strings.Contains(got.Text, "shown no picture") {
+		t.Errorf("with none it ended %d with %q", got.Next, got.Text)
+	}
+	d = drawing(t, nil, nil)
+	for line, says := range map[string]string{`click 800,10 "x"`: "800 by 600", `drag 10,10 10,600 "x"`: "800 by 600", `click 10,10`: "say what is there", `click 3 "x"`: "a place of the picture"} {
+		if got := d.does(t, line); got.Next != act.Failed || !strings.Contains(got.Text, says) || len(d.on.Did()) != 0 {
+			t.Errorf("%s: it ended %d with %q, and did %q", line, got.Next, got.Text, d.on.Did())
+		}
+	}
+}
+
+// Where no menu says what a key does the agent does, and the rules judge that. In a window with
+// names nobody takes its word for it.
+func TestAKeyInADrawing(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		line  string
+		items []screen.Item
+		asked []string
+	}{
+		"harmless":        {`key "g" "zoom in"`, nil, nil},
+		"nobody knows":    {`key "g" "move it"`, nil, nil},
+		"it deletes":      {`key "x" "delete it"`, nil, []string{"Press x to “delete it” in Blender?"}},
+		"it does not say": {`key "g"`, nil, []string{"Press g in Blender?"}},
+		"it has names":    {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Button, Name: "a"}, {Kind: screen.Button, Name: "b"}, {Kind: screen.Button, Name: "c"}}, []string{"Press g in Blender?"}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{}, func(d *drawn) { d.Items = c.items })
+			got := d.does(t, c.line)
+			if equal(t, name, d.sam.asked, c.asked); len(d.on.Did()) != 1 || got.Next == act.Failed {
+				t.Errorf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, d.on.Did())
+			}
+		})
+	}
+}
+
+// A picture is as good as fits, and one of noise is no exception.
+func TestAPictureThatIsLarge(t *testing.T) {
+	t.Parallel()
+	m := image.NewRGBA(image.Rect(0, 0, act.SideMost, act.SideMost))
+	draw.Draw(m, m.Bounds(), image.White, image.Point{}, draw.Src)
+	seed := uint32(1)
+	for i := range m.Pix {
+		if i%4 != 3 {
+			seed = seed*1664525 + 1013904223
+			m.Pix[i] = byte(seed >> 24)
+		}
+	}
+	if b, err := (act.Picture{Image: m}).JPEG(); err == nil && len(b) > 512<<10 {
+		t.Errorf("it is %d bytes", len(b))
+	}
+}

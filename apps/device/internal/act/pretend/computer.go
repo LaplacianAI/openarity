@@ -36,6 +36,11 @@ type Program struct {
 	Back   func()
 	Go     func(address string)
 	Page   func() act.Page
+
+	// Look paints the window as it is now, in a picture of its size; nil is a system that
+	// takes none. Mouse is what comes of the mouse there.
+	Look  func() act.Picture
+	Mouse func(m act.Mouse)
 }
 
 // Computer is a computer with some programs, the first of them in front.
@@ -45,6 +50,9 @@ type Computer struct {
 	front    *Program
 	did      []string
 	read     map[string]int
+	seen     map[string]int
+	touched  time.Time
+	unleft   bool
 }
 
 var _ act.Computer = (*Computer)(nil)
@@ -54,7 +62,7 @@ func New(programs ...*Program) *Computer {
 	for i, p := range programs {
 		p.PID = i + 1
 	}
-	return &Computer{programs: programs, front: programs[0], read: map[string]int{}}
+	return &Computer{programs: programs, front: programs[0], read: map[string]int{}, seen: map[string]int{}}
 }
 
 // Switch puts a program in front, as the person does.
@@ -83,6 +91,70 @@ func (c *Computer) Reads(name string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.read[name]
+}
+
+// Sees is how often a picture was taken of a program's window.
+func (c *Computer) Sees(name string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seen[name]
+}
+
+// Touch is that the person moves the mouse, or presses a key.
+func (c *Computer) Touch() { c.Change(func() { c.touched = time.Now() }) }
+
+// Leave is whether the system lets this app take pictures. It does unless it was told not to.
+func (c *Computer) Leave(yes bool) { c.Change(func() { c.unleft = !yes }) }
+
+func (c *Computer) Bare(ctx context.Context, app act.App) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	v, err := p.view()
+	return act.Bare(v), err
+}
+
+func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	switch {
+	case err != nil:
+		return act.Picture{}, err
+	case p.Look == nil:
+		return act.Picture{}, act.ErrNoPicture
+	case c.unleft:
+		return act.Picture{}, act.ErrNoLeave
+	}
+	c.seen[app.Name]++
+	return p.Look(), nil
+}
+
+func (c *Computer) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
+	what := fmt.Sprintf("%s %.0f,%.0f", m.Do, m.X, m.Y)
+	if m.Do == steps.Drag {
+		what += fmt.Sprintf(" to %.0f,%.0f", m.ToX, m.ToY)
+	}
+	if m.Do == steps.Scroll {
+		what += fmt.Sprintf(" up %v", m.Up)
+	}
+	return c.work(ctx, app, what, func(p *Program) {
+		if p.Mouse != nil {
+			p.Mouse(m)
+		}
+	})
+}
+
+func (c *Computer) Rests(ctx context.Context) (time.Duration, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.touched.IsZero() {
+		return time.Hour, ctx.Err()
+	}
+	return time.Since(c.touched), ctx.Err()
 }
 
 // work notes something done to a program and lets it come about in its time.

@@ -141,7 +141,7 @@ func (j *job) takeBack(why string) {
 func (j *job) asked(a agents.Asked, e agents.Event) {
 	if a.Look != "" && !j.ended {
 		j.looks = append(j.looks, a.Look)
-		j.give(ask{do: func(ctx context.Context) { j.look(ctx, a.Look) }})
+		j.give(ask{do: func(ctx context.Context) { j.look(ctx, a.Look, a.Picture) }})
 	}
 	if a.Do == "" {
 		return
@@ -206,6 +206,9 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 		}
 		j.w.Shares(j.s.knows)
 		j.s.mu.Unlock()
+		if j.from.saw != nil {
+			j.w.Saw(j.from.saw)
+		}
 	}
 	return j.w
 }
@@ -282,6 +285,9 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
 	j.from, j.list = *w, w.list
+	if j.w != nil && w.saw != nil {
+		j.w.Saw(w.saw)
+	}
 	j.carries(w)
 }
 
@@ -331,8 +337,8 @@ func (j *job) reads(messages []string) {
 }
 
 // look tells the agent what was done, and why it stopped if it did, and shows it
-// the window as it is now, which its numbers are of from here on.
-func (j *job) look(ctx context.Context, look string) {
+// the window as it is now, which its numbers are of from here on, and what it points in.
+func (j *job) look(ctx context.Context, look string, sees bool) {
 	a := agents.Answer{Run: j.run, Problem: j.failed}
 	for _, did := range j.done[max(0, len(j.done)-doneMost):] {
 		a.Done = append(a.Done, cut(did, lineMost))
@@ -341,15 +347,15 @@ func (j *job) look(ctx context.Context, look string) {
 	var sight act.Sight
 	var err error
 	if j.s.allowed() {
-		sight, err = j.worker(ctx).Look(ctx)
+		sight, err = j.worker(ctx).Look(ctx, sees)
 	}
-	switch window := sight.String(); {
+	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read
 		a.Problem, sight = noLeave, act.Sight{}
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
-		a.Screen = &window
+		a.Screen, a.Picture = &window, picture
 	}
 	a.Problem = cut(a.Problem, lineMost)
 	if j.s.brain.Answer(ctx, look, a) != nil {
@@ -379,9 +385,17 @@ func (j *job) over(ctx context.Context) {
 // agents use, and nothing is done.
 type onlooker struct{ Person }
 
-func (o onlooker) MayUse(_ context.Context, app act.App) (bool, error) { return o.Uses(app), nil }
-func (onlooker) Still(context.Context) error                           { return act.Held(noLeave) }
-func (onlooker) Did(string)                                            {}
+func (o onlooker) MayUse(_ context.Context, app act.App, _ bool) (bool, error) {
+	return o.Uses(app), nil
+}
+
+func (o onlooker) MaySee(_ context.Context, app act.App, _ bool) (bool, error) {
+	return o.Sees(app), nil
+}
+func (onlooker) Still(context.Context) error { return act.Held(noLeave) }
+func (onlooker) Did(string)                  {}
+func (onlooker) NoPictures()                 {}
+func (onlooker) Waits(act.App, bool)         {}
 
 // asker is the person, as a job asks them: for as long as its agent waits, and
 // until something takes the question back.
@@ -433,14 +447,24 @@ func (a asker) Still(ctx context.Context) error {
 	return nil
 }
 
-func (a asker) MayUse(ctx context.Context, app act.App) (may bool, err error) {
+func (a asker) MayUse(ctx context.Context, app act.App, bare bool) (bool, error) {
+	return a.may(ctx, app, bare, a.Person.MayUse)
+}
+
+func (a asker) MaySee(ctx context.Context, app act.App, bare bool) (bool, error) {
+	return a.may(ctx, app, bare, a.Person.MaySee)
+}
+
+func (a asker) may(ctx context.Context, app act.App, bare bool, ask func(context.Context, string, act.App, bool) (bool, error)) (may bool, err error) {
 	err = a.j.asking(ctx, func(ctx context.Context) error {
-		may, err = a.Person.MayUse(ctx, a.j.agent, app)
+		may, err = ask(ctx, a.j.agent, app, bare)
 		return err
 	})
 	a.j.since = time.Now()
 	return may && err == nil, err
 }
+
+func (a asker) Waits(app act.App, yes bool) { a.Person.Waits(a.j.agent, app, yes) }
 
 // asking has the person asked something by ask. The time they have for it goes by
 // the clock on the wall. A question that slept with its computer is over before that:

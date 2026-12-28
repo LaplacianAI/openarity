@@ -25,6 +25,9 @@ type Question struct {
 	Text    string
 	Answers Facts
 	YesOrNo bool
+	// Pictures are what it is about, each a JPEG. A model that takes none passes over them and
+	// answers all the same, so one is tried first (Judge).
+	Pictures [][]byte
 }
 
 // The answers to a yes or a no, as such models name them.

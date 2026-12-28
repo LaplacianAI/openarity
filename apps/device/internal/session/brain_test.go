@@ -520,6 +520,7 @@ type person struct {
 	lost  []string
 	// untold is what no agent was told of, that was not done.
 	untold []string
+	sees   []string // the apps they let agents see
 	aloud  []string // the runs that have something they said aloud, and "not r1" those that they typed to
 }
 
@@ -552,7 +553,21 @@ func (p *person) Uses(app act.App) bool {
 	return !slices.Contains(p.keepOut, app.Name) || slices.Contains(p.may, app.Name)
 }
 
-func (p *person) MayUse(_ context.Context, _ string, app act.App) (bool, error) {
+func (p *person) MaySee(_ context.Context, _ string, app act.App, _ bool) (bool, error) {
+	return p.Sees(app), nil
+}
+
+func (p *person) Sees(app act.App) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.sees, app.Name)
+}
+
+func (p *person) NoPictures()                 {}
+func (p *person) Waits(string, act.App, bool) {}
+func (p *person) Aims(act.Mouse)              {}
+
+func (p *person) MayUse(_ context.Context, _ string, app act.App, _ bool) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.may = append(p.may, app.Name)

@@ -25,6 +25,15 @@ type person struct {
 	may   []string
 	did   []string
 
+	unseen  bool // they let nobody see a window
+	bare    []bool
+	see     []string // the apps they were asked to let be seen
+	unleft  int      // how often they were told that the system has to allow it
+	waits   []bool
+	aims    []act.Mouse
+	spots   int    // how many questions had a picture of the place
+	touches func() // what they do as they are told that they have the mouse
+
 	still []func() error // what is said right before each thing is done, nothing once they run out
 }
 
@@ -37,8 +46,27 @@ func (p *person) Still(context.Context) error {
 	return now()
 }
 
-func (p *person) MayUse(_ context.Context, app act.App) (bool, error) {
-	p.may = append(p.may, app.Name)
+func (p *person) MaySee(_ context.Context, app act.App, _ bool) (bool, error) {
+	p.see = append(p.see, app.Name)
+	return p.Sees(app), nil
+}
+
+func (p *person) Sees(act.App) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.unseen
+}
+
+func (p *person) NoPictures()      { p.unleft++ }
+func (p *person) Aims(m act.Mouse) { p.aims = append(p.aims, m) }
+func (p *person) Waits(_ act.App, yes bool) {
+	if p.waits = append(p.waits, yes); yes && p.touches != nil {
+		p.touches()
+	}
+}
+
+func (p *person) MayUse(_ context.Context, app act.App, bare bool) (bool, error) {
+	p.may, p.bare = append(p.may, app.Name), append(p.bare, bare)
 	return p.Uses(app), nil
 }
 
@@ -56,7 +84,9 @@ func (p *person) off(app string) {
 }
 
 func (p *person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
-	p.asked = append(p.asked, q.Text)
+	if p.asked = append(p.asked, q.Text); len(q.Spot) > 0 {
+		p.spots++
+	}
 	if len(p.answers) == 0 {
 		return act.Answer{Yes: true, Of: q}, ctx.Err()
 	}
@@ -107,7 +137,7 @@ func TestAWholeJobOnAPretendComputer(t *testing.T) {
 		on := pretend.New(&mail.Program)
 		w := act.New(on, sam, nil, mail.App, "Answer Priya that Friday works for me")
 
-		sight, err := w.Look(t.Context())
+		sight, err := w.Look(t.Context(), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +177,7 @@ func TestAChangeAtTheQuestionIsMadeAndAskedAbout(t *testing.T) {
 		mail := inbox()
 		sam := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{says("make it Saturday")}}
 		w := act.New(pretend.New(&mail.Program), sam, nil, mail.App, "Answer Priya that Friday works")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`, `say "Done."`), nil)
 		if got.Next != act.Heard || got.Text != "make it Saturday" || len(mail.Sent) != 0 {
 			t.Fatalf("%+v and %v sent, want what they said and nothing sent", got, mail.Sent)
@@ -185,7 +215,7 @@ func TestAYesCountsForTheWordsThatWereOnShow(t *testing.T) {
 					},
 				}}
 				w := act.New(on, sam, nil, mail.App, "Answer Priya that Friday works")
-				sight, _ := w.Look(t.Context())
+				sight, _ := w.Look(t.Context(), false)
 				got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`), nil)
 				if want := []pretend.Reply{{To: "Priya Nair", Text: "Friday works. See you!"}}; got.Next != act.More || !slices.Equal(mail.Sent, want) {
 					t.Errorf("%+v, sent %+v, want %+v", got, mail.Sent, want)
@@ -204,7 +234,7 @@ func TestANoLeavesEverythingAsItIs(t *testing.T) {
 		mail := inbox()
 		on := pretend.New(&mail.Program)
 		w := act.New(on, &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}, nil, mail.App, "Answer Priya")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Yes."`, `press "Send"`, `press "Discard"`), nil)
 		time.Sleep(time.Minute)
 		if got.Next != act.Refused || len(mail.Sent) != 0 || mail.Draft != "Yes." {
@@ -227,7 +257,7 @@ func TestWhatWasAgreedToIsDoneOnceWhateverItShows(t *testing.T) {
 		}
 		on := pretend.New(&mail.Program)
 		w := act.New(on, &person{}, nil, mail.App, "Answer Priya")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Yes."`, `press "Send"`, `press "Send"`), nil)
 		if want := "Pressed “Send”: “Yes.” may have gone out to Priya Nair, and nothing changed that can be seen"; got.Next != act.Unknown || !strings.Contains(got.Text, "must not be done again") || got.Done[len(got.Done)-1] != want {
 			t.Errorf("%+v, want it said that nobody can tell, and noted %q", got, want)
@@ -289,7 +319,7 @@ func TestAnItemThatIsNotThereYetIsWaitedFor(t *testing.T) {
 		mail := inbox()
 		mail.Takes = 1500 * time.Millisecond
 		w := act.New(pretend.New(&mail.Program), &person{}, nil, mail.App, "Answer Priya")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		if got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `press "Discard"`), nil); got.Next != act.More {
 			t.Errorf("%+v, want each waited for", got)
 		}
@@ -330,7 +360,7 @@ func TestEachStepIsDoneAsItsLineComes(t *testing.T) {
 		mail := inbox()
 		on := pretend.New(&mail.Program)
 		w := act.New(on, &person{}, nil, mail.App, "Answer Priya")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		lines, heard, over := make(chan string), make(chan string), make(chan act.Report)
 		go func() { over <- w.Run(t.Context(), sight.List, lines, heard) }()
 		lines <- "press 2"
@@ -366,7 +396,7 @@ func TestARequestCanBeStoppedAnywhere(t *testing.T) {
 					return act.Answer{Yes: true, Of: q}
 				}}}
 				w := act.New(on, sam, nil, mail.App, "Answer Priya")
-				sight, _ := w.Look(t.Context())
+				sight, _ := w.Look(t.Context(), false)
 				time.AfterFunc(stopAt, stop)
 				got := w.Run(ctx, sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Yes."`, `press "Send"`), nil)
 				did := len(on.Did())
@@ -390,7 +420,7 @@ func TestNumbersEndWithTheirWindow(t *testing.T) {
 		}}
 		on := pretend.New(&mail.Program, notes)
 		w := act.New(on, &person{}, nil, mail.App, "Open Notes")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		if got := w.Run(t.Context(), sight.List, steps(`press 1`), nil); got.List.Text != sight.List.Text {
 			t.Errorf("after a press the numbers are of %q, want the same window", got.List.Text)
 		}
@@ -402,7 +432,7 @@ func TestNumbersEndWithTheirWindow(t *testing.T) {
 			t.Errorf("%+v, want that there is no such number", got)
 		}
 		w.At(mail.App)
-		if now, err := w.Look(t.Context()); err != nil || now.App.Name != "Mail" {
+		if now, err := w.Look(t.Context(), false); err != nil || now.App.Name != "Mail" {
 			t.Errorf("the work is in %s (%v), want where they went on", now.App.Name, err)
 		}
 	})
@@ -447,7 +477,7 @@ func TestNothingIsDoneOnceItMayNotBe(t *testing.T) {
 				}}
 				on, sam := pretend.New(&mail.Program, files), &person{still: c.still}
 				w := act.New(on, sam, nil, mail.App, "Open Files, and go to openarity.dev")
-				sight, _ := w.Look(t.Context())
+				sight, _ := w.Look(t.Context(), false)
 				got := w.Run(t.Context(), sight.List, steps(c.steps...), nil)
 				if got.Next != act.Failed || got.Text != "they spoke" || len(got.Done) != c.did || len(sam.did) != c.did || len(on.Did()) != c.did || len(sam.asked) != c.asked {
 					t.Errorf("%+v, did %q, told %q, asked %q; want %d done, and what kept the next", got, on.Did(), sam.did, sam.asked, c.did)
@@ -520,7 +550,7 @@ func TestAYesForAnAppIsTakenBack(t *testing.T) {
 					})
 				}
 				w := act.New(on, sam, nil, mail.App, "Answer Priya that Friday works")
-				sight, err := w.Look(t.Context())
+				sight, err := w.Look(t.Context(), false)
 				if err != nil {
 					t.Fatal(err)
 				}

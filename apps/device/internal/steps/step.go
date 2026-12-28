@@ -55,6 +55,7 @@ type Step struct {
 	// Text is what to type or say, the app, address, command or keys, up or
 	// down for a scroll, or what the agent sees at a point.
 	Text string
+	Why  string // what keys do, where the agent says so
 }
 
 var (
@@ -275,7 +276,7 @@ func fromTo(rest string) (Step, error) {
 	}
 	from, rest = from.named(rest)
 	rest, ok := strings.CutPrefix(rest, "to ")
-	if !ok {
+	if !ok && (!from.Point || !point.MatchString(rest)) { // two places need no word between
 		return Step{}, ErrUnclear
 	}
 	to, rest, err := place(strings.TrimSpace(rest))
@@ -315,15 +316,32 @@ func menu(rest string) (Step, error) {
 
 var quotedPath = regexp.MustCompile(`^(?:"[^"]+"|“[^”]+”)(?:\s*[>→›]\s*(?:"[^"]+"|“[^”]+”))+[.;]?$`)
 
+// key reads keys, and after these, in quotes, what they do.
 func key(rest string) (Step, error) {
+	if g := keyWhy.FindStringSubmatch(rest); g != nil {
+		if _, ok := ParseKeys(g[1]); ok {
+			if why, after, ok := quoted(g[2]); ok && strings.TrimSpace(why) != "" && period.MatchString(strings.TrimSpace(after)) {
+				return Step{Text: g[1], Why: strings.TrimSpace(why)}, nil
+			}
+		}
+	}
 	return alone(rest, func(s string) bool { _, ok := ParseKeys(s); return ok })
 }
+
+var keyWhy = regexp.MustCompile(`^["“]([^"”]+)["”]\s+(["“].*)$`)
 
 func address(rest string) (Step, error) {
 	return alone(rest, func(s string) bool { return !strings.ContainsAny(s, " \t") })
 }
 
 func scrolls(rest string) (Step, error) {
+	if way, at, ok := strings.Cut(strings.TrimSpace(rest), " "); ok {
+		if on, after, err := place(strings.TrimSpace(at)); err == nil && on.Point && period.MatchString(after) {
+			out, err := scrolls(way)
+			out.On = on
+			return out, err
+		}
+	}
 	out, err := alone(strings.ToLower(rest), func(s string) bool { return s == "up" || s == "down" })
 	if out.Text != "up" && out.Text != "down" {
 		return Step{}, ErrUnclear
@@ -461,8 +479,12 @@ func (s Step) String() string {
 		out += " to " + s.To.String()
 	}
 	switch {
+	case s.Verb == Scroll && s.On.Point:
+		out = string(s.Verb) + " " + s.Text + " " + s.On.String()
 	case s.Verb == Scroll:
 		out += " " + s.Text
+	case s.Why != "":
+		out += " " + quote(s.Text) + " " + quote(s.Why)
 	case s.Text != "" || s.Verb == Type || s.Verb == Add:
 		out += " " + quote(s.Text)
 	}
