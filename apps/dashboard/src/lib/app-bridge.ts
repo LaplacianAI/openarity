@@ -126,6 +126,11 @@ export class AppHost {
           params: { html: this.handlers.page() },
         });
         return;
+      case "ui/notifications/sandbox-escape":
+        // Escape pressed inside the app's frame, as the proxy tells it. An app
+        // can send this itself, and gains nothing: it only leaves full screen.
+        this.handlers.inline();
+        return;
       case "ui/notifications/initialized": {
         if (this.initialized) return;
         this.initialized = true;

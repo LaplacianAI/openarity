@@ -113,6 +113,9 @@ func TestTheProxyPageHoldsItsChecks(t *testing.T) {
 		`app.setAttribute("allow", "");`,
 		`e.source === app.contentWindow`,
 		`window.parent.postMessage(m, dashboard)`,
+		`app.contentWindow.addEventListener("keydown", escape);`,
+		`if (e.key !== "Escape" || !e.isTrusted || e.defaultPrevented) return;`,
+		`method: "ui/notifications/sandbox-escape", params: {} }, dashboard);`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the proxy page has no %q", want)

@@ -288,6 +288,14 @@ describe("AppHost", () => {
     ]);
   });
 
+  it("goes inline when the proxy tells it Escape was pressed in the app, and posts nothing back", () => {
+    const inline = vi.fn();
+    const { h, posted } = host({ inline });
+    h.receive({ jsonrpc: "2.0", method: "ui/notifications/sandbox-escape", params: {} });
+    expect(inline).toHaveBeenCalledTimes(1);
+    expect(posted).toEqual([]);
+  });
+
   it("refuses what it does not offer, and drops what is not JSON-RPC", async () => {
     const { h, posted } = host();
     h.receive({ jsonrpc: "2.0", id: 10, method: "resources/read", params: { uri: "ui://x" } });

@@ -12,12 +12,19 @@
 // then it passes every message between the two, except its own. The app
 // shares this origin and can script this page, so nothing here is a
 // boundary but the dashboard's origin check: see the package's trust model.
+//
+// A key pressed in the app's frame never reaches the dashboard, so an Escape
+// the app did not take for itself is told to it, to leave full screen.
 (() => {
   "use strict";
   const dashboard = {{.Dashboard}};
   if (window.parent === window) return;
   const own = (m) => m !== null && typeof m === "object" && typeof m.method === "string" && m.method.startsWith("ui/notifications/sandbox-");
   let app = null;
+  const escape = (e) => {
+    if (e.key !== "Escape" || !e.isTrusted || e.defaultPrevented) return;
+    window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-escape", params: {} }, dashboard);
+  };
   window.addEventListener("message", (e) => {
     const m = e.data;
     if (e.source === window.parent && e.origin === dashboard) {
@@ -28,6 +35,12 @@
           app.setAttribute("allow", "");
           app.setAttribute("title", "App");
           app.srcdoc = m.params.html;
+          // Each document the frame loads has a window of its own to listen on.
+          app.addEventListener("load", () => {
+            try {
+              app.contentWindow.addEventListener("keydown", escape);
+            } catch {} // A page from another origin cannot be listened to.
+          });
           document.body.appendChild(app);
         }
         return;
