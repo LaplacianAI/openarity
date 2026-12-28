@@ -108,8 +108,8 @@ func (r *resolving) Stream(ctx context.Context, req agent.Request) (agent.Stream
 }
 
 // settle turns the run's files off after a refusal that a request without
-// them got past: a bad request, or a 500, which is what a router that breaks
-// on a file answers. Any other 5xx is a gateway or an overloaded provider,
+// them got past: a bad request, a 404, or a 500, which is what a router that
+// has nobody for a file, or breaks on it, answers. Any other 5xx is a gateway or an overloaded provider,
 // which the next request may well not meet.
 func (r *resolving) settle(refusal error) {
 	var answered *agent.ModelError
@@ -117,7 +117,7 @@ func (r *resolving) settle(refusal error) {
 		return
 	}
 	switch answered.Status {
-	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusInternalServerError:
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusInternalServerError:
 		r.filesOff.Store(true)
 	}
 }
@@ -132,6 +132,7 @@ func unsendable(err error, files int) bool {
 		return false
 	}
 	return answered.Status == http.StatusBadRequest || answered.Status == http.StatusUnprocessableEntity ||
+		answered.Status == http.StatusNotFound || // a router with nobody behind it who takes a file
 		answered.Status >= http.StatusInternalServerError
 }
 
@@ -277,6 +278,7 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 	// counted is every file that went, text or not; sent, the ones that went
 	// as files, which a refusal names.
 	counted, sent, bytes := 0, 0, 0
+	var shown *place // the picture that goes, if one does
 	for k, p := range pictures {
 		part := textPart("[an earlier picture of their window]")
 		switch {
@@ -292,6 +294,7 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 			}
 			if part.Blob != nil {
 				counted, sent, bytes = counted+1, sent+1, bytes+len(part.Blob.Data)
+				shown = &p
 			}
 		}
 		set(p, part)
@@ -333,6 +336,12 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 		if part.Blob != nil {
 			sent++
 		}
+	}
+	// Last, as it moves what comes after it from the places above. These parts
+	// are a copy by now: the picture was set in them.
+	if shown != nil {
+		in := &msgs[shown.msg]
+		in.Content = slices.Insert(in.Content, shown.part+1, textPart(fmt.Sprintf(pointingRules, markOf(session))))
 	}
 	req.Messages = msgs
 	return req, sent, nil

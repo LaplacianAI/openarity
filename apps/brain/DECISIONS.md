@@ -3257,7 +3257,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     app tells no names or the agent asks for one (`look` with `picture`). It goes
     the same way, and is the newest alone. It is bytes in the row and no object:
     it is gone with the run, by the same trigger, and an object's delete may come
-    late. Its provider may not take pictures. Then the request goes without
+    late. A model's provider may not take pictures. Then the request goes without
     (`resolving`), and the agent is told to say so and to guess nothing.
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:

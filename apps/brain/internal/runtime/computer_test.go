@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -378,7 +379,8 @@ func TestARequestHasTheNewestWindowAlone(t *testing.T) {
 }
 
 // Of the pictures too a request has the newest alone, for as long as it is kept.
-// A model that takes none is asked again without, and told to guess nothing.
+// How to point in it goes with it, and with nothing else. A model that takes none is asked
+// again without, and told to guess nothing.
 func TestARequestHasTheNewestPictureAlone(t *testing.T) {
 	t.Parallel()
 
@@ -411,7 +413,7 @@ func TestARequestHasTheNewestPictureAlone(t *testing.T) {
 		ctx    context.Context
 		want   []string
 	}{
-		"both kept": {func(*resolveFixture) {}, t.Context(), []string{older, "image/jpeg two"}},
+		"both kept": {func(*resolveFixture) {}, t.Context(), []string{older, "image/jpeg two", fmt.Sprintf(pointingRules, markOf(session))}},
 		"the newest gone": {func(f *resolveFixture) {
 			delete(f.store.pictures, db.PictureOfLookParams{ID: second, SessionID: session})
 		}, t.Context(), []string{older, "[a picture of their window, which is not kept after the work it was for]"}},

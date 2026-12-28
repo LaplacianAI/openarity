@@ -204,8 +204,11 @@ func TestARunWithAPictureThatItsModelDoesNotTake(t *testing.T) {
 	if !with || !without {
 		t.Errorf("it is shown the picture once: %v, and then told that it cannot see it: %v", with, without)
 	}
-	if !strings.Contains(textOf([]agent.Message{{Content: reqs[0].System}}), mark+` click 412,300 "the red ball"`) {
-		t.Error("it is not told how to click by a picture")
+	for i, want := range []bool{false, true, false} { // an app that sends none does not know these steps
+		told := textOf([]agent.Message{{Content: reqs[i].System}}) + textOf(reqs[i].Messages)
+		if got := strings.Contains(told, mark+` click 412,300 "the red ball"`); got != want || strings.Contains(told, "%!") {
+			t.Errorf("request %d tells how to click by a picture: %v, want %v", i, got, want)
+		}
 	}
 	asked := false
 	for _, e := range f.events(t) {

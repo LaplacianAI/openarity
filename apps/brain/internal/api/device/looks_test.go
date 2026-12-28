@@ -90,6 +90,9 @@ func TestAPictureOfTheWindow(t *testing.T) {
 		"too many bytes":      {aPicture(t, 1280, 720, maxPicture+1), `,"screen":"App: Blender."`, 400},
 		"too wide":            {aPicture(t, 1281, 720, 0), `,"screen":"App: Blender."`, 400},
 		"too high":            {aPicture(t, 720, 1281, 0), `,"screen":"App: Blender."`, 400},
+		"as many squares":     {aPicture(t, 1120, 1092, 0), `,"screen":"App: Blender."`, 204},
+		"a square too many":   {aPicture(t, 1121, 1092, 0), `,"screen":"App: Blender."`, 400},
+		"an empty one":        {nil, `,"screen":"App: Blender."`, 204},
 		"no picture":          {[]byte("<svg/>"), `,"screen":"App: Blender."`, 400},
 		"with no words":       {aPicture(t, 8, 8, 0), ``, 400},
 		"with empty words":    {aPicture(t, 8, 8, 0), `,"screen":""`, 400},
@@ -101,7 +104,7 @@ func TestAPictureOfTheWindow(t *testing.T) {
 		if got.status != c.want || (len(f.lookSaid) == 1) != (c.want == 204) {
 			t.Errorf("%s: %d %.90q, %d kept; want %d", name, got.status, got.body, len(f.lookSaid), c.want)
 		}
-		if c.want == 204 && !bytes.Equal(f.lookSaid[0].Picture, c.picture) {
+		if c.want == 204 && (!bytes.Equal(f.lookSaid[0].Picture, c.picture) || (f.lookSaid[0].Picture == nil) != (c.picture == nil)) {
 			t.Errorf("%s: %d bytes of it are kept", name, len(f.lookSaid[0].Picture))
 		}
 		if strings.Contains(c.body, "working") { // which words may not come with either

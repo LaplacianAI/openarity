@@ -102,7 +102,7 @@ func (c *computer) shown() *gateway.Computer {
 	if c == nil {
 		return nil
 	}
-	return &gateway.Computer{Screen: c.Screen, Picture: c.Picture}
+	return &gateway.Computer{Screen: c.Screen, Picture: orNone(c.Picture)}
 }
 
 // lookAnswer is what the computer says to an agent's look.

@@ -124,7 +124,7 @@ func TestAnAgentMayWorkAComputerOnlyWhereItsPersonLetsIt(t *testing.T) {
 	t.Parallel()
 
 	full := strings.Repeat("a", 64<<10)
-	largest := aPicture(t, 1280, 1280, maxPicture)
+	largest := aPicture(t, 1120, 1092, maxPicture)
 	for name, c := range map[string]struct {
 		field string
 		want  *gateway.Computer

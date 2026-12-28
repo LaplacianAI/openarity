@@ -2626,8 +2626,9 @@ type AgentSummary struct {
 // AllowedComputer The computer something is said on, which the agent may work for it. Left out, it may not.
 type AllowedComputer struct {
 	// Picture That window as a picture, where its app tells no names and the
-	// person lets agents see it: a JPEG of at most 512 KiB, and 1280 dots
-	// on each side. It comes with `screen`, goes to the team's model, and
+	// person lets agents see it: a JPEG of at most 512 KiB, 1280 dots on
+	// each side, and 1568 squares of 28 dots, so that no model's provider
+	// makes it smaller. It comes with `screen`, goes to the team's model, and
 	// is deleted as the run ends.
 	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
 
