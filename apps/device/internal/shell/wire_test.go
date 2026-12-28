@@ -43,7 +43,7 @@ var all = Shows{
 	Lost: true, Allowed: true, May: true, Busy: true,
 	Talk: []Entry{
 		{ID: 3, Kind: Said, Text: "Reply to Priya"},
-		{ID: 4, Kind: Agent, Who: "Max", Text: "On it."},
+		{ID: 4, Kind: Agent, Who: "Max", Text: "On it.", Aloud: true},
 		{ID: 5, Kind: Step, Who: "Max", In: "Mail", Text: "Pressed “Reply”", MS: 84},
 		{ID: 6, Kind: Now, Who: "Max", In: "Mail", Text: "Presses “Send”"},
 		{ID: 7, Kind: Note, Title: "Slack is off", Text: "Agents may not use it.", Do: DoApp, Of: "Slack"},

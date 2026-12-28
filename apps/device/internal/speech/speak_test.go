@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -370,6 +371,46 @@ func TestWhatItSaidOfLate(t *testing.T) {
 		passes(5 * time.Second)
 		if is := s.Said(time.Now().Add(-time.Second)); is != "" {
 			t.Errorf("long after that it says %q", is)
+		}
+	})
+}
+
+// Something that no agent wrote is said by itself, and what they write meanwhile after it. It is
+// its own voice as any other, and whoever has enough of it ends it.
+func TestSomethingElseIsSaidOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{}
+		s, _ := speaking(l)
+		once := func(words string) <-chan error {
+			over := make(chan error, 1)
+			go func() { over <- s.Once(t.Context(), words, l.Say(t.Context(), words, "en-IN")) }()
+			return over
+		}
+		s.Writes("a", "This is an answer that takes long.\n")
+		passes(300 * time.Millisecond)
+		over := once("A sample.")
+		passes(100 * time.Millisecond)
+		s.Writes("b", "Another answer.\n")
+		if passes(100 * time.Millisecond); !s.On() || !strings.HasSuffix(s.Said(time.Now().Add(-time.Millisecond)), "A sample.") {
+			t.Errorf("as it is said it says %q", s.Said(time.Now()))
+		}
+		if err := <-over; err != nil {
+			t.Error(err)
+		}
+		passes(5 * time.Second)
+		if got := l.words(); len(got) != 3 || got[1] != "A sample." || got[2] != "Another answer." || l.heard[0].whole || !l.heard[2].whole || l.heard[2].from < l.heard[1].from+9*letter {
+			t.Errorf("it said %q, at %+v", got, l.heard)
+		}
+		over = once("One that nobody wants to hear to its end.")
+		passes(200 * time.Millisecond)
+		s.Silent()
+		if err := <-over; err != nil || s.On() {
+			t.Errorf("they had enough: %v, and it goes on: %v", err, s.On())
+		}
+		l.fails = errors.New("no voice")
+		if err := <-once("Nobody says this."); !errors.Is(err, l.fails) || s.On() {
+			t.Errorf("what does not work is told as %v", err)
 		}
 	})
 }

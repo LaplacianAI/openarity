@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"time"
 )
 
 // WAV is some sound as a file, which all ears take.
@@ -58,6 +59,9 @@ func Unwrap(r io.Reader) (sound io.Reader, rate int, err error) {
 				return nil, 0, ErrNoSound
 			}
 			rate, size = int(binary.LittleEndian.Uint32(is[4:])), size-16
+			if rate < 8000 || rate > 192000 { // which nobody speaks in
+				return nil, 0, ErrNoSound
+			}
 		}
 		if _, err := io.CopyN(io.Discard, r, size+size%2); err != nil {
 			return nil, 0, ErrNoSound
@@ -65,8 +69,12 @@ func Unwrap(r io.Reader) (sound io.Reader, rate int, err error) {
 	}
 }
 
+// saidMost is how long what is said may be at most: a sentence takes a sixth of that.
+const saidMost = 2 * time.Minute
+
 // Pieces is some sound of so many samples a second as what is said has (Says), a piece at a
-// time as it comes. why makes something else of an error in between.
+// time as it comes, and no more than saidMost of it. why makes something else of an error in
+// between.
 func Pieces(r io.Reader, rate int, why func(error) error) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		from := bufio.NewReader(r)
@@ -86,7 +94,7 @@ func Pieces(r io.Reader, rate int, why func(error) error) iter.Seq2[[]byte, erro
 				b, over = a, true
 			}
 		}
-		for at := 0.0; err == nil || over && errors.Is(err, io.EOF); at += float64(rate) / Says {
+		for at, left := 0.0, int(Says*saidMost/time.Second); left > 0 && (err == nil || over && errors.Is(err, io.EOF)); at, left = at+float64(rate)/Says, left-1 {
 			for ; at >= 1 && !over; at-- {
 				a = b
 				if b, err = next(); err != nil {

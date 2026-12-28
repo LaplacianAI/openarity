@@ -195,12 +195,213 @@ func TestWhatElseIsReadOut(t *testing.T) {
 	m.says("what came of it |2000")
 	v.until(t, "en-IN: It is in the chat.", "en-IN: That is all.")
 	a.change(func() {
-		a.spoke = time.Now().Add(-talksFor - time.Second)
-		a.read("late", "At night.\n", true)
+		a.out("slow").since = time.Now().Add(-talksFor - time.Second)
+		a.read("slow", "s", "It took all morning.\n", true)
 	})
 	time.Sleep(100 * time.Millisecond)
 	if n := len(v.words()); n != 2 {
 		t.Errorf("it reads out %q", v.words())
+	}
+}
+
+// What answers something they said aloud is read out, and nothing else that comes meanwhile: no
+// answer to what they typed before, and nothing that a schedule begins. One that an agent handed
+// it to has a part of the answer.
+//
+//nolint:paralleltest // the key store is the process's
+func TestOnlyAnAnswerIsReadOut(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	typed, spoken := make(chan struct{}), make(chan struct{})
+	s := newTeam(t, func(r *run) {
+		switch r.asked {
+		case "typed":
+			<-typed
+			r.writes("t", "This is for their eyes.\n")
+		case "what is new":
+			r.writes("n", "Coder knows.\n")
+			<-spoken
+		}
+	})
+	by := func(run, agent, text string) { // a run that nobody here asked for anything
+		s.change(func() {
+			s.put(run, stream.RunStarted{Agent: agent})
+			s.put(run, stream.TextMessageChunk{MessageID: run, Delta: text + "\n"})
+			s.put(run, stream.RunFinished{Status: stream.StatusSucceeded})
+		})
+	}
+	a := readsOut(t, s, m, v, nil)
+	a.does(Does{Do: DoSay, Text: "typed"})
+	s.until(t, "it is asked", func() bool { return len(s.said) == 1 })
+	m.says("what is new |2000")
+	v.until(t, "en-IN: Coder knows.")
+	by("handed", "Coder", "The build is red.")
+	v.until(t, "en-IN: Coder knows.", "en-IN: The build is red.")
+	close(typed)
+	a.until("what they typed is answered", says("This is for their eyes."))
+	close(spoken)
+	a.until("all is over", func(now Shows) bool { return !now.Busy && !talks(now) })
+	by("night", "Max", "Your report is there.")
+	now := a.until("a schedule says something", says("Your report is there."))
+	time.Sleep(100 * time.Millisecond)
+	if got := v.words(); len(got) != 2 {
+		t.Errorf("it reads out %q", got)
+	}
+	for _, e := range now.Talk {
+		if want := e.Text == "Coder knows.\n" || e.Text == "The build is red.\n"; e.Kind == Agent && e.Aloud != want {
+			t.Errorf("%q is read out: %v", e.Text, e.Aloud)
+		}
+	}
+}
+
+// The first of an answer may be there before it is known what it answers, and all of it too.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerThatIsThereFirst(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	a := readsOut(t, newTeam(t, func(*run) {}), m, v, nil)
+	p := person{a.Shell, t.Context()}
+	reads := func(run, text string, whole bool) { a.change(func() { a.read(run, run, text, whole) }) }
+	reads("one", "Priya asks ", false)
+	p.Reaches([]string{"one"}, true)
+	reads("one", "about Friday.\n", false)
+	v.until(t, "en-IN: Priya asks about Friday.")
+	reads("two", "She waits.\n", true)
+	a.change(func() { a.out("two").over = true; a.forgetsOut("two") })
+	p.Reaches([]string{"two"}, true)
+	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.")
+	reads("three", "Typed.\n", true)
+	p.Reaches([]string{"three"}, false)
+	reads("four", "This was there long before.\n", false)
+	a.change(func() { a.out("four").from = time.Now().Add(-early) })
+	p.Reaches([]string{"four"}, true)
+	reads("four", "And this is new.\n", false)
+	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.", "en-IN: And this is new.")
+	a.change(func() {
+		if a.outs["two"] != nil || a.outs["one"] == nil {
+			t.Errorf("it keeps %v", a.outs)
+		}
+	})
+}
+
+// Whoever leaves their computer, or has enough, hears nothing more of what goes on, also of what
+// comes after that.
+//
+//nolint:paralleltest // the key store is the process's
+func TestNothingMoreIsReadOnceTheyHadEnough(t *testing.T) {
+	for _, enough := range []Does{{Do: DoHush}, {Do: DoStop}} {
+		t.Run(enough.Do, func(t *testing.T) {
+			m, v := &mic{}, &aloud{}
+			goesOn := make(chan struct{})
+			s := newTeam(t, func(r *run) {
+				r.writes("1", "I look.\n")
+				<-goesOn
+				r.writes("2", "Priya asks about Friday.\n")
+				r.put(stream.Said{Agent: "Max", Text: "She waits."})
+			})
+			a := readsOut(t, s, m, v, nil)
+			m.says("what is new |2000")
+			v.until(t, "en-IN: I look.")
+			a.does(enough)
+			time.Sleep(50 * time.Millisecond)
+			close(goesOn)
+			a.until("it goes on", says("She waits."))
+			time.Sleep(100 * time.Millisecond)
+			if got := v.words(); len(got) != 1 {
+				t.Errorf("after %q it reads out %q", enough.Do, got)
+			}
+		})
+	}
+}
+
+// They answer what is asked aloud, by some of its words. A longer one is an echo, and so is
+// nearly all else that is made of its own words.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerByItsOwnWords(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	m.alone.Store(true)
+	v.slow.Store(true)
+	s := newTeam(t, func(r *run) {
+		r.writes(r.id, map[string]string{"ask me": "Would you like the morning or the afternoon?\n", "tell me": "Priya comes in the afternoon.\n"}[r.asked])
+	})
+	a := readsOut(t, s, m, v, nil)
+	m.says("ask me |2000")
+	v.until(t, "en-IN: Would you like the morning or the afternoon?…")
+	m.says("would you like the morning or the |2000")
+	m.says("the afternoon |2000")
+	s.until(t, "it is said", func() bool { return len(s.said) == 2 })
+	equal(t, "they hear", s.heard(), []string{"ask me", "the afternoon"})
+	m.says("tell me |2000")
+	v.until(t, "en-IN: Would you like the morning or the afternoon?…", "en-IN: Priya comes in the afternoon.…")
+	m.says("the afternoon |2000")
+	time.Sleep(100 * time.Millisecond)
+	equal(t, "they hear", s.heard(), []string{"ask me", "the afternoon", "tell me"})
+	a.reads.Silent()
+	m.says("the afternoon |2000") // once it is silent all of it is theirs
+	s.until(t, "it is said", func() bool { return len(s.said) == 4 })
+}
+
+// It says “stop” itself, where the microphone hears both: that stops nothing.
+//
+//nolint:paralleltest // the key store is the process's
+func TestItDoesNotStopItself(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	v.slow.Store(true)
+	s := newTeam(t, func(r *run) { r.writes("1", "Stop the server first.\n"); time.Sleep(300 * time.Millisecond) })
+	a := readsOut(t, s, m, v, nil)
+	m.says("what now |2000")
+	v.until(t, "en-IN: Stop the server first.…")
+	m.says("stop |2000")
+	time.Sleep(100 * time.Millisecond)
+	if !a.reads.On() || len(s.stopped) != 0 {
+		t.Errorf("it goes on: %v, and stopped are %q", a.reads.On(), s.stopped)
+	}
+}
+
+// A stop that a second look takes for another word is one still, as it was read to them.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAStopThatIsMisheard(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	m.alone.Store(true)
+	v.slow.Store(true)
+	s := newTeam(t, func(r *run) { r.writes("1", "This takes long.\n") })
+	a := readsOut(t, s, m, v, nil)
+	m.says("what is new |2000")
+	v.until(t, "en-IN: This takes long.…")
+	now := &talk{s: a.Shell}
+	for _, is := range []speech.Heard{{}, {Words: "Stop."}, {Words: "Stock.", Done: true, Unsure: true}} {
+		now.hears(t.Context(), is)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if equal(t, "they hear", s.heard(), []string{"what is new"}); a.reads.On() {
+		t.Error("it reads on")
+	}
+	now.hears(t.Context(), speech.Heard{})
+	now.hears(t.Context(), speech.Heard{Words: "stock is fine", Done: true})
+	s.until(t, "it is said", func() bool { return len(s.said) == 2 })
+}
+
+// What it says at a try of a voice is its own voice too, and comes in place of an answer.
+//
+//nolint:paralleltest // the key store is the process's
+func TestATryOfAVoiceIsItsOwn(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	v.slow.Store(true)
+	s := newTeam(t, func(r *run) { r.writes("1", "This takes long.\n") })
+	a := readsOut(t, s, m, v, nil)
+	m.says("what is new |2000")
+	v.until(t, "en-IN: This takes long.…")
+	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true})
+	v.until(t, "en-IN: This takes long.…", "en-IN: "+samples["en"]+"…")
+	m.says("this is how your agents sound |2000")
+	time.Sleep(100 * time.Millisecond)
+	if equal(t, "they hear", s.heard(), []string{"what is new"}); !a.reads.On() {
+		t.Error("the try is over")
+	}
+	a.does(Does{Do: DoHush})
+	if is := a.until("they had enough", went(WentWell)).Models.Try; is.Title != samples["en"] {
+		t.Errorf("the try is %+v", is)
 	}
 }
 
@@ -430,9 +631,6 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 	v.until(t, "ta-IN: "+samples["ta"], "ta-IN: "+samples["ta"], "en-US: Priya waits.…")
 	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true}) // which is heard alone
 	v.until(t, "ta-IN: "+samples["ta"], "ta-IN: "+samples["ta"], "en-US: Priya waits.…", "ta-IN: "+samples["ta"]+"…")
-	if a.reads.On() {
-		t.Error("an answer is read out beside it")
-	}
 	v.slow.Store(false)
 	v.fails.Store(true)
 	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true})

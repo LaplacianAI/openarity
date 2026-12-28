@@ -1,50 +1,123 @@
 package shell
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
-// talksFor is how long after they said something aloud an answer is still for their ears.
-// What comes later, as from a schedule, surprises nobody: it is on the screen.
+// talksFor is how long after they said something aloud an answer to it is still for their ears.
+// What comes later surprises nobody: it is on the screen.
 const talksFor = 5 * time.Minute
 
-// talked is that they said something, aloud or else by their keyboard.
-func (s *Shell) talked(aloud bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.spoke = (time.Time{}); aloud {
-		s.spoke = time.Now()
+// readOut is a run, as far as it is read out.
+type readOut struct {
+	since time.Time // when they said aloud what it answers, or none: it is for their eyes alone
+	known bool      // whether it is known what it answers
+	id    string    // what it writes at the moment, as far as it did, and when that began
+	text  string
+	from  time.Time
+	over  bool // nothing more comes of it
+}
+
+// early is how long some of a run may be there before it is known what it answers: that comes
+// another way.
+const early = 3 * time.Second
+
+func (s *Shell) out(run string) *readOut {
+	if s.outs[run] == nil {
+		s.outs[run] = &readOut{}
+	}
+	return s.outs[run]
+}
+
+// Reaches is as session.Person says.
+func (p person) Reaches(runs []string, aloud bool) {
+	p.change(func() {
+		for _, run := range runs {
+			t := p.out(run)
+			first := !t.known
+			if t.known, t.since = true, (time.Time{}); !aloud {
+				p.forgetsOut(run)
+				continue
+			}
+			if t.since = time.Now(); first && t.text != "" && time.Since(t.from) < early {
+				p.reading(t, t.text, t.over)
+			}
+			p.forgetsOut(run)
+		}
+	})
+}
+
+// forgetsOut forgets a run that is over, once it is known what it answered. The lock is held.
+func (s *Shell) forgetsOut(run string) {
+	maps.DeleteFunc(s.outs, func(id string, t *readOut) bool {
+		return t.over && (id == run && t.known || time.Since(t.from) > early)
+	})
+}
+
+// joins is that a run began by itself. One that began while another one was at something they
+// said aloud has a part of that, as an agent handed it on. The lock is held.
+func (s *Shell) joins(run string) {
+	for other, t := range s.outs {
+		if other != run && !t.since.IsZero() && s.runs[other].on && !s.out(run).known {
+			s.out(run).since = t.since
+		}
 	}
 }
 
-// read has more of what an agent writes for them read out, where they want that. The lock is
-// held.
-func (s *Shell) read(message, text string, whole bool) {
-	if message == "" || s.spoke.IsZero() || time.Since(s.spoke) > talksFor || !s.aloud() {
+// read has more of what a run writes for them read out, where they said aloud what it answers.
+// The lock is held.
+func (s *Shell) read(run, message, text string, whole bool) {
+	t := s.out(run)
+	if message != "" && message != t.id {
+		t.id, t.text, t.from = message, "", time.Now()
+	}
+	t.text += text
+	s.reading(t, text, whole)
+}
+
+func (s *Shell) reading(t *readOut, text string, whole bool) {
+	if t.id == "" || t.since.IsZero() || time.Since(t.since) > talksFor || !s.aloud() {
 		return
 	}
-	if s.wrote = message; text != "" {
-		s.reads.Writes(message, Tame(text))
+	if at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[t.id] }); at >= 0 {
+		s.now.Talk[at].Aloud = true
+	}
+	if text != "" {
+		s.reads.Writes(t.id, Tame(text))
 	}
 	if whole {
-		s.reads.Whole(message)
+		s.reads.Whole(t.id)
 	}
 }
 
-// hush is that nobody wants to hear more of what is read out.
+// hush is that nobody wants to hear more of what was written so far.
 func (s *Shell) hush() {
 	if s.reads != nil {
 		s.reads.Silent()
 	}
 }
 
-// speaks is what they speak.
-func (s *Shell) speaks() []string {
+// quiet is that nobody wants to hear more of any run either, until they say something aloud
+// again: they typed, had enough, or left their computer.
+func (s *Shell) quiet() {
+	s.mu.Lock()
+	for _, t := range s.outs {
+		t.known, t.since = true, time.Time{}
+	}
+	s.mu.Unlock()
+	s.hush()
+}
+
+// theySpeak is what they speak.
+func (s *Shell) theySpeak() []string {
 	if s.o.Who == nil {
 		return nil
 	}
@@ -57,6 +130,9 @@ func (s *Shell) unread(err error) {
 		return
 	}
 	s.change(func() {
+		for i := range s.now.Talk {
+			s.now.Talk[i].Aloud = false
+		}
 		s.lacks(providers.Says, Entry{Title: "Not read out", Text: sentence(Clean(err.Error())) + "."})
 	})
 }
@@ -94,18 +170,23 @@ func (s *Shell) itself() itself {
 	return itself{since: since, both: both, on: s.reads.On(), maybe: both}
 }
 
-// without is what they said of what was heard, without its own words. Where the microphone hears
-// both, nobody can tell them apart while they are said at once: there only what ends it counts,
-// and what they say after it.
+// without is what they said of what was heard, without its own words. Where macOS took these out
+// some may be left while it talks. Where the microphone hears both, nobody can tell them apart
+// while they are said at once: there only what ends it counts, and what they say after it.
 func (i itself) without(s *Shell, h speech.Heard) speech.Heard {
-	if i.since.IsZero() {
+	if i.since.IsZero() || !i.both && !i.on {
 		return h
 	}
 	said, sofar := s.reads.Said(i.since), h.Words
 	theirs, after := speech.Theirs(h.Words, said)
 	if i.both {
 		surely := after || !i.on && theirs == h.Words
-		if quick := understand.Quickly(theirs); quick != understand.Stop && quick != understand.Mute && !surely {
+		switch understand.Quickly(theirs) {
+		case understand.Stop, understand.Mute:
+			surely = !has(said, theirs) // it may be about to say so itself
+		case understand.None, understand.Back, understand.Down, understand.Up, understand.Wait:
+		}
+		if !surely {
 			theirs = ""
 		}
 		h.Words, h.Sure = theirs, theirs
@@ -114,8 +195,28 @@ func (i itself) without(s *Shell, h speech.Heard) speech.Heard {
 	if all := strings.Fields(sofar); !h.Done && len(all) > 1 { // the last one may be cut
 		sofar = strings.Join(all[:len(all)-1], " ")
 	}
-	if left, _ := speech.Theirs(sofar, said); theirs == "" || left == "" || speech.Echo(theirs) {
+	if left, _ := speech.Theirs(sofar, said); (theirs == "" || left == "" || speech.Echo(theirs)) && !s.replies(h, said) {
 		h.Words, h.Sure = "", ""
 	}
 	return h
+}
+
+// has is whether all the words of one text stand in another.
+func has(text, some string) bool {
+	all := words.Of(text)
+	return !slices.ContainsFunc(words.Of(some), func(w string) bool { return !slices.Contains(all, w) })
+}
+
+// repliesIn is with how many words of a question they answer it at most, as "the afternoon" to
+// "the morning or the afternoon?". More of its own words are an echo.
+const repliesIn = 4
+
+// replies is whether they answer what was asked aloud a moment ago, by some of its words. While
+// they are asked for a yes on the screen that is no answer to this.
+func (s *Shell) replies(h speech.Heard, said string) bool {
+	s.mu.Lock()
+	asked := s.open != nil
+	s.mu.Unlock()
+	n := len(strings.Fields(h.Words))
+	return h.Done && !asked && n > 0 && n <= repliesIn && strings.HasSuffix(strings.TrimSpace(said), "?") && !speech.Echo(h.Words) && understand.Quickly(h.Words) == understand.None
 }

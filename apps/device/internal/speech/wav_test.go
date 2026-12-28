@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestSoundIsAFile(t *testing.T) {
@@ -113,5 +114,30 @@ func TestWhatIsNoSound(t *testing.T) {
 	}
 	for range Pieces(bytes.NewReader(make([]byte, 9*Says)), Says, func(err error) error { return err }) { //nolint:errcheck // that is not what this is about
 		break // whoever has enough
+	}
+}
+
+// endless is a sound that never ends.
+type endless struct{}
+
+func (endless) Read(into []byte) (int, error) { return len(into), nil }
+
+// Whoever is asked for a sentence may send anything, for ever.
+func TestASoundThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	n := 0
+	for piece, err := range Pieces(endless{}, Says, func(err error) error { return err }) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += len(piece)
+	}
+	if n != int(2*Says*saidMost/time.Second) {
+		t.Errorf("it has %d bytes", n)
+	}
+	for _, rate := range []int{0, 1, 7999, 192001, 1 << 30} {
+		if _, _, err := Unwrap(bytes.NewReader(file(rate, 1, 2, 3))); !errors.Is(err, ErrNoSound) {
+			t.Errorf("%d samples a second are a sound: %v", rate, err)
+		}
 	}
 }

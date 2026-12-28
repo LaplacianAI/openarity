@@ -31,10 +31,12 @@ you may be saying them to somebody else.
 
 What an agent answers to something you said aloud is read out to you while it writes it: the
 first three sentences, and the rest is on the screen. It is silent as soon as you talk. Where
-that was only a door, it goes on where it was. It does not hear itself: macOS takes its voice
-out of what the microphone hears. With several loudspeakers at once macOS cannot, so there it
-hears only “stop” while it reads. What you type is answered on the screen alone. In Settings,
-under Models, you switch it off, or choose another voice.
+that was only a door, it goes on where it was. “Stop” ends it, and what agents do on your Mac as
+well. It does not hear itself: macOS takes its voice out of what the microphone hears. With
+several loudspeakers at once macOS cannot, so there it hears only what ends it while it reads,
+such as “stop” or “mute”. What you type is answered on the screen alone, and nothing is read out
+any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
+it off, or choose another voice.
 
 Muted means that the microphone is off. It is so each time the app starts, and from when you
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No

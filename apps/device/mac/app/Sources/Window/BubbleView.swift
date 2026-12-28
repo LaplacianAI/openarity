@@ -221,7 +221,7 @@ struct Talk: View {
 		}
 		.accessibilityAction(named: "Put away") { model.enough(of: last) }
 		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all, unless it is read out to them
-			if was, !now, let answer, !(model.core.shows.voice?.on == true && reads) { tell(String(Answer.set(answer.text).characters)) }
+			if was, !now, let answer, answer.aloud != true { tell(String(Answer.set(answer.text).characters)) }
 		}
 		.onHover { over = $0 }
 		.task(id: Stay(last: last, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing || talks)) {
@@ -233,7 +233,6 @@ struct Talk: View {
 
 	private struct Stay: Equatable { let last, length: Int, stays: Bool }
 
-	private var reads: Bool { model.core.shows.models?.reads == true }
 	private var last: Int { talk.last?.id ?? 0 }
 
 	private func copy(_ text: String) -> some View {

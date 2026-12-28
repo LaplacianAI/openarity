@@ -450,7 +450,7 @@ func TestWhatTheySayIsKeptWhileTheServerIsAway(t *testing.T) {
 	unsaid := make(chan error, 1)
 	ctx, giveUp := context.WithTimeout(t.Context(), 3*time.Second)
 	defer giveUp()
-	go func() { _, err := on.Heard(ctx, "Reply to Priya"); unsaid <- err }()
+	go func() { _, err := on.Heard(ctx, "Reply to Priya", false); unsaid <- err }()
 	a.wentWrong(t.Context(), <-unsaid) // as it is given up after some tries more
 	if now := a.until("it is kept", func(now Shows) bool { return now.Kept != "" }); now.Kept != "Reply to Priya" {
 		t.Errorf("kept %q", now.Kept)

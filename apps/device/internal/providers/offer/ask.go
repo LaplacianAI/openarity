@@ -58,7 +58,7 @@ func (e *Error) Unwrap() error { return e.why }
 // usual asks a provider. It follows no redirect: what it sends is for whoever they chose.
 var usual = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-const answerMost = 1 << 20 // bytes
+const answerMost = 16 << 20 // bytes: a sentence as sound, written as text, takes one or two
 
 // sends sends a request to who, and gives an answer that is one. Whoever calls it closes that.
 func (a Access) sends(who string, req *http.Request) (*http.Response, error) {

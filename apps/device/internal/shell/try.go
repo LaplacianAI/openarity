@@ -31,8 +31,7 @@ func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 		s.tried(ctx, t)
 	case job == providers.Decides:
 		go s.asksOnce(ctx, by, t)
-	case job == providers.Says && s.o.Speaker != nil:
-		s.hush()
+	case job == providers.Says && s.reads != nil:
 		go s.speaksOnce(ctx, by, t, c.Speaks)
 	case job == providers.Hears && s.o.Microphone != nil:
 		select {
@@ -110,7 +109,7 @@ func (s *Shell) speaksOnce(ctx context.Context, by *providers.Set, t Try, speaks
 	s.tried(ctx, t)
 	most, over := context.WithTimeout(ctx, tryMost)
 	defer over()
-	err := s.o.Speaker.Play(most, by.Voice().Say(most, line, in))
+	err := s.reads.Once(most, line, by.Voice().Say(most, line, in))
 	took := by.Took(providers.Says)
 	t.Went, t.Text = WentWell, "It began after "+secs(took)+"."
 	switch {

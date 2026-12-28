@@ -174,6 +174,8 @@ type Entry struct {
 	// Do is what a note offers to do (Does.Do), and Of the app that is for, or the job.
 	Do string `json:"do,omitempty"`
 	Of string `json:"of,omitempty"`
+	// Aloud is that it is read out to them.
+	Aloud bool `json:"aloud,omitempty"`
 }
 
 // Ask is a question. Its number is another one each time that something in it changes.

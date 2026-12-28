@@ -177,7 +177,8 @@
       "id": 4,
       "kind": "agent",
       "who": "Max",
-      "text": "On it."
+      "text": "On it.",
+      "aloud": true
     },
     {
       "id": 5,

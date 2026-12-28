@@ -59,7 +59,7 @@ apps/device/
       languages.go what people speak, as they know it and as an ear is told
       phantom.go   what ears hear in a noise that nobody says: "thank you for watching"
       lately.go    how they pause, and how long the ear takes, as it was of late
-      speak.go     Speaking: what agents write is said sentence by sentence, while they write it
+      speak.go     Speaking: what agents write is said sentence by sentence, while they write it. Nobody else plays anything
       aloud.go     what of a text can be said, where a sentence ends, and which language it is written in
       echo.go      what they said of what was heard, without what this computer said itself
       wav.go       sound in and out of a file
@@ -105,7 +105,7 @@ apps/device/
       keys.go         keys, and the command of the menus they stand for
       apps.go         what is in front and what kind of app it is; opening apps and addresses
       ax.c, apps.m    the calls to macOS. Nothing is decided there
-    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens (sound.go, listen.m); the voices of macOS (voice.go, say.m), and the loudspeaker (speaker.go, loud.m)
+    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens (sound.go, listen.m), without what this Mac says once that matters (call.m); the voices of macOS (voice.go, say.m), and the loudspeaker (speaker.go, loud.m)
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
     app/            the app's window, in Swift, a package of its own. It draws what the program beneath it tells, and decides nothing
       Core.swift      that program: started, heard, told, and started again where it ends by itself
@@ -238,13 +238,19 @@ compiler, and `depguard` refuses the import.
   what the microphone hears from the first time they said something: not before, as macOS hears
   nothing for half a second when that begins. Where a microphone cannot, nobody can tell the
   two voices apart: only "stop" and "mute" count while it reads, and then what comes after its
-  own words (`speech.Theirs`, `TestItDoesNotAnswerItself`).
-- **On a Mac there is one call** (`mac/sound/listen.m`), and it is kept: making one and
+  own words (`speech.Theirs`, `TestItDoesNotAnswerItself`). They may answer a question by its own
+  words where one can (`TestAnAnswerByItsOwnWords`).
+- **On a Mac there is one call** (`mac/sound/call.m`), and it is kept: making one and
   letting it go leaves every microphone deaf. As long as there is one macOS turns down everybody
   else, also what they hear of a device, so whatever measures that has to be in this program.
-- **Only what they asked aloud is answered aloud,** and for five minutes: what comes from a
-  schedule at night stays on the screen, and so do steps, questions and what this app says
-  itself.
+  `AudioDeviceDuck` undoes it for the others. Apple does not document that function, and Chrome
+  calls it too: it is linked weakly, and without it they are a little less loud.
+- **Only what they asked aloud is answered aloud,** and for five minutes. The session says which
+  runs have something they said, and whether they typed it (`session.Person.Reaches`). A run that
+  begins while one of these goes on is taken for a part of it, as agents hand work on. What a
+  schedule begins stays on the screen, and so do steps, questions and what this app says itself
+  (`TestOnlyAnAnswerIsReadOut`). Whoever types, had enough or leaves their computer hears nothing
+  more of any run (`Shell.quiet`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
   When it is wrong a window goes along for nothing, or an agent looks a second later,
   and work that goes on stays where it is: that follows only where they surely point

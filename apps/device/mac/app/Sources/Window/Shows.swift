@@ -250,8 +250,9 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 	public var ms: Int?
 	public var `do`: String?
 	public var of: String?
+	public var aloud: Bool?
 
-	public init(id: Int, kind: Kind, who: String? = nil, in app: String? = nil, title: String? = nil, text: String, ms: Int? = nil, do offers: String? = nil, of: String? = nil) {
+	public init(id: Int, kind: Kind, who: String? = nil, in app: String? = nil, title: String? = nil, text: String, ms: Int? = nil, do offers: String? = nil, of: String? = nil, aloud: Bool? = nil) {
 		self.id = id
 		self.kind = kind
 		self.who = who
@@ -261,6 +262,7 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 		self.ms = ms
 		self.do = offers
 		self.of = of
+		self.aloud = aloud
 	}
 }
 
