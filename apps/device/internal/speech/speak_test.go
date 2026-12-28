@@ -20,6 +20,8 @@ type loud struct {
 	mu    sync.Mutex
 	soft  bool
 	made  []string // "en-IN: Hello."
+	gave  int      // how many letters of these there are
+	ended int      // how many of them nobody wanted any more
 	heard []heardAt
 	quiet []time.Duration // the gaps between two
 	began time.Time
@@ -42,6 +44,9 @@ func (l *loud) Say(ctx context.Context, words, language string) iter.Seq2[[]byte
 		select {
 		case <-time.After(l.takes):
 		case <-ctx.Done():
+			l.mu.Lock()
+			l.ended++
+			l.mu.Unlock()
 			yield(nil, ctx.Err())
 			return
 		}
@@ -53,6 +58,9 @@ func (l *loud) Say(ctx context.Context, words, language string) iter.Seq2[[]byte
 			if !yield([]byte(string(r)), nil) {
 				return
 			}
+			l.mu.Lock()
+			l.gave++
+			l.mu.Unlock()
 		}
 	}
 }
@@ -125,8 +133,8 @@ func TestAnAnswerIsReadOut(t *testing.T) {
 			passes(100 * time.Millisecond)
 		}
 		s.Whole("a")
-		if !s.On() {
-			t.Error("it is silent")
+		if passes(200 * time.Millisecond); !s.On() || l.gave != len([]rune("On it.Priya asks about Friday.It is “வெள்ளி” there.")) {
+			t.Errorf("it is said: %v, and %d letters are made as the first sentence is said", s.On(), l.gave)
 		}
 		passes(10 * time.Second)
 		if want := []string{"On it.", "Priya asks about Friday.", "It is “வெள்ளி” there."}; !slices.Equal(l.words(), want) {
@@ -176,6 +184,13 @@ func TestItIsSilentOnceTheyTalk(t *testing.T) {
 			t.Errorf("then it said %q (%v)", got, *failed)
 		}
 		s.Silent() // with nothing said it is as silent
+		l.takes = time.Hour
+		s.Writes("c", "Nobody wants this. Nor this. Nor that.\n")
+		passes(time.Second)
+		s.Silent()
+		if synctest.Wait(); l.ended != 3 {
+			t.Errorf("%d of three sentences are made no further", l.ended)
+		}
 	})
 }
 

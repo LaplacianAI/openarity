@@ -127,9 +127,9 @@ func (s *Speaking) adds(id string, more func(*Sentences) []string) {
 	}
 }
 
-// goes has what stands in line said, unless that goes on or waits. The lock is held.
+// goes has what stands in line said, unless it is already. The lock is held.
 func (s *Speaking) goes() {
-	if s.holds || s.on != nil || len(s.line) == 0 {
+	if s.on != nil || len(s.line) == 0 {
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -169,6 +169,7 @@ func (s *Speaking) says(on *speaks) {
 		s.own = s.own[max(0, len(s.own)-2*saysMost):]
 		s.mu.Unlock()
 
+		context.AfterFunc(on.ctx, l.drop) // nor does it wait for a sound that is still to come
 		err := s.Speaker.Play(on.ctx, l.sound)
 		l.drop()
 		s.mu.Lock()

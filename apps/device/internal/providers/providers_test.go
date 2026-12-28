@@ -631,6 +631,9 @@ func TestWhichModelsAreShown(t *testing.T) {
 		{Name: "known-ear", Made: 1},
 		{Name: "gpt-hear-transcribe", Made: 10},
 		{Name: "talks", For: offer.Other},
+		{Name: "x7", Called: "Sam’s own", For: offer.AVoice},
+		{Name: "speaks", For: "says"},
+		{Name: "a-tts-1"},
 		{Name: "an-ear", For: "hears", Made: 2},
 		{Name: "a-judge", For: "decides"},
 		{Name: ""},
@@ -644,13 +647,17 @@ func TestWhichModelsAreShown(t *testing.T) {
 		known          []string
 		models, others []string
 	}{
-		{Hears, []string{"usual", "known-ear"}, []string{"usual", "known-ear", "gpt-hear-transcribe", "whisper-9", "an-ear"}, []string{"gpt-9", "@cf/x/clef-3", "last-one", "first-one"}},
-		{Decides, nil, []string{"@cf/x/clef-3", "a-judge"}, []string{"gpt-hear-transcribe", "whisper-9", "gpt-9", "known-ear", "last-one", "first-one"}},
+		{Hears, []string{"usual", "known-ear"}, []string{"usual", "known-ear", "gpt-hear-transcribe", "whisper-9", "an-ear"}, []string{"gpt-9", "@cf/x/clef-3", "a-tts-1", "last-one", "first-one"}},
+		{Decides, nil, []string{"@cf/x/clef-3", "a-judge"}, []string{"gpt-hear-transcribe", "whisper-9", "gpt-9", "known-ear", "a-tts-1", "last-one", "first-one"}},
+		{Says, []string{"usual"}, []string{"usual", "speaks", "a-tts-1"}, []string{"gpt-hear-transcribe", "whisper-9", "gpt-9", "@cf/x/clef-3", "known-ear", "last-one", "first-one"}},
 	} {
 		models, others := Models(c.job, c.known, has)
 		if !slices.Equal(models, c.models) || !slices.Equal(others, c.others) {
 			t.Errorf("%s: %q and %q, want %q and %q", c.job, models, others, c.models, c.others)
 		}
+	}
+	if voices := Speakers(has); len(voices) != 1 || voices[0].Called != "Sam’s own" {
+		t.Errorf("its voices are %+v", voices)
 	}
 	if models, others := Models(Hears, []string{"usual"}, nil); !slices.Equal(models, []string{"usual"}) || others != nil {
 		t.Errorf("where one tells nothing: %q and %q", models, others)

@@ -14,8 +14,10 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech/pretend"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // aloud is the voices and the loudspeaker of a computer. A sentence lasts 100 ms, and longer
@@ -23,6 +25,7 @@ import (
 type aloud struct {
 	slow  atomic.Bool
 	fails atomic.Bool
+	late  atomic.Bool
 	soft  atomic.Bool
 
 	mu   sync.Mutex
@@ -38,6 +41,9 @@ func (a *aloud) Say(_ context.Context, words, language string) iter.Seq2[[]byte,
 		if a.fails.Load() {
 			yield(nil, errors.New("the voices do not answer"))
 			return
+		}
+		if a.late.Load() {
+			time.Sleep(tryLate + 100*time.Millisecond)
 		}
 		yield([]byte(language+": "+words), nil)
 	}
@@ -167,6 +173,34 @@ func TestAnswersAreReadOut(t *testing.T) {
 	before := v.words()
 	m.says("this again |2000")
 	v.until(t, append(before, "en-IN: Nobody hears this.")...)
+}
+
+// What an agent says in the chat is read out as well, and what a run came to that wrote
+// nothing. What comes long after they said something is on the screen alone.
+//
+//nolint:paralleltest // the key store is the process's
+func TestWhatElseIsReadOut(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	s := newTeam(t, func(r *run) {
+		if r.asked == "tell me" {
+			r.put(stream.Said{Agent: "Max", Text: "It is in the chat."})
+			return
+		}
+		r.ends(stream.RunFinished{Status: stream.StatusSucceeded, Output: "That is all."})
+	})
+	a := readsOut(t, s, m, v, nil)
+	m.says("tell me |2000")
+	v.until(t, "en-IN: It is in the chat.")
+	m.says("what came of it |2000")
+	v.until(t, "en-IN: It is in the chat.", "en-IN: That is all.")
+	a.change(func() {
+		a.spoke = time.Now().Add(-talksFor - time.Second)
+		a.read("late", "At night.\n", true)
+	})
+	time.Sleep(100 * time.Millisecond)
+	if n := len(v.words()); n != 2 {
+		t.Errorf("it reads out %q", v.words())
+	}
 }
 
 // It is silent once they talk, stop it, or have read enough: at once where the microphone
@@ -309,13 +343,33 @@ func TestItDoesNotAnswerItself(t *testing.T) {
 	}
 }
 
+// They see which voices one has, by the names that people know.
+func TestTheySeeItsVoices(t *testing.T) {
+	t.Parallel()
+	o := Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}}
+	reads(&mic{}, &aloud{}, "")(&o)
+	s := New(o)
+	s.change(func() {
+		s.picks.has["elevenlabs"] = []offer.Model{{Name: "eleven_v5", For: "says"}, {Name: "x7", Called: "Sam’s own", For: offer.AVoice}, {Name: "x8", For: offer.AVoice, Of: "eleven_v5"}}
+		s.offers()
+	})
+	i := slices.IndexFunc(s.now.Models.Says.Who, func(w Who) bool { return w.ID == "elevenlabs" })
+	w := s.now.Models.Says.Who[i]
+	if want := []AVoice{{ID: "x7", Name: "Sam’s own"}, {ID: "x8", Name: "x8", Of: "eleven_v5"}}; !slices.Equal(w.Voices, want) || w.Voiced || !slices.Contains(w.Models, "eleven_v5") {
+		t.Errorf("it is %+v, want voices %+v", w, want)
+	}
+	if i := slices.IndexFunc(s.now.Models.Says.Who, func(w Who) bool { return w.ID == "deepgram" }); !s.now.Models.Says.Who[i].Voiced {
+		t.Error("a voice is to be named beside one of Deepgram")
+	}
+}
+
 // Who reads out is theirs to choose, and to try. This computer has voices for some of what
 // they speak, and whoever speaks nothing of it comes last.
 //
 //nolint:paralleltest // the key store is the process's
 func TestTheyChooseWhoReadsOut(t *testing.T) {
 	m, v := &mic{}, &aloud{}
-	s := newTeam(t, func(r *run) { r.writes("1", "Priya waits.\n") })
+	s := newTeam(t, func(r *run) { r.writes(r.id, "Priya waits.\n") })
 	a := readsOut(t, s, m, v, nil)
 	a.does(Does{Do: DoSpeak, Text: "en-IN ta-IN"})
 	now := a.until("they speak both", func(now Shows) bool { return len(now.Models.Speaks) == 2 })
@@ -332,6 +386,16 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 		t.Errorf("with no voice for it here it is %+v", is)
 	}
 
+	a.does(Does{Do: DoPick, For: "says", By: "sarvam"})
+	a.until("nobody speaks Telugu", says("Answers are on the screen meanwhile."))
+	a.does(Does{Do: DoTry, For: "hears", By: "here", Yes: true}) // which is no matter of who reads out
+	a.until("it listens", went(WentListens))
+	a.does(Does{Do: DoTry})
+	a.does(Does{Do: DoPick, For: "says", By: "here"})
+	a.until("it is this computer", func(now Shows) bool { return now.Models.Says.By == "here" })
+	a.until("it hears them as before", func(now Shows) bool { return now.Voice.On })
+	m.says("|400")
+
 	a.does(Does{Do: DoSpeak, Text: "ta-IN"})
 	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true})
 	went := func(is Went) func(Shows) bool {
@@ -342,6 +406,21 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 		t.Errorf("the try is %+v", is)
 	}
 	v.until(t, "ta-IN: "+samples["ta"])
+	v.late.Store(true)
+	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true})
+	if is := a.until("it is late", went(WentLate)).Models.Try; !strings.HasPrefix(is.Text, "It began after 1.1 s. Answers begin that much later.") || is.Title != samples["ta"] {
+		t.Errorf("the try is %+v", is)
+	}
+	v.late.Store(false)
+	v.slow.Store(true)
+	m.says("what is new |2000")
+	v.until(t, "ta-IN: "+samples["ta"], "ta-IN: "+samples["ta"], "en-US: Priya waits.…")
+	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true}) // which is heard alone
+	v.until(t, "ta-IN: "+samples["ta"], "ta-IN: "+samples["ta"], "en-US: Priya waits.…", "ta-IN: "+samples["ta"]+"…")
+	if a.reads.On() {
+		t.Error("an answer is read out beside it")
+	}
+	v.slow.Store(false)
 	v.fails.Store(true)
 	a.does(Does{Do: DoTry, For: "says", By: "here", Yes: true})
 	if is := a.until("it does not", went(WentNot)).Models.Try; is.Text != "The voices do not answer." || is.Title != "" {

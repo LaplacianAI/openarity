@@ -99,12 +99,14 @@ func TestWhoReadsItOut(t *testing.T) {
 		"nobody chose one for that":      {nil, &speaker{name: "here", speaks: english}, "te-IN", "", 0, "there is no voice for Telugu here", ""},
 		"there is none, and none far":    {nil, nil, "en-IN", "", 0, "there is no voice for English (India) here", ""},
 		"nobody knows the language":      {nil, nil, "xx-XX", "", 0, "nobody speaks xx-XX here", ""},
+		"a try takes long":               {&speaker{name: "far", first: 3 * time.Second, speaks: english}, nil, "en-IN", "far", 3 * time.Second, "", ""},
 		"there is none here, and it can": {&speaker{name: "far", speaks: english}, nil, "en-IN", "far", 0, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				s, told := says(c.there, c.here)
+				s.once = strings.HasPrefix(name, "a try")
 				sound, first, err := heard(t, s.Voice(), c.in)
 				if why := fmt.Sprint(err); sound != c.want || first != c.first || err != nil && why != c.fails || err == nil && c.fails != "" {
 					t.Errorf("%q after %s, %v; want %q after %s, %q", sound, first, err, c.want, c.first, c.fails)
@@ -169,6 +171,20 @@ func TestNobodyWaitsForAVoiceThatFailed(t *testing.T) {
 			t.Error("it goes on though nobody listens")
 		}
 	})
+}
+
+// Where nobody else speaks one that failed is asked again itself.
+func TestAVoiceThatFailedIsAskedWhereNobodyElseSpeaks(t *testing.T) {
+	t.Parallel()
+	there := &speaker{name: "far", err: errors.New("no"), speaks: "en"}
+	s, told := says(there, nil)
+	if sound, _, err := heard(t, s.Voice(), "en-IN"); sound != "" || err == nil {
+		t.Errorf("it says %q", sound)
+	}
+	there.err = nil
+	if sound, _, err := heard(t, s.Voice(), "en-IN"); sound != "far" || err != nil || !slices.Equal(*told, []string{"says far: no", "says far: <nil>"}) {
+		t.Errorf("then it says %q (%v), and they are told %q", sound, err, *told)
+	}
 }
 
 // They choose one with its model, and a try is of that one alone.

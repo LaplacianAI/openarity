@@ -98,6 +98,7 @@ func TestWhichLanguageItIsWrittenIn(t *testing.T) {
 		"Priya asks about Friday.": {india, "en-IN"},
 		"ப்ரியா வெள்ளிக்கிழமை பற்றி கேட்கிறார்.":    {india, "ta-IN"},
 		"Slack-ல Priya-வுக்கு reply அனுப்பியாச்சு.": {india, "ta-IN"},
+		"Slack-ல Priya Nair கேட்கிறார்.":            {india, "ta-IN"}, // most of its letters are Latin
 		"உங்கள் பெயர் Shri.":                        {[]string{"en-US"}, "ta-IN"},
 		"प्रिया पूछती है।":                          {india, "hi-IN"},
 		"प्रिया विचारते.":                           {[]string{"en-IN", "mr-IN"}, "mr-IN"},

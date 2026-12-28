@@ -83,7 +83,9 @@ func TestWhatIsNoSound(t *testing.T) {
 	eight, floats, two, twice := slices.Clone(loud), slices.Clone(loud), slices.Clone(loud), slices.Clone(loud)
 	eight[34], floats[20], two[22] = 8, 3, 2
 	copy(twice[12:], "data")
-	for name, b := range map[string][]byte{"nothing": nil, "a page": []byte("<html>Sign in to this network</html>"), "half of it": loud[:30], "with eight bits": eight, "with floats": floats, "with two tracks": two, "with no rate": twice} {
+	film := slices.Clone(loud)
+	copy(film[8:], "AVI ")
+	for name, b := range map[string][]byte{"nothing": nil, "a film": film, "a page": []byte("<html>Sign in to this network</html>"), "half of it": loud[:30], "with eight bits": eight, "with floats": floats, "with two tracks": two, "with no rate": twice} {
 		if _, rate, err := Unwrap(bytes.NewReader(b)); !errors.Is(err, ErrNoSound) {
 			t.Errorf("%s has %d samples a second (%v)", name, rate, err)
 		}

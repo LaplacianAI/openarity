@@ -109,7 +109,7 @@ func ends(text string) (at int, line bool) {
 			return at, true
 		case n == 0 && !strings.ContainsAny(text[from+stop[0]:at], "।॥。！？"):
 			return -1, false // what comes next says whether that was one
-		case shorts.MatchString(before), counts.MatchString(before), unicode.IsLower(next):
+		case shorts.MatchString(before), unicode.IsLower(next):
 			from = at
 		default:
 			return at, false
