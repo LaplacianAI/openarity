@@ -20,6 +20,12 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
+// chooses is what is wrong with who hears and who decides, as they choose.
+func chooses(s *Set, c Chosen) (hearing, deciding error) {
+	not := s.Choose(c)
+	return not[Hears], not[Decides]
+}
+
 // known says back what it is opened with.
 type known struct{ offer.Access }
 
@@ -88,7 +94,7 @@ func set(there, here *one) (*Set, *[]string) {
 	if here != nil {
 		ear, model = here, here
 	}
-	s := New(ear, model, func(string) (keys.Secret, error) { return "a key", nil })
+	s := New(Own{Ear: ear, Model: model}, func(string) (keys.Secret, error) { return "a key", nil })
 	s.Told = func(job Job, who string, err error) { *told = append(*told, fmt.Sprint(job, " ", who, ": ", err)) }
 	if there != nil {
 		s.hears = &far[speech.Ear]{job: Hears, who: "Far away", by: there}
@@ -339,13 +345,13 @@ func TestWhoIsChosen(t *testing.T) {
 	t.Parallel()
 	at, all := asked(t)
 	here := &one{says: "here", yes: .1}
-	s := New(here, here, func(p string) (keys.Secret, error) { return kept[p], nil })
+	s := New(Own{Ear: here, Model: here}, func(p string) (keys.Secret, error) { return kept[p], nil })
 	hears := func() string { words, _, _ := s.Ear().Words(t.Context(), nil, speech.How{}); return words }
 	if hears() != "here" {
 		t.Error("before they chose any it is not the one here")
 	}
 	c := Chosen{Hears: Choice{"gateway", "whisper"}, Decides: Choice{"gateway", "small"}, Where: map[string]string{"gateway": at + "/v1"}}
-	if hearing, deciding := s.Choose(c); hearing != nil || deciding != nil || hears() != "far" || !reflect.DeepEqual(s.Chosen(), c) {
+	if hearing, deciding := chooses(s, c); hearing != nil || deciding != nil || hears() != "far" || !reflect.DeepEqual(s.Chosen(), c) {
 		t.Errorf("%v, %v; it is %+v", hearing, deciding, s.Chosen())
 	}
 	if likely, err := s.Model().Ask(t.Context(), nil, understand.Question{YesOrNo: true}); err != nil || likely[understand.Yes] != .9 {
@@ -371,18 +377,18 @@ func TestWhoIsChosen(t *testing.T) {
 			}
 			return err.Error()
 		}
-		if hearing, deciding := s.Choose(c.chosen); says(hearing) != c.hearing || says(deciding) != c.decide {
+		if hearing, deciding := chooses(s, c.chosen); says(hearing) != c.hearing || says(deciding) != c.decide {
 			t.Errorf("%s: %v, %v, want %q and %q", name, hearing, deciding, c.hearing, c.decide)
 		}
 		if got := hears(); got != "here" {
 			t.Errorf("%s: heard by %q", name, got)
 		}
 	}
-	if hearing, _ := s.Choose(Chosen{Hears: Choice{By: "sarvam"}}); hearing != nil || !far1(s.Ear()) {
+	if hearing, _ := chooses(s, Chosen{Hears: Choice{By: "sarvam"}}); hearing != nil || !far1(s.Ear()) {
 		t.Errorf("%v", hearing)
 	}
 	s.key = func(string) (keys.Secret, error) { return "", errors.New("it is locked") }
-	if hearing, _ := s.Choose(Chosen{Hears: Choice{By: "sarvam"}}); hearing == nil || hearing.Error() != "it is locked" || far1(s.Ear()) {
+	if hearing, _ := chooses(s, Chosen{Hears: Choice{By: "sarvam"}}); hearing == nil || hearing.Error() != "it is locked" || far1(s.Ear()) {
 		t.Errorf("with a key that cannot be read: %v", hearing)
 	}
 }
@@ -391,11 +397,11 @@ func TestWhoIsChosen(t *testing.T) {
 // What they chose is theirs: whoever reads it changes nothing.
 func TestWhatOneIsOpenedWith(t *testing.T) {
 	t.Parallel()
-	s := New(nil, nil, func(string) (keys.Secret, error) { return "k", nil })
+	s := New(Own{}, func(string) (keys.Secret, error) { return "k", nil })
 	c := Chosen{Hears: Choice{By: "known"}, Decides: Choice{By: "known"}, Speaks: []string{"en-IN"}, Where: map[string]string{"known": "42"}}
 	for model, want := range map[string]string{"": "usual for 42 by k", "other": "other for 42 by k"} {
 		c.Hears.Model = model
-		if hearing, deciding := s.Choose(c); hearing != nil || deciding != nil {
+		if hearing, deciding := chooses(s, c); hearing != nil || deciding != nil {
 			t.Fatal(hearing, deciding)
 		}
 		if words, _, err := s.Ear().Words(t.Context(), nil, speech.How{}); words != want || err != nil {
@@ -420,7 +426,7 @@ func far1(e speech.Ear) bool { f, is := e.(speech.Far); return is && f.Far() }
 func TestATryIsOfOneAlone(t *testing.T) {
 	t.Parallel()
 	here := &one{says: "here", yes: .1}
-	s := New(here, here, func(p string) (keys.Secret, error) { return kept[p], nil })
+	s := New(Own{Ear: here, Model: here}, func(p string) (keys.Secret, error) { return kept[p], nil })
 	away := Chosen{Hears: Choice{By: "gateway", Model: "m"}, Decides: Choice{By: "gateway", Model: "m"}, Where: map[string]string{"gateway": "http://127.0.0.1:1"}}
 	one, err := s.Alone(away)
 	if err != nil {
@@ -476,7 +482,7 @@ func TestHowLongItTook(t *testing.T) {
 func TestTheModelRestsWhileTheRulesDecideAlone(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s := New(nil, nil, func(string) (keys.Secret, error) { return "k", nil })
+		s := New(Own{}, func(string) (keys.Secret, error) { return "k", nil })
 		var runs, ran atomic.Int32
 		ctx, end := context.WithCancel(t.Context())
 		over := make(chan error, 1)
@@ -492,7 +498,7 @@ func TestTheModelRestsWhileTheRulesDecideAlone(t *testing.T) {
 			by        string
 			runs, ran int32
 		}{{"", 1, 1}, {"typesafe", 1, 1}, {Rules, 0, 1}, {Rules, 0, 1}, {Here, 1, 2}, {Rules, 0, 2}} {
-			_, _ = s.Choose(Chosen{Decides: Choice{By: c.by}})
+			_, _ = chooses(s, Chosen{Decides: Choice{By: c.by}})
 			synctest.Wait()
 			if runs.Load() != c.runs || ran.Load() != c.ran {
 				t.Errorf("%d, with %q: %d run, and %d ran, want %d and %d", i, c.by, runs.Load(), ran.Load(), c.runs, c.ran)
@@ -503,9 +509,74 @@ func TestTheModelRestsWhileTheRulesDecideAlone(t *testing.T) {
 			t.Errorf("it ended with %v", err)
 		}
 		no := errors.New("no room")
-		_, _ = s.Choose(Chosen{})
+		_, _ = chooses(s, Chosen{})
 		if err := s.While(t.Context(), func(context.Context) error { return no }); !errors.Is(err, no) {
 			t.Errorf("why it does not run is %v", err)
 		}
 	})
+}
+
+// What does the job comes first, the newest before the older ones. Nothing is left out but what
+// is told to do something else.
+func TestWhichModelsAreShown(t *testing.T) {
+	t.Parallel()
+	has := []offer.Model{
+		{Name: "whisper-9", Made: 9},
+		{Name: "gpt-9", Made: 8},
+		{Name: "known-ear", Made: 1},
+		{Name: "gpt-hear-transcribe", Made: 10},
+		{Name: "talks", For: offer.Other},
+		{Name: "an-ear", For: "hears", Made: 2},
+		{Name: "a-judge", For: "decides"},
+		{Name: ""},
+		{Name: "gpt-9"},
+		{Name: "@cf/x/clef-3", Made: 3},
+		{Name: "last-one"},
+		{Name: "first-one"},
+	}
+	for _, c := range []struct {
+		job            Job
+		known          []string
+		models, others []string
+	}{
+		{Hears, []string{"usual", "known-ear"}, []string{"usual", "known-ear", "gpt-hear-transcribe", "whisper-9", "an-ear"}, []string{"gpt-9", "@cf/x/clef-3", "last-one", "first-one"}},
+		{Decides, nil, []string{"@cf/x/clef-3", "a-judge"}, []string{"gpt-hear-transcribe", "whisper-9", "gpt-9", "known-ear", "last-one", "first-one"}},
+	} {
+		models, others := Models(c.job, c.known, has)
+		if !slices.Equal(models, c.models) || !slices.Equal(others, c.others) {
+			t.Errorf("%s: %q and %q, want %q and %q", c.job, models, others, c.models, c.others)
+		}
+	}
+	if models, others := Models(Hears, []string{"usual"}, nil); !slices.Equal(models, []string{"usual"}) || others != nil {
+		t.Errorf("where one tells nothing: %q and %q", models, others)
+	}
+	var many []offer.Model
+	for i := range 2 * othersMost {
+		many = append(many, offer.Model{Name: fmt.Sprint("chat ", i)})
+	}
+	if _, others := Models(Hears, nil, many); len(others) != othersMost {
+		t.Errorf("of very many %d are shown", len(others))
+	}
+}
+
+// Each is asked for its own models, with what opens it. Of one that does not tell there are none.
+func TestWhichModelsOneHas(t *testing.T) {
+	t.Parallel()
+	var asked atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.URL.Path + " " + r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"data":[{"id":"new"}]}`)
+	}))
+	defer srv.Close()
+	s := New(Own{}, func(string) (keys.Secret, error) { return "a key", nil })
+	has, err := s.Has(t.Context(), Chosen{Where: map[string]string{"gateway": srv.URL}}, "gateway")
+	if err != nil || len(has) != 1 || has[0].Name != "new" || asked.Load() != "/v1/models Bearer a key" {
+		t.Errorf("it has %v, %v, and was asked at %v", has, err, asked.Load())
+	}
+	if has, err := s.Has(t.Context(), Chosen{}, "sarvam"); err != nil || has != nil {
+		t.Errorf("one that does not tell has %v, %v", has, err)
+	}
+	if _, err := s.Has(t.Context(), Chosen{}, "gateway"); !errors.Is(err, offer.ErrAddress) {
+		t.Errorf("nobody knows where it is, and it is asked: %v", err)
+	}
 }

@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"os/exec"
 	"runtime/cgo"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -25,74 +27,153 @@ import (
 )
 
 // Microphone is the one that is chosen in macOS, whichever that is at the moment.
-type Microphone struct{}
+type Microphone struct{ alone atomic.Bool }
 
-var _ speech.Microphone = Microphone{}
+var _ speech.Microphone = (*Microphone)(nil)
 
-// listening is somebody who listens.
-type listening struct {
+// Alone is as speech.Microphone says.
+func (m *Microphone) Alone() bool { return m.alone.Load() }
+
+// mic is one that is on.
+type mic struct {
+	h       cgo.Handle
+	on      unsafe.Pointer
 	heard   chan []byte
+	hears   chan struct{} // closed once it heard something
+	first   sync.Once
 	changed chan struct{}
 }
 
-// holds is for how many pieces of 20 ms nobody may take any. Then some are lost.
-const holds = 100
+const (
+	// holds is for how many pieces nobody may take any. Then some are lost.
+	holds = 100
+	// comesIn is how long another microphone may take until it can be used: a headset needs a
+	// moment as it is put on, and so does the Mac's own once that is taken off.
+	comesIn = 5 * time.Second
+	// tries is how often macOS is asked to leave out what this Mac says, while somebody
+	// listens. It has to be asked again with each other microphone.
+	tries = 5
+)
 
-// Listen is as speech.Microphone says. Where another microphone is chosen it goes on with
-// that one.
-func (Microphone) Listen(ctx context.Context) (<-chan []byte, error) {
+func start(alone bool) (*mic, error) {
+	m := &mic{heard: make(chan []byte, holds), hears: make(chan struct{}), changed: make(chan struct{}, 1)}
+	m.h = cgo.NewHandle(m)
+	if e := C.mic_start(C.uintptr_t(m.h), one(alone), &m.on); e != 0 { //nolint:gocritic // of what cgo makes of it
+		m.h.Delete()
+		return nil, fmt.Errorf("the microphone does not start (macOS error %d)", int(e))
+	}
+	return m, nil
+}
+
+// one is a yes, as C has it.
+func one(yes bool) C.int {
+	if yes {
+		return 1
+	}
+	return 0
+}
+
+func (m *mic) stop() {
+	C.mic_stop(m.on)
+	m.h.Delete()
+}
+
+// Listen is as speech.Microphone says. It is on at once, as it is, and with alone another one
+// takes its place once that hears. Where another microphone is chosen it goes on with that.
+func (m *Microphone) Listen(ctx context.Context, alone bool) (<-chan []byte, error) {
 	if err := may(ctx); err != nil {
 		return nil, err
 	}
-	l := &listening{heard: make(chan []byte, holds), changed: make(chan struct{}, 1)}
-	h := cgo.NewHandle(l)
-	mic, err := start(h)
+	now, err := start(false)
 	if err != nil {
-		h.Delete()
 		return nil, err
 	}
 	out := make(chan []byte)
 	go func() {
 		defer close(out)
-		defer h.Delete()
-		defer func() {
-			if mic != nil {
-				C.mic_stop(mic)
-			}
-		}()
+		ctx, over := context.WithCancel(ctx)
+		defer over()
+		var better chan *mic
+		left := 0
+		if alone {
+			left = tries
+		}
 		for {
+			if better == nil && left > 0 && !m.Alone() {
+				left--
+				better = make(chan *mic)
+				go starts(ctx, better)
+			}
 			select {
 			case <-ctx.Done():
-				return
-			case <-l.changed:
-				C.mic_stop(mic)
-				if mic, err = again(ctx, h); err != nil {
+			case is := <-better:
+				if better = nil; is != nil {
+					now.stop()
+					now = is
+					m.alone.Store(true)
+				}
+				continue
+			case <-now.changed:
+				now.stop()
+				m.alone.Store(false)
+				if now, err = again(ctx); err != nil {
 					if ctx.Err() == nil {
 						slog.Warn("the microphone is gone", "why", err)
 					}
 					return
 				}
-			case piece := <-l.heard:
+				continue
+			case piece := <-now.heard:
 				select {
 				case out <- piece:
+					continue
 				case <-ctx.Done():
-					return
 				}
 			}
+			now.stop()
+			m.alone.Store(false)
+			return
 		}
 	}()
 	return out, nil
 }
 
-// comesIn is how long another microphone may take until it can be used: a headset needs a
-// moment as it is put on, and so does the Mac's own once that is taken off.
-const comesIn = 5 * time.Second
+// starts hands on one that leaves out what this Mac says once it hears, or none where that
+// cannot be.
+func starts(ctx context.Context, out chan<- *mic) {
+	m, err := start(true)
+	if err == nil {
+		select {
+		case <-m.hears:
+		case <-m.changed:
+			err = errors.New("it is another one by now")
+		case <-time.After(comesIn):
+			err = errors.New("it hears nothing")
+		case <-ctx.Done():
+		}
+		if err != nil || ctx.Err() != nil {
+			m.stop()
+			m = nil
+		}
+	}
+	if err != nil {
+		slog.Info("the microphone hears this Mac too", "why", err)
+	}
+	select {
+	case out <- m:
+	case <-ctx.Done():
+		if m != nil {
+			m.stop()
+		}
+	}
+}
 
 // again starts the one that is chosen by now.
-func again(ctx context.Context, h cgo.Handle) (mic unsafe.Pointer, err error) {
+func again(ctx context.Context) (*mic, error) {
 	for began := time.Now(); ; {
-		if mic, err = start(h); err == nil || time.Since(began) > comesIn {
-			return mic, err
+		m, err := start(false)
+		if err == nil || time.Since(began) > comesIn {
+			return m, err
 		}
 		select {
 		case <-ctx.Done():
@@ -100,13 +181,6 @@ func again(ctx context.Context, h cgo.Handle) (mic unsafe.Pointer, err error) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-}
-
-func start(h cgo.Handle) (mic unsafe.Pointer, err error) {
-	if e := C.mic_start(C.uintptr_t(h), &mic); e != 0 { //nolint:gocritic // of what cgo makes of it
-		return nil, fmt.Errorf("the microphone does not start (macOS error %d)", int(e))
-	}
-	return mic, nil
 }
 
 // may waits until it is known whether this app may hear them.
@@ -146,8 +220,10 @@ func micAsked(h C.uintptr_t, yes C.int) {
 
 //export micHeard
 func micHeard(h C.uintptr_t, sound unsafe.Pointer, n C.int) {
+	m := of[*mic](h)
+	m.first.Do(func() { close(m.hears) })
 	select {
-	case of[*listening](h).heard <- C.GoBytes(sound, n):
+	case m.heard <- C.GoBytes(sound, n):
 	default:
 	}
 }
@@ -155,13 +231,13 @@ func micHeard(h C.uintptr_t, sound unsafe.Pointer, n C.int) {
 //export micChanged
 func micChanged(h C.uintptr_t) {
 	select {
-	case of[*listening](h).changed <- struct{}{}:
+	case of[*mic](h).changed <- struct{}{}:
 	default:
 	}
 }
 
 // Allow opens the list in System Settings where people let apps hear them.
-func (Microphone) Allow(ctx context.Context) error {
+func (*Microphone) Allow(ctx context.Context) error {
 	if err := exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").Run(); err != nil {
 		return errors.New("macOS does not open its settings: it is under Privacy & Security, Microphone")
 	}

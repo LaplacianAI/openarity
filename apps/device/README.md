@@ -54,8 +54,10 @@ Who does these two jobs is yours to choose, in Settings under Models:
 | What it gets to know | the sound while you talk, and names from your window if you allow that | what you said, the app, its window's title and eight names in it, or a button's name |
 
 You give a key, which goes into your Keychain and into no file, and try it with your own
-voice before you use it. Where one does not answer in 2 seconds your Mac does it, and the
-bubble says so once. English suits Whisper small well. For Tamil, Hindi and others, also
+voice before you use it. Which models there are the app asks whoever you gave a key to, so a
+new one is there to choose the day it comes out. Some do not tell: any model can be chosen
+by its name, too. Where one does not answer in 2 seconds your Mac does it, and the bubble
+says so once. English suits Whisper small well. For Tamil, Hindi and others, also
 mixed with English, say in Settings what you speak, and try one that is made for that.
 
 The same without a window, in a terminal:

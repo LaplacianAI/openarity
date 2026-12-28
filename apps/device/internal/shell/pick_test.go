@@ -31,6 +31,7 @@ type gateway struct {
 	key   atomic.Value
 	asked atomic.Int32
 	names atomic.Value // what it was told beside the sound
+	has   atomic.Value // which models it says that it has
 	slow  atomic.Int64 // how long it takes
 }
 
@@ -38,9 +39,14 @@ func newGateway(t *testing.T, m *mic) *gateway {
 	t.Helper()
 	g := &gateway{m: m}
 	g.key.Store("a key of 16 letters")
+	g.has.Store(`{"data":[{"id":"chat-9"},{"id":"team-whisper-9"},{"id":"small-decision"}]}`)
 	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != fmt.Sprint("Bearer ", g.key.Load()) {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/v1/models" {
+			_, _ = io.WriteString(w, g.has.Load().(string)) //nolint:forcetypeassert,errcheck // it is one
 			return
 		}
 		g.asked.Add(1)
@@ -83,7 +89,7 @@ func (m small) Ask(ctx context.Context, _ understand.Facts, q understand.Questio
 func mayChoose(m *mic, folder string) func(o *Options) {
 	return func(o *Options) {
 		stays := func(ctx context.Context, _ func(at, of int64, waits error)) error { <-ctx.Done(); return nil }
-		o.Who = providers.New(m, small{yes: .9}, keys.Of)
+		o.Who = providers.New(providers.Own{Ear: m, Model: small{yes: .9}}, keys.Of)
 		o.Microphone, o.Ear, o.Folder = m, o.Who.Ear(), folder
 		o.Models = []Model{{Job: providers.Decides, Name: "qev 0.8B", Size: 811_846_944, Run: stays}, {Job: providers.Hears, Name: "Whisper small", Size: 264_464_607, Run: stays}}
 	}
@@ -99,6 +105,11 @@ func ids(w *Work) (all []string) {
 func of(now Shows, id string) Who {
 	i := slices.IndexFunc(now.Models.Hears.Who, func(w Who) bool { return w.ID == id })
 	return now.Models.Hears.Who[i]
+}
+
+// went is that a try went so.
+func went(is Went) func(Shows) bool {
+	return func(now Shows) bool { return now.Models.Try != nil && now.Models.Try.Went == is }
 }
 
 // They see who does each job and who else could: those of this computer first, and which
@@ -138,6 +149,83 @@ func TestWhoCouldDoTheSmallerJobs(t *testing.T) {
 	a.does(Does{Do: DoNames})
 	if now = a.until("no names go along", func(now Shows) bool { return !now.Models.Names }); now.Models.Speaks[0] != "de-DE" {
 		t.Errorf("nobody speaks nothing: %q", now.Models.Speaks)
+	}
+}
+
+// A model that somebody brings out tomorrow is there tomorrow: whoever has it is asked. It is
+// asked again with another key or at another address, and what it said before is gone then.
+//
+//nolint:paralleltest // the key store is the process's
+func TestTheySeeWhichModelsOneHas(t *testing.T) {
+	m := &mic{}
+	s, g := newTeam(t, func(*run) {}), newGateway(t, m)
+	a := starts(t, s, mayChoose(m, t.TempDir()))
+	a.does(Does{Do: DoWhere, By: "gateway", Text: g.URL})
+	a.does(Does{Do: DoKey, By: "gateway", Key: "a wrong one, 0000"})
+	a.does(Does{Do: DoHas, By: "gateway"})
+	a.does(Does{Do: DoKey, By: "gateway", Key: "a key of 16 letters"})
+	if w := of(a.until("the key is kept", func(now Shows) bool { return of(now, "gateway").Last == "ters" }), "gateway"); len(w.Models)+len(w.Others) != 0 {
+		t.Errorf("before it is asked it has %+v", w)
+	}
+	a.does(Does{Do: DoHas, By: "nobody"})
+	a.does(Does{Do: DoHas, By: "gateway"})
+	now := a.until("it is known", func(now Shows) bool { return len(of(now, "gateway").Models) > 0 })
+	if w := of(now, "gateway"); !slices.Equal(w.Models, []string{"team-whisper-9"}) || !slices.Equal(w.Others, []string{"chat-9", "small-decision"}) {
+		t.Errorf("for hearing it has %+v", w)
+	}
+	if w := now.Models.Decides.Who[len(now.Models.Decides.Who)-1]; !slices.Equal(w.Models, []string{"small-decision"}) || !slices.Equal(w.Others, []string{"chat-9", "team-whisper-9"}) {
+		t.Errorf("for deciding it has %+v", w)
+	}
+	others := func(want ...string) func(Shows) bool {
+		return func(now Shows) bool { return slices.Equal(of(now, "gateway").Others, want) }
+	}
+	a.does(Does{Do: DoKey, By: "gateway", Key: "a key of 16 letters"})
+	a.until("what it had for the other key is gone", others())
+	g.has.Store(`{"data":[{"id":"brand-new"}]}`)
+	a.does(Does{Do: DoHas, By: "gateway"})
+	a.until("the new one is there", others("brand-new"))
+	a.does(Does{Do: DoTry, For: "hears", By: "gateway", Text: "brand-new", Yes: true})
+	a.until("it listens", went(WentListens))
+	m.says("|400 open Slack |2000")
+	if is := a.until("it heard it", went(WentWell)).Models.Try; is.Title != "OPEN SLACK" || g.names.Load() != "/en/brand-new" {
+		t.Errorf("the try is %+v, and it was asked with %v", is, g.names.Load())
+	}
+	a.does(Does{Do: DoWhere, By: "gateway", Text: "gateway.example.com"})
+	a.until("what the other one had is gone", others())
+}
+
+// One that takes its time is asked once more with another key, and what comes late of the
+// first is nothing any more.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAListThatComesLate(t *testing.T) {
+	m := &mic{}
+	s := newTeam(t, func(*run) {})
+	asked, late := make(chan string, 9), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Authorization")
+		asked <- key
+		if strings.Contains(key, "first") {
+			<-late
+			_, _ = io.WriteString(w, `{"data":[{"id":"of the first"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"of the second"}]}`)
+	}))
+	defer srv.Close()
+	a := starts(t, s, mayChoose(m, t.TempDir()))
+	a.does(Does{Do: DoWhere, By: "gateway", Text: srv.URL})
+	for _, key := range []keys.Secret{"the first key", "the second key"} {
+		a.does(Does{Do: DoKey, By: "gateway", Key: key})
+		a.does(Does{Do: DoHas, By: "gateway"})
+		<-asked
+	}
+	a.until("it is there", func(now Shows) bool { return slices.Equal(of(now, "gateway").Others, []string{"of the second"}) })
+	close(late)
+	time.Sleep(100 * time.Millisecond)
+	a.does(Does{Do: DoNames})
+	if w := of(a.until("something else is shown", func(now Shows) bool { return !now.Models.Names }), "gateway"); !slices.Equal(w.Others, []string{"of the second"}) {
+		t.Errorf("then it has %q", w.Others)
 	}
 }
 
@@ -498,7 +586,7 @@ func TestATryOfADecision(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}, Called: "Mac"}
 				mayChoose(&mic{}, "")(&o)
-				o.Who = providers.New(nil, c.here, keys.Of)
+				o.Who = providers.New(providers.Own{Model: c.here}, keys.Of)
 				s := New(o)
 				s.pick(t.Context(), Does{Do: DoTry, For: "decides", By: "here", Yes: true})
 				time.Sleep(time.Second)
@@ -520,7 +608,7 @@ func TestNobodyHearsThemYet(t *testing.T) {
 	g := newGateway(t, m)
 	s := newTeam(t, func(*run) {})
 	a := starts(t, s, func(o *Options) {
-		o.Who = providers.New(nil, nil, keys.Of)
+		o.Who = providers.New(providers.Own{}, keys.Of)
 		o.Microphone, o.Ear = m, o.Who.Ear()
 	})
 	now := a.until("it is linked", func(now Shows) bool { return now.Linked != nil && now.Models != nil })

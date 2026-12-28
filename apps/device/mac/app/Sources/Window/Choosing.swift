@@ -113,6 +113,8 @@ struct Draft: Equatable {
 	var key = ""
 	var place = ""
 	var model = ""
+	/// They write the model's name themselves, and do not choose it from a list.
+	var names = false
 
 	/// Whether that one can be tried with it.
 	func opens(_ who: Who) -> Bool {
@@ -125,8 +127,16 @@ struct Draft: Equatable {
 		if !key.isEmpty { out.append(Does(.key, by: who.id, key: key)) }
 		if place != who.where ?? "" { out.append(Does(.where, text: place, by: who.id)) }
 		key = ""
+		if !out.isEmpty { out.append(Does(.has, by: who.id)) } // which may be other models now
 		return out
 	}
+}
+
+extension Who {
+	/// Whether it can be asked for something: it is known where it is, and what opens it.
+	var open: Bool { at == true ? !(self.where ?? "").isEmpty : key == true }
+	/// Whether there is a list to choose a model from.
+	var lists: Bool { !(models ?? []).isEmpty || !(others ?? []).isEmpty }
 }
 
 /// One is somebody that is somewhere else: what opens it, a try, and that it does the job.
@@ -145,6 +155,7 @@ struct One: View {
 			.onAppear {
 				draft.place = who?.where ?? ""
 				if work?.by == id { draft.model = work?.model ?? "" }
+				if who?.open == true { model.core.does(Does(.has, by: id)) }
 			}
 			.onDisappear { ends() }
 		if let now, let work, let who {
@@ -160,16 +171,15 @@ struct One: View {
 					}
 				}
 				Hair().padding(.leading, 13)
-				if let models = who.models, !models.isEmpty {
-					Row(title: "Model", text: "") {
-						if models.count > 1 {
-							Picks(says: chosen) { Picker("Model", selection: Binding(get: { chosen }, set: { draft.model = $0 })) { ForEach(models, id: \.self) { Text($0).tag($0) } }.pickerStyle(.inline).labelsHidden() }
-						} else {
-							Text(chosen).foregroundStyle(Look.dim)
+				if who.lists, !draft.names {
+					Row(title: "Model", text: "") { Has(who: who, chosen: chosen, model: $draft.model, names: $draft.names) }
+				} else {
+					Field(name: "Model", hint: "its name there", text: Binding(get: { draft.model }, set: { (draft.model, draft.names) = ($0, true) }), does: {}) {
+						if who.lists {
+							Button { (draft.model, draft.names) = ("", false) } label: { Image(systemName: "list.bullet").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
+								.buttonStyle(.plain).foregroundStyle(Look.dim).help("Choose from a list").accessibilityLabel("Choose from a list")
 						}
 					}
-				} else {
-					Field(name: "Model", hint: "its name there", text: $draft.model, does: {})
 				}
 				if job == .hears {
 					Hair().padding(.leading, 13)
@@ -186,8 +196,8 @@ struct One: View {
 		}
 	}
 
-	/// The model as it is shown: with none named it is the usual one.
-	private var chosen: String { draft.model.isEmpty ? who?.models?.first ?? "" : draft.model }
+	/// The model as it is shown: with none named it is the usual one. No gateway has one.
+	private var chosen: String { draft.model.isEmpty ? who?.at == true ? "" : who?.models?.first ?? "" : draft.model }
 	/// The try, if it is of what stands here.
 	private var ours: Try? { now?.try.flatMap { $0.for == job && $0.by == id && ($0.model ?? "") == draft.model ? $0 : nil } }
 	private var uses: Bool { work?.by == id && (work?.model ?? "") == draft.model }
@@ -212,6 +222,31 @@ struct One: View {
 			return kept + (job == .hears ? "Where \(who.inside) does not answer in 2 s, the bubble says so." : "Where \(who.inside) does not answer, you are asked a little more often.")
 		}
 		return kept + (job == .hears ? "If \(who.inside) does not answer in 2 s, \(here.name) on this Mac steps in, and the bubble says so." : "If \(who.inside) takes long, \(here.name) on this Mac is asked too, and the first answer counts.")
+	}
+}
+
+/// Has is which models somebody has at the moment: those that do the job, what else there is,
+/// and any other by its name.
+private struct Has: View {
+	let who: Who
+	let chosen: String
+	@Binding var model: String
+	@Binding var names: Bool
+
+	var body: some View {
+		Picks(says: chosen.isEmpty ? "Choose one" : chosen) {
+			if let models = who.models, !models.isEmpty { list(models) }
+			if let others = who.others, !others.isEmpty {
+				SwiftUI.Menu("Others at \(who.inside)") { list(others) }
+			}
+			Divider()
+			Button("Another name…") { (model, names) = ("", true) }
+		}
+		.accessibilityLabel("Model \(chosen)")
+	}
+
+	private func list(_ all: [String]) -> some View {
+		Picker("Model", selection: Binding(get: { chosen }, set: { model = $0 })) { ForEach(all, id: \.self) { Text($0).tag($0) } }.pickerStyle(.inline).labelsHidden()
 	}
 }
 
@@ -355,6 +390,7 @@ private struct Field<Control: View>: View {
 				.hint(hint, shows: text.isEmpty, color: Look.dim)
 				.focused($focused)
 				.onSubmit(does)
+				.onChange(of: focused) { if !focused { does() } }
 				.padding(.horizontal, 10)
 				.frame(width: 250, height: 32)
 				.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.button))

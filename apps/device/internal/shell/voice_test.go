@@ -27,6 +27,8 @@ type mic struct {
 	told   atomic.Value  // the names that it was told last
 	shown  atomic.Int32  // how often they were shown where to allow it
 	ons    atomic.Int32  // how often it was on
+	alone  atomic.Bool   // it leaves out what this computer says itself
+	wants  atomic.Bool   // which it was told to
 
 	mu   sync.Mutex
 	into chan []byte // while it is on
@@ -45,7 +47,10 @@ func (m *mic) Words(_ context.Context, sound []byte, how speech.How) (words stri
 
 func (m *mic) Allow(context.Context) error { m.shown.Add(1); return nil }
 
-func (m *mic) Listen(ctx context.Context) (<-chan []byte, error) {
+func (m *mic) Alone() bool { return m.alone.Load() }
+
+func (m *mic) Listen(ctx context.Context, alone bool) (<-chan []byte, error) {
+	m.wants.Store(alone)
 	if m.asks != nil {
 		select {
 		case <-m.asks:
@@ -84,11 +89,14 @@ func (m *mic) Listen(ctx context.Context) (<-chan []byte, error) {
 
 // says has a script said into it (pretend.Voice), as fast as it is heard, and is whether it
 // was on for all of that.
-func (m *mic) says(script string) bool {
+func (m *mic) says(script string) bool { return m.sounds(m.Says(script)) }
+
+// sounds has some sound come to it, whatever that is.
+func (m *mic) sounds(sound []byte) bool {
 	m.mu.Lock()
 	into, off := m.into, m.off
 	m.mu.Unlock()
-	for piece := range slices.Chunk(m.Says(script), 640) {
+	for piece := range slices.Chunk(sound, 640) {
 		select {
 		case into <- piece:
 		case <-off:

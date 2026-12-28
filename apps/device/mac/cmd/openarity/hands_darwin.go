@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	ofmac "github.com/LaplacianAI/openarity/apps/device/mac/hands"
 	"github.com/LaplacianAI/openarity/apps/device/mac/sound"
@@ -18,7 +19,10 @@ func (mac) Hands() (on act.Computer, done func()) {
 }
 
 // Microphone is this Mac's. It is off until somebody listens.
-func (mac) Microphone() speech.Microphone { return sound.Microphone{} }
+func (mac) Microphone() speech.Microphone { return &sound.Microphone{} }
+
+// Voice is that of macOS, out of the loudspeaker that is chosen there.
+func (mac) Voice() (providers.Voices, speech.Speaker) { return sound.Voice{}, &sound.Speaker{} }
 
 func (mac) Allowed() bool { return ofmac.Allowed() }
 

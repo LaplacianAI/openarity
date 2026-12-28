@@ -22,7 +22,7 @@ const (
 func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 	job := providers.Job(d.For)
 	t := Try{For: d.For, By: d.By, Model: d.Text, Went: WentOn}
-	c.Hears, c.Decides = providers.Choice{}, providers.Choice{}
+	c.Hears, c.Decides, c.Says = providers.Choice{}, providers.Choice{}, providers.Choice{}
 	by, err := s.o.Who.Alone(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
 	ctx, end := context.WithCancel(ctx)
 	s.change(func() { s.picks.ends = end })
@@ -33,6 +33,11 @@ func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 	case job == providers.Decides:
 		s.tried(ctx, t)
 		go s.asksOnce(ctx, by, t)
+	case job == providers.Says && s.o.Speaker != nil:
+		s.hush()
+		t.Went = WentSpeaks
+		s.tried(ctx, t)
+		go s.speaksOnce(ctx, by, t, c.Speaks)
 	case job == providers.Hears && s.o.Microphone != nil:
 		s.tried(ctx, t)
 		select {
@@ -86,11 +91,40 @@ func (s *Shell) asksOnce(ctx context.Context, by *providers.Set, t Try) {
 	s.tried(ctx, t)
 }
 
+// samples are what is said at a try, by the first letters of its language.
+var samples = map[string]string{
+	"en": "This is how your agents sound.", "ta": "உங்கள் முகவர்கள் இப்படித்தான் பேசுவார்கள்.", "hi": "आपके एजेंट ऐसे बोलेंगे।",
+	"es": "Así suenan tus agentes.", "fr": "Voici la voix de vos agents.", "de": "So klingen deine Agenten.", "it": "Ecco la voce dei tuoi agenti.", "pt": "É assim que os seus agentes falam.",
+}
+
+// speaksOnce has one say something in a language that they speak, and it has a voice for.
+func (s *Shell) speaksOnce(ctx context.Context, by *providers.Set, t Try, speaks []string) {
+	in := "en-US"
+	for _, l := range speaks {
+		if samples[speech.Base([]string{l})] != "" {
+			in = l
+			break
+		}
+	}
+	line := samples[speech.Base([]string{in})]
+	err := s.o.Speaker.Play(ctx, by.Voice().Say(ctx, line, in))
+	took := by.Took(providers.Says)
+	t.Went, t.Title, t.Text = WentWell, line, "It began after "+secs(took)+"."
+	switch {
+	case err != nil:
+		t.Title = ""
+		t.not(err)
+	case took > tryLate:
+		t.Went, t.Text = WentLate, "It began after "+secs(took)+". Answers begin that much later."
+	}
+	s.tried(ctx, t)
+}
+
 // hearsOnce has one hear them say something.
 func (s *Shell) hearsOnce(ctx context.Context, by *providers.Set, t Try) {
 	on, off := context.WithCancel(ctx)
 	defer off()
-	sound, err := s.o.Microphone.Listen(on) // they may be asked, and take their time
+	sound, err := s.o.Microphone.Listen(on, false) // they may be asked, and take their time
 	if err != nil {
 		t.Went, t.Text, t.Do = WentNot, deaf(err).Text, deaf(err).Do
 		s.tried(ctx, t)

@@ -24,7 +24,7 @@ func (m model) now() (f *far[understand.Model], here bool) {
 // There is whether it can be asked at once.
 func (m model) There() bool {
 	f, here := m.now()
-	return f != nil || here && is(m.model)
+	return f != nil || here && is(m.own.Model)
 }
 
 // Ask asks whoever it is. The one here is asked as well where one that is somewhere else
@@ -32,7 +32,7 @@ func (m model) There() bool {
 // little.
 func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Question) (map[string]float64, error) {
 	f, here := m.now()
-	here = here && is(m.model)
+	here = here && is(m.own.Model)
 	if f == nil && !here {
 		return nil, errNobody
 	}
@@ -57,7 +57,7 @@ func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Que
 	}
 	var late <-chan time.Time
 	if f == nil {
-		asks(m.model, false)
+		asks(m.own.Model, false)
 	} else {
 		asks(f.by, true)
 		wait := stepsIn
@@ -69,7 +69,7 @@ func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Que
 	stepped := f == nil
 	stepsIn := func() {
 		if !stepped && here {
-			asks(m.model, false)
+			asks(m.own.Model, false)
 		}
 		stepped = true
 	}

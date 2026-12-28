@@ -32,7 +32,7 @@ func (e ear) Far() bool {
 }
 
 // There is whether it hears them at once.
-func (e ear) There() bool { return e.Far() || is(e.ear) }
+func (e ear) There() bool { return e.Far() || is(e.own.Ear) }
 
 // is whether there is one on this computer, and it can be asked by now.
 func is(by any) bool {
@@ -65,15 +65,7 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 		worked(e.Set, f, err)
 		return words, unsure, err
 	}
-	if fails, find := e.failed(f); fails { // nobody waits for it again before it works
-		if find {
-			go func() {
-				_, _, _ = hears(context.WithoutCancel(ctx))
-				e.mu.Lock()
-				defer e.mu.Unlock()
-				f.tried = false
-			}()
-		}
+	if is(e.own.Ear) && failed(e.Set, f, func() { _, _, _ = hears(context.WithoutCancel(ctx)) }) {
 		return e.hearsHere(ctx, sound, how, errDeaf)
 	}
 	if words, unsure, err = hears(ctx); err != nil && ctx.Err() == nil {
@@ -85,25 +77,13 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 	return words, unsure, err
 }
 
-// failed is whether one did not answer the last time, and the ear here can hear them. find
-// is that nobody finds out yet whether it does again.
-func (e ear) failed(f *far[speech.Ear]) (fails, find bool) {
-	here := is(e.ear)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	fails = f.fails && here
-	find = fails && !f.tried
-	f.tried = f.tried || find
-	return fails, find
-}
-
 // hearsHere is the ear on this computer, or why nobody hears them where there is none.
 func (e ear) hearsHere(ctx context.Context, sound []byte, how speech.How, why error) (string, bool, error) {
-	if !is(e.ear) {
+	if !is(e.own.Ear) {
 		return "", false, why
 	}
 	began := time.Now()
-	words, unsure, err := e.ear.Words(ctx, sound, how)
+	words, unsure, err := e.own.Ear.Words(ctx, sound, how)
 	if err == nil {
 		e.done(Hears, began)
 	}

@@ -1,6 +1,7 @@
 package sarvam
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 
 func TestSarvam(t *testing.T) {
 	t.Parallel()
-	check.Ear(t, check.Server{
+	s := check.Server{
 		Provider: Provider, Path: "/speech-to-text", Header: "api-subscription-key: ",
 		Sound: func(a check.Asked) []byte { return a.File[min(44, len(a.File)):] },
 		Names: func(a check.Asked) (names []string) {
@@ -25,7 +26,10 @@ func TestSarvam(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{"request_id": "x", "transcript": words, "language_code": nil})
 			return string(b)
 		},
-	})
+		Least: []string{"language_code", "model"},
+	}
+	check.Ear(t, s)
+	check.Plain(t, s)
 }
 
 // English words in another language stay in their own letters.
@@ -63,6 +67,49 @@ func TestWhichLanguageItIsTold(t *testing.T) {
 	} {
 		if code, mixed := language(c.speaks); code != c.code || mixed != c.mixed {
 			t.Errorf("%v: %s, %v, want %s, %v", c.speaks, code, mixed, c.code, c.mixed)
+		}
+	}
+}
+
+func TestSarvamSpeaks(t *testing.T) {
+	t.Parallel()
+	check.Voice(t, check.Server{
+		Provider: Provider, Path: "/text-to-speech", Header: "api-subscription-key: ", Whole: true,
+		Text: func(a check.Asked) string {
+			var is struct {
+				Text     string
+				Language string `json:"language_code"`
+				Speaker  string
+				Rate     int    `json:"speech_sample_rate"`
+				Codec    string `json:"output_audio_codec"`
+			}
+			_ = json.Unmarshal(a.File, &is)
+			if is.Language != "en-IN" || is.Rate != speech.Says || is.Codec != "wav" {
+				t.Errorf("it is asked %+v", is)
+			}
+			return is.Text
+		},
+		Named: func(a check.Asked) string {
+			var is struct{ Speaker string }
+			_ = json.Unmarshal(a.File, &is)
+			return is.Speaker
+		},
+		Loose: true,
+		Speaks: func(_ http.ResponseWriter, parts [][]byte, put func([]byte)) {
+			var files [][]byte
+			for _, p := range parts { // each is a file of its own
+				b := speech.WAV(p)
+				binary.LittleEndian.PutUint32(b[24:], speech.Says)
+				files = append(files, b)
+			}
+			b, _ := json.Marshal(map[string]any{"request_id": "x", "audios": files})
+			put(b)
+		},
+	})
+	for _, l := range speech.Languages { // each it says it has
+		code, _ := language([]string{l.Code})
+		if Provider.Says.In(Provider.Says.Models[0], l.Code) && names[speech.Base([]string{code})] == "" {
+			t.Errorf("nobody speaks %s", l.Name)
 		}
 	}
 }

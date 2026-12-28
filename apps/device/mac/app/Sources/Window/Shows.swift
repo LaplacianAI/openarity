@@ -151,18 +151,20 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	public var says: String
 	public var here: Bool?
 	public var models: [String]?
+	public var others: [String]?
 	public var key: Bool?
 	public var last: String?
 	public var wants: String?
 	public var `where`: String?
 	public var at: Bool?
 
-	public init(id: String, name: String, says: String, here: Bool? = nil, models: [String]? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
+	public init(id: String, name: String, says: String, here: Bool? = nil, models: [String]? = nil, others: [String]? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
 		self.id = id
 		self.name = name
 		self.says = says
 		self.here = here
 		self.models = models
+		self.others = others
 		self.key = key
 		self.last = last
 		self.wants = wants
@@ -296,7 +298,7 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, key, `where`, speak, names }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names }
 
 	public var `do`: Deed
 	public var text: String?

@@ -1,0 +1,320 @@
+package speech
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// loud is a voice and a loudspeaker: each letter lasts 50 ms, and the first sound of a
+// sentence takes a while to be made.
+type loud struct {
+	takes time.Duration
+	fails error
+
+	mu    sync.Mutex
+	soft  bool
+	made  []string // "en-IN: Hello."
+	heard []heardAt
+	quiet []time.Duration // the gaps between two
+	began time.Time
+	last  time.Time
+}
+
+type heardAt struct {
+	words string
+	from  time.Duration
+	whole bool
+}
+
+const letter = 50 * time.Millisecond
+
+func (l *loud) Say(ctx context.Context, words, language string) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		l.mu.Lock()
+		l.made = append(l.made, language+": "+words)
+		l.mu.Unlock()
+		select {
+		case <-time.After(l.takes):
+		case <-ctx.Done():
+			yield(nil, ctx.Err())
+			return
+		}
+		if l.fails != nil {
+			yield(nil, l.fails)
+			return
+		}
+		for _, r := range words {
+			if !yield([]byte(string(r)), nil) {
+				return
+			}
+		}
+	}
+}
+
+func (l *loud) Soft(yes bool) { l.soft = yes }
+
+func (l *loud) Play(ctx context.Context, sound iter.Seq2[[]byte, error]) error {
+	at := -1
+	for b, err := range sound {
+		if err != nil {
+			return err
+		}
+		l.mu.Lock()
+		if at < 0 {
+			at = len(l.heard)
+			l.heard = append(l.heard, heardAt{from: time.Since(l.began)})
+			if !l.last.IsZero() {
+				l.quiet = append(l.quiet, time.Since(l.last))
+			}
+		}
+		l.heard[at].words += string(b)
+		l.mu.Unlock()
+		select {
+		case <-time.After(letter):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		l.mu.Lock()
+		l.last = time.Now()
+		l.mu.Unlock()
+	}
+	if at >= 0 {
+		l.mu.Lock()
+		l.heard[at].whole = true
+		l.mu.Unlock()
+	}
+	return nil
+}
+
+func speaking(l *loud) (*Speaking, *[]error) {
+	l.began = time.Now()
+	var failed []error
+	return &Speaking{Voice: l, Speaker: l, Speaks: func() []string { return []string{"en-IN", "ta-IN"} }, Failed: func(err error) { failed = append(failed, err) }}, &failed
+}
+
+func (l *loud) words() (all []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, h := range l.heard {
+		all = append(all, h.words)
+	}
+	return all
+}
+
+// passes is so much time, and all that happens in it.
+func passes(d time.Duration) {
+	time.Sleep(d)
+	synctest.Wait()
+}
+
+// It is read out while it is written, the first three sentences of it, with no gap between
+// two but the first.
+func TestAnAnswerIsReadOut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: 200 * time.Millisecond}
+		s, failed := speaking(l)
+		for _, more := range []string{"On", " it. Pri", "ya asks about Friday. It is ", "“வெள்ளி” there. She waits. And ", "so on."} {
+			s.Writes("a", more)
+			passes(100 * time.Millisecond)
+		}
+		s.Whole("a")
+		if !s.On() {
+			t.Error("it is silent")
+		}
+		passes(10 * time.Second)
+		if want := []string{"On it.", "Priya asks about Friday.", "It is “வெள்ளி” there."}; !slices.Equal(l.words(), want) {
+			t.Errorf("it said %q, want %q", l.words(), want)
+		}
+		if first := l.heard[0].from; first != 300*time.Millisecond { // it was whole after 0.1 s
+			t.Errorf("it began after %s", first)
+		}
+		if gap := slices.Max(l.quiet); gap > 20*time.Millisecond {
+			t.Errorf("between two it was silent for %s", l.quiet)
+		}
+		if s.On() || len(*failed) != 0 {
+			t.Errorf("it goes on: %v, failed: %v", s.On(), *failed)
+		}
+		s.Writes("b", "ப்ரியா காத்திருக்கிறார்.\n")
+		s.Whole("b")
+		passes(10 * time.Second)
+		if last := l.made[len(l.made)-1]; last != "ta-IN: ப்ரியா காத்திருக்கிறார்." {
+			t.Errorf("it is said as %q", last)
+		}
+	})
+}
+
+// They talk: it is silent at once, and says no more of that. What comes later is said again.
+func TestItIsSilentOnceTheyTalk(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: 100 * time.Millisecond}
+		s, failed := speaking(l)
+		s.Writes("a", "This is a long sentence. And one more.\n")
+		passes(500 * time.Millisecond)
+		began := time.Now()
+		s.Silent()
+		synctest.Wait()
+		if quiet := l.last.Sub(began); quiet > letter || s.On() {
+			t.Errorf("it is silent %s later", quiet)
+		}
+		s.Writes("a", "It goes on here.\n")
+		s.Whole("a")
+		passes(5 * time.Second)
+		if got := l.words(); len(got) != 1 || l.heard[0].whole {
+			t.Errorf("it said %q", got)
+		}
+		s.Writes("b", "Something new.\n")
+		passes(5 * time.Second)
+		if got := l.words(); len(got) != 2 || got[1] != "Something new." || len(*failed) != 0 {
+			t.Errorf("then it said %q (%v)", got, *failed)
+		}
+		s.Silent() // with nothing said it is as silent
+	})
+}
+
+// A new message has what waits of an older one left out, but for the one that is said.
+func TestOneMessageAfterTheOther(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: 100 * time.Millisecond}
+		s, _ := speaking(l)
+		s.Writes("a", "One is said. Two is as well.\n")
+		passes(300 * time.Millisecond)
+		s.Writes("b", "Nobody hears this.\n")
+		s.Writes("c", "Three comes next.\n")
+		s.Writes("b", "Nor that.\n")
+		passes(20 * time.Second)
+		if want := []string{"One is said.", "Two is as well.", "Three comes next."}; !slices.Equal(l.words(), want) {
+			t.Errorf("it said %q, want %q", l.words(), want)
+		}
+	})
+}
+
+// An agent says something and goes to work. The last sentence of that is said all the same,
+// once nothing more comes.
+func TestAMessageThatRests(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{}
+		s, _ := speaking(l)
+		s.Writes("a", "I look at")
+		passes(2 * time.Second)
+		s.Writes("a", " what Dr.")
+		passes(2 * time.Second)
+		if s.On() {
+			t.Errorf("half a sentence is said: %q", l.words())
+		}
+		s.Writes("a", " Rao wrote")
+		s.Writes("a", ".")
+		passes(300 * time.Millisecond)
+		if s.On() {
+			t.Error("it does not wait for more")
+		}
+		passes(5 * time.Second)
+		s.Writes("a", " She asks for Friday.")
+		passes(5 * time.Second)
+		if want := []string{"I look at what Dr. Rao wrote.", "She asks for Friday."}; !slices.Equal(l.words(), want) {
+			t.Errorf("it said %q, want %q", l.words(), want)
+		}
+	})
+}
+
+// Where no voice comes they are told once, and the rest of that message is not tried.
+func TestAVoiceThatFails(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		no := errors.New("no voice")
+		l := &loud{takes: 100 * time.Millisecond, fails: no}
+		s, failed := speaking(l)
+		s.Writes("a", "One. Two. Three.\n")
+		passes(5 * time.Second)
+		s.Writes("a", "Four.\n")
+		passes(5 * time.Second)
+		if len(*failed) != 1 || !errors.Is((*failed)[0], no) || len(l.heard) != 0 || s.On() {
+			t.Errorf("they are told %v, and heard %q", *failed, l.words())
+		}
+		l.fails = nil
+		s.Writes("b", "It works again.\n")
+		passes(5 * time.Second)
+		if !slices.Equal(l.words(), []string{"It works again."}) || len(*failed) != 1 {
+			t.Errorf("then they hear %q, and are told %v", l.words(), *failed)
+		}
+	})
+}
+
+// It may be them who talk, or a door. It goes on softly, and begins nothing more until that is
+// known: what was written meanwhile comes then.
+func TestItIsSoftWhileTheyMayTalk(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: 100 * time.Millisecond}
+		s, failed := speaking(l)
+		s.Writes("a", "One is said softly. Two waits.\n")
+		passes(300 * time.Millisecond)
+		s.Holds(true)
+		if !l.soft {
+			t.Error("it is as loud as before")
+		}
+		s.Writes("a", "Three was written meanwhile.\n")
+		passes(5 * time.Second)
+		if got := l.words(); !slices.Equal(got, []string{"One is said softly."}) || !l.heard[0].whole || s.On() {
+			t.Errorf("while they may talk it says %q", got)
+		}
+		s.Holds(false)
+		if passes(10 * time.Second); l.soft {
+			t.Error("it is soft still")
+		}
+		if want := []string{"One is said softly.", "Two waits.", "Three was written meanwhile."}; !slices.Equal(l.words(), want) || len(*failed) != 0 {
+			t.Errorf("it said %q, want %q (%v)", l.words(), want, *failed)
+		}
+		s.Holds(false) // with nothing to say it says nothing
+		s.Holds(true)
+		s.Writes("b", "They said something new. So this is over.\n")
+		s.Silent()
+		s.Holds(false)
+		if passes(5 * time.Second); len(l.words()) != 3 || s.On() {
+			t.Errorf("then it says %q", l.words())
+		}
+		s.Writes("c", "And this is new.\n")
+		passes(5 * time.Second)
+		if got := l.words(); len(got) != 4 || got[3] != "And this is new." {
+			t.Errorf("at last it says %q", got)
+		}
+	})
+}
+
+// What it says comes back out of the loudspeaker, so it is known for a while.
+func TestWhatItSaidOfLate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{}
+		s, _ := speaking(l)
+		began := time.Now()
+		if is := s.Said(began); is != "" {
+			t.Errorf("it said %q before it said anything", is)
+		}
+		s.Writes("a", "One is over. Two goes on.\n")
+		passes(200 * time.Millisecond)
+		if is := s.Said(time.Now()); is != "One is over." {
+			t.Errorf("at first it says %q", is)
+		}
+		passes(700 * time.Millisecond)
+		if is := s.Said(began); is != "One is over. Two goes on." {
+			t.Errorf("since the beginning it says %q", is)
+		}
+		if is := s.Said(time.Now()); is != "Two goes on." {
+			t.Errorf("just now it says %q", is)
+		}
+		passes(5 * time.Second)
+		if is := s.Said(time.Now().Add(-time.Second)); is != "" {
+			t.Errorf("long after that it says %q", is)
+		}
+	})
+}

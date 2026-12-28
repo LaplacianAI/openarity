@@ -18,6 +18,8 @@ import (
 // picks is what they chose of who does the smaller jobs, and what is known of them.
 type picks struct {
 	kept map[string]string        // the last letters of each key that is kept, by whose it is
+	has  map[string][]offer.Model // which models one has, as far as it was asked
+	asks map[string]func()        // ends that somebody is asked for them
 	whys map[providers.Job]string // why the one they chose does not do it
 	try  *Try
 	ends func() // the try
@@ -65,9 +67,10 @@ func (s *Shell) recalls(ctx context.Context) {
 
 // takes has it be as they chose from now on. Whoever cannot do it is told of.
 func (s *Shell) takes(c providers.Chosen) {
-	hearing, deciding := s.o.Who.Choose(c)
-	s.instead(providers.Hears, hearing)
-	s.instead(providers.Decides, deciding)
+	not := s.o.Who.Choose(c)
+	for _, job := range providers.Jobs {
+		s.instead(job, not[job])
+	}
 }
 
 // instead tells them why whoever they chose does not do a job, and who does meanwhile. With
@@ -97,6 +100,10 @@ func (s *Shell) lacks(job providers.Job, e Entry) {
 // meanwhile is who does a job while the one they chose does not. The lock is held.
 func (s *Shell) meanwhile(job providers.Job) string {
 	switch here := s.comes(job) >= 0; {
+	case job == providers.Says && s.voices(s.o.Who.Chosen().Speaks) != "":
+		return "This computer reads out meanwhile."
+	case job == providers.Says:
+		return "Answers are on the screen meanwhile."
 	case job == providers.Hears && here:
 		return "This computer hears you meanwhile."
 	case job == providers.Hears:
@@ -122,6 +129,8 @@ func (s *Shell) pick(ctx context.Context, d Does) {
 			s.ends()
 			s.keeps(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
 		}
+	case DoHas:
+		s.looks(ctx, c, d.By)
 	case DoKey:
 		if away {
 			s.keyed(c, d.By, d.Key)
@@ -132,6 +141,7 @@ func (s *Shell) pick(ctx context.Context, d Does) {
 				c.Where = map[string]string{}
 			}
 			c.Where[d.By] = strings.TrimSpace(d.Text)
+			s.change(func() { delete(s.picks.has, d.By) })
 			s.keeps(c)
 		}
 	case DoSpeak:
@@ -147,12 +157,42 @@ func (s *Shell) pick(ctx context.Context, d Does) {
 	case DoNames:
 		c.Alone = !d.Yes
 		s.keeps(c)
+	case DoRead:
+		if c.Quiet = !d.Yes; c.Quiet {
+			s.hush()
+		}
+		s.keeps(c)
 	case DoTry:
 		s.ends()
 		if d.Yes {
 			s.tries(ctx, c, d)
 		}
 	}
+}
+
+// looks finds out which models one has, and puts them on show. It does not wait. Where that one
+// does not tell, those that are known here stay on show.
+func (s *Shell) looks(ctx context.Context, c providers.Chosen, by string) {
+	ctx, end := context.WithCancel(ctx)
+	s.change(func() {
+		if before := s.picks.asks[by]; before != nil {
+			before() // that was with another key, or at another address
+		}
+		s.picks.asks[by] = end
+	})
+	go func() {
+		defer end()
+		has, err := s.o.Who.Has(ctx, c, by)
+		if err != nil {
+			return // they see at a try what is wrong
+		}
+		s.change(func() {
+			if ctx.Err() == nil {
+				s.picks.has[by] = has
+				s.offers()
+			}
+		})
+	}()
 }
 
 // keeps has it be as they chose from now on, also once this app is started again.
@@ -176,6 +216,7 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 	}
 	s.ends()
 	s.change(func() {
+		delete(s.picks.has, by)
 		if delete(s.picks.kept, by); key != "" {
 			s.picks.kept[by] = key.Last()
 		}
@@ -183,13 +224,13 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 	})
 	was := c
 	if p, _ := providers.Find(by); key == "" && !p.At {
-		for _, job := range []providers.Job{providers.Hears, providers.Decides} {
+		for _, job := range providers.Jobs {
 			if c.Of(job).By == by {
 				c = c.With(job, providers.Choice{})
 			}
 		}
 	}
-	if was.Hears.By == by || was.Decides.By == by {
+	if slices.ContainsFunc(providers.Jobs, func(job providers.Job) bool { return was.Of(job).By == by }) {
 		s.keeps(c)
 	}
 }
@@ -201,6 +242,10 @@ func (s *Shell) offers() {
 	}
 	c := s.o.Who.Chosen()
 	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Alone, Try: s.picks.try}
+	if s.reads != nil {
+		says := s.work(providers.Says, c)
+		s.now.Models.Says, s.now.Models.Reads = &says, !c.Quiet
+	}
 	if s.now.Voice != nil {
 		hears := s.work(providers.Hears, c)
 		s.now.Models.Hears = &hears
@@ -216,6 +261,10 @@ func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 		w.By = cmp.Or(w.By, providers.Here)
 		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Models[i].Name, Says: s.coming[i].says(s.o.Models[i].Size), Here: true})
 	}
+	if in := s.voices(c.Speaks); job == providers.Says && in != "" {
+		w.By = cmp.Or(w.By, providers.Here)
+		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Voices, Says: in, Here: true})
+	}
 	if job == providers.Decides {
 		w.By = cmp.Or(w.By, providers.Rules)
 		w.Who = append(w.Who, Who{ID: providers.Rules, Name: "Rules only", Says: "No model. You are asked more often", Here: true})
@@ -225,7 +274,7 @@ func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 		who, is := s.who(p, job, c)
 		switch {
 		case !is:
-		case p.At || p.Hears != nil && p.Hears.For != "" && !slices.ContainsFunc(c.Speaks, func(code string) bool { return strings.HasSuffix(code, "-"+p.Hears.For) }):
+		case p.At || job == providers.Says && !speaksOne(p, c.Speaks) || p.Hears != nil && p.Hears.For != "" && !slices.ContainsFunc(c.Speaks, func(code string) bool { return strings.HasSuffix(code, "-"+p.Hears.For) }):
 			last = append(last, who)
 		default:
 			others = append(others, who)
@@ -233,6 +282,26 @@ func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 	}
 	w.Who = slices.Concat(w.Who, others, last)
 	return w
+}
+
+// speaksOne is whether one has a voice for a language that they speak.
+func speaksOne(p offer.Provider, speaks []string) bool {
+	return p.Says != nil && slices.ContainsFunc(speaks, func(l string) bool {
+		return slices.ContainsFunc(p.Says.Models, func(m string) bool { return p.Says.In(m, l) })
+	})
+}
+
+// voices is which voices this computer has for what they speak: "Rishi for English, Vani for
+// Tamil".
+func (s *Shell) voices(speaks []string) string {
+	var all []string
+	for _, l := range speech.Languages {
+		if name := s.o.Who.VoiceFor(l.Code); name != "" && slices.Contains(speaks, l.Code) {
+			in, _, _ := strings.Cut(l.Name, " (")
+			all = append(all, name+" for "+in)
+		}
+	}
+	return strings.Join(all, ", ")
 }
 
 // who is one that is somewhere else, if it does that job.
@@ -247,9 +316,15 @@ func (s *Shell) who(p offer.Provider, job providers.Job, c providers.Chosen) (Wh
 		w.Says, w.Models = p.Hears.Says, p.Hears.Models
 	case job == providers.Decides && p.Decides != nil:
 		w.Says, w.Models = p.Decides.Says, p.Decides.Models
+	case job == providers.Says && p.Says != nil:
+		w.Says, w.Models, w.Voiced = p.Says.Says, p.Says.Models, p.Says.Voiced
+		for _, v := range providers.Speakers(s.picks.has[p.ID]) {
+			w.Voices = append(w.Voices, AVoice{ID: v.Name, Name: cmp.Or(Clean(v.Called), v.Name), Of: v.Of})
+		}
 	default:
 		return w, false
 	}
+	w.Models, w.Others = providers.Models(job, w.Models, s.picks.has[p.ID])
 	return w, true
 }
 

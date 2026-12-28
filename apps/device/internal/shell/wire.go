@@ -61,10 +61,12 @@ type Voice struct {
 	Words string `json:"words,omitempty"`
 }
 
-// Models is who hears them, and who makes the small decisions.
+// Models is who hears them, who makes the small decisions, and who reads answers out.
 type Models struct {
 	Hears   *Work `json:"hears,omitempty"` // none where there is no microphone
 	Decides Work  `json:"decides"`
+	Says    *Work `json:"says,omitempty"`  // who reads answers out; none where nothing can be heard
+	Reads   bool  `json:"reads,omitempty"` // and whether anybody does
 	// Speaks is what they speak of Languages, by its codes: what they speak most, and what
 	// they mix it with.
 	Speaks    []string          `json:"speaks"`
@@ -90,9 +92,15 @@ type Who struct {
 	Name string `json:"name"`
 	Says string `json:"says"` // what there is to say of it
 	Here bool   `json:"here,omitempty"`
-	// Models are those of its own they may choose from, the usual one first. With none they
-	// name one.
+	// Models are those of its own that do this job, the usual one first, and Others what else
+	// it has: nobody says what these do. They may also name one that is in neither.
 	Models []string `json:"models,omitempty"`
+	Others []string `json:"others,omitempty"`
+	// Voices are those that one speaks with who reads answers out, as far as it tells. One of
+	// them, or any other, is named after the model, with a blank between; with none it takes a
+	// usual one. Voiced is that each of its models is a voice, and has none beside it.
+	Voices []AVoice `json:"voices,omitempty"`
+	Voiced bool     `json:"voiced,omitempty"`
 	// Key is that one is kept for it, and Last its last letters. Wants is what else it has to
 	// know, and Where what it is. At is that this is where it is, and that it may want no key.
 	Key   bool   `json:"key,omitempty"`
@@ -102,12 +110,21 @@ type Who struct {
 	At    bool   `json:"at,omitempty"`
 }
 
+// AVoice is a voice, and what people call it. Of is the model that it speaks by, and with none
+// it does by any.
+type AVoice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Of   string `json:"of,omitempty"`
+}
+
 // Went is how a try went.
 type Went string
 
 const (
 	WentOn      Went = "on"      // it goes on
 	WentListens Went = "listens" // and they are to say something
+	WentSpeaks  Went = "speaks"  // and they are to listen
 	WentWell    Went = "well"
 	WentLate    Went = "late" // well, and too late to be of much use
 	WentNot     Went = "not"
@@ -237,10 +254,13 @@ const (
 
 	DoPick  = "pick"  // By does a job from now on, by its model Text
 	DoTry   = "try"   // By does it once, or, with no Yes, need not any more
+	DoHas   = "has"   // they look at which models By has
 	DoKey   = "key"   // Key opens By. With none the one that is kept is taken away
 	DoWhere = "where" // By has to know Text as well (Who.Wants)
 	DoSpeak = "speak" // they speak the languages Text, by their codes
 	DoNames = "names" // names of the window in front go to one that hears them elsewhere, or do not
+	DoRead  = "read"  // answers are read out, or are not
+	DoHush  = "hush"  // the one that is read out is not to go on
 )
 
 // asks is a question as it is shown.

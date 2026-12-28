@@ -31,10 +31,10 @@ import Testing
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
 				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
-				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], key: true, last: "3f2a"),
+				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], key: true, last: "3f2a"),
 				Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", where: "https://gateway.example.com", at: true),
 			]),
-			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], others: ["large"], key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
 			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
 			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic")
 		))
@@ -54,7 +54,7 @@ import Testing
 			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
-			Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
+			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
 		let want = try String(contentsOf: Self.shared.appending(path: "does.jsonl"), encoding: .utf8).split(separator: "\n").map { try read(Data($0.utf8)) }
@@ -593,16 +593,39 @@ import Testing
 		#expect(!Draft(place: "a").opens(Self.gateway) && !Draft(model: "m").opens(Self.gateway) && Draft(place: "a", model: "m").opens(Self.gateway)) // which may want no key
 	}
 
+	/// It is asked which models it has as soon as that can be. A new one is there to choose
+	/// then, and one that is in no list is there by its name.
+	@Test func whichModelsOneHas() async throws {
+		var there = Self.gateway
+		#expect(!there.open && !Self.sarvam.open && Self.cloudflare.open)
+		there.where = "https://gateway.example.com"
+		#expect(there.open && !there.lists && Self.sarvam.lists)
+		there.others = ["brand-new"]
+		#expect(there.lists)
+		for (id, asked) in [("typesafe", true), ("gateway", false)] {
+			let b = try beneath()
+			b.core.start()
+			await b.until("it is there") { b.core.shows.models != nil }
+			let m = Model(core: b.core)
+			let u = page(m, One(model: m, job: .decides, id: id))
+			defer { u.panel.orderOut(nil) }
+			if asked { await b.until("it is asked") { b.file("told").contains("has") } }
+			try await Task.sleep(for: .milliseconds(100))
+			#expect(b.file("told").contains(id) == asked)
+			b.core.stop()
+		}
+	}
+
 	/// Each is told once, and the key is nowhere here after that.
 	@Test func whatTheyWroteIsTold() {
 		var draft = Draft(key: "a key", place: "a1", model: "m")
 		let first = draft.gives(to: Self.cloudflare)
-		#expect(first == [Does(.key, by: "cloudflare", key: "a key"), Does(.where, text: "a1", by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
+		#expect(first == [Does(.key, by: "cloudflare", key: "a key"), Does(.where, text: "a1", by: "cloudflare"), Does(.has, by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
 		var known = Self.cloudflare
 		known.where = "a1"
 		#expect(draft.gives(to: known).isEmpty)
 		draft.place = ""
-		#expect(draft.gives(to: known) == [Does(.where, text: "", by: "cloudflare")])
+		#expect(draft.gives(to: known) == [Does(.where, text: "", by: "cloudflare"), Does(.has, by: "cloudflare")])
 	}
 
 	@Test func whatIsSaidOfThem() {
@@ -673,7 +696,7 @@ import Testing
 		let u = Unseen(Settings(model: m), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
 		defer { u.panel.orderOut(nil) }
 		try await Task.sleep(for: .milliseconds(200))
-		#expect(b.file("told").isEmpty)
+		#expect(!b.file("told").contains("try"))
 		m.page = .apps
 		await b.until("it is told") { b.file("told").contains("try") }
 		#expect(!b.file("told").contains("yes"))
