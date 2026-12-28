@@ -8485,7 +8485,8 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8602,7 +8603,8 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -12184,7 +12186,8 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12311,7 +12314,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -26299,7 +26303,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26416,7 +26421,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -37593,7 +37599,8 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37716,7 +37723,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
