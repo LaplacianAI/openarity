@@ -153,6 +153,9 @@ func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 	if !strings.Contains(rules, mark+" press 12") || strings.Contains(rules, "%!") || !slices.ContainsFunc(reqs[0].Tools, func(tl agent.Tool) bool { return tl.Name == LookToolName }) {
 		t.Error("it is not told how to work a computer")
 	}
+	if !strings.Contains(rules, "You can see their screen: look shows you") {
+		t.Error("it is not told that it can see: asked, it says that it cannot, and never looks")
+	}
 	if first := textOf(reqs[0].Messages); !strings.Contains(first, "In front of them now:") || !strings.Contains(first, "gate code is 5521") {
 		t.Errorf("the window did not come with their words:\n%s", first)
 	}

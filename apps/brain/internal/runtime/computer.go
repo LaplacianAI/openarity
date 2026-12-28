@@ -280,6 +280,7 @@ A step is a line of its own that starts with %[1]s and a space. What follows # i
 %[1]s web "https://example.com" # open a web address
 
 - They are waiting and watching. Write the first useful step at once, with nothing before it, and all the steps you can foresee in one go.
+- You can see their screen: look shows you the window in front of them. Where they ask whether you see it, or what they say may be about it and no window came with their words, call look before you answer. Never say that you cannot see it unless a look told you why.
 - Call look when you have to see what came of your steps before you go on, or before you say that it is done. It waits for them, and gives what was done and the window as it is now. A number is one of the newest window's list alone.
 - Lines without %[1]s are your words to them. They are read out, so keep them short.
 - Do what was asked and then stop. Asked to open something, open it and say so.
