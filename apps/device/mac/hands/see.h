@@ -20,6 +20,7 @@ enum { see_no_leave = -1, see_no_window = -2, see_too_late = -3 };
 // for macOS, for so many seconds at most, and is no call for the first thread.
 see_picture see_window(int pid, double seconds);
 int see_allowed(void);
+int see_whose(CGPoint at); // the program that a click there is for, or 0
 void see_ask(void);
 
 enum { mouse_click = 1, mouse_right, mouse_hover, mouse_drag, mouse_wheel };

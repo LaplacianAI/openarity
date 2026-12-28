@@ -25,6 +25,17 @@ static CGWindowID front(int pid, CGRect *where) {
 	return found;
 }
 
+// What only shows something, as our own ring, lets the mouse through, and is passed over by macOS.
+int see_whose(CGPoint at) {
+	@autoreleasepool {
+		NSPoint from = NSMakePoint(at.x, CGDisplayBounds(CGMainDisplayID()).size.height - at.y); // that call counts from below
+		NSInteger number = [NSWindow windowNumberAtPoint:from belowWindowWithWindowNumber:0];
+		if (number <= 0) return 0;
+		NSArray *one = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)number));
+		return [[one.firstObject objectForKey:(id)kCGWindowOwnerPID] intValue];
+	}
+}
+
 static see_picture dots(CGImageRef image) {
 	see_picture p = {0};
 	p.wide = (int)CGImageGetWidth(image);

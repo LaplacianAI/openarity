@@ -41,6 +41,9 @@ func (mac) Allow(ctx context.Context) error {
 	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Run()
 }
 
+// MaySee is whether macOS lets it take pictures.
+func (mac) MaySee() bool { return ofmac.SeeAllowed() }
+
 // AllowPictures is as Allow, for pictures of windows. This app may take them once it is started again.
 func (mac) AllowPictures(ctx context.Context) error {
 	if !askedToSee.Swap(true) && !ofmac.SeeAllowed() {

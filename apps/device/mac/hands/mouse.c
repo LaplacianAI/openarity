@@ -34,35 +34,8 @@ static void post(CGEventType type, CGPoint at, CGMouseButton button, int count) 
 	sent = now();
 }
 
-// uppermost is whether of all windows that lie there the first is the program's.
-static int uppermost(int pid, CGPoint at) {
-	int is = 0;
-	CFArrayRef all = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-	for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {
-		CFDictionaryRef w = CFArrayGetValueAtIndex(all, i), box = CFDictionaryGetValue(w, kCGWindowBounds);
-		CFNumberRef owner = CFDictionaryGetValue(w, kCGWindowOwnerPID);
-		CGRect r;
-		int whose = 0;
-		if (!box || !owner || !CGRectMakeWithDictionaryRepresentation(box, &r) || !CGRectContainsPoint(r, at)) continue;
-		CFNumberGetValue(owner, kCFNumberIntType, &whose);
-		is = whose == pid;
-		break;
-	}
-	if (all) CFRelease(all);
-	return is;
-}
-
-// isfree is whether nothing of another program lies there. An app that draws itself may not tell
-// that the place is its own, and what lies uppermost may let the mouse through: one of both is enough.
-static int isfree(int pid, CGPoint at) {
-	if (uppermost(pid, at)) return 1;
-	AXUIElementRef every = AXUIElementCreateSystemWide(), there = NULL;
-	pid_t whose = 0;
-	if (AXUIElementCopyElementAtPosition(every, at.x, at.y, &there) == kAXErrorSuccess && there) AXUIElementGetPid(there, &whose);
-	if (there) CFRelease(there);
-	CFRelease(every);
-	return whose == pid;
-}
+// isfree is whether a click there is one in the program.
+static int isfree(int pid, CGPoint at) { return see_whose(at) == pid; }
 
 int mouse_does(int pid, int what, CGPoint at, CGPoint to, int times, int by) {
 	if (!isfree(pid, at) || (what == mouse_drag && !isfree(pid, to))) return 1;

@@ -9,10 +9,15 @@ struct Question: View {
 
 	var body: some View {
 		Card(model: model) {
-			VStack(alignment: .leading, spacing: 4) {
-				if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
-				Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
+			let picture = Pictured(ask.spot)
+			HStack(spacing: 11) {
+				picture
+				VStack(alignment: .leading, spacing: 4) {
+					if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
+					Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
+				}
 			}
+			if picture != nil { Text("This Mac knows it by its picture alone. It may send, delete or pay.").font(.small12).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
 			if let body = ask.body, !body.isEmpty { Along(parts: body).id(ask.id) } // each from its top
 			if let small = ask.small { Text(small).font(.small12).foregroundStyle(Look.glow).fixedSize(horizontal: false, vertical: true) }
 			HStack(spacing: 9) {

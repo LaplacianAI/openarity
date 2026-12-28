@@ -92,6 +92,14 @@ struct Apps: View {
 					Row(app: app.name, title: app.name, text: app.may ? "since \(Self.day(app.since))" : "you said not now") {
 						Switch(on: app.may, label: app.name) { model.core.does(Does(.app, text: app.name, yes: $0)) }
 					}
+					if app.may {
+						HStack {
+							Text(Self.sees(app)).font(.small12).foregroundStyle(Look.dim)
+							Spacer(minLength: 8)
+							Switch(on: app.sees == true, label: "Agents may see the window of \(app.name)") { model.core.does(Does(.sees, text: app.name, yes: $0)) }.controlSize(.mini)
+						}
+						.padding(EdgeInsets(top: 0, leading: 54, bottom: 10, trailing: 13))
+					}
 				}
 			}
 			Rows(title: "Never", small: "whoever asks") {
@@ -101,6 +109,9 @@ struct Apps: View {
 		}
 		.opacity(now.may && now.allowed ? 1 : 0.55)
 	}
+
+	/// What the second switch is for: a picture of the window, where its names are not enough.
+	static func sees(_ app: App) -> String { "They may see its window" + (app.seen == true || app.sees == true ? "" : ". Not needed so far") }
 
 	/// A day has no hour, so it is the same one in each part of the world.
 	static func day(_ since: String) -> String {
