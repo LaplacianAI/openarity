@@ -8,10 +8,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
-// stepsIn is how long one that is somewhere else has to hear them, before the ear on this
-// computer does.
-const stepsIn = 2 * time.Second
-
 var errDeaf = errors.New("nobody hears you yet")
 
 // Ear is whoever hears them now.
@@ -52,11 +48,11 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 		return e.hearsHere(ctx, sound, how, errDeaf)
 	}
 	told, began := how, time.Now()
-	if chosen.Alone {
+	if chosen.Nameless {
 		told.Names = nil
 	}
 	hears := func(ctx context.Context) (string, bool, error) {
-		in, done := context.WithTimeout(ctx, stepsIn)
+		in, done := e.farFor(ctx)
 		defer done()
 		words, unsure, err := f.by.Words(in, sound, told)
 		if ctx.Err() != nil {

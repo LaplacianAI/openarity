@@ -38,7 +38,7 @@ func TestWhatIsPlayedIsHeard(t *testing.T) {
 	}
 	ctx, mute := context.WithCancel(t.Context())
 	defer mute()
-	hears, err := (&Microphone{}).Listen(ctx, false)
+	hears, err := (&Microphone{}).Listen(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

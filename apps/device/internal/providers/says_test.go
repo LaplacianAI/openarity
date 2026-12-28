@@ -162,7 +162,7 @@ func TestNobodyWaitsForAVoiceThatFailed(t *testing.T) {
 			t.Errorf("they are told %q", *told)
 		}
 		ended := there.ended
-		for range s.Voice().Say(t.Context(), "Hello.", "en-IN") {
+		for range s.Voice().Say(t.Context(), "Hello.", "en-IN") { //nolint:errcheck // that is not what this is about
 			break
 		}
 		if there.ended != ended+1 {
@@ -190,7 +190,7 @@ func TestAVoiceIsChosen(t *testing.T) {
 		}
 	}
 	for by, own := range map[string]bool{"elevenlabs": false, "": true, Here: true} {
-		if one, err := s.Alone(Chosen{Says: Choice{By: by}}); err != nil || (one.own.Voice != nil) != own {
+		if one, err := s.Once(Chosen{Says: Choice{By: by}}); err != nil || (one.own.Voice != nil) != own {
 			t.Errorf("at a try of %q this computer speaks: %v (%v)", by, one.own.Voice != nil, err)
 		}
 	}

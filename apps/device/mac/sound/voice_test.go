@@ -68,7 +68,7 @@ func TestAVoiceEndsAtOnce(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	over := make(chan int, 4)
+	over := make(chan int, 12)
 	for range cap(over) {
 		go func() {
 			bytes := 0

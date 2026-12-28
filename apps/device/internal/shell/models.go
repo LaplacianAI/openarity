@@ -33,6 +33,9 @@ type coming struct {
 	why    string
 }
 
+// there is whether all of it is here.
+func (c coming) there() bool { return c.why == "" && c.at == c.of }
+
 // helps has the models come, and run, until ctx ends. Nobody waits for them: the rules
 // decide alone until then, and people type.
 func (s *Shell) helps(ctx context.Context) {

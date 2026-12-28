@@ -5,6 +5,7 @@ package providers
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -69,8 +70,8 @@ type Chosen struct {
 	Says    Choice   `json:"says"`
 	Quiet   bool     `json:"quiet,omitempty"`  // no answer is read out
 	Speaks  []string `json:"speaks,omitempty"` // speech.How.Languages
-	// Alone is that no name of what is on the screen goes to one that hears elsewhere.
-	Alone bool `json:"alone,omitempty"`
+	// Nameless is that no name that may come up goes to one that hears them elsewhere.
+	Nameless bool `json:"nameless,omitempty"`
 	// Where is what one has to know beside its key, by its ID: the address of a gateway, or
 	// whose account it is.
 	Where map[string]string `json:"where,omitempty"`
@@ -118,6 +119,7 @@ type Set struct {
 	// Told hears of one that is somewhere else once it fails, and once it works again, with
 	// no error. It is set before anybody is asked.
 	Told func(job Job, who string, err error)
+	once bool // this is a try (Once)
 
 	mu      sync.Mutex
 	chosen  Chosen
@@ -144,10 +146,11 @@ func New(own Own, key func(string) (keys.Secret, error)) *Set {
 	return &Set{own: own, key: key, Told: func(Job, string, error) {}, changed: make(chan struct{}), took: map[Job]time.Duration{}}
 }
 
-// Alone is one with these alone, for a try of them: where one that is somewhere else does
-// not answer, nobody steps in.
-func (s *Set) Alone(c Chosen) (*Set, error) {
+// Once is one for a try of these: where one that is somewhere else does not answer nobody
+// steps in, and it has all the time that it is given.
+func (s *Set) Once(c Chosen) (*Set, error) {
 	one := New(Own{}, s.key)
+	one.once = true
 	if _, away := Find(c.Hears.By); !away {
 		one.own.Ear = s.own.Ear
 	}
@@ -261,10 +264,11 @@ func (s *Set) done(job Job, began time.Time) {
 	s.took[job] = time.Since(began)
 }
 
-// worked is whether one that is somewhere else answered.
+// worked is whether one that is somewhere else answered. Of one that does the job no more by
+// now nobody is told.
 func worked[T any](s *Set, f *far[T], err error) {
 	s.mu.Lock()
-	news := f.fails != (err != nil)
+	news := f.fails != (err != nil) && (any(f) == any(s.hears) || any(f) == any(s.decides) || any(f) == any(s.says))
 	f.fails = err != nil
 	s.mu.Unlock()
 	if news {
@@ -287,4 +291,16 @@ func failed[T any](s *Set, f *far[T], find func()) bool {
 		}()
 	}
 	return f.fails
+}
+
+// farMost is how long one that is somewhere else may take before the one on this computer
+// does its job. The next look at what they said allows for that (speech.Hearing).
+const farMost = 2 * time.Second
+
+// farFor ends once it took so long. A try has all the time that it is given.
+func (s *Set) farFor(ctx context.Context) (context.Context, func()) {
+	if s.once {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, farMost)
 }

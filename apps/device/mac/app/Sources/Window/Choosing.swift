@@ -121,11 +121,15 @@ struct Draft: Equatable {
 		(who.wants == nil || !place.isEmpty) && (who.at == true ? !model.isEmpty : who.key == true || !key.isEmpty)
 	}
 
-	/// What of it the program beneath does not know yet. The key is gone from here with that.
+	/// Whether the program beneath knows all of it.
+	func told(_ who: Who) -> Bool { key.isEmpty && place == who.where ?? "" }
+
+	/// What of it the program beneath does not know yet. The key is gone from here with that,
+	/// and comes after the place: it is for the one that is there.
 	mutating func gives(to who: Who) -> [Does] {
 		var out: [Does] = []
-		if !key.isEmpty { out.append(Does(.key, by: who.id, key: key)) }
 		if place != who.where ?? "" { out.append(Does(.where, text: place, by: who.id)) }
+		if !key.isEmpty { out.append(Does(.key, by: who.id, key: key)) }
 		key = ""
 		if !out.isEmpty { out.append(Does(.has, by: who.id)) } // which may be other models now
 		return out
@@ -145,6 +149,7 @@ struct One: View {
 	let job: Job
 	let id: String
 	@State private var draft = Draft()
+	@State private var asks = false
 
 	private var now: Models? { model.core.shows.models }
 	private var work: Work? { now?.of(job) }
@@ -166,8 +171,18 @@ struct One: View {
 				}
 				Field(name: "Key", hint: who.key == true ? "••••••••••••\(who.last ?? "")" : who.at == true ? "if it wants one" : "paste it here", text: $draft.key, secret: true, does: gives) {
 					if who.key == true, draft.key.isEmpty {
-						Button { model.core.does(Does(.key, by: id)) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
+						Button { asks = true } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
 							.buttonStyle(.plain).foregroundStyle(Look.dim).help("Take the key away").accessibilityLabel("Take the key away")
+					}
+				}
+				if asks, who.key == true { // nobody has it but whoever gave it
+					Hair().padding(.leading, 13)
+					Row(title: "Take the key away?", text: "You have to paste it again to use \(who.inside).") {
+						Button("Cancel") { asks = false }.buttonStyle(WindowButton())
+						Button("Take it away") {
+							asks = false
+							model.core.does(Does(.key, by: id))
+						}.buttonStyle(WindowButton(main: true))
 					}
 				}
 				Hair().padding(.leading, 13)
@@ -183,7 +198,7 @@ struct One: View {
 				}
 				if job == .hears {
 					Hair().padding(.leading, 13)
-					Row(title: "Send names from my window", text: "They help it spell. Only from apps your agents may use.") {
+					Row(title: "Send names from my window", text: "They help it spell, as your agents’ names do. Only from apps your agents may use.") {
 						Switch(on: now.names, label: "Send names from my window") { model.core.does(Does(.names, yes: $0)) }
 					}
 				}
@@ -199,7 +214,7 @@ struct One: View {
 	/// The model as it is shown: with none named it is the usual one. No gateway has one.
 	private var chosen: String { draft.model.isEmpty ? who?.at == true ? "" : who?.models?.first ?? "" : draft.model }
 	/// The try, if it is of what stands here.
-	private var ours: Try? { now?.try.flatMap { $0.for == job && $0.by == id && ($0.model ?? "") == draft.model ? $0 : nil } }
+	private var ours: Try? { now?.try.flatMap { $0.for == job && $0.by == id && ($0.model ?? "") == draft.model && who.map(draft.told) == true ? $0 : nil } }
 	private var uses: Bool { work?.by == id && (work?.model ?? "") == draft.model }
 
 	private func gives() {

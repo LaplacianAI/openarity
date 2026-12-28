@@ -92,7 +92,7 @@ func TestWhoSpeaks(t *testing.T) {
 		if !Provider.Says.In(usual, l.Code) {
 			continue
 		}
-		for range Provider.Says.Voice(offer.Access{Model: usual, Address: srv.URL}).Say(t.Context(), "Hello.", l.Code) { //nolint:revive // it is asked by then
+		for range Provider.Says.Voice(offer.Access{Model: usual, Address: srv.URL}).Say(t.Context(), "Hello.", l.Code) { //nolint:errcheck,revive // it is asked by then
 		}
 		if base := speech.Base([]string{l.Code}); model != "aura-2-"+names[base]+"-"+base || names[base] == "" {
 			t.Errorf("%s is spoken by %q", l.Name, model)

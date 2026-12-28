@@ -42,7 +42,11 @@ func (v voice) Say(ctx context.Context, words, language string) iter.Seq2[[]byte
 		began, first := time.Now(), true
 		in2, over := context.WithCancel(ctx)
 		defer over()
-		late := time.AfterFunc(stepsIn, over)
+		late := time.AfterFunc(farMost, func() {
+			if !v.once { // a try has all the time that it is given
+				over()
+			}
+		})
 		for sound, err := range f.by.Say(in2, words, language) {
 			switch {
 			case ctx.Err() != nil:
@@ -67,7 +71,7 @@ func (v voice) Say(ctx context.Context, words, language string) iter.Seq2[[]byte
 
 // begins finds out whether one that is somewhere else speaks again. Nobody hears it.
 func (v voice) begins(ctx context.Context, f *far[speech.Voice], words, language string) {
-	ctx, over := context.WithTimeout(ctx, stepsIn)
+	ctx, over := v.farFor(ctx)
 	defer over()
 	for _, err := range f.by.Say(ctx, words, language) {
 		worked(v.Set, f, err)

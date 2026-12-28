@@ -154,12 +154,13 @@ func TestAnswersAreReadOut(t *testing.T) {
 	a.until("it is answered", says("Nobody hears this."))
 	a.does(Does{Do: DoRead})
 	a.until("nothing is read out", func(now Shows) bool { return !now.Models.Reads })
+	leaves := m.leaves.Load()
 	m.says("nor this |2000")
 	s.until(t, "it is said", func() bool { return len(s.said) == 4 })
 	a.until("all is over", func(now Shows) bool { return !now.Busy && !talks(now) })
 	time.Sleep(100 * time.Millisecond)
-	if n := len(v.words()); n != 4 {
-		t.Errorf("it reads out %q", v.words())
+	if n := len(v.words()); n != 4 || m.leaves.Load() != leaves {
+		t.Errorf("it reads out %q, and the microphone was told %d times more", v.words(), m.leaves.Load()-leaves)
 	}
 	a.does(Does{Do: DoRead, Yes: true})
 	a.until("answers are read out", func(now Shows) bool { return now.Models.Reads })
@@ -220,11 +221,14 @@ func TestItGoesOnWhereNobodyTalked(t *testing.T) {
 	v.slow.Store(true)
 	s := newTeam(t, func(r *run) { r.writes("1", "This takes long. And so does this. ") })
 	a := readsOut(t, s, m, v, nil)
-	if !m.wants.Load() {
-		t.Error("the microphone is not to leave out what this computer says")
+	if n := m.leaves.Load(); n != 0 {
+		t.Errorf("before they said anything the microphone was told %d times to leave this computer out", n)
 	}
 	m.says("what is new |2000")
 	v.until(t, "en-IN: This takes long.…")
+	if n := m.leaves.Load(); n != 1 {
+		t.Errorf("before something is read out it was told %d times", n)
+	}
 	a.until("they are done", func(now Shows) bool { return !talks(now) })
 	for i, noise := range [][]byte{pretend.Sound(300*time.Millisecond, pretend.Hum), m.Says("This takes"), m.Says("Thanks.")} {
 		m.sounds(noise)

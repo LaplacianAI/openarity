@@ -142,7 +142,9 @@ func TestWhoSpeaksAtTogether(t *testing.T) {
 		Provider: Together, At: "/v1", Lists: "/v1/voices", Header: "Authorization: Bearer ",
 		Listed: `{"data":[{"model":"hexgrad/Kokoro-2","voices":[{"id":"af_new","name":"New"},{"name":"old"},{}]},{"model":"someone/speaks","voices":[]}]}`,
 		Has: []offer.Model{
-			{Name: "hexgrad/Kokoro-2", For: "says"}, {Name: "af_new", Called: "New", For: "voice", Of: "hexgrad/Kokoro-2"}, {Name: "old", Called: "old", For: "voice", Of: "hexgrad/Kokoro-2"},
+			{Name: "hexgrad/Kokoro-2", For: "says"},
+			{Name: "af_new", Called: "New", For: "voice", Of: "hexgrad/Kokoro-2"},
+			{Name: "old", Called: "old", For: "voice", Of: "hexgrad/Kokoro-2"},
 			{Name: "someone/speaks", For: "says"},
 		},
 	})

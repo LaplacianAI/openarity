@@ -32,7 +32,13 @@ func TestZZTry(t *testing.T) {
 	if os.Getenv("DEVICE_TEST_MICROPHONE") == "" {
 		t.Skip()
 	}
-	for _, out := range []string{"BlackHole 2ch", "BlackHole 16ch"} {
+	both := exec.Command("/tmp/both")
+	if err := both.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = both.Process.Kill() }()
+	time.Sleep(5 * time.Second)
+	for _, out := range []string{"BlackHole 2ch", "BlackHole 16ch", "Both"} {
 		to(t, "output", out)
 		m := &Microphone{}
 		began := time.Now()

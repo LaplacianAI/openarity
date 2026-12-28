@@ -454,7 +454,7 @@ func Voice(t *testing.T, s Server) {
 		var asked Asked
 		a := s.run(t, func(_ http.ResponseWriter, r *http.Request) { asked = reads(r) })
 		a.Voice = "of-their-own"
-		for range s.Provider.Says.Voice(a).Say(t.Context(), "Friday works.", "en-IN") { //nolint:revive // it is asked by then
+		for range s.Provider.Says.Voice(a).Say(t.Context(), "Friday works.", "en-IN") { //nolint:errcheck,revive // it is asked by then
 		}
 		if got := s.Named(asked); !s.Provider.Says.Voiced && got != a.Voice {
 			t.Errorf("%q says it", got)

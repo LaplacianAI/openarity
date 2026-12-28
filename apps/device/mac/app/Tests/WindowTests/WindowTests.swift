@@ -446,8 +446,8 @@ import Testing
 		b.core.stop()
 	}
 
-	/// Nobody is heard any more once they lock their screen, close the lid, or somebody else
-	/// uses this Mac. The centers are our own: other apps go by those of macOS too.
+	/// Nobody is heard any more once they lock their screen, let their Mac sleep, or somebody
+	/// else uses it. The centers are our own: other apps go by those of macOS too.
 	@Test func whoeverLeavesIsNotHeard() async throws {
 		for (name, everywhere) in [(NSWorkspace.willSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (Notification.Name("com.apple.screenIsLocked"), true)] {
 			let b = try Beneath(#"say() { echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":'$1'}}'; }; say true; while read line; do echo "$line" >> told; say false; done"#)
@@ -458,12 +458,26 @@ import Testing
 			(everywhere ? work : all).post(name: name, object: nil) // where nobody says it
 			(everywhere ? all : work).post(name: name, object: nil)
 			await b.until("it is muted") { b.core.shows.voice?.on == false }
-			(everywhere ? all : work).post(name: name, object: nil) // it is muted already
-			try await Task.sleep(for: .milliseconds(50))
-			let told = b.file("told").split(separator: "\n")
-			#expect(told.count == 1 && told.first?.contains("hear") == true && told.first?.contains("false") == true)
+			(everywhere ? all : work).post(name: name, object: nil) // it may be about to hear them
+			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 2 }
+			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") })
 			withExtendedLifetime(leaving) { b.core.stop() }
 		}
+	}
+
+	/// macOS tells an app that is not in front of a locked screen only later, unless that says
+	/// otherwise. This one is never in front. The name is one that nobody else goes by.
+	@Test func itHearsOfALockedScreenAtOnce() async throws {
+		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":true}}'; cat > told"#)
+		b.core.start()
+		await b.until("it hears them") { b.core.shows.voice?.on == true }
+		let all = DistributedNotificationCenter.default(), was = all.suspended, locks = Notification.Name("io.github.laplacianai.openarity.test-\(UUID().uuidString)")
+		let leaving = Leaving(model: Model(core: b.core), work: NotificationCenter(), all: all, locks: locks)
+		all.suspended = true // as AppKit has it for an app that is not in front
+		defer { all.suspended = was }
+		all.postNotificationName(locks, object: nil)
+		await b.until("it is muted") { b.file("told").contains("hear") }
+		withExtendedLifetime(leaving) { b.core.stop() }
 	}
 
 	@Test func withNoTeamTheMicrophoneLinksFirst() {
@@ -620,10 +634,13 @@ import Testing
 	@Test func whatTheyWroteIsTold() {
 		var draft = Draft(key: "a key", place: "a1", model: "m")
 		let first = draft.gives(to: Self.cloudflare)
-		#expect(first == [Does(.key, by: "cloudflare", key: "a key"), Does(.where, text: "a1", by: "cloudflare"), Does(.has, by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
+		#expect(first == [Does(.where, text: "a1", by: "cloudflare"), Does(.key, by: "cloudflare", key: "a key"), Does(.has, by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
+		#expect(!draft.told(Self.cloudflare)) // before it says so itself
 		var known = Self.cloudflare
 		known.where = "a1"
-		#expect(draft.gives(to: known).isEmpty)
+		#expect(draft.gives(to: known).isEmpty && draft.told(known))
+		var other = Draft(key: "k", place: "a1")
+		#expect(!other.told(known) && other.gives(to: known).count == 2 && other.told(known))
 		draft.place = ""
 		#expect(draft.gives(to: known) == [Does(.where, text: "", by: "cloudflare"), Does(.has, by: "cloudflare")])
 	}
@@ -683,6 +700,25 @@ import Testing
 		await u.click(410, 13 + 16) // “Use TypeSafe”, at the right of the last row
 		await b.until("it is told") { b.file("told").contains("pick") }
 		#expect(m.page == .job(.decides) && b.file("told").contains("typesafe"))
+		b.core.stop()
+	}
+
+	/// A key is gone for good once it is taken away, so they are asked first.
+	@Test func takingAKeyAwayIsAskedFirst() async throws {
+		let b = try beneath()
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models != nil }
+		let m = Model(core: b.core)
+		let u = page(m, One(model: m, job: .decides, id: "typesafe"))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		let high = u.view.fittingSize.height, key = high - 22 - 16 - 24 // the first row, below the way back
+		await u.click(478 - 13 - 4 - 12, key) // the cross at its end
+		u.fits()
+		#expect(u.view.fittingSize.height > high + 40 && !b.file("told").contains("key"))
+		await u.click(478 - 60, u.view.fittingSize.height - 22 - 16 - 48 - 24) // “Take it away”, in the row that came below it
+		await b.until("it is told") { b.file("told").contains("key") }
+		#expect(b.file("told").contains("typesafe"))
 		b.core.stop()
 	}
 

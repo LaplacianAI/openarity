@@ -25,7 +25,7 @@ func TestItHearsWhatIsSaid(t *testing.T) {
 	for round := range 2 {
 		ctx, mute := context.WithCancel(t.Context())
 		began := time.Now()
-		sound, err := (&Microphone{}).Listen(ctx, false)
+		sound, err := (&Microphone{}).Listen(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,9 +76,12 @@ func TestItHearsWhatIsSaid(t *testing.T) {
 // listens has a microphone on, and gives how loud what it heard was, from one time to another.
 func listens(t *testing.T, m *Microphone, alone bool) (loud func(from, to time.Time) float64, longest func() time.Duration) {
 	t.Helper()
-	sound, err := m.Listen(t.Context(), alone)
+	sound, err := m.Listen(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if alone {
+		m.LeaveOut()
 	}
 	type piece struct {
 		at   time.Time
@@ -118,8 +121,8 @@ func listens(t *testing.T, m *Microphone, alone bool) (loud func(from, to time.T
 		}
 }
 
-// What this Mac says itself is left out, on a Mac that can. It is heard from the first moment
-// all the same, as it is, and is silent for no moment as the other one takes its place.
+// What this Mac says itself is left out from when it is told to, on a Mac that can. It is deaf
+// for a moment then, and goes on.
 func TestItLeavesOutWhatItSays(t *testing.T) {
 	if os.Getenv("DEVICE_TEST_MICROPHONE") == "" {
 		t.Skip("DEVICE_TEST_MICROPHONE is not set")
@@ -156,7 +159,7 @@ func TestItLeavesOutWhatItSays(t *testing.T) {
 	if soft > plain/3 {
 		t.Error("it is not soft")
 	}
-	if longest() > 300*time.Millisecond {
-		t.Error("it was deaf for a while")
+	if longest() > time.Second {
+		t.Error("it was deaf for long")
 	}
 }

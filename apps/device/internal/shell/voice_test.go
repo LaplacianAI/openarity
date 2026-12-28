@@ -28,7 +28,7 @@ type mic struct {
 	shown  atomic.Int32  // how often they were shown where to allow it
 	ons    atomic.Int32  // how often it was on
 	alone  atomic.Bool   // it leaves out what this computer says itself
-	wants  atomic.Bool   // which it was told to
+	leaves atomic.Int32  // how often it was told to
 
 	mu   sync.Mutex
 	into chan []byte // while it is on
@@ -49,8 +49,9 @@ func (m *mic) Allow(context.Context) error { m.shown.Add(1); return nil }
 
 func (m *mic) Alone() bool { return m.alone.Load() }
 
-func (m *mic) Listen(ctx context.Context, alone bool) (<-chan []byte, error) {
-	m.wants.Store(alone)
+func (m *mic) LeaveOut() { m.leaves.Add(1) }
+
+func (m *mic) Listen(ctx context.Context) (<-chan []byte, error) {
 	if m.asks != nil {
 		select {
 		case <-m.asks:
@@ -333,6 +334,21 @@ func TestAYesToSomebodyElse(t *testing.T) {
 	a.does(Does{Do: DoSay, Text: "okay", Ask: last.ID, MS: 900})
 	if is := <-got; !is.Yes {
 		t.Errorf("typed it is taken as %+v", is)
+	}
+	go func() { // what this one says is said of anything
+		is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Press ⌘⌫ in Finder?", Yes: "Press ⌘⌫"}, nil)
+		got <- is
+	}()
+	last = a.asked("Press ⌘⌫ in Finder?")
+	time.Sleep(600 * time.Millisecond)
+	m.says("okay |2000")
+	if now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask; now.Small != "Was that for this? Say “yes” then." {
+		t.Errorf("it says %q", now.Small)
+	}
+	time.Sleep(600 * time.Millisecond)
+	m.says("yes |2000")
+	if is := <-got; !is.Yes {
+		t.Errorf("then it is taken as %+v", is)
 	}
 	equal(t, "they hear", s.heard(), nil)
 }

@@ -17,7 +17,7 @@ func Theirs(heard, said string) string {
 		return heard
 	}
 	parts := strings.Fields(heard)
-	var all, ends = []string(nil), []int(nil) // its words, and with which part each ends
+	all, ends := []string(nil), []int(nil) // its words, and with which part each ends
 	for i, part := range parts {
 		for _, w := range words.Of(part) {
 			all, ends = append(all, w), append(ends, i+1)

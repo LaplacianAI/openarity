@@ -81,7 +81,7 @@ type Shell struct {
 	toLink   chan string   // the server they want this computer linked to
 	toUnlink chan bool     // that it is to be signed out, and whether that holds where the server cannot be told
 	toHear   chan wish     // that it is to hear them, or to be muted, in the order they said so
-	toPick   chan Does     // what they want of who does the smaller jobs
+	toPick   chan picking  // what they want of who does the smaller jobs
 
 	mu     sync.Mutex
 	now    Shows
@@ -122,7 +122,7 @@ func New(o Options) *Shell {
 	}
 	s := &Shell{
 		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
-		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan Does, 99),
+		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, runs: map[string]going{},
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}},
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
@@ -299,6 +299,7 @@ func (s *Shell) forgets(why string) error {
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
+		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
 		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
@@ -371,7 +372,7 @@ func (s *Shell) does(ctx context.Context, d Does) {
 	case DoHear:
 		s.hear(d.Yes)
 	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead:
-		s.picked(d)
+		s.picked(ctx, d)
 	case DoHush:
 		s.hush()
 	case DoMic:

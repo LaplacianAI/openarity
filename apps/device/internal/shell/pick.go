@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
@@ -25,11 +26,27 @@ type picks struct {
 	ends func() // the try
 }
 
+// picking is something they want of who does the smaller jobs. A try is over with ctx: they may
+// want none any more before it began.
+type picking struct {
+	Does
+	ctx context.Context //nolint:containedctx // it is what ends
+}
+
 // picked is that they want something else of who does the smaller jobs. It does not wait:
 // a key is read and written by another program.
-func (s *Shell) picked(d Does) {
+func (s *Shell) picked(ctx context.Context, d Does) {
+	switch d.Do {
+	case DoTry, DoPick, DoKey, DoWhere:
+		s.ends()
+	}
+	if d.Do == DoTry && d.Yes {
+		var end func()
+		ctx, end = context.WithCancel(ctx)
+		s.change(func() { s.picks.ends = end })
+	}
 	select {
-	case s.toPick <- d:
+	case s.toPick <- picking{d, ctx}:
 	default: // they pressed it many times
 	}
 }
@@ -45,8 +62,8 @@ func (s *Shell) chooses(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case d := <-s.toPick:
-			s.pick(ctx, d)
+		case p := <-s.toPick:
+			s.pick(ctx, p)
 		}
 	}
 }
@@ -99,7 +116,8 @@ func (s *Shell) lacks(job providers.Job, e Entry) {
 
 // meanwhile is who does a job while the one they chose does not. The lock is held.
 func (s *Shell) meanwhile(job providers.Job) string {
-	switch here := s.comes(job) >= 0; {
+	i := s.comes(job)
+	switch here := i >= 0 && s.coming[i].there(); {
 	case job == providers.Says && s.voices(s.o.Who.Chosen().Speaks) != "":
 		return "This computer reads out meanwhile."
 	case job == providers.Says:
@@ -120,13 +138,15 @@ func (s *Shell) comes(job providers.Job) int {
 }
 
 // pick does one thing they want.
-func (s *Shell) pick(ctx context.Context, d Does) {
+func (s *Shell) pick(ctx context.Context, d picking) {
 	job, c := providers.Job(d.For), s.o.Who.Chosen()
-	_, away := providers.Find(d.By)
+	p, away := providers.Find(d.By)
+	if job != "" && !slices.Contains(providers.Jobs, job) {
+		return
+	}
 	switch d.Do {
 	case DoPick:
 		if away || d.By == providers.Here || d.By == providers.Rules && job == providers.Decides {
-			s.ends()
 			s.keeps(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
 		}
 	case DoHas:
@@ -140,14 +160,18 @@ func (s *Shell) pick(ctx context.Context, d Does) {
 			if c.Where == nil {
 				c.Where = map[string]string{}
 			}
-			c.Where[d.By] = strings.TrimSpace(d.Text)
+			where := strings.TrimSpace(d.Text)
+			if was := host(c.Where[d.By]); p.At && was != "" && was != host(where) && !s.unlocks(d.By, "") {
+				return // the key is for the other one, and goes nowhere else
+			}
+			c.Where[d.By] = where
 			s.change(func() { delete(s.picks.has, d.By) })
 			s.keeps(c)
 		}
 	case DoSpeak:
 		var speaks []string
 		for code := range strings.FieldsSeq(d.Text) {
-			if slices.ContainsFunc(speech.Languages, func(l speech.Language) bool { return l.Code == code }) && !slices.Contains(speaks, code) {
+			if slices.ContainsFunc(speech.Languages, func(l speech.Language) bool { return l.Code == code }) && !slices.Contains(speaks, code) && len(speaks) < 2 {
 				speaks = append(speaks, code)
 			}
 		}
@@ -155,7 +179,7 @@ func (s *Shell) pick(ctx context.Context, d Does) {
 			s.keeps(c)
 		}
 	case DoNames:
-		c.Alone = !d.Yes
+		c.Nameless = !d.Yes
 		s.keeps(c)
 	case DoRead:
 		if c.Quiet = !d.Yes; c.Quiet {
@@ -163,11 +187,23 @@ func (s *Shell) pick(ctx context.Context, d Does) {
 		}
 		s.keeps(c)
 	case DoTry:
-		s.ends()
 		if d.Yes {
-			s.tries(ctx, c, d)
+			s.tries(d.ctx, c, d.Does)
 		}
 	}
+}
+
+// host is where an address has a key go, or nothing where it is none.
+func host(written string) string {
+	address, err := offer.Address(written)
+	if err != nil {
+		return ""
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Host)
 }
 
 // looks finds out which models one has, and puts them on show. It does not wait. Where that one
@@ -201,9 +237,8 @@ func (s *Shell) keeps(c providers.Chosen) {
 	s.kept(s.choices.setModels(c))
 }
 
-// keyed keeps a key, or takes it away. Whoever it opened does nothing from then on.
-func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
-	key = keys.Secret(strings.TrimSpace(string(key)))
+// unlocks keeps a key, or takes it away with none, and is whether that went.
+func (s *Shell) unlocks(by string, key keys.Secret) bool {
 	var err error
 	if key == "" {
 		err = keys.Drop(by)
@@ -212,9 +247,8 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 	}
 	if err != nil {
 		s.note(Entry{Title: "Your key was not changed", Text: Clean(err.Error())})
-		return
+		return false
 	}
-	s.ends()
 	s.change(func() {
 		delete(s.picks.has, by)
 		if delete(s.picks.kept, by); key != "" {
@@ -222,6 +256,16 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 		}
 		s.offers()
 	})
+	return true
+}
+
+// keyed has a key open one from now on, or with none has it open nothing any more: whoever it
+// opened does nothing from then on.
+func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
+	key = keys.Secret(strings.TrimSpace(string(key)))
+	if !s.unlocks(by, key) {
+		return
+	}
 	was := c
 	if p, _ := providers.Find(by); key == "" && !p.At {
 		for _, job := range providers.Jobs {
@@ -241,7 +285,7 @@ func (s *Shell) offers() {
 		return
 	}
 	c := s.o.Who.Chosen()
-	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Alone, Try: s.picks.try}
+	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try}
 	if s.reads != nil {
 		says := s.work(providers.Says, c)
 		s.now.Models.Says, s.now.Models.Reads = &says, !c.Quiet

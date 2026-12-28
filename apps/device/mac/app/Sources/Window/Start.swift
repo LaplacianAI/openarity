@@ -92,7 +92,7 @@ public struct Start: View {
 	private func hear(_ voice: Voice) -> some View {
 		Once(number: 3, done: voice.on, title: voice.on ? "It hears you" : "Let it hear you") {
 			if voice.on {
-				Small("Say what you want, in any app. A tap on the right ⌥ key mutes it, and the microphone is off then.")
+				Small("Say what you want, in any app. A \(now.allowed ? "tap on the right ⌥ key" : "click on its microphone") mutes it, and the microphone is off then.")
 			} else {
 				Small("Only while it is not muted. What you say becomes words \(place)." + (voice.comes ? " It can hear you once its small model is here." : ""))
 				HStack(spacing: 8) {

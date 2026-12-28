@@ -250,7 +250,7 @@ func TestWhatAnEarIsTold(t *testing.T) {
 	if !slices.Equal(there.names, how.Names) {
 		t.Errorf("it is told %q", there.names)
 	}
-	s.chosen.Alone = true
+	s.chosen.Nameless = true
 	_, _, _ = s.Ear().Words(t.Context(), nil, how)
 	there.err = errors.New("no")
 	_, _, _ = s.Ear().Words(t.Context(), nil, how)
@@ -300,12 +300,21 @@ func TestTheModelHereStepsIn(t *testing.T) {
 				if got := likely[understand.Yes]; (err != nil) != (c.want < 0) || err == nil && got != c.want || time.Since(began) != c.takes {
 					t.Errorf("%v, %v after %s, want %v after %s", likely, err, time.Since(began), c.want, c.takes)
 				}
+				time.Sleep(farMost) // so long one has, whoever waits for it
 				synctest.Wait()
-				if ends := name == "it takes long"; ends != (c.there != nil && c.there.ended.Load() > 0) && name != "nobody answers" {
-					t.Errorf("nobody waits for it any more: %v, want %v", !ends, ends)
+				hangs := c.there != nil && c.there.takes == time.Minute
+				if c.there != nil && (c.there.ended.Load() > 0) != hangs {
+					t.Errorf("it was ended %d times", c.there.ended.Load())
 				}
-				if want := c.there != nil && c.there.err != nil; want != slices.Equal(*told, []string{"decides Far away: no"}) {
-					t.Errorf("they are told %q", *told)
+				var want []string
+				switch {
+				case hangs:
+					want = []string{"decides Far away: context deadline exceeded"}
+				case c.there != nil && c.there.err != nil:
+					want = []string{"decides Far away: no"}
+				}
+				if !slices.Equal(*told, want) {
+					t.Errorf("they are told %q, want %q", *told, want)
 				}
 				if c.here != nil && int(c.here.asked.Load()) != c.asked {
 					t.Errorf("the one here was asked %d times, want %d", c.here.asked.Load(), c.asked)
@@ -428,7 +437,7 @@ func TestATryIsOfOneAlone(t *testing.T) {
 	here := &one{says: "here", yes: .1}
 	s := New(Own{Ear: here, Model: here}, func(p string) (keys.Secret, error) { return kept[p], nil })
 	away := Chosen{Hears: Choice{By: "gateway", Model: "m"}, Decides: Choice{By: "gateway", Model: "m"}, Where: map[string]string{"gateway": "http://127.0.0.1:1"}}
-	one, err := s.Alone(away)
+	one, err := s.Once(away)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,17 +447,112 @@ func TestATryIsOfOneAlone(t *testing.T) {
 	if likely, err := one.Model().Ask(t.Context(), nil, understand.Question{}); err == nil {
 		t.Errorf("with nobody there it said %v", likely)
 	}
-	if one, err := s.Alone(Chosen{}); err != nil {
+	if one, err := s.Once(Chosen{}); err != nil {
 		t.Error(err)
 	} else if words, _, err := one.Ear().Words(t.Context(), nil, speech.How{}); words != "here" || err != nil {
 		t.Errorf("the one here heard %q, %v", words, err)
 	}
-	if _, err := s.Alone(Chosen{Decides: Choice{By: "typesafe"}}); err == nil {
+	if _, err := s.Once(Chosen{Decides: Choice{By: "typesafe"}}); err == nil {
 		t.Error("one with no key can be tried")
 	}
 	if far1(s.Ear()) || !reflect.DeepEqual(s.Chosen(), Chosen{}) {
 		t.Error("a try changed who hears them")
 	}
+}
+
+// At a try one has the time that it is given, so that they see how slow it is.
+func TestATryWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		slow, _ := set(&one{says: "far", yes: .9, takes: 3 * time.Second}, nil)
+		s, err := slow.Once(Chosen{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.hears, s.decides = slow.hears, slow.decides
+		if words, _, err := s.Ear().Words(t.Context(), nil, speech.How{}); words != "far" || err != nil || s.Took(Hears) != 3*time.Second {
+			t.Errorf("heard %q, %v after %s", words, err, s.Took(Hears))
+		}
+		if _, err := s.Model().Ask(t.Context(), nil, understand.Question{}); err != nil || s.Took(Decides) != 3*time.Second {
+			t.Errorf("decided after %s, %v", s.Took(Decides), err)
+		}
+		short, over := context.WithTimeout(t.Context(), time.Second)
+		defer over()
+		if _, err := s.Model().Ask(short, nil, understand.Question{}); err == nil {
+			t.Error("it decides once nobody waits")
+		}
+	})
+}
+
+// One that decides hangs. They are told of that once, and no decision waits for it a second
+// time: the one here makes it at once, or the rules do. It is asked beside that, one question
+// at a time, and once it answers again it decides again.
+func TestNobodyWaitsForOneThatHangs(t *testing.T) {
+	t.Parallel()
+	for name, here := range map[string]*one{"with one here": {yes: .1}, "with nobody here": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				there := &one{yes: .9, takes: time.Hour}
+				s, told := set(there, here)
+				asks := func() (yes float64, took time.Duration) {
+					ctx, over := context.WithTimeout(t.Context(), 300*time.Millisecond)
+					defer over()
+					began := time.Now()
+					likely, _ := s.Model().Ask(ctx, nil, understand.Question{})
+					return likely[understand.Yes], time.Since(began)
+				}
+				first := 100 * time.Millisecond
+				if here == nil {
+					first = 300 * time.Millisecond
+				}
+				if yes, took := asks(); took != first || here != nil && yes != .1 {
+					t.Errorf("at first it is %v after %s", yes, took)
+				}
+				time.Sleep(farMost)
+				synctest.Wait()
+				if want := []string{"decides Far away: " + context.DeadlineExceeded.Error()}; !slices.Equal(*told, want) {
+					t.Fatalf("they are told %q, want %q", *told, want)
+				}
+				for range 5 {
+					if yes, took := asks(); took != 0 || here != nil && yes != .1 {
+						t.Errorf("then it is %v after %s", yes, took)
+					}
+				}
+				synctest.Wait()
+				if n := there.asked.Load(); n != 2 {
+					t.Errorf("it is asked %d times, want once beside the others", n)
+				}
+				time.Sleep(farMost)
+				synctest.Wait()
+				there.takes = 0
+				asks()
+				synctest.Wait()
+				yes, _ := asks()
+				if synctest.Wait(); yes != .9 || len(*told) != 2 || (*told)[1] != "decides Far away: <nil>" {
+					t.Errorf("once it works again it is %v, and they are told %q", yes, *told)
+				}
+			})
+		})
+	}
+}
+
+// Whoever they left did not answer in the end. That is nothing about who does the job now.
+func TestNobodyIsToldOfOneThatTheyLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s, told := set(&one{takes: time.Second, err: errors.New("no")}, &one{says: "here"})
+		go func() { _, _, _ = s.Ear().Words(t.Context(), nil, speech.How{}) }()
+		go func() { _, _ = s.Model().Ask(t.Context(), nil, understand.Question{}) }()
+		synctest.Wait()
+		if not := s.Choose(Chosen{}); not[Hears] != nil || not[Decides] != nil {
+			t.Fatal(not)
+		}
+		time.Sleep(3 * time.Second)
+		if synctest.Wait(); len(*told) != 0 {
+			t.Errorf("they are told %q", *told)
+		}
+	})
 }
 
 // It is told how long whoever did it was at it: the one here, where that one stepped in.
@@ -475,6 +579,7 @@ func TestHowLongItTook(t *testing.T) {
 		_, _, _ = s.Ear().Words(t.Context(), nil, speech.How{})
 		_, _ = s.Model().Ask(t.Context(), nil, understand.Question{})
 		took(300*time.Millisecond, 300*time.Millisecond) // nobody was
+		time.Sleep(farMost)                              // for the question beside the others
 	})
 }
 

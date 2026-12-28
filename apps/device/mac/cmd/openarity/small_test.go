@@ -44,9 +44,10 @@ func TestAnEarNeedsItsEngine(t *testing.T) {
 
 type deafMic struct{}
 
-func (deafMic) Listen(context.Context, bool) (<-chan []byte, error) { return nil, speech.ErrDeaf }
-func (deafMic) Alone() bool                                         { return false }
-func (deafMic) Allow(context.Context) error                         { return nil }
+func (deafMic) Listen(context.Context) (<-chan []byte, error) { return nil, speech.ErrDeaf }
+func (deafMic) LeaveOut()                                     {}
+func (deafMic) Alone() bool                                   { return false }
+func (deafMic) Allow(context.Context) error                   { return nil }
 
 // A build with no engine in it goes by the rules alone, and gets nothing it cannot run.
 func TestTheSmallModelNeedsItsEngine(t *testing.T) {

@@ -378,6 +378,48 @@ func TestAnEarThatFails(t *testing.T) {
 	})
 }
 
+// The ear fails for a while as they talk on. That is no noise in the room: all they said is
+// heard once it is back. Where it never is they are told, and not after it was asked for ever.
+func TestAnEarThatFailsAsTheyTalkOn(t *testing.T) {
+	t.Parallel()
+	away := errors.New("no such ear")
+	line := strings.Repeat("one two three four five six |200 ", 7) // twelve seconds
+	for name, c := range map[string]struct {
+		fails time.Duration // from the first pass on
+		line  string
+		want  string
+	}{
+		"for six seconds":                  {6 * time.Second, line, strings.TrimSpace(strings.ReplaceAll(line, "|200 ", ""))},
+		"for ever":                         {time.Hour, line, ""},
+		"for ever, and they talk for long": {time.Hour, strings.Repeat(line, 4), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var first time.Time
+				e := &ear{takes: 100 * time.Millisecond}
+				e.does = func(context.Context, int, []string) error {
+					if first.IsZero() {
+						first = time.Now()
+					}
+					if time.Since(first) < c.fails {
+						return away
+					}
+					return nil
+				}
+				all := heard(t, e, &Hearing{}, e.Says("|1000 "+c.line+" |4000"))
+				done := all[slices.IndexFunc(all, func(h said) bool { return h.Done })]
+				if done.Words != c.want || errors.Is(done.Failed, away) != (c.want == "") {
+					t.Errorf("in the end it is %+v, want %q", done, c.want)
+				}
+				if n := len(e.passes); n > 400 {
+					t.Errorf("it was asked %d times", n)
+				}
+			})
+		})
+	}
+}
+
 // Where it is not sure of what they said it takes a second look, with more care. That is
 // waited for, and nobody begins on the first. Of what it is sure of there is none.
 func TestWhatItIsNotSureOfIsLookedAtAgain(t *testing.T) {

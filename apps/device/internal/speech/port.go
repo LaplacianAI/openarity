@@ -15,9 +15,12 @@ const Rate = 16000
 type Microphone interface {
 	// Listen gives what it hears from now on, a piece at a time and as Rate says, until ctx
 	// ends or it is gone, which closes that. The system asks people the first time whether
-	// this app may, and Listen waits for their answer: ErrDeaf is a no. With alone it is to
-	// leave out what this computer says itself, as soon as it can.
-	Listen(ctx context.Context, alone bool) (<-chan []byte, error)
+	// this app may, and Listen waits for their answer: ErrDeaf is a no.
+	Listen(ctx context.Context) (<-chan []byte, error)
+	// LeaveOut has it leave out what this computer says itself, from when it can until nobody
+	// listens any more. It may hear nothing for half a second as that begins, so this is for a
+	// moment when nobody says anything.
+	LeaveOut()
 	// Alone is whether it does at the moment. Not every microphone can.
 	Alone() bool
 	// Allow shows them where to say that it may.

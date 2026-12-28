@@ -15,11 +15,18 @@
 @implementation OASay
 @end
 
-// voice_of is the voice that macOS has for a language, by the name that people know, or none.
-// The caller frees it.
+// voiceFor is the voice that macOS has for a language, or none. Asked twice at once it says at
+// times that there is none.
+static AVSpeechSynthesisVoice *voiceFor(NSString *language) {
+	@synchronized(AVSpeechSynthesisVoice.class) {
+		return [AVSpeechSynthesisVoice voiceWithLanguage:language];
+	}
+}
+
+// voice_of is that voice, by the name that people know. The caller frees it.
 char *voice_of(const char *language) {
 	@autoreleasepool {
-		AVSpeechSynthesisVoice *v = [AVSpeechSynthesisVoice voiceWithLanguage:@(language)];
+		AVSpeechSynthesisVoice *v = voiceFor(@(language));
 		return v ? strdup(v.name.UTF8String) : NULL;
 	}
 }
@@ -56,7 +63,7 @@ void *say_start(uintptr_t h, const char *words, const char *language, double rat
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (s->over) return;
 		AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:text];
-		u.voice = [AVSpeechSynthesisVoice voiceWithLanguage:in];
+		u.voice = voiceFor(in);
 		s->by = [AVSpeechSynthesizer new];
 		[s->by writeUtterance:u toBufferCallback:^(AVAudioBuffer *b) {
 			AVAudioPCMBuffer *p = (AVAudioPCMBuffer *)b;

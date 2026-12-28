@@ -141,7 +141,7 @@ func TestWhoCouldDoTheSmallerJobs(t *testing.T) {
 			t.Errorf("shown is %+v, want %+v", c.got, c.want)
 		}
 	}
-	a.does(Does{Do: DoSpeak, Text: "de-DE en-US xx de-DE"})
+	a.does(Does{Do: DoSpeak, Text: "de-DE en-US xx de-DE ta-IN"})
 	now = a.until("they speak German", func(now Shows) bool { return now.Models.Speaks[0] == "de-DE" })
 	equal(t, "they speak", now.Models.Speaks, []string{"de-DE", "en-US"})
 	equal(t, "one for the languages of India comes last but for a gateway", ids(now.Models.Hears), []string{"here", "deepgram", "elevenlabs", "openai", "groq", "together", "sarvam", "gateway"})
@@ -249,10 +249,16 @@ func TestHowAModelComesIsSeenThere(t *testing.T) {
 	}
 	tell(120_000_000, 264_464_607, nil)
 	a.until("some of it is there", is("120 of 264 MB"))
+	a.does(Does{Do: DoPick, For: "hears", By: "deepgram"})
+	a.until("nobody hears them meanwhile", says("You can type meanwhile."))
 	tell(264_464_607, 264_464_607, nil)
 	a.until("all of it is", is("264 MB"))
+	a.does(Does{Do: DoPick, For: "hears", By: "elevenlabs"})
+	a.until("this one does", says("This Mac hears you meanwhile."))
 	ends <- fmt.Errorf("there is not enough room")
 	a.until("it did not come", is("It did not come: there is not enough room"))
+	a.does(Does{Do: DoPick, For: "hears", By: "deepgram"})
+	a.until("nobody hears them meanwhile", says("You can type meanwhile."))
 	a.does(Does{Do: DoUnlink})
 	if now := a.until("it is signed out", func(now Shows) bool { return now.Linked == nil }); now.Models == nil {
 		t.Error("with no team they may choose nobody")
@@ -296,6 +302,7 @@ func TestAnAppIsNotGoneBeforeAChoiceIsKept(t *testing.T) {
 func TestTheyChooseWhoHearsThem(t *testing.T) {
 	m := &mic{}
 	g, folder := newGateway(t, m), t.TempDir()
+	g.slow.Store(int64(5 * time.Millisecond)) // or it takes no time that anybody is told
 	s := newTeam(t, func(r *run) { r.writes("1", "Nothing.") })
 	a := hearing(t, s, m, folder)
 	a.does(Does{Do: DoWhere, By: "gateway", Text: " " + g.URL + "/v1/ "})
@@ -331,7 +338,7 @@ func TestTheyChooseWhoHearsThem(t *testing.T) {
 	m.says("once more |2000")
 	next.until(t, "that is said too", func() bool { return len(next.said) == 2 })
 	equal(t, "they hear", next.heard(), []string{"AND NOW", "once more"})
-	for _, no := range []Does{{Do: DoPick, For: "hears", By: "somebody"}, {Do: DoPick, For: "hears", By: "rules"}, {Do: DoKey, By: "somebody", Key: "k"}, {Do: DoWhere, By: "here", Text: "k"}, {Do: DoPick, For: "nothing", By: "nobody"}} {
+	for _, no := range []Does{{Do: DoPick, For: "hears", By: "somebody"}, {Do: DoPick, For: "hears", By: "rules"}, {Do: DoKey, By: "somebody", Key: "k"}, {Do: DoWhere, By: "here", Text: "k"}, {Do: DoPick, For: "nothing", By: "nobody"}, {Do: DoPick, For: "nothing", By: "gateway"}} {
 		a.does(no)
 	}
 	a.does(Does{Do: DoNames, Yes: true})
@@ -448,21 +455,19 @@ func TestAKeyIsTakenAway(t *testing.T) {
 }
 
 // At a try one hears them once. What they say is for that one alone, and the microphone is
-// off after it.
+// off after it as it was before.
 //
 //nolint:paralleltest // the key store is the process's
 func TestATryOfAnEar(t *testing.T) {
 	m := &mic{}
 	g := newGateway(t, m)
 	s := newTeam(t, func(*run) {})
-	a := hearing(t, s, m, t.TempDir())
+	a := starts(t, s, mayChoose(m, t.TempDir()))
+	a.until("it is linked", func(now Shows) bool { return now.Linked != nil && now.Models != nil })
 	a.does(Does{Do: DoWhere, By: "gateway", Text: g.URL})
 	a.does(Does{Do: DoKey, By: "gateway", Key: "a key of 16 letters"})
 	try := func() {
 		a.does(Does{Do: DoTry, For: "hears", By: "gateway", Text: "whisper", Yes: true})
-	}
-	went := func(is Went) func(Shows) bool {
-		return func(now Shows) bool { return now.Models.Try != nil && now.Models.Try.Went == is }
 	}
 	try()
 	if now := a.until("it listens", went(WentListens)); now.Voice.On || *now.Models.Try != (Try{For: "hears", By: "gateway", Model: "whisper", Went: WentListens}) {
@@ -495,6 +500,8 @@ func TestATryOfAnEar(t *testing.T) {
 	m.says("|400 what is new |2000")
 	s.until(t, "it is said", func() bool { return len(s.said) == 1 })
 	equal(t, "they hear", s.heard(), []string{"what is new"})
+	a.does(Does{Do: DoHear})
+	a.until("it is muted", func(now Shows) bool { return !now.Voice.On })
 
 	g.key.Store("another")
 	try()
@@ -525,6 +532,109 @@ func TestATryOfAnEar(t *testing.T) {
 	}
 }
 
+// Whoever is heard is heard again after a try. Muted meanwhile, signed out, or done with it
+// before it began, they are heard by nobody.
+//
+//nolint:paralleltest // the key store is the process's
+func TestATryLeavesItAsItWas(t *testing.T) {
+	m := &mic{}
+	s := newTeam(t, func(*run) {})
+	a := hearing(t, s, m, t.TempDir())
+	try := Does{Do: DoTry, For: "hears", By: "here", Yes: true}
+	a.does(try)
+	a.until("it listens", went(WentListens))
+	m.says("|400 open slack |2000")
+	a.until("it heard them", went(WentWell))
+	a.until("it hears them as before", func(now Shows) bool { return now.Voice.On })
+	m.says("|400 what is new |2000")
+	s.until(t, "it is said", func() bool { return len(s.said) == 1 })
+	equal(t, "they hear", s.heard(), []string{"what is new"})
+
+	ons := m.ons.Load()
+	off := func(what string) {
+		t.Helper()
+		now := a.until("there is no try", func(now Shows) bool { return now.Models.Try == nil && !now.Voice.On })
+		for began := time.Now(); m.on(); time.Sleep(time.Millisecond) {
+			if time.Since(began) > 5*time.Second {
+				t.Fatalf("%s: the microphone is on still, and it shows %+v", what, now.Voice)
+			}
+		}
+	}
+	a.does(try)
+	a.until("it listens", went(WentListens))
+	a.does(Does{Do: DoHear})
+	off("they mute it though they were heard before")
+	for what, d := range map[string]Does{"they mute it": {Do: DoHear}, "they want something else": {Do: DoTry}} {
+		a.does(Does{Do: DoHear})
+		a.until("it is muted", func(now Shows) bool { return !now.Voice.On })
+		a.does(try)
+		a.until("it listens", went(WentListens))
+		a.does(d)
+		off(what)
+	}
+	if n := m.ons.Load() - ons; n != 3 {
+		t.Errorf("the microphone was on %d times, want for the three tries alone", n)
+	}
+	for range 20 { // before it began
+		a.does(try)
+		a.does(Does{Do: DoHear})
+	}
+	off("they mute it at once")
+	a.does(try)
+	a.until("it listens", went(WentListens))
+	a.does(Does{Do: DoForget})
+	off("they sign out")
+}
+
+// What they say in letters of their own is no noise, whoever hears it.
+//
+//nolint:paralleltest // the key store is the process's
+func TestTheySpeakTamil(t *testing.T) {
+	m := &mic{}
+	s := newTeam(t, func(*run) {})
+	hearing(t, s, m, t.TempDir())
+	m.says("ப்ரியாவுக்கு பதில் சொல்லு |2000")
+	s.until(t, "it is said", func() bool { return len(s.said) == 1 })
+	equal(t, "they hear", s.heard(), []string{"ப்ரியாவுக்கு பதில் சொல்லு"})
+}
+
+// A key is for the one they gave it for. At another address nobody is told it, and at another
+// path of the same it stays.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAKeyGoesNowhereElse(t *testing.T) {
+	var told atomic.Value
+	told.Store("")
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		told.Store(told.Load().(string) + r.Header.Get("Authorization")) //nolint:forcetypeassert,errcheck // it is one
+		_, _ = io.WriteString(w, `{"data":[{"id":"new"}],"answers":{"q":{"probabilities":{"the window in front":0.9,"the team's agents":0.1}}}}`)
+	}))
+	defer other.Close()
+	g := newGateway(t, &mic{})
+	a := starts(t, newTeam(t, func(*run) {}), mayChoose(&mic{}, t.TempDir()))
+	a.does(Does{Do: DoWhere, By: "gateway", Text: g.URL})
+	a.does(Does{Do: DoKey, By: "gateway", Key: "a key of 16 letters"})
+	a.does(Does{Do: DoPick, For: "decides", By: "gateway", Text: "small"})
+	a.does(Does{Do: DoWhere, By: "gateway", Text: g.URL + "/v1"})
+	if w := of(a.until("it is another path", func(now Shows) bool { return now.Models != nil && strings.HasSuffix(of(now, "gateway").Where, "/v1") }), "gateway"); !w.Key {
+		t.Error("its key is gone")
+	}
+	a.does(Does{Do: DoWhere, By: "gateway", Text: other.URL})
+	if w := of(a.until("it is another one", func(now Shows) bool { return of(now, "gateway").Where == other.URL }), "gateway"); w.Key {
+		t.Errorf("the key is kept for that one: %+v", w)
+	}
+	a.does(Does{Do: DoHas, By: "gateway"})
+	a.until("it says what it has", func(now Shows) bool { return len(of(now, "gateway").Others) == 1 })
+	a.does(Does{Do: DoTry, For: "decides", By: "gateway", Text: "small", Yes: true})
+	a.until("it is tried", went(WentWell))
+	if is := told.Load(); is != "" {
+		t.Errorf("somebody else is told %q", is)
+	}
+	if key, err := keys.Of("gateway"); err != nil || key != "" {
+		t.Errorf("the key is there still (%v)", err)
+	}
+}
+
 // on is whether the microphone is.
 func (m *mic) on() bool {
 	m.mu.Lock()
@@ -547,7 +657,7 @@ func TestATryWithNothingSaid(t *testing.T) {
 		s := New(o)
 		ctx, quit := context.WithCancel(t.Context())
 		go s.listens(ctx)
-		s.pick(ctx, Does{Do: DoTry, For: "hears", By: "here", Yes: true})
+		s.pick(ctx, picking{Does{Do: DoTry, For: "hears", By: "here", Yes: true}, ctx})
 		is := func() Try {
 			synctest.Wait()
 			s.mu.Lock()
@@ -565,6 +675,12 @@ func TestATryWithNothingSaid(t *testing.T) {
 		if got := is(); got.Went != WentNot || got.Text != "It heard nothing. Try again, and say a few words." || m.on() {
 			t.Errorf("then it is %+v, and the microphone is on: %v", got, m.on())
 		}
+		over, end := context.WithCancel(ctx)
+		end() // they wanted none any more before the microphone was free
+		by, _ := s.o.Who.Once(providers.Chosen{})
+		if s.hearsOnce(over, by, Try{}); m.ons.Load() != 1 {
+			t.Errorf("the microphone was on %d times", m.ons.Load())
+		}
 		quit()
 	})
 }
@@ -580,6 +696,7 @@ func TestATryOfADecision(t *testing.T) {
 		"at once":        {small{yes: .5}, Try{Went: WentWell, Title: "It answers", Text: "In 0.1 s."}},
 		"it is late":     {small{yes: .5, takes: 900 * time.Millisecond}, Try{Went: WentLate, Title: "It answers", Text: "In 0.9 s. What you say does not wait that long, so this Mac decides most of the time."}},
 		"it answers not": {small{err: fmt.Errorf("the small model does not answer")}, Try{Went: WentNot, Text: "The small model does not answer."}},
+		"it hangs":       {small{takes: time.Hour}, Try{Went: WentNot, Text: "Context deadline exceeded."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -588,8 +705,8 @@ func TestATryOfADecision(t *testing.T) {
 				mayChoose(&mic{}, "")(&o)
 				o.Who = providers.New(providers.Own{Model: c.here}, keys.Of)
 				s := New(o)
-				s.pick(t.Context(), Does{Do: DoTry, For: "decides", By: "here", Yes: true})
-				time.Sleep(time.Second)
+				s.pick(t.Context(), picking{Does{Do: DoTry, For: "decides", By: "here", Yes: true}, t.Context()})
+				time.Sleep(tryMost)
 				synctest.Wait()
 				c.want.For, c.want.By = "decides", "here"
 				if got := *s.now.Models.Try; got != c.want {

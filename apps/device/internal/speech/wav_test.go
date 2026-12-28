@@ -109,7 +109,7 @@ func TestWhatIsNoSound(t *testing.T) {
 	if n != -2*Says {
 		t.Errorf("what was there before it was cut is not all: %d bytes", n)
 	}
-	for range Pieces(bytes.NewReader(make([]byte, 9*Says)), Says, func(err error) error { return err }) {
+	for range Pieces(bytes.NewReader(make([]byte, 9*Says)), Says, func(err error) error { return err }) { //nolint:errcheck // that is not what this is about
 		break // whoever has enough
 	}
 }

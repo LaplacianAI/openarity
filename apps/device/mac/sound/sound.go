@@ -27,12 +27,26 @@ import (
 )
 
 // Microphone is the one that is chosen in macOS, whichever that is at the moment.
-type Microphone struct{ alone atomic.Bool }
+type Microphone struct {
+	alone atomic.Bool
+	mu    sync.Mutex
+	leave chan struct{} // closed once it is to leave out what this Mac says, while somebody listens
+}
 
 var _ speech.Microphone = (*Microphone)(nil)
 
 // Alone is as speech.Microphone says.
 func (m *Microphone) Alone() bool { return m.alone.Load() }
+
+// LeaveOut is as speech.Microphone says.
+func (m *Microphone) LeaveOut() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leave != nil {
+		close(m.leave)
+		m.leave = nil
+	}
+}
 
 // mic is one that is on.
 type mic struct {
@@ -78,9 +92,9 @@ func (m *mic) stop() {
 	m.h.Delete()
 }
 
-// Listen is as speech.Microphone says. It is on at once, as it is, and with alone another one
-// takes its place once that hears. Where another microphone is chosen it goes on with that.
-func (m *Microphone) Listen(ctx context.Context, alone bool) (<-chan []byte, error) {
+// Listen is as speech.Microphone says. One that leaves out what this Mac says takes the place
+// of the plain one only once it hears. Where another microphone is chosen it goes on with that.
+func (m *Microphone) Listen(ctx context.Context) (<-chan []byte, error) {
 	if err := may(ctx); err != nil {
 		return nil, err
 	}
@@ -88,16 +102,16 @@ func (m *Microphone) Listen(ctx context.Context, alone bool) (<-chan []byte, err
 	if err != nil {
 		return nil, err
 	}
-	out := make(chan []byte)
+	out, leave := make(chan []byte), make(chan struct{})
+	m.mu.Lock()
+	m.leave = leave
+	m.mu.Unlock()
 	go func() {
 		defer close(out)
 		ctx, over := context.WithCancel(ctx)
 		defer over()
 		var better chan *mic
 		left := 0
-		if alone {
-			left = tries
-		}
 		for {
 			if better == nil && left > 0 && !m.Alone() {
 				left--
@@ -106,6 +120,9 @@ func (m *Microphone) Listen(ctx context.Context, alone bool) (<-chan []byte, err
 			}
 			select {
 			case <-ctx.Done():
+			case <-leave:
+				left, leave = tries, nil
+				continue
 			case is := <-better:
 				if better = nil; is != nil {
 					now.stop()
