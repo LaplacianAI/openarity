@@ -128,3 +128,24 @@ func TestATextIsTheSameHoweverItIsWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestANameByItsEnd(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		full, end string
+		want      bool
+	}{
+		{"Visual Studio Code", "Code", true},
+		{"Visual Studio Code", "studio code", true},
+		{"Mail", "Mail", true},
+		{"Mailspring", "Mail", false},
+		{"Mail Drop", "Mail", false},
+		{"Code", "Visual Studio Code", false},
+		{"Code", "", false},
+		{"", "", false},
+	} {
+		if got := Ends(c.full, c.end); got != c.want {
+			t.Errorf("%q ends in %q: %v, want %v", c.full, c.end, got, c.want)
+		}
+	}
+}

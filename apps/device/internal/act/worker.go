@@ -201,13 +201,20 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 	case steps.Web:
 		return true, w.browse(ctx, s.Text)
 	case steps.Open:
-		if name, ok := w.on.Installed(s.Text); s.On.Item == 0 && ok {
-			return true, w.launch(ctx, name)
-		}
 		if s.On.Item == 0 {
 			s.On.Name = s.Text
+			name, err := w.meant(ctx, s.Text)
+			if err != nil {
+				return false, err
+			}
+			if name != "" {
+				return true, w.launch(ctx, name)
+			}
 		}
 		v, it, err := w.find(ctx, list, s.On, false)
+		if err != nil && s.On.Item == 0 {
+			return false, fmt.Errorf("no app is called %s, and %w. %s", quote(s.Text), err, w.installed(ctx))
+		}
 		if err != nil {
 			return false, err
 		}

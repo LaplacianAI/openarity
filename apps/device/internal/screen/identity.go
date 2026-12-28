@@ -318,6 +318,12 @@ const (
 	tickMost = 200
 )
 
+// SameName is whether a thing goes by the same name a moment later, spaces aside and the
+// time that counts down in it: "Send in 5 s" does, and "Pay 500" is not "Pay 10".
+func SameName(was, now string) bool {
+	return untimed(oneLine(Seen(was))) == untimed(oneLine(Seen(now)))
+}
+
 // untimed is a text without the time that counts down in it. What it says beside
 // that stays: "Deleting Alice in 10s" is not about Bob.
 func untimed(s string) string {

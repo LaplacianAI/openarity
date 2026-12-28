@@ -8,14 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
-	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // Program is an app: what its window shows, and what comes of working it. One
@@ -174,10 +173,22 @@ func (c *Computer) Press(ctx context.Context, app act.App, it screen.Item) error
 	})
 }
 
-// PressHolding compares what the boxes hold this moment, as real hands do.
+// PressHolding looks at the boxes and the button once more, as real hands do.
 func (c *Computer) PressHolding(ctx context.Context, app act.App, it screen.Item, boxes []screen.Item) error {
 	if err := c.holding(ctx, app, boxes); err != nil {
 		return err
+	}
+	v, err := c.Read(ctx, app)
+	if it.Kind == screen.Command {
+		var m screen.Menus
+		m, err = c.Menus(ctx, app)
+		v = screen.View(m)
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(v, func(t screen.Item) bool { return act.SameThing(it, t) && t.Of == it.Of && t.Enabled }) {
+		return act.ErrChanged
 	}
 	return c.Press(ctx, app, it)
 }
@@ -189,7 +200,7 @@ func (c *Computer) holding(ctx context.Context, app act.App, boxes []screen.Item
 	}
 	for _, box := range boxes {
 		at := v.Place(box)
-		if at < 0 || !words.Same(v[at].Lines, box.Lines) || !words.Same(v[at].Value, box.Value) || v[at].State != box.State {
+		if at < 0 || !act.AsRead(box, v[at]) {
 			return act.ErrChanged
 		}
 	}
@@ -232,17 +243,17 @@ func (c *Computer) Keys(ctx context.Context, app act.App, k steps.Keys) error {
 }
 
 // Shortcut is the command whose Hint is the keys.
-func (c *Computer) Shortcut(ctx context.Context, app act.App, k steps.Keys) (screen.Item, bool) {
+func (c *Computer) Shortcut(ctx context.Context, app act.App, k steps.Keys) (command screen.Item, is bool, err error) {
 	m, err := c.Menus(ctx, app)
 	if err != nil {
-		return screen.Item{}, false
+		return screen.Item{}, false, err
 	}
 	for _, it := range m {
 		if it.Hint == k.String() {
-			return it, true
+			return it, true, nil
 		}
 	}
-	return screen.Item{}, false
+	return screen.Item{}, false, nil
 }
 
 func (c *Computer) Scroll(ctx context.Context, app act.App, up bool) error {
@@ -261,19 +272,24 @@ func (c *Computer) Back(ctx context.Context, app act.App) error {
 	})
 }
 
-func (c *Computer) Installed(name string) (string, bool) {
+func (c *Computer) Apps(ctx context.Context) ([]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var all []string
 	for _, p := range c.programs {
-		if name != "" && strings.EqualFold(p.Name, name) {
-			return p.Name, true
-		}
+		all = append(all, p.Name)
 	}
-	return "", false
+	return all, ctx.Err()
 }
 
-func (c *Computer) Launch(ctx context.Context, name string) error {
-	return c.toFront(ctx, "launch "+name, func(p *Program) bool { return p.Name == name }, func(*Program) {})
+func (c *Computer) Launch(ctx context.Context, name string) (app act.App, err error) {
+	err = c.toFront(ctx, "launch "+name, func(p *Program) bool {
+		if p.Name == name {
+			app = p.App // it is known at once, and may be in front only later
+		}
+		return p.Name == name
+	}, func(*Program) {})
+	return app, err
 }
 
 // Browse opens an address in app when that is a browser, else in the first.

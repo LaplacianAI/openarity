@@ -1,7 +1,7 @@
 # device — the team's app on a person's own computer.
 #
 #   make          list targets
-#   make check    everything CI runs
+#   make check    everything CI runs, but for what takes a Mac: make mac mac-screen
 
 GO            ?= go
 COVER_PROFILE := coverage.out
@@ -62,6 +62,17 @@ systems:
 test:
 	$(GO) test -race ./...
 
+## mac: test what only a Mac has, on a Mac. No window is seen, and nothing has to be allowed
+mac:
+	$(GO) test -race ./mac/...
+
+## mac-screen: the hands on another program's window, with real keys and clicks
+#
+# It shows windows and moves the pointer, so not beside someone's work. What
+# starts it, as the terminal, has to be allowed to use Accessibility.
+mac-screen:
+	DEVICE_TEST_SCREEN=1 $(GO) test -race -count=1 ./mac/hands
+
 ## cover: run tests with coverage and fail below the minimum
 cover:
 	$(GO) test -race -covermode=atomic -coverpkg=./... -coverprofile=$(COVER_PROFILE) ./...
@@ -80,7 +91,7 @@ cover-html: cover
 vuln:
 	govulncheck ./...
 
-## check: everything CI runs
+## check: everything CI runs that needs no Mac
 check: tidy-check fmt-check vet lint systems cover vuln
 
 ## clean: remove build artefacts
@@ -88,4 +99,4 @@ clean:
 	rm -f $(COVER_PROFILE) $(COVER_HTML)
 	$(GO) clean -testcache
 
-.PHONY: help tools tidy-check fmt fmt-check vet lint systems test cover cover-html vuln check clean
+.PHONY: help tools tidy-check fmt fmt-check vet lint systems test mac mac-screen cover cover-html vuln check clean

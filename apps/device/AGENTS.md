@@ -27,7 +27,7 @@ apps/device/
       looks.go     what an agent asks of a computer, the answer to its look, and stopping a run
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
     keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
-    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
+    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script; which app is meant by what someone calls it (called.go)
     screen/      a window as items of the same kinds on every system
       view.go      Item, View: what can be used, and what a row is called
       identity.go  what an item is known by, so that it is found again after it moved: its row, or the names of its entry
@@ -48,6 +48,7 @@ apps/device/
       places.go    another app, a web address
       themselves.go what they have done to the app in front by a word of their own: scroll, back
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
+      handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
     understand/  what the app makes by itself of something said, while they still talk
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
@@ -59,6 +60,16 @@ apps/device/
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
   mac/           what only a Mac has
     cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
+    hands/          its hands: other apps are read and worked by Accessibility
+      hands.go        Hands, Main, the first thread where all of it is done; a reading, and what it holds of an app
+      read.go         a window and the menus, in the shared words
+      page.go         a web page
+      press.go        press, pick, open, scroll, and the last look before a press
+      write.go        text in a field, as if typed but at once
+      keys.go         keys, and the command of the menus they stand for
+      apps.go         what is in front and what kind of app it is; opening apps and addresses
+      ax.c, apps.m    the calls to macOS. Nothing is decided there
+    testapp/window/ a pretend program in a real window of macOS. Only tests import it
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
@@ -219,11 +230,31 @@ compiler, and `depguard` refuses the import.
   through, is not done, and a question is taken back in time. That goes by the
   clock on the wall: Go's own stands still while a Mac or a Linux computer
   sleeps, and on Windows it does not, which is to be seen to there.
+- **Any installed app opens, by whatever they call it** (`words.Meant`): "photoshop" is
+  Adobe Photoshop 2026, and "vs code" Visual Studio Code. What fits several is not
+  guessed, nor is what only says a kind ("editor"): the agent is given the names of
+  the apps there are, and says which. What is off limits is not even opened.
 - **A window is read through `read` alone,** and a private one is given to
   nobody, also when it became one a moment ago.
 - **The person's own words are never written over,** in a document or a note.
 - **Hands decide nothing and ask nobody.** They read a window or do one thing
   to it. What may be done, and whether it worked, is decided in `act`.
+- **Hands go by what the window shows, not by what an app answers.** On a Mac an
+  app may say that a press failed which it did. A second way is tried only for
+  what does not offer the first, or where the field still holds what it did: else
+  a mail goes out twice.
+- **What is pressed is the thing that was judged.** Right before it hands look once
+  more: it goes by the same name, but for a time that counts down (`act.SameThing`),
+  its row says the same, and its window is open. A list uses its rows again for
+  others, and many an app keeps a window that was closed, with buttons that answer
+  as before. "Pay 500" is not "Pay 10".
+- **A text is never given anew where something would be lost that it does not tell
+  of,** as the links, pictures and the quoted mail in a box of a web page.
+- **A reading that is cut short is none.** Nobody knows what is missing from it:
+  a second Delete, or a box in front.
+- **All that hands do on a Mac is done on its first thread,** in order, while
+  `hands.Main` runs macOS's loop there. A look can be left as someone says stop;
+  a press that has begun is seen through.
 - **What was said was heard by a machine.** Compare it by stems and letters
   apart (`words`), never as strings.
 - **The lines come from a model and the items from other programs.** Either may
@@ -244,9 +275,9 @@ compiler, and `depguard` refuses the import.
 - **Someone who gets a mail and stands beside its To as a name alone** is not
   seen. Addresses are. Hands that know their programs give both as what the
   field holds.
-- **What comes new in the moment of the press goes along unasked:** a file, or a
-  time to send it at. The last look is at what was there: the words, who gets
-  them and how it is set.
+- **What comes new in the moment of the press goes along unasked:** someone more
+  who gets it, a file, or a time to send it at. The last look is at what was
+  there: the words, who gets them and how it is set.
 - **A file in a row above the fields of its page is not shown.** There stand the
   page's lists, and a chat is full of files that go nowhere.
 - **Whom something is from and when it goes are known by words in English,** by
@@ -262,7 +293,14 @@ compiler, and `depguard` refuses the import.
 - **An agent may go on here long after they spoke,** as when a yes it waited for
   comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
   about as ever, but its window comes up.
-- **The mouse and pictures cannot be used yet.**
+- **The mouse and pictures cannot be used yet.** On a Mac what offers nothing by
+  its name is clicked, but only where its app is on top.
+- **What is added to a formatted text on a page in Chrome is typed,** as Chrome lets
+  no other way in that keeps how the rest is set. So its line breaks become spaces,
+  and Chrome has to be in front: behind another app it makes no text of keys. The
+  agent is told to open it first.
+- **Which menus are the person's own is known by their English names:** History,
+  Bookmarks, Open Recent. In another language an agent is told what is in them.
 
 The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 "Conventions".
@@ -271,9 +309,11 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 
 ```sh
 make          # list targets
-make check    # everything CI runs; needs nothing running
+make check    # everything CI runs that needs no Mac; needs nothing running
 make systems  # build the shared part for every system
 DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
+make mac      # test the Mac's part on a Mac; no window is seen
+make mac-screen   # and its hands on another program's window. CI does: it shows windows and clicks
 go test ./internal/act/ -run TestAWholeJob -v   # a mail answered on the pretend computer
 make fmt      # apply gofumpt and fix import order
 ```
