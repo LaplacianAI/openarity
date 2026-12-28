@@ -151,7 +151,8 @@ struct Draft: Equatable {
 
 	/// Whether that one can be tried with it.
 	func opens(_ who: Who) -> Bool {
-		(who.wants == nil || !place.isEmpty) && (who.at == true ? !model.isEmpty : who.key == true || !key.isEmpty)
+		let named = !model.trimmingCharacters(in: .whitespaces).isEmpty
+		return (who.wants == nil || !place.isEmpty) && (names || who.at == true ? named : true) && (who.at == true || who.key == true || !key.isEmpty)
 	}
 
 	/// Whether the program beneath knows all of it.
@@ -233,7 +234,7 @@ struct One: View {
 				}
 				if job == .hears {
 					Hair().padding(.leading, 13)
-					Row(title: "Send names from my window", text: "They help it spell, as your agents’ names do. Only from apps your agents may use.") {
+					Row(title: "Send names from my window", text: "With your agents’ names, they help it spell. Only from apps your agents may use.") {
 						Switch(on: now.names, label: "Send names from my window") { model.core.does(Does(.names, yes: $0)) }
 					}
 				}

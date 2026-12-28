@@ -20,6 +20,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
@@ -194,38 +195,52 @@ func TestTheySeeWhichModelsOneHas(t *testing.T) {
 	a.until("what the other one had is gone", others())
 }
 
-// One that takes its time is asked once more with another key, and what comes late of the
-// first is nothing any more.
+// One that takes its time is asked with a key that they change meanwhile, or take away, or at
+// an address that is another by then. What comes late of that is nothing any more.
 //
 //nolint:paralleltest // the key store is the process's
 func TestAListThatComesLate(t *testing.T) {
-	m := &mic{}
-	s := newTeam(t, func(*run) {})
-	asked, late := make(chan string, 9), make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := r.Header.Get("Authorization")
-		asked <- key
-		if strings.Contains(key, "first") {
-			<-late
-			_, _ = io.WriteString(w, `{"data":[{"id":"of the first"}]}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"of the second"}]}`)
-	}))
-	defer srv.Close()
-	a := starts(t, s, mayChoose(m, t.TempDir()))
-	a.does(Does{Do: DoWhere, By: "gateway", Text: srv.URL})
-	for _, key := range []keys.Secret{"the first key", "the second key"} {
-		a.does(Does{Do: DoKey, By: "gateway", Key: key})
-		a.does(Does{Do: DoHas, By: "gateway"})
-		<-asked
-	}
-	a.until("it is there", func(now Shows) bool { return slices.Equal(of(now, "gateway").Others, []string{"of the second"}) })
-	close(late)
-	time.Sleep(100 * time.Millisecond)
-	a.does(Does{Do: DoNames})
-	if w := of(a.until("something else is shown", func(now Shows) bool { return !now.Models.Names }), "gateway"); !slices.Equal(w.Others, []string{"of the second"}) {
-		t.Errorf("then it has %q", w.Others)
+	for name, want := range map[string][]string{"another key": {"of the second"}, "none": nil, "no address": nil} {
+		t.Run(name, func(t *testing.T) {
+			s := newTeam(t, func(*run) {})
+			asked, late := make(chan string, 9), make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := r.Header.Get("Authorization")
+				asked <- key
+				if strings.Contains(key, "first") {
+					<-late
+					_, _ = io.WriteString(w, `{"data":[{"id":"of the first"}]}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"data":[{"id":"of the second"}]}`)
+			}))
+			defer srv.Close()
+			a := starts(t, s, mayChoose(&mic{}, t.TempDir()))
+			a.does(Does{Do: DoWhere, By: "gateway", Text: srv.URL})
+			a.does(Does{Do: DoKey, By: "gateway", Key: "the first key"})
+			for range 2 { // they look twice
+				a.does(Does{Do: DoHas, By: "gateway"})
+				<-asked
+			}
+			switch name {
+			case "another key":
+				a.does(Does{Do: DoKey, By: "gateway", Key: "the second key"})
+				a.does(Does{Do: DoHas, By: "gateway"})
+				a.until("it is there", func(now Shows) bool { return slices.Equal(of(now, "gateway").Others, want) })
+			case "none":
+				a.does(Does{Do: DoKey, By: "gateway"})
+				a.until("it is gone", func(now Shows) bool { return now.Models != nil && !of(now, "gateway").Key })
+			default:
+				a.does(Does{Do: DoWhere, By: "gateway", Text: ""})
+				a.until("it is nowhere", func(now Shows) bool { return now.Models != nil && of(now, "gateway").Where == "" })
+			}
+			close(late)
+			time.Sleep(100 * time.Millisecond)
+			a.does(Does{Do: DoNames})
+			if w := of(a.until("something else is shown", func(now Shows) bool { return !now.Models.Names }), "gateway"); !slices.Equal(w.Others, want) {
+				t.Errorf("then it has %q, want %q", w.Others, want)
+			}
+		})
 	}
 }
 
@@ -338,7 +353,7 @@ func TestTheyChooseWhoHearsThem(t *testing.T) {
 	m.says("once more |2000")
 	next.until(t, "that is said too", func() bool { return len(next.said) == 2 })
 	equal(t, "they hear", next.heard(), []string{"AND NOW", "once more"})
-	for _, no := range []Does{{Do: DoPick, For: "hears", By: "somebody"}, {Do: DoPick, For: "hears", By: "rules"}, {Do: DoKey, By: "somebody", Key: "k"}, {Do: DoWhere, By: "here", Text: "k"}, {Do: DoPick, For: "nothing", By: "nobody"}, {Do: DoPick, For: "nothing", By: "gateway"}} {
+	for _, no := range []Does{{Do: DoPick, For: "hears", By: "somebody"}, {Do: DoPick, For: "hears", By: "rules"}, {Do: DoKey, By: "somebody", Key: "k"}, {Do: DoWhere, By: "here", Text: "k"}, {Do: DoPick, For: "nothing", By: "nobody"}, {Do: DoPick, For: "nothing", By: "gateway"}, {Do: DoPick, By: "gateway"}, {Do: DoTry, By: "gateway", Yes: true}} {
 		a.does(no)
 	}
 	a.does(Does{Do: DoNames, Yes: true})
@@ -598,8 +613,8 @@ func TestTheySpeakTamil(t *testing.T) {
 	equal(t, "they hear", s.heard(), []string{"ப்ரியாவுக்கு பதில் சொல்லு"})
 }
 
-// A key is for the one they gave it for. At another address nobody is told it, and at another
-// path of the same it stays.
+// A key is for the one they gave it for: another one is not told it, and they hear why it is
+// gone. It stays while they write the address, or write it wrong.
 //
 //nolint:paralleltest // the key store is the process's
 func TestAKeyGoesNowhereElse(t *testing.T) {
@@ -612,17 +627,32 @@ func TestAKeyGoesNowhereElse(t *testing.T) {
 	defer other.Close()
 	g := newGateway(t, &mic{})
 	a := starts(t, newTeam(t, func(*run) {}), mayChoose(&mic{}, t.TempDir()))
-	a.does(Does{Do: DoWhere, By: "gateway", Text: g.URL})
-	a.does(Does{Do: DoKey, By: "gateway", Key: "a key of 16 letters"})
-	a.does(Does{Do: DoPick, For: "decides", By: "gateway", Text: "small"})
-	a.does(Does{Do: DoWhere, By: "gateway", Text: g.URL + "/v1"})
-	if w := of(a.until("it is another path", func(now Shows) bool { return now.Models != nil && strings.HasSuffix(of(now, "gateway").Where, "/v1") }), "gateway"); !w.Key {
-		t.Error("its key is gone")
+	at := func(where string) Who {
+		t.Helper()
+		a.does(Does{Do: DoWhere, By: "gateway", Text: where})
+		return of(a.until("it is there", func(now Shows) bool { return now.Models != nil && of(now, "gateway").Where == where }), "gateway")
 	}
-	a.does(Does{Do: DoWhere, By: "gateway", Text: other.URL})
-	if w := of(a.until("it is another one", func(now Shows) bool { return of(now, "gateway").Where == other.URL }), "gateway"); w.Key {
-		t.Errorf("the key is kept for that one: %+v", w)
+	at("https://older.example.com")
+	a.does(Does{Do: DoKey, By: "gateway", Key: "an older one"})
+	at("")
+	a.does(Does{Do: DoKey, By: "gateway", Key: "a key of 16 letters"}) // before anybody knows for whom
+	at(g.URL)
+	a.does(Does{Do: DoPick, For: "decides", By: "gateway", Text: " small "})
+	a.does(Does{Do: DoTry, For: "decides", By: "gateway", Text: "small", Yes: true})
+	if now := a.until("it opens", went(WentWell)); now.Models.Decides.Model != "small" {
+		t.Errorf("it is chosen as %+v", now.Models.Decides)
 	}
+	for _, where := range []string{g.URL + "/v1", "", "http://example.com", "https://", g.URL} {
+		if !at(where).Key {
+			t.Errorf("at %q the key is gone", where)
+		}
+	}
+	for _, where := range []string{"", other.URL} { // also where it was nowhere in between
+		if w := at(where); w.Key != (where == "") {
+			t.Errorf("at %q the key is there: %v", where, w.Key)
+		}
+	}
+	a.until("they are told", says("It does not go to "+offer.Host(other.URL)+". Paste the one for that."))
 	a.does(Does{Do: DoHas, By: "gateway"})
 	a.until("it says what it has", func(now Shows) bool { return len(of(now, "gateway").Others) == 1 })
 	a.does(Does{Do: DoTry, For: "decides", By: "gateway", Text: "small", Yes: true})
@@ -632,6 +662,30 @@ func TestAKeyGoesNowhereElse(t *testing.T) {
 	}
 	if key, err := keys.Of("gateway"); err != nil || key != "" {
 		t.Errorf("the key is there still (%v)", err)
+	}
+	if w := at("https://third.example.com"); len(w.Others) != 0 {
+		t.Errorf("at a third address it has what the second one had: %q", w.Others)
+	}
+}
+
+// Where the file with what they chose is gone, nobody knows for whom a gateway's key is: it
+// is taken away, and one for a provider that is known stays.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAKeyThatIsForNobody(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	for _, by := range []string{"gateway", "sarvam"} {
+		if err := keys.Give(by, "a key of its own, 3f2a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := starts(t, s, mayChoose(&mic{}, t.TempDir())).until("the keys are known", func(now Shows) bool { return now.Models != nil && of(now, "sarvam").Key })
+	if of(now, "gateway").Key {
+		t.Error("the gateway's is kept")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if key, err := keys.Of("gateway"); err != nil || key != "" {
+		t.Errorf("it is there still (%v)", err)
 	}
 }
 

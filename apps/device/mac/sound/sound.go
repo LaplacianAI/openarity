@@ -64,9 +64,6 @@ const (
 	// comesIn is how long another microphone may take until it can be used: a headset needs a
 	// moment as it is put on, and so does the Mac's own once that is taken off.
 	comesIn = 5 * time.Second
-	// tries is how often macOS is asked to leave out what this Mac says, while somebody
-	// listens. It has to be asked again with each other microphone.
-	tries = 5
 )
 
 func start(alone bool) (*mic, error) {
@@ -111,17 +108,16 @@ func (m *Microphone) Listen(ctx context.Context) (<-chan []byte, error) {
 		ctx, over := context.WithCancel(ctx)
 		defer over()
 		var better chan *mic
-		left := 0
+		tried := true // once with each microphone, from when it is to
 		for {
-			if better == nil && left > 0 && !m.Alone() {
-				left--
-				better = make(chan *mic)
+			if better == nil && !tried {
+				tried, better = true, make(chan *mic)
 				go starts(ctx, better)
 			}
 			select {
 			case <-ctx.Done():
 			case <-leave:
-				left, leave = tries, nil
+				tried, leave = false, nil
 				continue
 			case is := <-better:
 				if better = nil; is != nil {
@@ -133,6 +129,7 @@ func (m *Microphone) Listen(ctx context.Context) (<-chan []byte, error) {
 			case <-now.changed:
 				now.stop()
 				m.alone.Store(false)
+				tried = leave != nil
 				if now, err = again(ctx); err != nil {
 					if ctx.Err() == nil {
 						slog.Warn("the microphone is gone", "why", err)

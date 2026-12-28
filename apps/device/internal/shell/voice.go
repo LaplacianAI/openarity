@@ -222,7 +222,7 @@ func (t *talk) begins() {
 }
 
 // theirs is that it is they who talk. They are asked nothing new from here on, and what is
-// read out to them goes on softly until they say a word: it may be a door.
+// read out to them stands still until that is over: it may be a door.
 func (t *talk) theirs() {
 	s := t.s
 	t.itself.maybe = false

@@ -9,8 +9,8 @@ void mic_ask(uintptr_t h);
 // mic_start begins to listen at the microphone that is chosen in macOS. micHeard gets the
 // sound, 20 ms at a time or a little more, and micChanged that another one was chosen, or that
 // this one is gone, each on some thread. With alone macOS takes out of it what this Mac plays,
-// as in a call: that takes a second to begin, and not every microphone can. out is what
-// mic_stop ends, after which neither is called. It gives macOS's error, or 0.
+// as in a call: that takes a second to begin the first time, and not every microphone can. out
+// is what mic_stop ends, after which neither is called. It gives macOS's error, or 0.
 int mic_start(uintptr_t h, int alone, void **out);
 void mic_stop(void *mic);
 
@@ -32,6 +32,6 @@ int loud_start(uintptr_t h, double rate, void **out);
 int loud_put(void *loud, const void *sound, int n);
 void loud_end(void *loud);
 
-// loud_soft has it played softly, or else as loud as ever.
-void loud_soft(void *loud, int yes);
+// loud_holds has it be silent at once, or else go on where it was.
+void loud_holds(void *loud, int yes);
 void loud_stop(void *loud);

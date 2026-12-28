@@ -18,7 +18,7 @@ type loud struct {
 	fails error
 
 	mu    sync.Mutex
-	soft  bool
+	held  bool
 	made  []string // "en-IN: Hello."
 	gave  int      // how many letters of these there are
 	ended int      // how many of them nobody wanted any more
@@ -65,11 +65,34 @@ func (l *loud) Say(ctx context.Context, words, language string) iter.Seq2[[]byte
 	}
 }
 
-func (l *loud) Soft(yes bool) { l.soft = yes }
+func (l *loud) Holds(yes bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.held = yes
+}
+
+// waits is until it may go on.
+func (l *loud) waits(ctx context.Context) error {
+	for {
+		l.mu.Lock()
+		held := l.held
+		l.mu.Unlock()
+		if !held || ctx.Err() != nil {
+			return ctx.Err()
+		}
+		select {
+		case <-time.After(letter / 5):
+		case <-ctx.Done():
+		}
+	}
+}
 
 func (l *loud) Play(ctx context.Context, sound iter.Seq2[[]byte, error]) error {
 	at := -1
 	for b, err := range sound {
+		if err == nil {
+			err = l.waits(ctx)
+		}
 		if err != nil {
 			return err
 		}
@@ -235,7 +258,11 @@ func TestAMessageThatRests(t *testing.T) {
 		passes(5 * time.Second)
 		s.Writes("a", " She asks for Friday.")
 		passes(5 * time.Second)
-		if want := []string{"I look at what Dr. Rao wrote.", "She asks for Friday."}; !slices.Equal(l.words(), want) {
+		s.Writes("a", "\n1.")
+		passes(5 * time.Second)
+		s.Writes("a", " Reply.")
+		passes(5 * time.Second)
+		if want := []string{"I look at what Dr. Rao wrote.", "She asks for Friday.", "Reply."}; !slices.Equal(l.words(), want) {
 			t.Errorf("it said %q, want %q", l.words(), want)
 		}
 	})
@@ -264,43 +291,46 @@ func TestAVoiceThatFails(t *testing.T) {
 	})
 }
 
-// It may be them who talk, or a door. It goes on softly, and begins nothing more until that is
-// known: what was written meanwhile comes then.
-func TestItIsSoftWhileTheyMayTalk(t *testing.T) {
+// It may be them who talk, or a door. It is silent in the middle of a word until that is known,
+// and then goes on from there.
+func TestItIsSilentWhileTheyMayTalk(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := &loud{takes: 100 * time.Millisecond}
 		s, failed := speaking(l)
-		s.Writes("a", "One is said softly. Two waits.\n")
-		passes(300 * time.Millisecond)
+		s.Writes("a", "One is cut in the middle. Two waits.\n")
+		passes(330 * time.Millisecond)
 		s.Holds(true)
-		if !l.soft {
-			t.Error("it is as loud as before")
-		}
+		passes(letter)
+		half := l.words()
 		s.Writes("a", "Three was written meanwhile.\n")
 		passes(5 * time.Second)
-		if got := l.words(); !slices.Equal(got, []string{"One is said softly."}) || !l.heard[0].whole || s.On() {
-			t.Errorf("while they may talk it says %q", got)
+		if got := l.words(); len(half) != 1 || half[0] == "One is cut in the middle." || !slices.Equal(got, half) || !s.On() {
+			t.Errorf("while they may talk it goes on from %q to %q", half, got)
 		}
 		s.Holds(false)
-		if passes(10 * time.Second); l.soft {
-			t.Error("it is soft still")
-		}
-		if want := []string{"One is said softly.", "Two waits.", "Three was written meanwhile."}; !slices.Equal(l.words(), want) || len(*failed) != 0 {
+		passes(10 * time.Second)
+		if want := []string{"One is cut in the middle.", "Two waits.", "Three was written meanwhile."}; !slices.Equal(l.words(), want) || len(*failed) != 0 {
 			t.Errorf("it said %q, want %q (%v)", l.words(), want, *failed)
 		}
 		s.Holds(false) // with nothing to say it says nothing
 		s.Holds(true)
 		s.Writes("b", "They said something new. So this is over.\n")
+		passes(time.Second)
 		s.Silent()
 		s.Holds(false)
 		if passes(5 * time.Second); len(l.words()) != 3 || s.On() {
 			t.Errorf("then it says %q", l.words())
 		}
 		s.Writes("c", "And this is new.\n")
-		passes(5 * time.Second)
-		if got := l.words(); len(got) != 4 || got[3] != "And this is new." {
-			t.Errorf("at last it says %q", got)
+		passes(300 * time.Millisecond)
+		s.Holds(true)
+		passes(time.Second)
+		s.Silent() // in the middle of it
+		passes(time.Second)
+		s.Holds(false)
+		if passes(5 * time.Second); len(l.words()) != 4 || l.heard[3].whole || s.On() {
+			t.Errorf("at last it says %q", l.words())
 		}
 	})
 }

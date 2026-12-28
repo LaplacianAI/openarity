@@ -23,17 +23,17 @@ import (
 type Speaker struct {
 	mu   sync.Mutex
 	loud unsafe.Pointer // what plays, while something does
-	soft bool
+	held bool
 }
 
 var _ speech.Speaker = (*Speaker)(nil)
 
-// Soft is as speech.Speaker says.
-func (s *Speaker) Soft(yes bool) {
+// Holds is as speech.Speaker says.
+func (s *Speaker) Holds(yes bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.soft = yes; s.loud != nil {
-		C.loud_soft(s.loud, one(yes))
+	if s.held = yes; s.loud != nil {
+		C.loud_holds(s.loud, one(yes))
 	}
 }
 
@@ -42,7 +42,7 @@ func (s *Speaker) plays(loud unsafe.Pointer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loud = loud; loud != nil {
-		C.loud_soft(loud, one(s.soft))
+		C.loud_holds(loud, one(s.held))
 	}
 }
 

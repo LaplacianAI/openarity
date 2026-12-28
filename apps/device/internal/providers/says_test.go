@@ -192,7 +192,7 @@ func TestAVoiceIsChosen(t *testing.T) {
 	t.Parallel()
 	here := &speaker{name: "here", speaks: "en ta"}
 	s := New(Own{Voice: here}, func(p string) (keys.Secret, error) {
-		return map[string]keys.Secret{"elevenlabs": "k", "typesafe": "k"}[p], nil
+		return map[string]keys.Secret{"elevenlabs": "k", "typesafe": "k", "known": "k"}[p], nil
 	})
 	if not := s.Choose(Chosen{Says: Choice{By: "sarvam"}}); not[Says] == nil || not[Hears] != nil || s.says != nil {
 		t.Errorf("with no key it speaks: %v", not)
@@ -203,6 +203,15 @@ func TestAVoiceIsChosen(t *testing.T) {
 	for model, telugu := range map[string]bool{"": false, "eleven_multilingual_v2": false, "eleven_v4": true} {
 		if not := s.Choose(Chosen{Says: Choice{By: "elevenlabs", Model: model}}); len(not) != 0 || s.says == nil || s.in("te-IN") != telugu || !s.in("ta-IN") {
 			t.Errorf("%q: %v", model, not)
+		}
+	}
+	for model, want := range map[string]string{"": `says by ""`, "loud": `loud by ""`, "loud x7": `loud by "x7"`} { // a voice stands after the model
+		one, err := s.Once(Chosen{Says: Choice{By: "known", Model: model}, Where: map[string]string{"known": "42"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := heard(t, one.Voice(), "en-IN"); err == nil || err.Error() != want {
+			t.Errorf("%q is opened as %v, want %s", model, err, want)
 		}
 	}
 	for by, own := range map[string]bool{"elevenlabs": false, "": true, Here: true} {

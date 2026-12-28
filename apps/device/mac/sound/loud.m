@@ -2,6 +2,7 @@
 
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
+#import <stdatomic.h>
 #include "_cgo_export.h"
 
 // OALoud is something that is played.
@@ -9,6 +10,7 @@
 @public
 	uintptr_t h;
 	AudioQueueRef queue;
+	_Atomic bool held, some, ended; // it is silent for now; there is something to play; and that is all of it
 }
 @end
 @implementation OALoud
@@ -32,6 +34,16 @@ int loud_start(uintptr_t h, double rate, void **out) {
 	return 0;
 }
 
+// goes has it play what there is, unless it is to be silent. That may be said at any moment, so
+// it is looked at again.
+static OSStatus goes(OALoud *l) {
+	if (l->held || !l->some) return 0;
+	OSStatus e = AudioQueueStart(l->queue, NULL);
+	if (l->ended) AudioQueueStop(l->queue, false);
+	if (l->held) AudioQueuePause(l->queue);
+	return e;
+}
+
 int loud_put(void *loud, const void *sound, int n) {
 	OALoud *l = (__bridge OALoud *)loud;
 	AudioQueueBufferRef b;
@@ -40,16 +52,21 @@ int loud_put(void *loud, const void *sound, int n) {
 	memcpy(b->mAudioData, sound, n);
 	b->mAudioDataByteSize = n;
 	if ((e = AudioQueueEnqueueBuffer(l->queue, b, 0, NULL))) return e;
-	return AudioQueueStart(l->queue, NULL);
+	l->some = true;
+	return goes(l);
 }
 
-void loud_soft(void *loud, int yes) {
+void loud_end(void *loud) {
 	OALoud *l = (__bridge OALoud *)loud;
-	AudioQueueSetParameter(l->queue, kAudioQueueParam_VolumeRampTime, 0.05);
-	AudioQueueSetParameter(l->queue, kAudioQueueParam_Volume, yes ? 0.15 : 1);
+	l->ended = true;
+	goes(l);
 }
 
-void loud_end(void *loud) { AudioQueueStop(((__bridge OALoud *)loud)->queue, false); }
+void loud_holds(void *loud, int yes) {
+	OALoud *l = (__bridge OALoud *)loud;
+	l->held = yes;
+	if (yes) AudioQueuePause(l->queue); else goes(l);
+}
 
 void loud_stop(void *loud) {
 	OALoud *l = CFBridgingRelease(loud);

@@ -7,24 +7,19 @@ permissions:
 jobs:
   sound:
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Two devices that are none
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache-dependency-path: apps/device/go.sum
+      - name: A microphone that hears what this Mac says
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1; brew install --quiet switchaudio-osx 2>&1 | tail -2 || true
           brew install --quiet --cask blackhole-2ch 2>&1 | tail -3 || true
-          brew install --quiet --cask blackhole-16ch 2>&1 | tail -3 || true
           sudo killall coreaudiod || true; sleep 4
-          SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 16ch"
-          clang -fobjc-arc -Wno-unguarded-availability-new -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework Foundation -o /tmp/call try/call.m
-          say -v Samantha -o /tmp/own.wav --data-format=LEI16@24000 "Priya asks about Friday, and she needs to know by noon. Shall I tell her that it works for you?"
-      - name: How loud everybody is, measured beside it and inside
+          SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
+      - name: The sound alone
         run: |
-          /tmp/call tone "BlackHole 2ch" 300 & /tmp/call tone - 500 & sleep 2; /tmp/call meter "BlackHole 16ch" 16 > /tmp/m1 & sleep 1
-          INNER=/tmp/i1 RATE=48000 perl -e 'alarm 150; exec @ARGV' /tmp/call loud > /tmp/t1 2>/tmp/e1; echo "ended with $?"; tail -5 /tmp/e1; python3 try/read.py /tmp/t1 /tmp/m1 /tmp/i1; pkill -f "/tmp/call" || true
-      - name: At other rates, and whether the microphone is used
-        run: |
-          sleep 2; for r in 16000 24000 44100 48000; do echo "== $r"; RATE=$r perl -e 'alarm 60; exec @ARGV' /tmp/call kept; done
-          SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 2
-          for r in 16000 24000; do echo "== echo at $r"; RATE=$r perl -e 'alarm 120; exec @ARGV' /tmp/call echo; done
+          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s ./mac/sound 2>&1 | grep -v 'ld. warning'

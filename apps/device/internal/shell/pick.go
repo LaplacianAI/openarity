@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode"
@@ -76,7 +75,12 @@ func (s *Shell) recalls(ctx context.Context) {
 	}
 	s.takes(c)
 	for _, p := range providers.All {
-		if key, err := keys.Of(p.ID); err == nil && key != "" {
+		key, err := keys.Of(p.ID)
+		switch {
+		case err != nil || key == "":
+		case p.At && c.For[p.ID] == "": // nobody knows any more for whom it is
+			s.unlocks(p.ID, "")
+		default:
 			s.change(func() { s.picks.kept[p.ID] = key.Last(); s.offers() })
 		}
 	}
@@ -141,9 +145,10 @@ func (s *Shell) comes(job providers.Job) int {
 func (s *Shell) pick(ctx context.Context, d picking) {
 	job, c := providers.Job(d.For), s.o.Who.Chosen()
 	p, away := providers.Find(d.By)
-	if job != "" && !slices.Contains(providers.Jobs, job) {
+	if (d.Do == DoPick || d.Do == DoTry && d.Yes) && !slices.Contains(providers.Jobs, job) {
 		return
 	}
+	d.Text = strings.TrimSpace(d.Text)
 	switch d.Do {
 	case DoPick:
 		if away || d.By == providers.Here || d.By == providers.Rules && job == providers.Decides {
@@ -160,12 +165,14 @@ func (s *Shell) pick(ctx context.Context, d picking) {
 			if c.Where == nil {
 				c.Where = map[string]string{}
 			}
-			where := strings.TrimSpace(d.Text)
-			if was := host(c.Where[d.By]); p.At && was != "" && was != host(where) && !s.unlocks(d.By, "") {
-				return // the key is for the other one, and goes nowhere else
+			c.Where[d.By] = strings.TrimSpace(d.Text)
+			if to := offer.Host(d.Text); p.At && to != "" && !s.goesTo(&c, d.By, to) {
+				return
 			}
-			c.Where[d.By] = where
-			s.change(func() { delete(s.picks.has, d.By) })
+			s.change(func() {
+				s.unasked(d.By)
+				delete(s.picks.has, d.By)
+			})
 			s.keeps(c)
 		}
 	case DoSpeak:
@@ -193,27 +200,12 @@ func (s *Shell) pick(ctx context.Context, d picking) {
 	}
 }
 
-// host is where an address has a key go, or nothing where it is none.
-func host(written string) string {
-	address, err := offer.Address(written)
-	if err != nil {
-		return ""
-	}
-	u, err := url.Parse(address)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(u.Host)
-}
-
 // looks finds out which models one has, and puts them on show. It does not wait. Where that one
 // does not tell, those that are known here stay on show.
 func (s *Shell) looks(ctx context.Context, c providers.Chosen, by string) {
 	ctx, end := context.WithCancel(ctx)
 	s.change(func() {
-		if before := s.picks.asks[by]; before != nil {
-			before() // that was with another key, or at another address
-		}
+		s.unasked(by)
 		s.picks.asks[by] = end
 	})
 	go func() {
@@ -231,10 +223,41 @@ func (s *Shell) looks(ctx context.Context, c providers.Chosen, by string) {
 	}()
 }
 
+// unasked is that nobody waits any more to hear which models one has: that was with another
+// key, or at another address. The lock is held.
+func (s *Shell) unasked(by string) {
+	if end := s.picks.asks[by]; end != nil {
+		end()
+	}
+}
+
 // keeps has it be as they chose from now on, also once this app is started again.
 func (s *Shell) keeps(c providers.Chosen) {
 	s.takes(c)
 	s.kept(s.choices.setModels(c))
+}
+
+// goesTo is that a gateway is at some host from now on. A key that was given for another one is
+// taken away, and they are told. It is whether that went.
+func (s *Shell) goesTo(c *providers.Chosen, by, to string) bool {
+	was := c.For[by]
+	if c.For == nil {
+		c.For = map[string]string{}
+	}
+	if c.For[by] = to; was == "" || was == to { // or it has none, or they gave it first
+		return true
+	}
+	s.mu.Lock()
+	_, kept := s.picks.kept[by]
+	s.mu.Unlock()
+	if !kept {
+		return true
+	}
+	if !s.unlocks(by, "") {
+		return false
+	}
+	s.note(Entry{Title: "Your key was for " + Clean(was), Text: "It does not go to " + Clean(to) + ". Paste the one for that."})
+	return true
 }
 
 // unlocks keeps a key, or takes it away with none, and is whether that went.
@@ -250,6 +273,7 @@ func (s *Shell) unlocks(by string, key keys.Secret) bool {
 		return false
 	}
 	s.change(func() {
+		s.unasked(by)
 		delete(s.picks.has, by)
 		if delete(s.picks.kept, by); key != "" {
 			s.picks.kept[by] = key.Last()
@@ -267,14 +291,21 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 		return
 	}
 	was := c
-	if p, _ := providers.Find(by); key == "" && !p.At {
+	p, _ := providers.Find(by)
+	if p.At {
+		if c.For == nil {
+			c.For = map[string]string{}
+		}
+		c.For[by] = offer.Host(c.Where[by])
+	}
+	if key == "" && !p.At {
 		for _, job := range providers.Jobs {
 			if c.Of(job).By == by {
 				c = c.With(job, providers.Choice{})
 			}
 		}
 	}
-	if slices.ContainsFunc(providers.Jobs, func(job providers.Job) bool { return was.Of(job).By == by }) {
+	if p.At || slices.ContainsFunc(providers.Jobs, func(job providers.Job) bool { return was.Of(job).By == by }) {
 		s.keeps(c)
 	}
 }

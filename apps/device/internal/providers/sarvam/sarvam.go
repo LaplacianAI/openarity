@@ -61,11 +61,7 @@ func (v *voice) says(ctx context.Context, words, in string, plain bool) iter.Seq
 			yield(nil, err)
 			return
 		}
-		none := &offer.Error{Who: who}
-		if len(out.Audios) == 0 {
-			yield(nil, none)
-			return
-		}
+		none, some := &offer.Error{Who: who}, false
 		for _, file := range out.Audios {
 			sound, rate, err := speech.Unwrap(bytes.NewReader(file))
 			if err != nil {
@@ -73,10 +69,13 @@ func (v *voice) says(ctx context.Context, words, in string, plain bool) iter.Seq
 				return
 			}
 			for piece, err := range speech.Pieces(sound, rate, func(error) error { return none }) {
-				if !yield(piece, err) {
+				if some = true; !yield(piece, err) {
 					return
 				}
 			}
+		}
+		if !some {
+			yield(nil, none)
 		}
 	}
 }

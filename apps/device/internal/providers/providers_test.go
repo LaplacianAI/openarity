@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -37,11 +39,16 @@ func (k known) Ask(context.Context, understand.Facts, understand.Question) (map[
 	return map[string]float64{k.Model + " for " + k.Account: 1}, nil
 }
 
+func (k known) Say(context.Context, string, string) iter.Seq2[[]byte, error] {
+	return offer.Fails(fmt.Errorf("%s by %q", k.Model, k.Voice))
+}
+
 func init() { // before any test, as others read the list at the same time
 	All = append(All, offer.Provider{
 		ID: "known", Name: "Known", Account: "Number",
 		Hears:   &offer.Hears{Says: "what it knows", Models: []string{"usual", "other"}, Ear: func(a offer.Access) speech.Ear { return known{a} }},
 		Decides: &offer.Decides{Says: "so too", Models: []string{"small"}, Model: func(a offer.Access) understand.Model { return known{a} }},
+		Says:    &offer.Says{Models: []string{"says"}, Voice: func(a offer.Access) speech.Voice { return known{a} }, In: func(string, string) bool { return true }},
 	})
 }
 
@@ -359,7 +366,7 @@ func TestWhoIsChosen(t *testing.T) {
 	if hears() != "here" {
 		t.Error("before they chose any it is not the one here")
 	}
-	c := Chosen{Hears: Choice{"gateway", "whisper"}, Decides: Choice{"gateway", "small"}, Where: map[string]string{"gateway": at + "/v1"}}
+	c := Chosen{Hears: Choice{"gateway", "whisper"}, Decides: Choice{"gateway", "small"}, Where: map[string]string{"gateway": at + "/v1"}, For: map[string]string{"gateway": offer.Host(at)}}
 	if hearing, deciding := chooses(s, c); hearing != nil || deciding != nil || hears() != "far" || !reflect.DeepEqual(s.Chosen(), c) {
 		t.Errorf("%v, %v; it is %+v", hearing, deciding, s.Chosen())
 	}
@@ -407,7 +414,7 @@ func TestWhoIsChosen(t *testing.T) {
 func TestWhatOneIsOpenedWith(t *testing.T) {
 	t.Parallel()
 	s := New(Own{}, func(string) (keys.Secret, error) { return "k", nil })
-	c := Chosen{Hears: Choice{By: "known"}, Decides: Choice{By: "known"}, Speaks: []string{"en-IN"}, Where: map[string]string{"known": "42"}}
+	c := Chosen{Hears: Choice{By: "known"}, Decides: Choice{By: "known"}, Speaks: []string{"en-IN"}, Where: map[string]string{"known": "42"}, For: map[string]string{"known": "me"}}
 	for model, want := range map[string]string{"": "usual for 42 by k", "other": "other for 42 by k"} {
 		c.Hears.Model = model
 		if hearing, deciding := chooses(s, c); hearing != nil || deciding != nil {
@@ -421,9 +428,9 @@ func TestWhatOneIsOpenedWith(t *testing.T) {
 		}
 	}
 	is := s.Chosen()
-	is.Speaks[0], is.Where["known"] = "xx", "xx"
-	c.Speaks[0], c.Where["known"] = "yy", "yy"
-	if now := s.Chosen(); now.Speaks[0] != "en-IN" || now.Where["known"] != "42" {
+	is.Speaks[0], is.Where["known"], is.For["known"] = "xx", "xx", "xx"
+	c.Speaks[0], c.Where["known"], c.For["known"] = "yy", "yy", "yy"
+	if now := s.Chosen(); now.Speaks[0] != "en-IN" || now.Where["known"] != "42" || now.For["known"] != "me" {
 		t.Errorf("it is changed from outside: %+v", now)
 	}
 }
@@ -436,7 +443,7 @@ func TestATryIsOfOneAlone(t *testing.T) {
 	t.Parallel()
 	here := &one{says: "here", yes: .1}
 	s := New(Own{Ear: here, Model: here}, func(p string) (keys.Secret, error) { return kept[p], nil })
-	away := Chosen{Hears: Choice{By: "gateway", Model: "m"}, Decides: Choice{By: "gateway", Model: "m"}, Where: map[string]string{"gateway": "http://127.0.0.1:1"}}
+	away := Chosen{Hears: Choice{By: "gateway", Model: "m"}, Decides: Choice{By: "gateway", Model: "m"}, Where: map[string]string{"gateway": "http://127.0.0.1:1"}, For: map[string]string{"gateway": "127.0.0.1:1"}}
 	one, err := s.Once(away)
 	if err != nil {
 		t.Fatal(err)
@@ -634,6 +641,8 @@ func TestWhichModelsAreShown(t *testing.T) {
 		{Name: "x7", Called: "Sam’s own", For: offer.AVoice},
 		{Name: "speaks", For: "says"},
 		{Name: "a-tts-1"},
+		{Name: "in two\nlines"},
+		{Name: strings.Repeat("long", 60)},
 		{Name: "an-ear", For: "hears", Made: 2},
 		{Name: "a-judge", For: "decides"},
 		{Name: ""},
@@ -681,9 +690,14 @@ func TestWhichModelsOneHas(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := New(Own{}, func(string) (keys.Secret, error) { return "a key", nil })
-	has, err := s.Has(t.Context(), Chosen{Where: map[string]string{"gateway": srv.URL}}, "gateway")
+	c := Chosen{Where: map[string]string{"gateway": srv.URL}, For: map[string]string{"gateway": offer.Host(srv.URL)}}
+	has, err := s.Has(t.Context(), c, "gateway")
 	if err != nil || len(has) != 1 || has[0].Name != "new" || asked.Load() != "/v1/models Bearer a key" {
 		t.Errorf("it has %v, %v, and was asked at %v", has, err, asked.Load())
+	}
+	c.For["gateway"] = "gateway.example.com"
+	if _, err := s.Has(t.Context(), c, "gateway"); err != nil || asked.Load() != "/v1/models " {
+		t.Errorf("one that the key is not for is told %q (%v)", asked.Load(), err)
 	}
 	if has, err := s.Has(t.Context(), Chosen{}, "sarvam"); err != nil || has != nil {
 		t.Errorf("one that does not tell has %v, %v", has, err)

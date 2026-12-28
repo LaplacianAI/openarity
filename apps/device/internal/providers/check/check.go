@@ -436,6 +436,16 @@ func Voice(t *testing.T, s Server) {
 			t.Errorf("it is to say %q", got)
 		}
 	})
+	t.Run("it says nothing", func(t *testing.T) {
+		t.Parallel()
+		a := s.run(t, func(w http.ResponseWriter, r *http.Request) {
+			reads(r)
+			s.Speaks(w, [][]byte{nil}, func(b []byte) { _, _ = w.Write(b) })
+		})
+		if sound, _, err := say(t.Context(), a); len(sound) > 0 || !errors.As(err, new(*offer.Error)) {
+			t.Errorf("nobody is told that it says nothing: %d bytes, %v", len(sound), err)
+		}
+	})
 	t.Run("nobody wants the rest", func(t *testing.T) {
 		t.Parallel()
 		a := s.run(t, func(w http.ResponseWriter, r *http.Request) {

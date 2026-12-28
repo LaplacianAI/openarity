@@ -2,6 +2,7 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <stdatomic.h>
 #include "_cgo_export.h"
 
 int mic_may(void) {
@@ -20,17 +21,13 @@ void mic_ask(uintptr_t h) {
 }
 
 // OAMic is a microphone that is on: by a queue, or, where it leaves out what this Mac plays,
-// by an engine.
+// by the call.
 @interface OAMic : NSObject {
 @public
 	uintptr_t h;
-	AudioQueueRef queue;
-	AVAudioEngine *engine;
-	AVAudioConverter *by;
-	id stopped;
-	BOOL over;
+	AudioQueueRef queue; // none where it is the call
 	dispatch_queue_t news;
-	AudioObjectPropertyListenerBlock chosen;
+	AudioObjectPropertyListenerBlock changed;
 }
 @end
 @implementation OAMic
@@ -38,7 +35,17 @@ void mic_ask(uintptr_t h) {
 
 enum { rate = 16000 };
 
-static const AudioObjectPropertyAddress theChosen = {kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+static const AudioStreamBasicDescription as = {rate, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0};
+static const AudioObjectPropertyAddress input = {kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+static const AudioObjectPropertyAddress output = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+
+// chosen is what is chosen in macOS, to hear them by or to be heard by.
+static AudioObjectID chosen(const AudioObjectPropertyAddress *which) {
+	AudioObjectID is = kAudioObjectUnknown;
+	UInt32 size = sizeof is;
+	AudioObjectGetPropertyData(kAudioObjectSystemObject, which, 0, NULL, &size, &is);
+	return is;
+}
 
 static void heard(void *mic, AudioQueueRef queue, AudioQueueBufferRef b, const AudioTimeStamp *at, UInt32 n, const AudioStreamPacketDescription *d) {
 	if (b->mAudioDataByteSize) micHeard(((__bridge OAMic *)mic)->h, b->mAudioData, (int)b->mAudioDataByteSize);
@@ -52,7 +59,6 @@ static void runs(void *mic, AudioQueueRef queue, AudioQueuePropertyID id) {
 
 static OSStatus plain(OAMic *m) {
 	enum { piece = rate / 50 * 2, pieces = 10 };
-	AudioStreamBasicDescription as = {rate, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0};
 	OSStatus e = AudioQueueNewInput(&as, heard, (__bridge void *)m, NULL, NULL, 0, &m->queue);
 	if (e) return e;
 	for (int i = 0; i < pieces && !e; i++) {
@@ -65,68 +71,150 @@ static OSStatus plain(OAMic *m) {
 		return e;
 	}
 	AudioQueueAddPropertyListener(m->queue, kAudioQueueProperty_IsRunning, runs, (__bridge void *)m);
+	m->news = dispatch_queue_create("openarity.microphone", DISPATCH_QUEUE_SERIAL);
+	uintptr_t h = m->h;
+	m->changed = ^(UInt32 n, const AudioObjectPropertyAddress *what) { micChanged(h); };
+	AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &input, m->news, m->changed);
 	return 0;
 }
 
-// gives hands on what the engine heard, as so many samples a second as is wanted, of the first
-// of its tracks: that is the one macOS made.
-static void gives(OAMic *m, AVAudioPCMBuffer *b) {
-	AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:m->by.outputFormat frameCapacity:(AVAudioFrameCount)(b.frameLength * rate / b.format.sampleRate) + 64];
-	__block BOOL given = NO;
-	[m->by convertToBuffer:out error:nil withInputFromBlock:^(AVAudioPacketCount n, AVAudioConverterInputStatus *is) {
-		*is = given ? AVAudioConverterInputStatus_NoDataNow : AVAudioConverterInputStatus_HaveData;
-		AVAudioBuffer *next = given ? nil : b;
-		given = YES;
-		return next;
-	}];
-	@synchronized(m) {
-		if (!m->over && out.frameLength) micHeard(m->h, out.int16ChannelData[0], (int)out.frameLength * 2);
-	}
+// The call is the unit that macOS has for calls: it hears without what this Mac plays. No
+// microphone hears anything for half a second as one is made, nor for two as it is let go. So
+// it is kept, and stopped while nobody listens by it: then the microphone is off.
+enum { room = 1 << 16, most = 1 << 12 }; // four seconds, and what comes at once
+static struct {
+	AudioUnit unit;
+	AudioObjectID in, out; // what it was made for
+	int16_t sound[room];
+	_Atomic uint32_t heard; // how many samples, in all
+	uint32_t gave;          // how many of them were handed on
+	uint32_t before;        // how many there were as somebody began to listen,
+	CFAbsoluteTime since;   // which was then
+	dispatch_source_t more;
+} call;
+static dispatch_queue_t gives; // where they are handed on
+static OAMic *by;              // who listens by it, on that queue
+static AudioObjectPropertyListenerBlock changes;
+
+// AudioDeviceDuck is how loud everybody else is by some device. macOS turns them down for as
+// long as there is a call, and this undoes that, as it does in Chrome. Apple does not document
+// it. Where it is gone one day they are a little less loud.
+extern OSStatus AudioDeviceDuck(AudioObjectID device, Float32 loud, const AudioTimeStamp *from, Float32 seconds) __attribute__((weak_import));
+
+static void othersAreLoud(void) {
+	if (AudioDeviceDuck) AudioDeviceDuck(call.out, 1, NULL, 0.1);
 }
 
-// alone listens as a call does. What is wrong with a microphone macOS throws, or gives as an
-// error.
-static OSStatus alone(OAMic *m) {
-	enum { cannot = -1 };
-	NSError *no = nil;
-	@try {
-		m->engine = [AVAudioEngine new];
-		AVAudioInputNode *in = m->engine.inputNode;
-		if (![in setVoiceProcessingEnabled:YES error:&no]) return no.code ? (OSStatus)no.code : cannot;
-		const char *zz = getenv("ZZ_DUCK") ?: "";
-		AVAudioVoiceProcessingOtherAudioDuckingConfiguration least = {.enableAdvancedDucking = NO, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin}, more = {.enableAdvancedDucking = YES, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
-		if (strstr(zz, "before")) in.voiceProcessingOtherAudioDuckingConfiguration = least;
-		if (strstr(zz, "advanced")) in.voiceProcessingOtherAudioDuckingConfiguration = more;
-		AVAudioFormat *from = [in outputFormatForBus:0];
-		if (from.sampleRate <= 0 || !from.channelCount) return cannot;
-		m->by = [[AVAudioConverter alloc] initFromFormat:from toFormat:[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:rate channels:1 interleaved:YES]];
-		if (!m->by) return cannot;
-		m->by.channelMap = @[ @0 ];
-		__weak OAMic *weak = m;
-		[in installTapOnBus:0 bufferSize:(AVAudioFrameCount)(from.sampleRate / 50) format:from block:^(AVAudioPCMBuffer *b, AVAudioTime *at) {
-			OAMic *mic = weak;
-			if (mic) gives(mic, b);
-		}];
-		m->stopped = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification object:m->engine queue:nil usingBlock:^(NSNotification *n) {
-			OAMic *mic = weak;
-			if (!mic) return;
-			@synchronized(mic) {
-				if (!mic->over) micChanged(mic->h);
-			}
-		}];
-		if ([m->engine startAndReturnError:&no]) {
-			if (strstr(zz, "after")) in.voiceProcessingOtherAudioDuckingConfiguration = least;
-			AUVoiceIOOtherAudioDuckingConfiguration is = {0}, want = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin}; UInt32 size = sizeof is; OSStatus e1 = 0;
-			if (strstr(zz, "unit")) e1 = AudioUnitSetProperty(in.audioUnit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &want, sizeof want);
-			OSStatus e2 = AudioUnitGetProperty(in.audioUnit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &is, &size);
-			fprintf(stderr, "    zz_try_test.go:0: '%s': set %d, get %d: advanced %d level %d\n", zz, (int)e1, (int)e2, is.mEnableAdvancedDucking, (int)is.mDuckingLevel);
-			return 0;
-		}
-	} @catch (NSException *e) {
+// callHears is called on a thread that must not wait.
+static OSStatus callHears(void *none, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *at, UInt32 bus, UInt32 n, AudioBufferList *nothing) {
+	int16_t piece[most];
+	if (n > most) return kAudioUnitErr_TooManyFramesToProcess;
+	AudioBufferList b = {1, {{1, n * 2, piece}}};
+	OSStatus e = AudioUnitRender(call.unit, flags, at, bus, n, &b);
+	if (e) return e;
+	uint32_t from = atomic_load_explicit(&call.heard, memory_order_relaxed);
+	for (UInt32 i = 0; i < n; i++) call.sound[(from + i) % room] = piece[i];
+	atomic_store_explicit(&call.heard, from + n, memory_order_release);
+	dispatch_source_merge_data(call.more, 1);
+	return 0;
+}
+
+// callSays has the call say nothing: what this Mac says is played beside it.
+static OSStatus callSays(void *none, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *at, UInt32 bus, UInt32 n, AudioBufferList *b) {
+	for (UInt32 i = 0; i < b->mNumberBuffers; i++) memset(b->mBuffers[i].mData, 0, b->mBuffers[i].mDataByteSize);
+	*flags |= kAudioUnitRenderAction_OutputIsSilence;
+	return 0;
+}
+
+static void callGives(void) {
+	uint32_t to = atomic_load_explicit(&call.heard, memory_order_acquire);
+	for (uint32_t n; (n = MIN(to - call.gave, room - call.gave % room)); call.gave += n)
+		if (by) micHeard(by->h, call.sound + call.gave % room, (int)n * 2);
+}
+
+static void callChanged(void) {
+	if (by) micChanged(by->h);
+}
+
+static void callRuns(void *none, AudioUnit unit, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element) {
+	UInt32 on = 1, size = sizeof on;
+	if (!AudioUnitGetProperty(unit, id, scope, element, &on, &size) && !on) dispatch_async(gives, ^{ callChanged(); });
+}
+
+static BOOL callFits(void) { return call.unit && call.in == chosen(&input) && call.out == chosen(&output); }
+
+static void letGo(void) {
+	if (!call.unit) return;
+	AudioOutputUnitStop(call.unit);
+	AudioUnitUninitialize(call.unit);
+	AudioComponentInstanceDispose(call.unit);
+	call.unit = NULL;
+}
+
+static OSStatus made(void) {
+	if (callFits()) return 0;
+	letGo();
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		gives = dispatch_queue_create("openarity.call", DISPATCH_QUEUE_SERIAL);
+		call.more = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, gives);
+		dispatch_source_set_event_handler(call.more, ^{ callGives(); });
+		dispatch_activate(call.more);
+		// One that nobody listens by is of no use any more once another device is chosen, and
+		// others would be turned down there.
+		changes = ^(UInt32 n, const AudioObjectPropertyAddress *what) {
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+				@synchronized(OAMic.class) {
+					if (callFits()) return;
+					__block BOOL used = NO;
+					dispatch_sync(gives, ^{
+						used = by != nil;
+						callChanged();
+					});
+					if (!used) letGo();
+				}
+			});
+		};
+		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &input, gives, changes);
+		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &output, gives, changes);
+	});
+	call.in = chosen(&input);
+	call.out = chosen(&output);
+	AudioComponentDescription is = {kAudioUnitType_Output, kAudioUnitSubType_VoiceProcessingIO, kAudioUnitManufacturer_Apple, 0, 0};
+	OSStatus e = AudioComponentInstanceNew(AudioComponentFindNext(NULL, &is), &call.unit);
+	if (e) {
+		call.unit = NULL;
+		return e;
 	}
-	if (m->stopped) [NSNotificationCenter.defaultCenter removeObserver:m->stopped];
-	m->over = YES;
-	return no.code ? (OSStatus)no.code : cannot;
+	enum { says = 0, hears = 1 };
+	AURenderCallbackStruct ear = {callHears, NULL}, mouth = {callSays, NULL};
+	AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin};
+	AudioUnitSetProperty(call.unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least);
+	if ((e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear)) ||
+		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, says, &mouth, sizeof mouth)) ||
+		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, hears, &as, sizeof as)) ||
+		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, says, &as, sizeof as)) ||
+		(e = AudioUnitAddPropertyListener(call.unit, kAudioOutputUnitProperty_IsRunning, callRuns, NULL)) || (e = AudioUnitInitialize(call.unit))) letGo();
+	return e;
+}
+
+static OSStatus alone(OAMic *m) {
+	@synchronized(OAMic.class) {
+		OSStatus e = made();
+		if (e) return e;
+		dispatch_sync(gives, ^{
+			call.gave = call.before = atomic_load(&call.heard);
+			call.since = CFAbsoluteTimeGetCurrent();
+			by = m;
+		});
+		if ((e = AudioOutputUnitStart(call.unit))) {
+			dispatch_sync(gives, ^{ by = nil; });
+			letGo();
+			return e;
+		}
+		othersAreLoud();
+		return 0;
+	}
 }
 
 int mic_start(uintptr_t h, int byItself, void **out) {
@@ -134,31 +222,31 @@ int mic_start(uintptr_t h, int byItself, void **out) {
 		OAMic *m = [OAMic new];
 		m->h = h;
 		OSStatus e = byItself ? alone(m) : plain(m);
-		if (e) return e;
-		m->news = dispatch_queue_create("openarity.microphone", DISPATCH_QUEUE_SERIAL);
-		m->chosen = ^(UInt32 n, const AudioObjectPropertyAddress *what) { micChanged(h); };
-		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &theChosen, m->news, m->chosen);
-		*out = (void *)CFBridgingRetain(m);
-		return 0;
+		if (!e) *out = (void *)CFBridgingRetain(m);
+		return e;
 	}
 }
 
 void mic_stop(void *mic) {
 	@autoreleasepool {
 		OAMic *m = CFBridgingRelease(mic);
-		AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &theChosen, m->news, m->chosen);
-		dispatch_sync(m->news, ^{}); // one that was called already is over then
 		if (m->queue) {
+			AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &input, m->news, m->changed);
+			dispatch_sync(m->news, ^{}); // one that was called already is over then
 			AudioQueueRemovePropertyListener(m->queue, kAudioQueueProperty_IsRunning, runs, (__bridge void *)m);
 			AudioQueueStop(m->queue, true);
 			AudioQueueDispose(m->queue, true);
 			return;
 		}
-		@synchronized(m) { // so is one that is called just now, and none comes after it
-			m->over = YES;
+		@synchronized(OAMic.class) {
+			__block BOOL mine = NO, deaf = NO;
+			dispatch_sync(gives, ^{
+				if ((mine = by == m)) by = nil;
+				deaf = call.gave == call.before && CFAbsoluteTimeGetCurrent() - call.since > 1;
+			});
+			if (!mine) return; // somebody else listens by it since
+			AudioOutputUnitStop(call.unit);
+			if (deaf || !callFits()) letGo(); // the next one is made anew
 		}
-		[NSNotificationCenter.defaultCenter removeObserver:m->stopped];
-		[m->engine.inputNode removeTapOnBus:0];
-		[m->engine stop];
 	}
 }

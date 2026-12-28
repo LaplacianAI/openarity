@@ -23,8 +23,9 @@ type Voice interface {
 type Speaker interface {
 	// Play plays some sound to its end, or until ctx ends: then it is silent at once.
 	Play(ctx context.Context, sound iter.Seq2[[]byte, error]) error
-	// Soft has it play softly from now on, also what it plays at the moment, or else as ever.
-	Soft(yes bool)
+	// Holds has it be silent at once, and for as long as that. What it plays goes on after that
+	// where it was.
+	Holds(yes bool)
 }
 
 // Speaking reads out what agents write while they write it: the first sentences of each
@@ -221,10 +222,10 @@ func (s *Speaking) makes(ctx context.Context, sentence string) iter.Seq2[[]byte,
 	}
 }
 
-// Holds is that they may be talking. What is said at the moment goes on softly, and nothing
-// more is begun until that is known.
+// Holds is that they may be talking. It is silent until that is known. Where nobody talked it
+// goes on where it was.
 func (s *Speaking) Holds(yes bool) {
-	s.Speaker.Soft(yes)
+	s.Speaker.Holds(yes)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.holds = yes; !yes {

@@ -74,9 +74,9 @@ func TestItHearsWhatIsSaid(t *testing.T) {
 }
 
 // listens has a microphone on, and gives how loud what it heard was, from one time to another.
-func listens(t *testing.T, m *Microphone, alone bool) (loud func(from, to time.Time) float64, longest func() time.Duration) {
+func listens(t *testing.T, ctx context.Context, m *Microphone, alone bool) (loud func(from, to time.Time) float64, longest func() time.Duration) {
 	t.Helper()
-	sound, err := m.Listen(t.Context())
+	sound, err := m.Listen(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,45 +121,59 @@ func listens(t *testing.T, m *Microphone, alone bool) (loud func(from, to time.T
 		}
 }
 
-// What this Mac says itself is left out from when it is told to, on a Mac that can. It is deaf
-// for a moment then, and goes on.
+// What this Mac says itself is left out from when it is told to, on a Mac that can. The first
+// time that takes a second, and then none. Everybody else is as loud as before.
 func TestItLeavesOutWhatItSays(t *testing.T) {
 	if os.Getenv("DEVICE_TEST_MICROPHONE") == "" {
 		t.Skip("DEVICE_TEST_MICROPHONE is not set")
 	}
 	const line = "Priya asks about Friday, and she waits until noon."
-	m, by := &Microphone{}, &Speaker{}
-	says := func() (from, to time.Time) {
+	by := &Speaker{}
+	while := func(does func() error) (from, to time.Time) {
 		from = time.Now()
-		if err := by.Play(t.Context(), Voice{}.Say(t.Context(), line, "en-US")); err != nil {
+		if err := does(); err != nil {
 			t.Fatal(err)
 		}
 		return from, time.Now()
 	}
-	began := time.Now()
-	loud, longest := listens(t, m, true)
-	for !m.Alone() {
-		if time.Since(began) > 2*comesIn {
-			t.Skip("this Mac cannot")
+	itself := func() error { return by.Play(t.Context(), Voice{}.Say(t.Context(), line, "en-US")) }
+	other := func() error { return exec.CommandContext(t.Context(), "/usr/bin/say", "-v", "Samantha", line).Run() }
+
+	heard, _ := listens(t, t.Context(), &Microphone{}, false)
+	time.Sleep(time.Second)
+	plain, before := heard(while(itself)), heard(while(other))
+	m := &Microphone{}
+	for round, in := range []time.Duration{2 * comesIn, time.Second} {
+		ctx, mute := context.WithCancel(t.Context())
+		began := time.Now()
+		loud, longest := listens(t, ctx, m, true)
+		for !m.Alone() {
+			if time.Since(began) > in {
+				t.Fatalf("time %d it is not alone after %s", round, in)
+			}
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Logf("alone after %s", time.Since(began).Round(time.Millisecond))
-	time.Sleep(time.Second)
-	left := loud(says())
-	heard, _ := listens(t, &Microphone{}, false)
-	time.Sleep(time.Second)
-	plain := heard(says())
-	by.Soft(true)
-	soft := heard(says())
-	t.Logf("its own voice: %.4f of it is left, plain it is %.4f, and softly %.4f. The longest gap was %s", left, plain, soft, longest().Round(time.Millisecond))
-	if left > plain/5 {
-		t.Error("it hears itself")
-	}
-	if soft > plain/3 {
-		t.Error("it is not soft")
-	}
-	if longest() > time.Second {
-		t.Error("it was deaf for long")
+		t.Logf("time %d it is alone after %s", round, time.Since(began).Round(time.Millisecond))
+		time.Sleep(500 * time.Millisecond)
+		from, to := while(itself)
+		left, now := loud(from, to), heard(from, to)
+		from, to = while(other)
+		others, theirs := loud(from, to), heard(from, to)
+		mute()
+		t.Logf("its own voice: %.4f of %.4f is left, which was %.4f. Another program: %.4f of %.4f, which was %.4f. The longest gap was %s", left, now, plain, others, theirs, before, longest().Round(time.Millisecond))
+		if left > plain/5 || others > before/5 {
+			t.Error("it hears this Mac")
+		}
+		if now < plain/2 || theirs < before/2 {
+			t.Error("this Mac is not as loud as it was")
+		}
+		for began := time.Now(); m.Alone(); time.Sleep(time.Millisecond) {
+			if time.Since(began) > time.Second {
+				t.Fatal("it goes on")
+			}
+		}
+		if theirs = heard(while(other)); theirs < before/2 {
+			t.Errorf("once it is muted another program is at %.4f, which was at %.4f", theirs, before)
+		}
 	}
 }

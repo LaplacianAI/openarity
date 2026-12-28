@@ -26,7 +26,7 @@ type aloud struct {
 	slow  atomic.Bool
 	fails atomic.Bool
 	late  atomic.Bool
-	soft  atomic.Bool
+	held  atomic.Bool
 
 	mu   sync.Mutex
 	said []string // "en-IN: Hello.", and with "…" where it was not to go on
@@ -49,7 +49,7 @@ func (a *aloud) Say(_ context.Context, words, language string) iter.Seq2[[]byte,
 	}
 }
 
-func (a *aloud) Soft(yes bool) { a.soft.Store(yes) }
+func (a *aloud) Holds(yes bool) { a.held.Store(yes) }
 
 func (a *aloud) Play(ctx context.Context, sound iter.Seq2[[]byte, error]) error {
 	for words, err := range sound {
@@ -245,7 +245,7 @@ func TestItIsSilentOnceTheyTalk(t *testing.T) {
 	}
 }
 
-// A door, or somebody who coughs: it is soft for a moment and reads on. So it does where it
+// A door, or somebody who coughs: it is silent for a moment and reads on. So it does where it
 // hears what is left of its own voice.
 //
 //nolint:paralleltest // the key store is the process's
@@ -267,13 +267,13 @@ func TestItGoesOnWhereNobodyTalked(t *testing.T) {
 	for i, noise := range [][]byte{pretend.Sound(300*time.Millisecond, pretend.Hum), m.Says("This takes"), m.Says("Thanks.")} {
 		m.sounds(noise)
 		a.until("somebody talks", talks)
-		if !v.soft.Load() {
-			t.Errorf("%d: it is as loud while they may talk", i)
+		if !v.held.Load() {
+			t.Errorf("%d: it goes on while they may talk", i)
 		}
 		m.says("|2000")
 		a.until("nobody does", func(now Shows) bool { return !talks(now) })
-		if v.soft.Load() || !a.reads.On() || len(v.words()) != 1 {
-			t.Errorf("%d: then it is soft: %v, goes on: %v, and says %q", i, v.soft.Load(), a.reads.On(), v.words())
+		if v.held.Load() || !a.reads.On() || len(v.words()) != 1 {
+			t.Errorf("%d: then it is silent: %v, goes on: %v, and says %q", i, v.held.Load(), a.reads.On(), v.words())
 		}
 	}
 	equal(t, "they hear", s.heard(), []string{"what is new"})
