@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,13 @@ type Whisper struct {
 var WhisperSmall = hub.File{
 	Repo: "ggerganov/whisper.cpp", Version: "5359861c739e955e79d9a303bcbc70fb988958b1", Name: "ggml-small-q8_0.bin",
 	Size: 264464607, Sum: "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
+}
+
+// Only for the trial: an Intel Mac takes too long for the small one.
+func init() {
+	if runtime.GOARCH == "amd64" {
+		WhisperSmall.Name, WhisperSmall.Size, WhisperSmall.Sum = "ggml-base-q8_0.bin", 81768585, "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9"
+	}
 }
 
 func listens(engine, model string) []string {
