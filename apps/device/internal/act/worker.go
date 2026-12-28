@@ -93,7 +93,11 @@ func New(on Computer, who Person, judge Judge, app App, said string) *Worker {
 func (w *Worker) Shares(with *Worker) { w.whose = with.whose }
 
 // Saw has it point in the picture that another worker took, which its agent has.
-func (w *Worker) Saw(with *Worker) { w.shown = with.shown }
+func (w *Worker) Saw(with *Worker) {
+	if with.shown != nil { // one that took none leaves the last it was shown
+		w.shown = with.shown
+	}
+}
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
@@ -323,7 +327,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 	if !asked {
 		var err error
 		bare := false
-		if app.PID != 0 {
+		if app.PID != 0 && w.on.Pictures() {
 			bare, _ = w.on.Bare(ctx, app) // of one that cannot be read nothing is said
 		}
 		if may, err = w.who.MayUse(ctx, app, bare); err != nil {

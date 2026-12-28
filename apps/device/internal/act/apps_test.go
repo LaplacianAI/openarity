@@ -113,6 +113,7 @@ type judge struct {
 	err   error
 	asked []string
 	spots [][]byte
+	while func() // it looks at a place
 }
 
 func (j *judge) Risky(_ context.Context, _ act.App, button string) (bool, error) {
@@ -122,7 +123,9 @@ func (j *judge) Risky(_ context.Context, _ act.App, button string) (bool, error)
 
 func (j *judge) RiskyAt(_ context.Context, _ act.App, spot []byte) (bool, error) {
 	j.asked = append(j.asked, "a place")
-	j.spots = append(j.spots, spot)
+	if j.spots = append(j.spots, spot); j.while != nil {
+		j.while()
+	}
 	return j.risky, j.err
 }
 

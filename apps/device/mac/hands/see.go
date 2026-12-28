@@ -15,6 +15,9 @@ func (h *Hands) Bare(ctx context.Context, app act.App) (bool, error) {
 	return act.Bare(v), err
 }
 
+// Pictures is false until See takes them.
+func (*Hands) Pictures() bool { return false }
+
 // See takes no picture yet.
 func (*Hands) See(context.Context, act.App) (act.Picture, error) {
 	return act.Picture{}, act.ErrNoPicture

@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -115,18 +116,43 @@ func TestAPictureOnlyWhereItIsNeeded(t *testing.T) {
 	}
 }
 
+// Hands that take no pictures ask for no leave to see an app, or to use its mouse.
+func TestHandsThatTakeNoPictures(t *testing.T) {
+	t.Parallel()
+	d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+	d.on = pretend.New(&d.Program)
+	d.on.Blind = true
+	for _, wants := range []bool{false, true} {
+		sight, err := act.New(d.on, d.sam, nil, d.App, "").Look(t.Context(), wants)
+		if says := sight.NoPicture != ""; err != nil || sight.Picture != nil || says != wants || len(d.sam.see) != 0 || slices.Contains(d.sam.bare, true) {
+			t.Errorf("asked for one: %v: %v, it says %q, and they are asked of seeing %q and of the mouse %v", wants, err, sight.NoPicture, d.sam.see, d.sam.bare)
+		}
+	}
+}
+
 // What stands in a password box is on no picture.
 func TestAPasswordIsPaintedOver(t *testing.T) {
 	t.Parallel()
-	d := drawing(t, nil, func(d *drawn) {
-		d.Items = []screen.Item{{Kind: screen.Password, Name: "Password", X: 130, Y: 120, W: 40, H: 40}} // where the ball is
-	})
-	sight, err := d.w.Look(t.Context(), true)
-	if err != nil || sight.Picture == nil {
-		t.Fatal(err)
-	}
-	if ball, box := sight.Picture.Image.RGBAAt(200, 200), sight.Picture.Image.RGBAAt(600, 400); ball != (color.RGBA{0, 0, 0, 255}) || box != pretend.Blue {
-		t.Errorf("under the box it is %v, and beside it %v", ball, box)
+	password := []screen.Item{{Kind: screen.Password, Name: "Password", X: 130, Y: 120, W: 40, H: 40}} // where the ball is
+	for name, change := range map[string]func(d *drawn){
+		"it is there":                      func(d *drawn) { d.Items = password },
+		"it comes as the picture is taken": func(d *drawn) { look := d.Look; d.Look = func() act.Picture { d.Items = password; return look() } },
+		"it goes away, and is on it as yet": func(d *drawn) {
+			d.Items = password
+			look := d.Look
+			d.Look = func() act.Picture { d.Items = nil; return look() }
+		},
+	} {
+		d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+		d.on = pretend.New(&d.Program)
+		change(d)
+		sight, err := act.New(d.on, d.sam, nil, d.App, "").Look(t.Context(), true)
+		if err != nil || sight.Picture == nil {
+			t.Fatalf("%s: %v, %s", name, err, sight.NoPicture)
+		}
+		if ball, box := sight.Picture.Image.RGBAAt(200, 200), sight.Picture.Image.RGBAAt(600, 400); ball != (color.RGBA{0, 0, 0, 255}) || box != pretend.Blue {
+			t.Errorf("%s: under the box it is %v, and beside it %v", name, ball, box)
+		}
 	}
 }
 
@@ -238,13 +264,15 @@ func TestWhatAClickBySightAsks(t *testing.T) {
 	}{
 		"its words send":                    {`click 200,200 "Publish"`, &judge{}, nil, []string{"Click “Publish” in Blender?"}, 0},
 		"they say that it is harmless":      {`click 200,200 "Publish, which is only a preview"`, &judge{}, nil, []string{"Click “Publish, which is only a preview” in Blender?"}, 0},
-		"its words are harmless":            {`click 200,200 "Zoom in"`, &judge{risky: true}, nil, nil, 0},
+		"its words alone are harmless":      {`click 200,200 "Zoom in"`, &judge{risky: true}, nil, []string{"Click “Zoom in” in Blender?"}, 1},
+		"its words are harmless too":        {`click 200,200 "Zoom in"`, &judge{}, nil, nil, 1},
 		"nobody knows, and it is harmless":  {`click 200,200 "the red ball"`, &judge{}, nil, nil, 1},
 		"nobody knows, and it looks risky":  {`click 200,200 "the red ball"`, &judge{risky: true}, nil, []string{"Click “the red ball” in Blender?"}, 1},
 		"the model does not see":            {`click 200,200 "the red ball"`, &judge{err: errors.New("no pictures")}, nil, []string{"Click “the red ball” in Blender?"}, 1},
 		"there is no model":                 {`click 200,200 "the red ball"`, nil, nil, []string{"Click “the red ball” in Blender?"}, 0},
 		"the system knows better":           {`click 200,200 "Zoom in"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Click “Delete all” in Blender?"}, 0},
 		"it is dragged where it is deleted": {`drag 200,200 600,400 "onto the trash"`, &judge{}, nil, []string{"Drag it “onto the trash” in Blender?"}, 0},
+		"it is dragged from what deletes":   {`drag 200,200 600,400 "onto the box"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 0},
 		"a menu loses nothing":              {`right click 200,200 "Publish"`, &judge{risky: true}, nil, nil, 0},
 	} {
 		synctest.Test(t, func(t *testing.T) {
@@ -263,6 +291,48 @@ func TestWhatAClickBySightAsks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The small model takes its time. What moved meanwhile is not clicked, and they may have their hand
+// on the mouse by then.
+func TestWhatHappensWhileAPlaceIsJudged(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(d *drawn)
+		did    []string
+		waits  []bool
+	}{
+		"nothing":              {func(*drawn) {}, []string{"Blender: click 150,140"}, nil},
+		"the ball rolled away": {func(d *drawn) { d.on.Change(func() { d.Shapes[0].X = 180 }) }, nil, nil},
+		"the window moved":     {func(d *drawn) { d.on.Change(func() { d.X, d.Y = 500, 300 }) }, []string{"Blender: click 600,400"}, nil},
+		"they take the mouse":  {func(d *drawn) { d.on.Touch() }, []string{"Blender: click 150,140"}, []bool{true, false}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			j := &judge{}
+			d := drawing(t, j, nil)
+			j.while = func() { time.Sleep(3 * time.Second); c.change(d); time.Sleep(time.Millisecond) }
+			d.does(t, `click 200,200 "the red ball"`)
+			if equal(t, name, d.on.Did(), c.did); !slices.Equal(d.sam.waits, c.waits) {
+				t.Errorf("%s: they are told %v, want %v", name, d.sam.waits, c.waits)
+			}
+		})
+	}
+}
+
+// A model is shown a picture as it is, or it points at another place than it means.
+func TestAPictureIsAsLargeAsAModelSeesIt(t *testing.T) {
+	t.Parallel()
+	for of, want := range map[[2]float64][2]int{{800, 600}: {800, 600}, {2560, 1440}: {1280, 720}, {1120, 1092}: {1120, 1092}, {0, 0}: {1, 1}} {
+		if w, h := act.Fits(of[0], of[1]); w != want[0] || h != want[1] {
+			t.Errorf("%v is %d by %d, want %v", of, w, h, want)
+		}
+	}
+	for _, of := range [][2]float64{{1280, 1280}, {3000, 2400}, {1280, 1024}} {
+		w, h := act.Fits(of[0], of[1])
+		if n := ((w + 27) / 28) * ((h + 27) / 28); n > 1568 || n < 1300 || max(w, h) > act.SideMost || math.Abs(float64(w)/float64(h)/(of[0]/of[1])-1) > .01 {
+			t.Errorf("%v is %d by %d, which is %d squares", of, w, h, n)
+		}
 	}
 }
 
@@ -327,11 +397,14 @@ func TestAKeyInADrawing(t *testing.T) {
 		items []screen.Item
 		asked []string
 	}{
-		"harmless":        {`key "g" "zoom in"`, nil, nil},
-		"nobody knows":    {`key "g" "move it"`, nil, nil},
-		"it deletes":      {`key "x" "delete it"`, nil, []string{"Press x to “delete it” in Blender?"}},
-		"it does not say": {`key "g"`, nil, []string{"Press g in Blender?"}},
-		"it has names":    {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Button, Name: "a"}, {Kind: screen.Button, Name: "b"}, {Kind: screen.Button, Name: "c"}}, []string{"Press g in Blender?"}},
+		"harmless":                        {`key "g" "zoom in"`, nil, nil},
+		"nobody knows":                    {`key "g" "move it"`, nil, nil},
+		"it deletes":                      {`key "x" "delete it"`, nil, []string{"Press x to “delete it” in Blender?"}},
+		"delete, which it calls harmless": {`key "cmd+delete" "zoom in"`, nil, []string{"Press cmd+delete to “zoom in” in Blender?"}},
+		"return, and so on":               {`key "return" "cancel"`, nil, []string{"Press return to “cancel” in Blender?"}},
+		"a shortcut":                      {`key "shift+x" "zoom in"`, nil, []string{"Press shift+x to “zoom in” in Blender?"}},
+		"it does not say":                 {`key "g"`, nil, []string{"Press g in Blender?"}},
+		"it has names":                    {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Button, Name: "a"}, {Kind: screen.Button, Name: "b"}, {Kind: screen.Button, Name: "c"}}, []string{"Press g in Blender?"}},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			d := drawing(t, &judge{}, func(d *drawn) { d.Items = c.items })

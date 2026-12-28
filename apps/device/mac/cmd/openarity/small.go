@@ -31,7 +31,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	var model understand.Model
 	whisper, hears := kept("whisper-server", o.Folder, self)
 	llama, decides := kept("llama-server", o.Folder, self)
-	hearing, deciding := &local.Whisper{Kept: whisper}, &local.Small{Kept: llama}
+	hearing, deciding := &local.Whisper{Kept: whisper}, &local.Small{Kept: llama, Blind: o.Hands != nil && !o.Hands.Pictures()}
 	if decides {
 		model = deciding
 	}

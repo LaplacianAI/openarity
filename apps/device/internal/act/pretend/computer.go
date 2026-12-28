@@ -46,6 +46,7 @@ type Program struct {
 // Computer is a computer with some programs, the first of them in front.
 type Computer struct {
 	mu       sync.Mutex
+	Blind    bool // its hands take no pictures
 	programs []*Program
 	front    *Program
 	did      []string
@@ -390,3 +391,6 @@ func (c *Computer) toFront(ctx context.Context, what string, is func(*Program) b
 	}
 	return errors.New("there is no such app")
 }
+
+// Pictures is whether it takes some.
+func (c *Computer) Pictures() bool { return !c.Blind }

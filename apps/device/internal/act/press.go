@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -163,8 +164,9 @@ func (w *Worker) menu(ctx context.Context, path string) error {
 // keys presses a shortcut or a single key. Return goes to the field that was
 // typed in last, or the one with the cursor, and is asked about as it is there.
 //
-// Where a window tells nothing, and no menu says what keys do, the agent does, and the rules judge that
-// as they judge a button.
+// Where a window tells nothing, and no menu says what keys do, the agent does. Its words are shown in
+// the question. They free a letter alone from it, as a drawing has one for each tool: what a letter
+// does there can be undone. A key such as delete, or a shortcut, they never free.
 func (w *Worker) keys(ctx context.Context, s, why string) error {
 	k, ok := steps.ParseKeys(s)
 	if !ok {
@@ -188,7 +190,7 @@ func (w *Worker) keys(ctx context.Context, s, why string) error {
 	d, r := deed{keys: k, what: "Pressed " + k.String()}, pressingKeys(k, "", w.allSaid())
 	if why != "" && r != free && Bare(v) && w.who.Sees(w.app) {
 		d.why, d.what = why, d.what+", "+quote(why)
-		if r = pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()); !w.asks(ctx, r, why) {
+		if k.Mods == 0 && utf8.RuneCountInString(k.Key) == 1 && !w.asks(ctx, pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()), why) {
 			r = free
 		}
 	}

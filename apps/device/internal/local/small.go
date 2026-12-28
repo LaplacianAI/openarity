@@ -35,7 +35,9 @@ var Kev = hub.File{
 // decide alone until it is there.
 type Small struct {
 	*Kept
-	sees atomic.Bool // the part that sees runs with it
+	// Blind leaves the part that sees where it is: no picture would ever be asked about.
+	Blind bool
+	sees  atomic.Bool // the part that sees runs with it
 }
 
 // serves is the command that runs a model that decides. It has room for one question at a
@@ -48,7 +50,7 @@ func serves(engine, model string) []string {
 // anew with it once that is here: nobody waits for it.
 func (s *Small) Run(ctx context.Context, of hub.File, told func(at int64, waits error)) error {
 	see, has := eyes[of.Sum]
-	if !has {
+	if !has || s.Blind {
 		return s.run(ctx, of, serves, told)
 	}
 	model, err := hub.Get(ctx, of, s.Folder, told)

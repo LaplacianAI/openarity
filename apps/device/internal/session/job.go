@@ -266,6 +266,9 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	j.carries(w)
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
+	if w.saw != nil {
+		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
+	}
 	j.from.theirs += " " + w.theirs
 	if w.here && w.app.Name != "" {
 		on.At(w.app)

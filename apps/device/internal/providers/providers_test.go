@@ -340,6 +340,35 @@ func TestTheModelHereStepsIn(t *testing.T) {
 	}
 }
 
+// Whether a model sees was tried on the one they chose. So no other one answers about a picture,
+// also where that one is late or says no: words alone would call each place harmless.
+func TestOnlyWhoTheyChoseLooksAtAPicture(t *testing.T) {
+	t.Parallel()
+	no := errors.New("no")
+	for name, c := range map[string]struct {
+		there *one
+		want  float64
+		here  int
+	}{
+		"it is late":       {&one{yes: .9, takes: 500 * time.Millisecond}, .9, 0},
+		"it says no":       {&one{err: no}, -1, 0},
+		"nobody chose one": {nil, .1, 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			here := &one{yes: .1}
+			s, _ := set(c.there, here)
+			ctx, done := context.WithTimeout(t.Context(), 600*time.Millisecond)
+			defer done()
+			likely, err := s.Model().Ask(ctx, nil, understand.Question{Pictures: [][]byte{{1}}})
+			if got := likely[understand.Yes]; (err != nil) != (c.want < 0) || err == nil && got != c.want || int(here.asked.Load()) != c.here {
+				t.Errorf("%s: %v, %v, and the one here was asked %d times", name, likely, err, here.asked.Load())
+			}
+			time.Sleep(farMost)
+			synctest.Wait()
+		})
+	}
+}
+
 // asked is a gateway that notes each request, and answers all of them.
 func asked(t *testing.T) (address string, all *[]string) {
 	t.Helper()

@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
@@ -64,6 +65,20 @@ const (
 	fewNames = 3 // a window with fewer tells nothing
 )
 
+// Fits is how many dots a picture of a window has, that is so wide and high. A model's provider
+// makes one smaller, unsaid, that is larger than this, and what the model points at in that is
+// somewhere else in the window: more than so many dots on a side, or squares that cover it.
+func Fits(wide, high float64) (w, h int) {
+	const squares, side = 1568, 28
+	by := min(1, SideMost/max(wide, high, 1))
+	for ; ; by *= .98 {
+		w, h = max(1, int(wide*by)), max(1, int(high*by))
+		if ((w+side-1)/side)*((h+side-1)/side) <= squares {
+			return w, h
+		}
+	}
+}
+
 // Bare is whether a window tells nothing of what is in it, as a drawing does: all that has a name
 // is what every window has.
 func Bare(v screen.View) bool {
@@ -88,6 +103,12 @@ type pictured struct {
 func (w *Worker) sees(ctx context.Context, v screen.View, wants bool) (*Picture, string) {
 	if len(v) == 0 || !wants && !Bare(v) {
 		return nil, ""
+	}
+	if !w.on.Pictures() {
+		if !wants {
+			return nil, ""
+		}
+		return nil, "No picture: " + ErrNoPicture.Error() + "."
 	}
 	may, err := w.who.MaySee(ctx, w.app, Bare(v))
 	switch {
@@ -123,16 +144,18 @@ func (w *Worker) picture(ctx context.Context) (Picture, error) {
 	if err != nil {
 		return Picture{}, err
 	}
-	for _, t := range v {
+	// It may have become a private one, or another, while it was taken.
+	now, err := w.look(ctx)
+	if err != nil || now.Title() != v.Title() {
+		return Picture{}, errOther
+	}
+	// A password box may have come or moved meanwhile: it is painted over where it was and where it is.
+	for _, t := range slices.Concat(v, now) {
 		if t.Kind == screen.Password {
 			x, y := p.dot(t.X, t.Y)
 			x2, y2 := p.dot(t.X+t.W, t.Y+t.H)
 			draw.Draw(p.Image, image.Rect(x-2, y-2, x2+2, y2+2), image.NewUniform(color.Black), image.Point{}, draw.Src)
 		}
-	}
-	// It may have become a private one, or another, while it was taken.
-	if now, err := w.look(ctx); err != nil || now.Title() != v.Title() {
-		return Picture{}, errOther
 	}
 	return p, nil
 }
@@ -228,7 +251,9 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 	if err != nil {
 		return err
 	}
-	if name, asks := w.asksAt(ctx, v, now, s); asks {
+	since := time.Now()
+	name, asks, judged := w.asksAt(ctx, v, now, s)
+	if asks {
 		spot, err := packed(now.around(aims(s).X, aims(s).Y, spotWide, spotHigh), pictureMost)
 		if err != nil {
 			return err
@@ -242,7 +267,11 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 			return err
 		}
 		// They took their time, and may have pressed the yes with the mouse.
-		if _, now, err = w.ready(ctx, was, s, time.Now()); err != nil {
+		since = time.Now()
+	}
+	// A yes and the judge both take time, in which they or the window may move.
+	if asks || judged {
+		if _, now, err = w.ready(ctx, was, s, since); err != nil {
 			return err
 		}
 	}
@@ -323,33 +352,39 @@ func (w *Worker) handsOff(ctx context.Context, since time.Time) error {
 
 // asksAt is whether to ask before a step at a place, and what it is called in the question. The
 // agent's words go by the rules, and so does the name of what the system knows to be there, if it
-// knows. Where the rules know nothing the small model looks at the place itself, and is told none of
-// the agent's words. What is only pointed at, scrolled, or opens a menu loses nothing.
-func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps.Step) (name string, asks bool) {
+// knows. The agent's words can only have them asked: where the rules do not, the small model looks
+// at the place itself, and is told none of those words. judged is that it did, which takes time.
+// What is only pointed at, scrolled, or opens a menu loses nothing.
+func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps.Step) (name string, asks, judged bool) {
 	if s.Verb != steps.Click && s.Verb != steps.DoubleClick && s.Verb != steps.Drag {
-		return s.Text, false
+		return s.Text, false, false
 	}
-	at := aims(s)
-	x, y := now.point(at.X, at.Y)
-	if it, ok := v.At(x, y); ok && pressing(it, w.allSaid()) == ask {
-		return it.Label(), true
+	ends := []steps.Target{aims(s)}
+	if s.Verb == steps.Drag { // what is dragged away tells as much as where it ends
+		ends = append(ends, s.On)
 	}
-	switch pressing(screen.Item{Kind: screen.Button, Name: s.Text}, w.allSaid()) {
-	case free:
-		return s.Text, false
-	case ask:
-		return s.Text, true
-	case unsure:
+	for _, at := range ends {
+		x, y := now.point(at.X, at.Y)
+		if it, ok := v.At(x, y); ok && pressing(it, w.allSaid()) == ask {
+			return it.Label(), true, false
+		}
+	}
+	if pressing(screen.Item{Kind: screen.Button, Name: s.Text}, w.allSaid()) == ask {
+		return s.Text, true, false
 	}
 	if w.judge == nil {
-		return s.Text, true
+		return s.Text, true, false
 	}
-	spot, err := packed(now.around(at.X, at.Y, spotWide, spotHigh), pictureMost)
-	if err != nil {
-		return s.Text, true
+	for _, at := range ends {
+		spot, err := packed(now.around(at.X, at.Y, spotWide, spotHigh), pictureMost)
+		if err != nil {
+			return s.Text, true, true
+		}
+		if risky, err := w.judge.RiskyAt(ctx, w.app, spot); risky || err != nil {
+			return s.Text, true, true
+		}
 	}
-	risky, err := w.judge.RiskyAt(ctx, w.app, spot)
-	return s.Text, risky || err != nil
+	return s.Text, false, true
 }
 
 // clicks does the step, and waits a moment for what comes of it.
@@ -396,7 +431,7 @@ func (w *Worker) shows(ctx context.Context, before Picture) (changed bool, then 
 			w.app = front
 			return true, w.mayUse(ctx, w.app)
 		}
-		now, err := w.on.See(ctx, w.app)
+		now, err := w.picture(ctx) // by the same way as any other: it may be a private one by now
 		if err != nil {
 			continue
 		}

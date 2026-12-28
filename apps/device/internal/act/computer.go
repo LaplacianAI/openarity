@@ -36,6 +36,10 @@ type App struct {
 // handed is one they read. Several goroutines may use them: they do one thing at a
 // time.
 type Computer interface {
+	// Pictures is whether these hands take pictures of windows. Where they take none,
+	// nobody is asked about them.
+	Pictures() bool
+
 	// Front is the app in front of the person.
 	Front(ctx context.Context) (App, error)
 	// Read is the app's front window, or ErrNoWindow. A field that says who gets
