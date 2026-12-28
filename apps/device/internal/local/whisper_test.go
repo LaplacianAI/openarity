@@ -172,7 +172,7 @@ func TestWhereNobodyTalks(t *testing.T) {
 		"over and over":          {[]segment{heard("Next tab.", .03, .9), heard("Next tab.", .97, .99), heard("Open it.", .98, .99)}, "", false},
 		"a noise after a voice":  {[]segment{heard("Open Mail.", .9, .95), heard("The end.", .03, .4), heard("The end.", .99, .99)}, "Open Mail.", false},
 		"what makes a sound":     {[]segment{heard("*Bell rings*", .4, .6)}, "", false},
-		"a voice that is quiet":  {[]segment{heard("Neelut.", .26)}, "Neelut.", true},
+		"a voice that is quiet":  {[]segment{heard("Volume up.", .1, .76)}, "Volume up.", true},
 		"a word in it is hardly": {[]segment{heard("Reply to Pooro.", .9, .9, .02)}, "Reply to Pooro.", true},
 	} {
 		if got, unsure := said(c.heard); got != c.want || unsure != c.unsure {

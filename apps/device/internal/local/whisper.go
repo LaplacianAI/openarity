@@ -171,8 +171,9 @@ const sure = .5
 // of every noise ("The end of the day."), and call it speech (no_speech_prob is 0). Of 48 that
 // large-v3-turbo was given it wrote words to 47, each time with a first one at .04 or less, and
 // then repeats itself, as sure as of any voice. In 48 lines that were said it was .5 and more,
-// but for one that it heard wrong. The small one has .12 for a noise, and .26 for a voice.
-const anyone = .15
+// but for one at .09 that it heard wrong. The small one seldom does it, and has .1 for some that
+// were said: what is between the two is gone over with care (sure).
+const anyone = .06
 
 // aside is what Whisper writes of what are no words: "[BLANK_AUDIO]", "(water running)", "*Bell rings*".
 var aside = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|\*\pL[^*]*\*|♪[^♪]*♪?`)
