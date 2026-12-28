@@ -1,0 +1,83 @@
+{
+  "linked": {
+    "server": "https://openarity.example.com",
+    "team": "Acme",
+    "person": "Sam",
+    "answers": "Just talk, and Max answers."
+  },
+  "browser": true,
+  "page": "https://openarity.example.com/ui/link",
+  "why": "it said no",
+  "lost": true,
+  "allowed": true,
+  "may": true,
+  "busy": true,
+  "talk": [
+    {
+      "id": 3,
+      "kind": "said",
+      "text": "Reply to Priya"
+    },
+    {
+      "id": 4,
+      "kind": "agent",
+      "who": "Max",
+      "text": "On it."
+    },
+    {
+      "id": 5,
+      "kind": "step",
+      "who": "Max",
+      "in": "Mail",
+      "text": "Pressed “Reply”",
+      "ms": 84
+    },
+    {
+      "id": 6,
+      "kind": "now",
+      "who": "Max",
+      "in": "Mail",
+      "text": "Presses “Send”"
+    },
+    {
+      "id": 7,
+      "kind": "note",
+      "title": "Slack is off",
+      "text": "Agents may not use it.",
+      "do": "app",
+      "of": "Slack"
+    }
+  ],
+  "ask": {
+    "id": 8,
+    "title": "“Friday works.” Send it to Priya?",
+    "body": [
+      {
+        "text": "Friday works."
+      },
+      {
+        "what": "to",
+        "text": "priya@example.com"
+      }
+    ],
+    "small": "Asked each time.",
+    "yes": "Send",
+    "no": "No",
+    "app": "Mail",
+    "again": true,
+    "ring": {
+      "x": 1.5,
+      "y": 2,
+      "w": 90,
+      "h": 28
+    }
+  },
+  "kept": "Hello",
+  "apps": [
+    {
+      "name": "Mail",
+      "may": true,
+      "since": "2026-12-24"
+    }
+  ]
+}
