@@ -75,9 +75,10 @@ func (d *drawing) sees(t *testing.T, on act.Computer, blue bool) (p act.Picture,
 	return p, x, y
 }
 
-// square is where the picture is red, or blue. A display's own colours are not quite these.
+// square is where the picture is red, or blue, beneath the title with its red button. A display's
+// own colours are not quite these.
 func square(m *image.RGBA, blue bool) (in image.Rectangle, ok bool) {
-	for y := range m.Rect.Dy() {
+	for y := m.Rect.Dy() / 10; y < m.Rect.Dy(); y++ {
 		for x := range m.Rect.Dx() {
 			c := m.RGBAAt(x, y)
 			if r, b := int(c.R), int(c.B); c.G < 90 && (blue && b > r+120 || !blue && r > b+120) {
