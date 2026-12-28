@@ -104,7 +104,6 @@ static struct {
 } call;
 static dispatch_queue_t gives; // where they are handed on
 static OAMic *by;              // who listens by it, on that queue
-static AudioObjectPropertyListenerBlock changes;
 
 // AudioDeviceDuck is how loud everybody else is by some device. macOS turns them down for as
 // long as there is a call, and this undoes that, as it does in Chrome. Apple does not document
@@ -142,15 +141,6 @@ static void callGives(void) {
 		if (by) micHeard(by->h, call.sound + call.gave % room, (int)n * 2);
 }
 
-static void callChanged(void) {
-	if (by) micChanged(by->h);
-}
-
-static void callRuns(void *none, AudioUnit unit, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element) {
-	UInt32 on = 1, size = sizeof on;
-	if (!AudioUnitGetProperty(unit, id, scope, element, &on, &size) && !on) dispatch_async(gives, ^{ callChanged(); });
-}
-
 static BOOL callFits(void) { return call.unit && call.in == chosen(&input) && call.out == chosen(&output); }
 
 static void letGo(void) {
@@ -161,6 +151,27 @@ static void letGo(void) {
 	call.unit = NULL;
 }
 
+// callLooks looks whether the call goes on as it was. Who listens by it is told where it does
+// not. Where nobody does it is let go once another device is chosen: others would be turned
+// down there.
+static void callLooks(void) {
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ // which may wait until it began
+		@synchronized(OAMic.class) {
+			if (!call.unit) return;
+			UInt32 on = 0, size = sizeof on;
+			AudioUnitGetProperty(call.unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0, &on, &size);
+			__block BOOL used = NO;
+			dispatch_sync(gives, ^{
+				used = by != nil;
+				if (used && (!on || !callFits())) micChanged(by->h);
+			});
+			if (!used && !callFits()) letGo();
+		}
+	});
+}
+
+static void callRuns(void *none, AudioUnit unit, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element) { callLooks(); }
+
 static OSStatus made(void) {
 	if (callFits()) return 0;
 	letGo();
@@ -170,21 +181,7 @@ static OSStatus made(void) {
 		call.more = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, gives);
 		dispatch_source_set_event_handler(call.more, ^{ callGives(); });
 		dispatch_activate(call.more);
-		// One that nobody listens by is of no use any more once another device is chosen, and
-		// others would be turned down there.
-		changes = ^(UInt32 n, const AudioObjectPropertyAddress *what) {
-			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-				@synchronized(OAMic.class) {
-					if (callFits()) return;
-					__block BOOL used = NO;
-					dispatch_sync(gives, ^{
-						used = by != nil;
-						callChanged();
-					});
-					if (!used) letGo();
-				}
-			});
-		};
+		AudioObjectPropertyListenerBlock changes = ^(UInt32 n, const AudioObjectPropertyAddress *what) { callLooks(); };
 		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &input, gives, changes);
 		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &output, gives, changes);
 	});
@@ -197,15 +194,13 @@ static OSStatus made(void) {
 		return e;
 	}
 	enum { says = 0, hears = 1 };
-	AudioObjectID part = aPart(call.out);
-	if (part != call.out && (e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &part, sizeof part))) {
-		letGo();
-		return e;
-	}
+	AudioObjectID out = aPart(call.out);
 	AURenderCallbackStruct ear = {callHears, NULL}, mouth = {callSays, NULL};
 	AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin};
 	AudioUnitSetProperty(call.unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least);
-	if ((e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear)) ||
+	if ((e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, hears, &call.in, sizeof call.in)) ||
+		(e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &out, sizeof out)) ||
+		(e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear)) ||
 		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, says, &mouth, sizeof mouth)) ||
 		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, hears, &as, sizeof as)) ||
 		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, says, &as, sizeof as)) ||
