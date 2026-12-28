@@ -161,6 +161,7 @@ static void callLooks(void) {
 			UInt32 on = 0, size = sizeof on;
 			AudioUnitGetProperty(call.unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0, &on, &size);
 			__block BOOL used = NO;
+			fprintf(stderr, "ZZ %.3f looks: on %d, in %u is %u, out %u is %u, by %p\n", CFAbsoluteTimeGetCurrent(), (int)on, call.in, chosen(&input), call.out, chosen(&output), by);
 			dispatch_sync(gives, ^{
 				used = by != nil;
 				if (used && (!on || !callFits())) micChanged(by->h);
@@ -170,8 +171,9 @@ static void callLooks(void) {
 	});
 }
 
-static void callRuns(void *none, AudioUnit unit, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element) { callLooks(); }
+static void callRuns(void *none, AudioUnit unit, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element) { UInt32 on = 9, size = sizeof on; AudioUnitGetProperty(unit, id, scope, element, &on, &size); fprintf(stderr, "ZZ %.3f runs told: scope %u element %u on %u\n", CFAbsoluteTimeGetCurrent(), scope, element, on); callLooks(); }
 
+#define ZZ(n, x) ({ double t0_ = CFAbsoluteTimeGetCurrent(); OSStatus e_ = (x); fprintf(stderr, "ZZ step %d: %d, %.0f ms\n", n, (int)e_, (CFAbsoluteTimeGetCurrent() - t0_) * 1000); e_; })
 static OSStatus made(void) {
 	if (callFits()) return 0;
 	letGo();
@@ -181,7 +183,7 @@ static OSStatus made(void) {
 		call.more = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, gives);
 		dispatch_source_set_event_handler(call.more, ^{ callGives(); });
 		dispatch_activate(call.more);
-		AudioObjectPropertyListenerBlock changes = ^(UInt32 n, const AudioObjectPropertyAddress *what) { callLooks(); };
+		AudioObjectPropertyListenerBlock changes = ^(UInt32 n, const AudioObjectPropertyAddress *what) { fprintf(stderr, "ZZ %.3f chosen told\n", CFAbsoluteTimeGetCurrent()); callLooks(); };
 		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &input, gives, changes);
 		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &output, gives, changes);
 	});
@@ -195,16 +197,17 @@ static OSStatus made(void) {
 	}
 	enum { says = 0, hears = 1 };
 	AudioObjectID out = aPart(call.out);
+	fprintf(stderr, "ZZ %.3f in %u out %u part %u\n", CFAbsoluteTimeGetCurrent(), call.in, call.out, out);
 	AURenderCallbackStruct ear = {callHears, NULL}, mouth = {callSays, NULL};
 	AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin};
 	AudioUnitSetProperty(call.unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least);
-	if ((e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, hears, &call.in, sizeof call.in)) ||
-		(e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &out, sizeof out)) ||
-		(e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear)) ||
-		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, says, &mouth, sizeof mouth)) ||
-		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, hears, &as, sizeof as)) ||
-		(e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, says, &as, sizeof as)) ||
-		(e = AudioUnitAddPropertyListener(call.unit, kAudioOutputUnitProperty_IsRunning, callRuns, NULL)) || (e = AudioUnitInitialize(call.unit))) letGo();
+	if ((ZZ(1, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, hears, &call.in, sizeof call.in))) ||
+		(ZZ(2, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &out, sizeof out))) ||
+		(ZZ(3, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear))) ||
+		(ZZ(4, e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, says, &mouth, sizeof mouth))) ||
+		(ZZ(5, e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, hears, &as, sizeof as))) ||
+		(ZZ(6, e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, says, &as, sizeof as))) ||
+		(ZZ(7, e = AudioUnitAddPropertyListener(call.unit, kAudioOutputUnitProperty_IsRunning, callRuns, NULL))) || (ZZ(8, e = AudioUnitInitialize(call.unit)))) letGo();
 	return e;
 }
 
@@ -217,7 +220,7 @@ static OSStatus alone(OAMic *m) {
 			call.since = CFAbsoluteTimeGetCurrent();
 			by = m;
 		});
-		if ((e = AudioOutputUnitStart(call.unit))) {
+		if ((e = ZZ(100, AudioOutputUnitStart(call.unit)))) {
 			dispatch_sync(gives, ^{ by = nil; });
 			letGo();
 			return e;
