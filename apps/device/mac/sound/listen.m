@@ -93,6 +93,7 @@ static OSStatus alone(OAMic *m) {
 		m->engine = [AVAudioEngine new];
 		AVAudioInputNode *in = m->engine.inputNode;
 		if (![in setVoiceProcessingEnabled:YES error:&no]) return no.code ? (OSStatus)no.code : cannot;
+		if (getenv("ZZ_NO_AGC") && *getenv("ZZ_NO_AGC")) in.voiceProcessingAGCEnabled = NO;
 		if (@available(macOS 14.0, *)) { // music goes on as loud as it can beside that
 			in.voiceProcessingOtherAudioDuckingConfiguration = (AVAudioVoiceProcessingOtherAudioDuckingConfiguration){.enableAdvancedDucking = NO, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
 		}

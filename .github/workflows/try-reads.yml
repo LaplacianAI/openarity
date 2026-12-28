@@ -28,4 +28,4 @@ jobs:
           clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m; clang -fobjc-arc -framework Foundation -framework CoreAudio -framework AudioToolbox -o /tmp/meter try/meter.m
       - name: The sound alone
         run: |
-          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s -run 'ZZ|LeavesOut' ./mac/sound 2>&1 | grep -v 'ld. warning'
+          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s -run 'ZZ' ./mac/sound 2>&1 | grep -v 'ld. warning'

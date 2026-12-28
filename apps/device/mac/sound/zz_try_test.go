@@ -4,6 +4,7 @@ package sound
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,9 +21,9 @@ type meter struct {
 	}
 }
 
-func measures(t *testing.T, device string) *meter {
+func measures(t *testing.T, device, channels string) *meter {
 	m := &meter{}
-	c := exec.Command("/tmp/meter", device)
+	c := exec.Command("/tmp/meter", device, channels)
 	out, _ := c.StdoutPipe()
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -74,7 +75,7 @@ func TestZZDuck(t *testing.T) {
 	if os.Getenv("DEVICE_TEST_MICROPHONE") == "" {
 		t.Skip()
 	}
-	at := map[string]*meter{"BlackHole 2ch": measures(t, "BlackHole 2ch"), "BlackHole 16ch": measures(t, "BlackHole 16ch")}
+	at := map[string]*meter{"BlackHole 2ch": measures(t, "BlackHole 2ch", "2"), "BlackHole 16ch": measures(t, "BlackHole 16ch", "16")}
 	time.Sleep(2 * time.Second)
 	by := &Speaker{}
 	says := func(what, out string) {
@@ -89,33 +90,41 @@ func TestZZDuck(t *testing.T) {
 	person := func() {
 		_ = exec.Command("/usr/bin/say", "-v", "Daniel", "-a", "BlackHole 2ch", "somebody talks for a while at the microphone").Run()
 	}
-	for _, out := range []string{"BlackHole 2ch", "BlackHole 16ch"} {
+	volumes := func(when string) {
+		out, _ := exec.Command("osascript", "-e", "get volume settings").CombinedOutput()
+		t.Logf("%-46s %s", "volumes "+when, out)
+	}
+	for _, out := range []string{"BlackHole 16ch", "BlackHole 2ch"} {
 		to(t, "output", out)
-		says("no microphone", out)
-		m := &Microphone{}
-		listens(t, m, false)
-		time.Sleep(time.Second)
-		says("a plain microphone", out)
-		person()
-		says("a plain one, and somebody talked", out)
-		m.LeaveOut()
-		says("as it begins to leave it out", out)
-		for began := time.Now(); !m.Alone() && time.Since(began) < 10*time.Second; {
-			time.Sleep(10 * time.Millisecond)
+		for _, agc := range []string{"", "1"} {
+			t.Setenv("ZZ_NO_AGC", agc)
+			volumes("before")
+			says("no microphone, no agc "+agc, out)
+			ctx, over := context.WithCancel(t.Context())
+			m := &Microphone{}
+			if _, err := m.Listen(ctx); err != nil {
+				t.Fatal(err)
+			}
+			says("a plain microphone", out)
+			m.LeaveOut()
+			for began := time.Now(); !m.Alone() && time.Since(began) < 10*time.Second; {
+				time.Sleep(10 * time.Millisecond)
+			}
+			volumes("as it leaves it out")
+			for i := range 2 {
+				says(fmt.Sprintf("it leaves it out (%v), %d", m.Alone(), i), out)
+			}
+			person()
+			says("and somebody talked", out)
+			volumes("then")
+			from := time.Now()
+			_ = exec.Command("/usr/bin/say", "-v", "Samantha", "another program says something for a while").Run()
+			t.Logf("%-46s %s", "another program", at[out].profile(from, time.Now()))
+			over()
+			time.Sleep(2 * time.Second)
+			volumes("after it")
+			says("no microphone after it", out)
 		}
-		time.Sleep(time.Second)
-		for i := range 3 {
-			says(fmt.Sprintf("it leaves it out (%v), %d", m.Alone(), i), out)
-		}
-		person()
-		for i := range 3 {
-			says(fmt.Sprintf("it leaves it out, and somebody talked, %d", i), out)
-		}
-		time.Sleep(5 * time.Second)
-		says("later", out)
-		from := time.Now()
-		_ = exec.Command("/usr/bin/say", "-v", "Samantha", "another program says something for a while").Run()
-		t.Logf("%-46s %s", "another program", at[out].profile(from, time.Now()))
 	}
 	to(t, "output", "BlackHole 2ch")
 }
