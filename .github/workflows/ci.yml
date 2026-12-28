@@ -698,6 +698,12 @@ jobs:
       - name: The hands on another program's window
         run: make mac-screen
 
+      - name: The window
+        run: make window
+
+      - name: The app is put together
+        run: make app
+
       # What only a Mac builds is not in the other job's.
       - name: Known vulnerabilities
         run: make vuln

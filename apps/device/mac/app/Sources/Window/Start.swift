@@ -1,0 +1,134 @@
+import AppKit
+import SwiftUI
+
+/// Start is what they do once: link this Mac, let it be used, and say the first thing.
+public struct Start: View {
+	let model: Model
+	let done: () -> Void
+	@State private var address = ""
+
+	public init(model: Model, done: @escaping () -> Void = {}) {
+		self.model = model
+		self.done = done
+	}
+
+	private var now: Shows { model.core.shows }
+
+	public var body: some View {
+		VStack(alignment: .leading, spacing: 16) {
+			Text("Three things, once. Nothing is read or pressed before you allow it.").foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+			VStack(spacing: 0) {
+				link
+				Hair()
+				allow
+				Hair()
+				say
+			}
+			.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.cell))
+			.overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Look.line))
+		}
+		.font(.body13)
+		.padding(EdgeInsets(top: 6, leading: 18, bottom: 20, trailing: 18))
+		.frame(width: 430)
+		.foregroundStyle(Look.ink)
+		.background(Look.window)
+	}
+
+	private var link: some View {
+		Once(number: 1, done: now.linked != nil, title: now.linked == nil ? "Link it with your team" : "It is linked with your team") {
+			if let linked = now.linked {
+				Small(linked.person.map { "\(linked.team), as \($0). Your chat with the team’s agents is yours alone." } ?? linked.team)
+			} else {
+				Small("The address of your team’s Openarity, as it is in your browser.")
+				HStack(spacing: 8) {
+					TextField("", text: $address)
+						.textFieldStyle(.plain).hint("openarity.example.com", shows: address.isEmpty, color: Look.dim).padding(.horizontal, 10).frame(height: 32)
+						.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.window))
+						.overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.edge))
+						.onSubmit(links)
+						.accessibilityLabel("The address of your team’s Openarity")
+					Button(now.browser ? "Again" : "Link", action: links).buttonStyle(WindowButton(main: !now.browser)).disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+				}
+				.padding(.top, 4)
+				if now.browser { waits }
+				if !now.why.isEmpty { Text(now.why).font(.small12).foregroundStyle(Look.wrong).fixedSize(horizontal: false, vertical: true) }
+			}
+		}
+	}
+
+	@ViewBuilder private var waits: some View {
+		if now.page.isEmpty {
+			HStack(spacing: 7) {
+				ProgressView().controlSize(.small)
+				Small("Press “Link this Mac” in your browser.")
+			}
+		} else {
+			Small("Your browser did not open. Open this page in it, and press “Link this Mac” there.")
+			Button { copy(now.page) } label: { Label("Copy the address", systemImage: "square.on.square") }.buttonStyle(WindowButton())
+		}
+	}
+
+	private var allow: some View {
+		Once(number: 2, done: now.allowed, title: now.allowed ? "It may use your Mac" : "Let it use your Mac") {
+			if now.allowed {
+				Small("It reads the window in front of you, and presses and types for you, in the apps you let it.")
+			} else {
+				Small("It reads the window in front of you, presses and types for you. macOS calls this Accessibility, and shows a list: switch Openarity on there.")
+				Button { model.core.does(Does(.allow)) } label: { Label("Open System Settings", systemImage: "arrow.up.forward.square") }.buttonStyle(WindowButton(main: now.linked != nil)).padding(.top, 4)
+			}
+		}
+	}
+
+	private var say: some View {
+		Once(number: 3, done: false, title: "Say what you want") {
+			Small("Press ⌥ space in any app, and type. Your own voice comes with a later version.")
+			Button { done(); model.type() } label: { Label("Type something", systemImage: "keyboard") }
+				.buttonStyle(WindowButton(main: now.linked != nil && now.allowed)).disabled(now.linked == nil).padding(.top, 4)
+		}
+	}
+
+	private func links() {
+		let to = address.trimmingCharacters(in: .whitespaces)
+		if !to.isEmpty { model.core.does(Does(.link, text: to)) }
+	}
+
+	private func copy(_ text: String) {
+		NSPasteboard.general.clearContents()
+		NSPasteboard.general.setString(text, forType: .string)
+	}
+}
+
+/// One of the things they do once.
+private struct Once<Content: View>: View {
+	let number: Int
+	let done: Bool
+	let title: String
+	@ViewBuilder let content: Content
+
+	var body: some View {
+		HStack(alignment: .top, spacing: 12) {
+			ZStack {
+				Circle().fill(done ? Look.mint : Look.wash)
+				if done {
+					Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Look.onMint)
+				} else {
+					Text("\(number)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.mint)
+				}
+			}
+			.frame(width: 24, height: 24)
+			.accessibilityLabel(done ? "Done" : "Step \(number)")
+			VStack(alignment: .leading, spacing: 5) {
+				Text(title).font(.system(size: 13.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
+				content
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+		}
+		.padding(13)
+	}
+}
+
+private struct Small: View {
+	let text: String
+	init(_ text: String) { self.text = text }
+	var body: some View { Text(text).font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true) }
+}

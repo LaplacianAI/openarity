@@ -1,7 +1,7 @@
 # device — the team's app on a person's own computer.
 #
 #   make          list targets
-#   make check    everything CI runs, but for what takes a Mac: make mac mac-screen
+#   make check    everything CI runs, but for what takes a Mac: make mac mac-screen window app
 
 GO            ?= go
 COVER_PROFILE := coverage.out
@@ -73,6 +73,14 @@ mac:
 mac-screen:
 	DEVICE_TEST_SCREEN=1 $(GO) test -race -count=1 ./mac/hands
 
+## window: test the Mac's window, which is in Swift. It needs no Xcode, only the Command Line Tools
+window:
+	swift test --package-path mac/app
+
+## app: put the Mac's app together: mac/build/Openarity.app
+app:
+	mac/scripts/build.sh
+
 ## cover: run tests with coverage and fail below the minimum
 cover:
 	$(GO) test -race -covermode=atomic -coverpkg=./... -coverprofile=$(COVER_PROFILE) ./...
@@ -99,4 +107,4 @@ clean:
 	rm -f $(COVER_PROFILE) $(COVER_HTML)
 	$(GO) clean -testcache
 
-.PHONY: help tools tidy-check fmt fmt-check vet lint systems test mac mac-screen cover cover-html vuln check clean
+.PHONY: help tools tidy-check fmt fmt-check vet lint systems test mac mac-screen window app cover cover-html vuln check clean

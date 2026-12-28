@@ -1,0 +1,105 @@
+package shell
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The window is another program, and on a Mac in another language. What goes between the
+// two is in two files that the tests of both read (mac/app/Tests), so that neither can
+// call a thing by another name alone.
+
+// all is something of everything that can be on show.
+var all = Shows{
+	Linked:  &Linked{Server: "https://openarity.example.com", Team: "Acme", Person: "Sam", Answers: "Just talk, and Max answers."},
+	Browser: true, Page: "https://openarity.example.com/ui/link", Why: "it said no", Lost: true, Allowed: true, May: true, Busy: true,
+	Talk: []Entry{
+		{ID: 3, Kind: Said, Text: "Reply to Priya"},
+		{ID: 4, Kind: Agent, Who: "Max", Text: "On it."},
+		{ID: 5, Kind: Step, Who: "Max", In: "Mail", Text: "Pressed “Reply”", MS: 84},
+		{ID: 6, Kind: Now, Who: "Max", In: "Mail", Text: "Presses “Send”"},
+		{ID: 7, Kind: Note, Title: "Slack is off", Text: "Agents may not use it.", Do: DoApp, Of: "Slack"},
+	},
+	Ask: &Ask{
+		ID: 8, Title: "“Friday works.” Send it to Priya?", Body: []Part{{Text: "Friday works."}, {What: "to", Text: "priya@example.com"}},
+		Small: "Asked each time.", Yes: "Send", No: "No", App: "Mail", Again: true, Ring: &Box{X: 1.5, Y: 2, W: 90, H: 28},
+	},
+	Kept: "Hello", Apps: []App{{Name: "Mail", May: true, Since: "2026-12-24"}},
+}
+
+func TestWhatIsShownIsToldAsAWindowReadsIt(t *testing.T) {
+	t.Parallel()
+	whole(t, reflect.ValueOf(all), "Shows")
+	got, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/shows.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(bytes.TrimSpace(want), got) {
+		t.Errorf("it is told as\n%s\nand testdata/shows.json has\n%s", got, want)
+	}
+}
+
+// whole fails where something is not set, as the file would not show it then.
+func whole(t *testing.T, v reflect.Value, at string) {
+	t.Helper()
+	switch {
+	case v.Kind() == reflect.Pointer && !v.IsNil():
+		whole(t, v.Elem(), at)
+	case v.Kind() == reflect.Struct:
+		for i := range v.NumField() {
+			whole(t, v.Field(i), at+"."+v.Type().Field(i).Name)
+		}
+	case v.Kind() == reflect.Slice: // each field in one of them at least
+		for i := range v.Type().Elem().NumField() {
+			set := slices.ContainsFunc(slices.Collect(v.Seq()), func(k reflect.Value) bool { return !v.Index(int(k.Int())).Field(i).IsZero() })
+			if !set {
+				t.Errorf("%s.%s is not set in any", at, v.Type().Elem().Field(i).Name)
+			}
+		}
+	case v.IsZero():
+		t.Errorf("%s is not set", at)
+	}
+}
+
+func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
+	t.Parallel()
+	lines, err := os.ReadFile("testdata/does.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Does{
+		{Do: DoSay, Text: "make it Saturday", Ask: 8, MS: 900},
+		{Do: DoAnswer, Yes: true, Ask: 8, MS: 900},
+		{Do: DoAnswer, Ask: 8, MS: 900},
+		{Do: DoAgain},
+		{Do: DoStop},
+		{Do: DoLink, Text: "openarity.example.com"},
+		{Do: DoUnlink},
+		{Do: DoForget},
+		{Do: DoAllow},
+		{Do: DoMay, Yes: true},
+		{Do: DoApp, Text: "Slack", Yes: true},
+	}
+	var got []Does
+	for line := range strings.Lines(string(lines)) {
+		d := json.NewDecoder(strings.NewReader(line))
+		d.DisallowUnknownFields()
+		var does Does
+		if err := d.Decode(&does); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		got = append(got, does)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("heard %+v, want %+v", got, want)
+	}
+}
