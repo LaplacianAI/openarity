@@ -102,9 +102,14 @@ func TestZZDuck(t *testing.T) {
 			says("no microphone, no agc "+agc, out)
 			ctx, over := context.WithCancel(t.Context())
 			m := &Microphone{}
-			if _, err := m.Listen(ctx); err != nil {
+			sound, err := m.Listen(ctx)
+			if err != nil {
 				t.Fatal(err)
 			}
+			go func() {
+				for range sound {
+				}
+			}()
 			says("a plain microphone", out)
 			m.LeaveOut()
 			for began := time.Now(); !m.Alone() && time.Since(began) < 10*time.Second; {
