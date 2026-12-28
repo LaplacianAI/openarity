@@ -19,16 +19,17 @@ jobs:
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 16ch"
           clang -fobjc-arc -Wno-unguarded-availability-new -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework Foundation -o /tmp/call try/call.m
           say -v Samantha -o /tmp/own.wav --data-format=LEI16@24000 "Priya asks about Friday, and she needs to know by noon. Shall I tell her that it works for you?"
-      - name: How loud everybody is
+      - name: How loud everybody is, on two channels
         run: |
-          /tmp/call tone "BlackHole 2ch" 300 & /tmp/call tone - 500 & sleep 2; /tmp/call meter "BlackHole 16ch" 16 > /tmp/m1 & sleep 1
-          perl -e 'alarm 150; exec @ARGV' /tmp/call loud > /tmp/t1 2>/tmp/e1; echo "ended with $?"; tail -5 /tmp/e1; python3 try/read.py /tmp/t1 /tmp/m1
-      - name: The same at one rate, and turned down the least
-        run: |
-          /tmp/call tone "BlackHole 2ch" 300 & /tmp/call tone - 500 & sleep 2; /tmp/call meter "BlackHole 16ch" 16 > /tmp/m2 & sleep 1
-          RATE=48000 LEAST=1 perl -e 'alarm 150; exec @ARGV' /tmp/call loud > /tmp/t2 2>/tmp/e2; echo "ended with $?"; tail -5 /tmp/e2; python3 try/read.py /tmp/t2 /tmp/m2
+          SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 2
+          /tmp/call tone "BlackHole 2ch" 300 & /tmp/call tone - 500 & sleep 2; /tmp/call meter "BlackHole 2ch" 2 > /tmp/m1 & sleep 1
+          RATE=48000 perl -e 'alarm 150; exec @ARGV' /tmp/call loud > /tmp/t1 2>/tmp/e1; echo "ended with $?"; tail -5 /tmp/e1; python3 try/read.py /tmp/t1 /tmp/m1; pkill -f "/tmp/call" || true
       - name: All of its voice comes back
         run: |
-          pkill -f "/tmp/call" || true; SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 3
-          perl -e 'alarm 120; exec @ARGV' /tmp/call echo; echo "ended with $?"
-          echo; echo "=== and others are turned down"; DUCKED=1 perl -e 'alarm 120; exec @ARGV' /tmp/call echo; echo "ended with $?"
+          RATE=48000 perl -e 'alarm 120; exec @ARGV' /tmp/call echo; echo "ended with $?"
+      - name: The same, and others are turned down
+        run: |
+          DUCKED=1 RATE=48000 perl -e 'alarm 120; exec @ARGV' /tmp/call echo; echo "ended with $?"
+      - name: The same, turned down the least, by its own setting
+        run: |
+          DUCKED=1 LEAST=1 RATE=48000 perl -e 'alarm 120; exec @ARGV' /tmp/call echo; echo "ended with $?"

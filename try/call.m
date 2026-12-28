@@ -65,14 +65,14 @@ extern OSStatus AudioDeviceDuck(AudioDeviceID device, Float32 level, const Audio
 static AudioDeviceID chosen(AudioObjectPropertySelector which) { AudioObjectPropertyAddress a = {which, kAudioObjectPropertyScopeGlobal, 0}; AudioDeviceID id = 0; UInt32 s = sizeof id; AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &s, &id); return id; }
 
 // the voice unit
-static AudioUnit unit; static int inRate = 16000, outRate = 24000; static double asked, first, loudIn; static int loudN; static volatile bool held; static int16_t *own; static volatile int ownN, ownAt;
+static AudioUnit unit; static int inRate = 16000, outRate = 24000; static double asked, first, loudIn; static int loudN; static volatile bool held; static int16_t *own; static volatile int ownN, ownAt, times = 1;
 static OSStatus hears(void *x, AudioUnitRenderActionFlags *f, const AudioTimeStamp *t, UInt32 bus, UInt32 n, AudioBufferList *none) {
 	static int16_t in[16384]; AudioBufferList b = {1, {{1, sizeof in, in}}}; if (n > 16384) return 0; b.mBuffers[0].mDataByteSize = n * 2;
 	OSStatus e = AudioUnitRender(unit, f, t, 1, n, &b); if (e) { static int told; if (told++ < 3) printf("%.3f |     it cannot hear: %d\n", now(), (int)e); return e; }
 	double sum = 0; for (UInt32 i = 0; i < n; i++) sum += (double)in[i] * in[i]; loudIn += sum; loudN += n; if (!first) first = now(); return 0;
 }
 static OSStatus gives(void *x, AudioUnitRenderActionFlags *f, const AudioTimeStamp *t, UInt32 bus, UInt32 n, AudioBufferList *b) {
-	int16_t *s = b->mBuffers[0].mData; for (UInt32 i = 0; i < n; i++) s[i] = !held && ownAt < ownN ? own[ownAt++] : 0; return 0;
+	int16_t *s = b->mBuffers[0].mData; for (UInt32 i = 0; i < n; i++) { s[i] = !held && ownAt < ownN * times ? own[ownAt / times] : 0; ownAt += !held && ownAt < ownN * times; } return 0;
 }
 #define TRY(what, x) ({ double t0_ = now(); OSStatus e_ = x; double ms_ = (now() - t0_) * 1000; if (e_ || ms_ > 5) mark([NSString stringWithFormat:@"    %s: %d, %.0f ms", what, (int)e_, ms_]); e_; })
 static bool makes(void) {
@@ -124,11 +124,14 @@ static void echo(void) {
 	NSData *d = file("/tmp/own.wav"); mark([NSString stringWithFormat:@"its own voice has %.1f s", d.length / 48000.]); double long_ = d.length / 48000. + .5;
 	plain(); makes(); TRY("initialize", AudioUnitInitialize(unit)); if (!getenv("DUCKED")) undo(); starts(); if (!getenv("DUCKED")) undo();
 	both(@"nothing", 1);
-	for (int i = 0; i < 2; i++) { ownN = 0; ownAt = 0; own = (int16_t *)d.bytes; ownN = (int)d.length / 2; both(@"its own voice by the unit", long_); }
+	for (int i = 0; i < 2; i++) { ownN = 0; ownAt = 0; own = (int16_t *)d.bytes; times = outRate / 24000; ownN = (int)d.length / 2; both(@"its own voice by the unit", long_); }
 	byQueue(d.bytes, (int)d.length / 2); both(@"its own voice by a queue", long_); byQueue(d.bytes, (int)d.length / 2); both(@"its own voice by a queue", long_);
 	person(); both(@"a person alone", 5);
+	for (int i = 0; i < 2; i++) { NSTask *o = [NSTask new]; o.launchPath = @"/usr/bin/say"; o.arguments = @[ @"-v", @"Samantha", @"another program says something for a while" ]; [o launch]; both(@"another program", 4); }
 	ownN = 0; ownAt = 0; ownN = (int)d.length / 2; rests(1); person(); both(@"a person over its voice, by the unit", 5);
 	byQueue(d.bytes, (int)d.length / 2); rests(1); person(); both(@"a person over its voice, by a queue", 5);
+	AudioOutputUnitStop(unit); byQueue(d.bytes, (int)d.length / 2); both(@"by a queue, the unit stopped", long_);
+	AudioUnitUninitialize(unit); AudioComponentInstanceDispose(unit); rests(2); byQueue(d.bytes, (int)d.length / 2); both(@"by a queue, with no unit", long_);
 	mark(@"the end");
 }
 
