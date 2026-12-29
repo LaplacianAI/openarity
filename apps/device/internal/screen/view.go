@@ -209,6 +209,43 @@ func (v View) Names(most int) []string {
 	return out
 }
 
+// Spoken are the names in a view that a person may say, so many at most, each once: of what can be
+// used, and of who and what else is there, as the people in a list of chats. What a web page has
+// comes first.
+func (v View) Spoken(most int) []string {
+	var out []string
+	page := v.First(Page)
+	for _, inPage := range []bool{true, false} {
+		for i, t := range v {
+			if len(out) == most {
+				return out
+			}
+			name := ""
+			switch {
+			case (page >= 0 && v.Inside(i, page)) != inPage:
+			case t.Kind.Usable() || t.Kind == Heading:
+				name = bare(t.Label(), labelMost)
+			case t.Kind == Text && isName(t.Says()):
+				name = bare(t.Says(), labelMost)
+			}
+			if name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// isName is whether a text looks like the name of somebody or something: a few words, the first
+// of them with a capital, or in letters that have none.
+func isName(s string) bool {
+	if n := len(strings.Fields(s)); n == 0 || n > 4 || utf8.RuneCountInString(s) < 3 {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsLetter(r) && !unicode.IsLower(r)
+}
+
 // around goes from an item outwards, through all it is in. An item comes
 // after what it is in; one that says otherwise is in nothing.
 func (v View) around(i int) iter.Seq[int] {
@@ -384,6 +421,78 @@ func (v View) Named(called string, takesText bool) ([]Item, Fit) {
 		return all, Within
 	}
 	return nil, None
+}
+
+// Shown is every item that only shows something and goes by a name as surely as any does: many a
+// page makes a text or a picture of what can be pressed, and tells nobody that it can. So it is
+// with a field, which gets the cursor. Words that stand side by side in one block may be the name
+// together, as the letters that were searched for are often set apart. It is none where something
+// to press goes by the name but is greyed out.
+func (v View) Shown(called string) ([]Item, Fit) {
+	n := newName(called)
+	front, rest := v.order()
+	var got []int
+	best := None
+	takes := func(i int, fit Fit) {
+		if fit == None || fit < best {
+			return
+		}
+		if fit > best {
+			best, got = fit, nil
+		}
+		got = slices.DeleteFunc(got, func(j int) bool { return v.Inside(i, j) }) // the smallest that says it
+		got = append(got, i)
+	}
+	for _, i := range append(front, rest...) {
+		t := v[i]
+		if t.Kind.Usable() && !t.Enabled && n.fits(t.Label()) != None {
+			return nil, None
+		}
+		if t.W < 2 || t.H < 2 || v.partOfUsable(i) {
+			continue
+		}
+		switch t.Kind {
+		case Field, Search, Document:
+			if v.usable(i) && !t.unnamed() {
+				takes(i, n.fits(t.Label()))
+			}
+		case Text, Heading:
+			takes(i, max(n.fits(t.Says()), v.together(i, n)))
+		case Image, Group:
+			takes(i, n.fits(t.Name))
+		case Window, Dialog, Page, Button, Link, Checkbox, Choice, Row, Password, MenuName, Menu, Command:
+		}
+	}
+	out := make([]Item, len(got))
+	for at, i := range got {
+		out[at] = v[i]
+	}
+	return out, best
+}
+
+// apart is how many texts side by side may be one name.
+const apart = 8
+
+// together is whether a text and those that come after it in its block are a name.
+func (v View) together(i int, n name) Fit {
+	all, parts := v[i].Says(), 1
+	for j := i + 1; j < len(v) && parts < apart; j++ {
+		if v[j].Parent != v[i].Parent {
+			if v.Inside(j, i) || v[j].Parent > i {
+				continue
+			}
+			break
+		}
+		if v[j].Kind != Text {
+			break
+		}
+		parts++
+		all += " " + v[j].Says()
+		if n.fits(all) == Whole {
+			return Whole
+		}
+	}
+	return None
 }
 
 // Nameless is whether a window shows next to nothing by name, as a drawing, a

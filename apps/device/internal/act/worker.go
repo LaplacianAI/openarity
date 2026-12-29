@@ -383,6 +383,9 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			if slices.ContainsFunc(v, func(t screen.Item) bool { return !t.Enabled && t.Kind.Usable() && strings.EqualFold(t.Label(), name) }) {
 				return nil, was, fmt.Errorf("%s is greyed out", quote(name))
 			}
+			if !toType && w.shown != nil && w.shown.app == w.app {
+				return nil, was, fmt.Errorf("%s goes by no such name: look again, and click it where you see it in the picture", quote(name))
+			}
 			return nil, was, fmt.Errorf("%s is not on the screen, or not as it was: look again", quote(name))
 		}
 		if err := pause(ctx, 5*lookEvery); err != nil {
@@ -433,10 +436,18 @@ func picked(list screen.List, on steps.Target) (screen.Item, error) {
 // something: who says archive does not mean “Send and archive”.
 func (w *Worker) goesBy(v screen.View, name string, toType bool) (screen.Item, bool, error) {
 	got, fit := v.Named(name, toType)
+	if !toType && fit != screen.Whole {
+		if shown, better := v.Shown(name); better > fit {
+			got, fit = shown, better
+		}
+	}
 	if len(got) == 0 {
 		return screen.Item{}, false, nil
 	}
 	loses := !toType && pressing(got[0], w.allSaid()) != free
+	if !toType && !loses && !got[0].Kind.Usable() && pressing(screen.Item{Kind: got[0].Kind, Name: name}, w.allSaid()) != free {
+		return screen.Item{}, false, fmt.Errorf("%s is only a part of %s, and that may not be taken back: look with picture, and click it there", quote(got[0].Label()), quote(name))
+	}
 	if len(got) == 1 {
 		if fit == screen.Within && loses {
 			return screen.Item{}, false, fmt.Errorf("%s is only a part of %s: look, and give its number if you mean it", quote(name), quote(got[0].Label()))
@@ -449,6 +460,13 @@ func (w *Worker) goesBy(v screen.View, name string, toType bool) (screen.Item, b
 	}
 	if alike {
 		return got[0], true, nil
+	}
+	if !got[0].Kind.Usable() { // these have no number
+		var all []string
+		for _, t := range got[:min(len(got), severalMost)] {
+			all = append(all, quote(t.Label()))
+		}
+		return screen.Item{}, false, fmt.Errorf("%s may be %d things here: %s. Say all the words of the one you mean", quote(name), len(got), strings.Join(all, ", "))
 	}
 	return screen.Item{}, false, fmt.Errorf("%s may be %d things here: look, and give the number of the one you mean", quote(name), len(got))
 }
@@ -634,13 +652,13 @@ func (w *Worker) Glance(ctx context.Context) (Sight, error) {
 	return out, err
 }
 
-// Names are what stands in the window the work is in, so many at most.
+// Names are what somebody may say of the window the work is in, so many at most.
 func (w *Worker) Names(ctx context.Context, most int) ([]string, error) {
 	v, err := w.look(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return v.Names(most), nil
+	return v.Spoken(most), nil
 }
 
 func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {
@@ -676,7 +694,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 // String is the sight in an agent's words.
 func (s Sight) String() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "App: %s. Window: %q.\nOn the screen:\n", s.App.Name, words.Cut(s.Title, 160))
+	fmt.Fprintf(&b, "App: %s. Window: %q.\nOn the screen (what has no number is pressed by its words):\n", s.App.Name, words.Cut(s.Title, 160))
 	if s.List.Text == "" {
 		b.WriteString("(no window is open)\n")
 	}

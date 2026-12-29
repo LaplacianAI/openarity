@@ -224,8 +224,11 @@ func TestTheyAreDoneWhenTheyAre(t *testing.T) {
 	}{
 		"scroll down":         {300 * time.Millisecond, 420 * time.Millisecond},
 		"open the second one": {500 * time.Millisecond, 700 * time.Millisecond},
-		"tell Priya that":     {900 * time.Millisecond, 1300 * time.Millisecond},
-		"one |500 two |520 three |510 four |500 five |510 six": {650 * time.Millisecond, 1200 * time.Millisecond}, // who pauses for so long
+		"tell Priya that":     {2400 * time.Millisecond, 2700 * time.Millisecond}, // there is more to come
+		"open the page with":  {2400 * time.Millisecond, 2700 * time.Millisecond},
+		"open the mail,":      {2400 * time.Millisecond, 2700 * time.Millisecond}, // as an ear marks it
+		"look up when |200 the last train |200 to Madurai leaves |200 on Friday and |200 tell me which |200 of them has |200 a seat left": {1300 * time.Millisecond, 1700 * time.Millisecond}, // who says much stops to think
+		"one |500 two |520 three |510 four |500 five |510 six":                                                                            {650 * time.Millisecond, 1200 * time.Millisecond},  // who pauses for so long
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			e := &ear{takes: 60 * time.Millisecond}

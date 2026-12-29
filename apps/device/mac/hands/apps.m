@@ -26,7 +26,31 @@ static apps_app told(NSRunningApplication *a) {
 	return (apps_app){a ? a.processIdentifier : 0, copy(a.localizedName), copy(a.bundleIdentifier), copy(a.bundleURL.path)};
 }
 
-apps_app apps_front(void) { @autoreleasepool { return told(NSWorkspace.sharedWorkspace.frontmostApplication); } }
+// inside is an app that has a window for them to work in, from the front: this one, or the first
+// that is in the Dock.
+static NSRunningApplication *inside(NSRunningApplication *only) {
+	NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+	for (NSDictionary *w in all) {
+		CGRect r;
+		if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] == 0) continue;
+		if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r) || r.size.width < 40 || r.size.height < 40) continue;
+		pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
+		if (only ? pid != only.processIdentifier : 0) continue;
+		NSRunningApplication *a = only ?: [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+		if (only || a.activationPolicy == NSApplicationActivationPolicyRegular) return a;
+	}
+	return nil;
+}
+
+// What macOS calls in front may be a helper that shows a note or an alert. Nobody works in that:
+// it is the app behind it, unless the helper has a window of its own.
+apps_app apps_front(void) {
+	@autoreleasepool {
+		NSRunningApplication *a = NSWorkspace.sharedWorkspace.frontmostApplication;
+		if (a && a.activationPolicy != NSApplicationActivationPolicyRegular && !inside(a)) a = inside(nil) ?: a;
+		return told(a);
+	}
+}
 
 apps_app apps_of(int pid) { @autoreleasepool { return told([NSRunningApplication runningApplicationWithProcessIdentifier:pid]); } }
 

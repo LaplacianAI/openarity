@@ -254,6 +254,16 @@ const (
 	changes  = 2 // times
 	wordless = 5 * second
 
+	// soonest is how long a silence is at least before they are done, and it grows by so much of a
+	// hundred of the time they talk beyond what a short request takes, up to longer. After what is
+	// not said to its end it is unsaid. On speech that others recorded half a second cut every other
+	// request, and one that grows cut none.
+	soonest = 500 * time.Millisecond
+	short   = 3 * time.Second
+	thinks  = 40
+	longer  = 1500 * time.Millisecond
+	unsaid  = 2500 * time.Millisecond
+
 	// stuck is how long a pass may take whatever is known of the ear, and all of those that
 	// begin once they are done. Nobody is asked anything until then.
 	stuck = 10 * time.Second
@@ -261,20 +271,25 @@ const (
 
 var (
 	// goesOn ends what is not said to its end, and whole is all there is to say.
-	goesOn = regexp.MustCompile(`(?i)\b(?:and|or|but|to|the|a|an|that|with|for|from|of|in|on|at|is|are|my|your|if|because|so|then|tell|say|um|uh)$`)
-	whole  = regexp.MustCompile(`(?i)^(?:yes|no|stop|cancel|send it|scroll (?:up|down)|go back|undo that|mute)$`)
+	goesOn = regexp.MustCompile(`(?i)\b(?:and|or|but|to|the|a|an|that|this|with|for|from|by|of|in|into|on|onto|at|as|than|is|are|my|your|if|because|so|then|like|called|named|tell|say|um|uh)$`)
+	// breaksOff is how an ear marks that they stopped on the way.
+	breaksOff = regexp.MustCompile(`(?:[,;:\x{2026}\x{2013}\x{2014}-]|\.\.\.)$`)
+	whole     = regexp.MustCompile(`(?i)^(?:yes|no|stop|cancel|send it|scroll (?:up|down)|go back|undo that|mute)$`)
 )
 
 // waits is how long a silence means that they are done. It goes by how they pause, and by
 // what they said. The lock is held.
 func (t *talk) waits() time.Duration {
-	wait := between(400*time.Millisecond, t.h.pauses.most(420*time.Millisecond)*14/10, 1100*time.Millisecond)
+	wait := between(soonest, t.h.pauses.most(420*time.Millisecond)*14/10, 1100*time.Millisecond)
+	if talked := lasts(t.spoke); talked > short || t.parts != "" { // who says much stops to think
+		wait = between(wait, soonest+(talked-short)*thinks/100, longer)
+	}
 	if t.upto < t.spoke+tail {
 		return wait // it is not known yet what they said last
 	}
 	switch said := words.Plain(t.words); {
-	case goesOn.MatchString(said):
-		return between(900*time.Millisecond, 2*wait, 1800*time.Millisecond)
+	case goesOn.MatchString(said), breaksOff.MatchString(strings.TrimSpace(t.words)):
+		return unsaid
 	case t.parts == "" && whole.MatchString(said):
 		return between(300*time.Millisecond, wait*2/3, 700*time.Millisecond)
 	}

@@ -74,10 +74,12 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 		mail.Hint = "styled"
 		hidden := thing(1, screen.Button, "Send all", "")
 		hidden.Hint = "hidden"
+		entry := thing(1, screen.Text, "", "Row twelve")
+		entry.Hint = "takes a click"
 		return []screen.Item{
 			page, thing(1, screen.Heading, "", "Two are left"), thing(1, screen.Text, "", "They cost 4 each."), thing(1, screen.Button, "Buy", ""), link,
 			thing(1, screen.Field, "Name", holds["Name"]), thing(1, screen.Password, "Password", ""), thing(1, screen.Document, "Message", holds["Message"]),
-			thing(1, screen.Document, "Note", holds["Note"]), mail, hidden,
+			thing(1, screen.Document, "Note", holds["Note"]), mail, hidden, entry,
 		}
 	})
 	p.Press = func(it screen.Item) { note("press " + it.Label()) }
@@ -123,6 +125,13 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	if err := on.Press(t.Context(), p.App, item(t, on, p.App, "Read more")); err != nil {
 		t.Error(err)
 	}
+	texts, fit := v.Shown("Row twelve")
+	if len(texts) != 1 || fit != screen.Whole {
+		t.Fatalf("the text to click is %+v", texts)
+	}
+	if err := on.Press(t.Context(), p.App, texts[0]); err != nil {
+		t.Errorf("a text that takes a click: %v", err)
+	}
 	for name, w := range map[string]struct {
 		keep      int
 		put, want string
@@ -147,8 +156,8 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	if err := on.KeysIn(t.Context(), p.App, steps.Keys{Key: "return"}, name, []screen.Item{name}); err != nil {
 		t.Error(err)
 	}
-	want := []string{"press Buy", "press Read more", "return in Name"}
-	soon(t, "all three", func() bool { mu.Lock(); defer mu.Unlock(); return len(did) >= len(want) })
+	want := []string{"press Buy", "press Read more", "press Row twelve", "return in Name"}
+	soon(t, "all of them", func() bool { mu.Lock(); defer mu.Unlock(); return len(did) >= len(want) })
 	if mu.Lock(); !slices.Equal(did, want) {
 		t.Errorf("did %q, want %q", did, want)
 	}
