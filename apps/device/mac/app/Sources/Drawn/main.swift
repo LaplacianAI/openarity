@@ -7,14 +7,38 @@ import Window
 
 let acme = Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers. Say “Kim” or “Research” first to turn to them, and “Max” to come back.")
 
-@MainActor func with(_ change: (inout Shows) -> Void) -> Model {
+@MainActor func with(_ page: Page = .apps, _ change: (inout Shows) -> Void) -> Model {
 	var now = Shows()
 	now.linked = acme
 	now.allowed = true
 	now.may = true
 	now.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24"), App(name: "Slack", may: false, since: "2026-12-26")]
 	change(&now)
-	return Model(core: Core(shows: now))
+	let model = Model(core: Core(shows: now))
+	model.page = page
+	return model
+}
+
+func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> Models {
+	Models(
+		hears: Work(by: hears, model: hears == "here" ? nil : "whisper-1", ms: 310, why: why, who: [
+			Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
+			Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages, also mixed with English", models: ["saaras:v4"], key: true, last: "3f2a"),
+			Who(id: "deepgram", name: "Deepgram", says: "Nova-3, with Tamil, Hindi and English (India)", models: ["nova-3"]),
+			Who(id: "elevenlabs", name: "ElevenLabs", says: "Scribe v2", models: ["scribe_v2"]),
+			Who(id: "openai", name: "OpenAI", says: "gpt-transcribe", models: ["gpt-transcribe"]),
+			Who(id: "groq", name: "Groq", says: "Whisper large v3 turbo", models: ["whisper-large-v3-turbo", "whisper-large-v3", "whisper-large-v4"], others: ["llama-5-instant"], key: true, last: "77ab"),
+			Who(id: "together", name: "Together", says: "Whisper large v3", models: ["openai/whisper-large-v3"]),
+			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", key: true, last: "9c1e", wants: "Address", where: "https://gateway.example.com", at: true),
+		]),
+		decides: Work(by: "here", ms: 210, who: [
+			Who(id: "here", name: "qev 0.8B", says: "812 MB", here: true), Who(id: "rules", name: "Rules only", says: "No model. You are asked more often", here: true),
+			Who(id: "typesafe", name: "TypeSafe", says: "Jev", models: ["jev-latest"]), Who(id: "ollama", name: "Ollama", says: "Clef", models: ["clef"]),
+			Who(id: "cloudflare", name: "Cloudflare", says: "Clef", models: ["clef"], key: true, last: "77ab", wants: "Account ID", where: "0a1b2c3d"),
+			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", models: ["clef-2"], others: ["gpt-6"], wants: "Address", where: "https://gateway.example.com", at: true),
+		]),
+		speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], try: `is`
+	)
 }
 
 @MainActor func typing(_ m: Model, _ text: String = "") -> Model {
@@ -62,6 +86,7 @@ let send = Ask(id: 7, title: "“Friday works for me.” Send it to Priya Nair?"
 	("A question", with { $0.voice = Voice(on: true); $0.ask = send }),
 	("You answer", with { $0.voice = Voice(on: true, talks: true, words: "make it Saturday"); $0.ask = send }),
 	("It cannot", with { $0.voice = Voice(on: false); $0.talk = [Entry(id: 5, kind: .note, title: "It can’t hear you", text: "The system does not let it use the microphone.", do: "mic")] }),
+	("Another steps in", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [Entry(id: 5, kind: .note, title: "Sarvam AI does not answer", text: "This Mac hears you meanwhile.", do: "pick", of: "hears"), said] + steps }),
 ] }
 
 struct Sheet: View {
@@ -130,7 +155,32 @@ try MainActor.assumeIsolated {
 			Start(model: with { $0.voice = Voice(on: true) })
 		}.padding(20), "start-heard", dark: dark, to: folder)
 		try draw(Settings(model: with { _ in }).frame(width: 690, height: 440), "settings", dark: dark, to: folder)
-		try draw(Settings(model: with { _ in }, page: .you).frame(width: 690, height: 300), "settings-you", dark: dark, to: folder)
+		try draw(Settings(model: with(.you) { _ in }).frame(width: 690, height: 300), "settings-you", dark: dark, to: folder)
+		try draw(VStack(spacing: 24) {
+			Settings(model: with(.models) { $0.models = models() }).frame(width: 690, height: 430)
+			Settings(model: with(.job(.hears)) { $0.models = models() }).frame(width: 690, height: 720)
+		}, "models", dark: dark, to: folder)
+		try draw(VStack(spacing: 24) {
+			Settings(model: with(.job(.decides)) { $0.models = models(hears: "gateway") }).frame(width: 690, height: 560)
+			Settings(model: with(.job(.hears)) { $0.models = models(hears: "gateway", why: "Your gateway does not answer") }).frame(width: 690, height: 720)
+		}, "models-more", dark: dark, to: folder)
+		let one = { (id: String, job: Job, t: Try?) in Settings(model: with(.who(id, for: job)) { $0.models = models(try: t) }).frame(width: 690, height: 440) }
+		try draw(HStack(alignment: .top, spacing: 24) {
+			VStack(spacing: 24) {
+				one("deepgram", .hears, nil)
+				one("sarvam", .hears, Try(for: .hears, by: "sarvam", went: .listens))
+				one("sarvam", .hears, Try(for: .hears, by: "sarvam", went: .well, title: "Slack open pannu, reply to Priya", text: "Heard in 0.6 s."))
+			}
+			VStack(spacing: 24) {
+				one("sarvam", .hears, Try(for: .hears, by: "sarvam", went: .late, title: "Reply to Priya that Friday works", text: "Heard in 1.9 s. Your agents start that much later."))
+				one("gateway", .hears, Try(for: .hears, by: "gateway", model: "", went: .not, text: "Your gateway does not take this key."))
+				one("cloudflare", .decides, Try(for: .decides, by: "cloudflare", went: .well, title: "It answers", text: "In 0.3 s."))
+			}
+			VStack(spacing: 24) {
+				one("groq", .hears, nil)
+				one("gateway", .decides, nil)
+			}
+		}, "models-one", dark: dark, to: folder)
 	}
 	print("drawn to \(folder.path)")
 }

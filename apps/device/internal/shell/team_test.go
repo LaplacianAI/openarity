@@ -301,9 +301,10 @@ type dana struct {
 	allowed atomic.Int32 // how often they were shown where to allow it
 }
 
-func (*dana) Name(context.Context) string { return "Dana’s MacBook Air" }
-func (*dana) Platform() string            { return "macos" }
-func (d *dana) Allowed() bool             { return !d.not.Load() }
+func (*dana) Name(context.Context) string   { return "Dana’s MacBook Air" }
+func (*dana) Platform() string              { return "macos" }
+func (*dana) Locale(context.Context) string { return "en_IN" }
+func (d *dana) Allowed() bool               { return !d.not.Load() }
 func (d *dana) Allow(context.Context) error {
 	d.allowed.Add(1)
 	return nil

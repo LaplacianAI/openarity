@@ -30,7 +30,7 @@ func TestTheEarItself(t *testing.T) {
 	w.by.Store(e)
 	began := time.Now()
 	client(t, e)
-	if _, _, err := w.Words(t.Context(), make([]byte, 2*speech.Rate), speech.How{Language: "en"}); err != nil { // the first is slow
+	if _, _, err := w.Words(t.Context(), make([]byte, 2*speech.Rate), speech.How{Languages: []string{"en-IN"}}); err != nil { // the first is slow
 		t.Fatal(err)
 	}
 	t.Logf("ready after %s", time.Since(began).Round(time.Millisecond))
@@ -46,9 +46,9 @@ func TestTheEarItself(t *testing.T) {
 		sound := spoken(t, line)
 		sounds = append(sounds, sound)
 		began := time.Now()
-		got, unsure, err := w.Words(t.Context(), sound, speech.How{Language: "en"})
+		got, unsure, err := w.Words(t.Context(), sound, speech.How{Languages: []string{"en-IN"}})
 		if unsure && err == nil {
-			got, _, err = w.Words(t.Context(), sound, speech.How{Language: "en", Careful: true})
+			got, _, err = w.Words(t.Context(), sound, speech.How{Languages: []string{"en-IN"}, Careful: true})
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -75,7 +75,7 @@ func TestTheEarItself(t *testing.T) {
 		began := time.Now()
 		var first, done time.Duration
 		var got string
-		h := speech.Hearing{Ear: w, Language: "en", Say: func(is speech.Heard) {
+		h := speech.Hearing{Ear: w, Say: func(is speech.Heard) {
 			if is.Words != "" && first == 0 {
 				first = time.Since(began)
 			}

@@ -259,10 +259,10 @@ func TestAnAppIsAskedForOnce(t *testing.T) {
 		t.Errorf("the next time it is %+v", other.apps())
 	}
 	// What cannot be read any more may have been a no.
-	if err := os.WriteFile(filepath.Join(folder, "choices.json"), []byte(`{"apps":{"Mail":`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(folder, "choices.json"), []byte(`{"models":{"hears":{"by":"sarvam"}},"apps":{"Mail":5}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if other := loadChoices(folder); len(other.apps()) != 0 || !other.Off {
+	if other := loadChoices(folder); len(other.apps()) != 0 || !other.Off || other.models().Hears.By != "" {
 		t.Errorf("from half a file: %+v, off %v", other.apps(), other.Off)
 	}
 }

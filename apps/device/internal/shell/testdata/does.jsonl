@@ -12,3 +12,11 @@
 {"do":"hear","yes":true}
 {"do":"hear"}
 {"do":"mic"}
+{"do":"pick","text":"saaras:v4","by":"sarvam","for":"hears"}
+{"do":"try","text":"saaras:v4","yes":true,"by":"sarvam","for":"hears"}
+{"do":"try"}
+{"do":"has","by":"sarvam"}
+{"do":"key","by":"sarvam","key":"3f2a"}
+{"do":"where","text":"https://gateway.example.com","by":"gateway"}
+{"do":"speak","text":"en-IN ta-IN"}
+{"do":"names","yes":true}

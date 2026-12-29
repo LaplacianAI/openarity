@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 // The window is another program, and on a Mac in another language. What goes between the
@@ -17,7 +19,20 @@ import (
 // all is something of everything that can be on show.
 var all = Shows{
 	Linked:  &Linked{Server: "https://openarity.example.com", Team: "Acme", Person: "Sam", Answers: "Just talk, and Max answers."},
-	Browser: true, Page: "https://openarity.example.com/ui/link", Why: "it said no", Voice: &Voice{On: true, Comes: true, Talks: true, Words: "Reply to"}, Coming: &Coming{Many: 2, Got: 412, Of: 1076, Waits: true, Why: "no room", Without: "You can type."}, Lost: true, Allowed: true, May: true, Busy: true,
+	Browser: true, Page: "https://openarity.example.com/ui/link", Why: "it said no", Voice: &Voice{On: true, Comes: true, Talks: true, Words: "Reply to"}, Coming: &Coming{Many: 2, Got: 412, Of: 1076, Waits: true, Why: "no room", Without: "You can type."},
+	Models: &Models{
+		Hears: &Work{By: "gateway", Model: "whisper-1", MS: 640, Why: "Your gateway does not answer", Who: []Who{
+			{ID: "here", Name: "Whisper small", Says: "264 MB", Here: true},
+			{ID: "sarvam", Name: "Sarvam AI", Says: "22 Indian languages", Models: []string{"saaras:v4"}, Others: []string{"bulbul:v4"}, Key: true, Last: "3f2a"},
+			{ID: "gateway", Name: "Your gateway", Says: "LiteLLM", Wants: "Address", Where: "https://gateway.example.com", At: true},
+		}},
+		Decides:   Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Models: []string{"small"}, Others: []string{"large"}, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
+		Speaks:    []string{"en-IN", "ta-IN"},
+		Languages: []speech.Language{{Code: "en-IN", Name: "English (India)"}, {Code: "ta-IN", Name: "Tamil"}},
+		Names:     true,
+		Try:       &Try{For: "hears", By: "sarvam", Model: "saaras:v4", Went: WentLate, Title: "Open Slack", Text: "Heard in 1.4 s.", Do: DoMic},
+	},
+	Lost: true, Allowed: true, May: true, Busy: true,
 	Talk: []Entry{
 		{ID: 3, Kind: Said, Text: "Reply to Priya"},
 		{ID: 4, Kind: Agent, Who: "Max", Text: "On it."},
@@ -58,7 +73,7 @@ func whole(t *testing.T, v reflect.Value, at string) {
 		for i := range v.NumField() {
 			whole(t, v.Field(i), at+"."+v.Type().Field(i).Name)
 		}
-	case v.Kind() == reflect.Slice: // each field in one of them at least
+	case v.Kind() == reflect.Slice && v.Len() > 0 && v.Type().Elem().Kind() == reflect.Struct: // each field in one of them at least
 		for i := range v.Type().Elem().NumField() {
 			set := slices.ContainsFunc(slices.Collect(v.Seq()), func(k reflect.Value) bool { return !v.Index(int(k.Int())).Field(i).IsZero() })
 			if !set {
@@ -91,6 +106,14 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoHear, Yes: true},
 		{Do: DoHear},
 		{Do: DoMic},
+		{Do: DoPick, For: "hears", By: "sarvam", Text: "saaras:v4"},
+		{Do: DoTry, For: "hears", By: "sarvam", Text: "saaras:v4", Yes: true},
+		{Do: DoTry},
+		{Do: DoHas, By: "sarvam"},
+		{Do: DoKey, By: "sarvam", Key: "3f2a"},
+		{Do: DoWhere, By: "gateway", Text: "https://gateway.example.com"},
+		{Do: DoSpeak, Text: "en-IN ta-IN"},
+		{Do: DoNames, Yes: true},
 	}
 	var got []Does
 	for line := range strings.Lines(string(lines)) {
