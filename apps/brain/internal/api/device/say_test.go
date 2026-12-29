@@ -3,10 +3,12 @@ package device
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -122,6 +124,7 @@ func TestAnAgentMayWorkAComputerOnlyWhereItsPersonLetsIt(t *testing.T) {
 	t.Parallel()
 
 	full := strings.Repeat("a", 64<<10)
+	largest := aPicture(t, 1120, 1092, maxPicture)
 	for name, c := range map[string]struct {
 		field string
 		want  *gateway.Computer
@@ -130,7 +133,7 @@ func TestAnAgentMayWorkAComputerOnlyWhereItsPersonLetsIt(t *testing.T) {
 		"not allowed":             {`,"computer":null`, nil},
 		"allowed":                 {`,"computer":{}`, &gateway.Computer{}},
 		"allowed, and shown":      {`,"computer":{"screen":"App: Mail."}`, &gateway.Computer{Screen: "App: Mail."}},
-		"as much as there may be": {`,"computer":{"screen":"` + full + `"}`, &gateway.Computer{Screen: full}},
+		"as much as there may be": {`,"computer":{"screen":"` + full + `","picture":"` + base64.StdEncoding.EncodeToString(largest) + `"}`, &gateway.Computer{Screen: full, Picture: largest}},
 	} {
 		f := chatting()
 		if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"answer Dana"`+c.field+`}`); got.status != 200 || len(f.said) != 1 {
@@ -139,7 +142,7 @@ func TestAnAgentMayWorkAComputerOnlyWhereItsPersonLetsIt(t *testing.T) {
 		switch got := f.said[0].m.Computer; {
 		case (got == nil) != (c.want == nil):
 			t.Errorf("%s: delivered with the computer %+v, want %+v", name, got, c.want)
-		case got != nil && *got != *c.want:
+		case got != nil && !reflect.DeepEqual(got, c.want):
 			t.Errorf("%s: %d bytes of its window, want %d", name, len(got.Screen), len(c.want.Screen))
 		}
 	}

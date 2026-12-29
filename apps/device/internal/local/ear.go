@@ -28,8 +28,9 @@ import (
 // as a GGUF file and has a part for sound.
 type Listener struct {
 	*Kept
-	warm  atomic.Bool // it heard something already
-	tells atomic.Bool // it says which language it found, and how sure it is of each word
+	warm  atomic.Bool  // it heard something already
+	fails atomic.Int32 // how often in a row it did not hear what was said
+	tells atomic.Bool  // it says which language it found, and how sure it is of each word
 }
 
 // Qwen is the speech model this app was tried with (TestTheListenerItself).
@@ -54,10 +55,12 @@ func (l *Listener) run(ctx context.Context, of hub.File, never func()) {
 	}()
 	go func() {
 		defer close(warmed)
-		for !l.warms(ctx) {
+		for ctx.Err() == nil { // and again, once it was found not to hear any more
+			if !l.warm.Load() {
+				l.warms(ctx)
+			}
 			select {
 			case <-ctx.Done():
-				return
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
@@ -67,6 +70,21 @@ func (l *Listener) run(ctx context.Context, of hub.File, never func()) {
 		part = of.Part.In(l.Folder)
 	}
 	l.serve(ctx, hears(l.Engine, of.In(l.Folder), part), never)
+}
+
+// deafAfter is how often in a row it may fail. After that it hears nobody until it did once more
+// (warms), and somebody else steps in.
+const deafAfter = 3
+
+// went notes how a try to hear something went. One that nobody waited for any more tells nothing.
+func (l *Listener) went(ctx context.Context, err error) {
+	switch {
+	case err == nil:
+		l.fails.Store(0)
+	case !errors.Is(ctx.Err(), context.Canceled) && l.fails.Add(1) >= deafAfter:
+		l.fails.Store(0)
+		l.warm.Store(false)
+	}
 }
 
 // hears is the command that runs a model that hears, with its part for sound.
@@ -106,6 +124,7 @@ func (l *Listener) There() bool { return l.warm.Load() && l.Kept.There() }
 // makes words of any noise. So it is told one only where it found another than they speak ("mute"
 // was "Мьют"), or doubted a word, and what it writes then has to be more than what it was told.
 func (l *Listener) Words(ctx context.Context, sound []byte, how speech.How) (text string, unsure bool, err error) {
+	defer func() { l.went(ctx, err) }()
 	if !l.tells.Load() {
 		text, err = l.transcribes(ctx, sound, how)
 		return text, false, err
@@ -383,8 +402,7 @@ func (e *Ears) Run(ctx context.Context, of hub.File, told func(at int64, waits e
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
-		e.watches(tries, other, func() { told(all, errDeaf) })
-		end()
+		e.watches(tries, ctx, other, of.Whole(), all, told)
 	}()
 	e.Listener.run(tries, of, end)
 	end()
@@ -392,9 +410,14 @@ func (e *Ears) Run(ctx context.Context, of hub.File, told func(at int64, waits e
 	if ctx.Err() != nil {
 		return nil
 	}
-	if other.begins(ctx); other.over == nil {
-		return errDeaf
+	other.begins(ctx)
+	if !other.hears(ctx, func(waits error) { told(other.comes(of.Whole(), all, waits)) }) {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return errors.Join(errDeaf, other.why)
 	}
+	told(all, nil)
 	select {
 	case <-ctx.Done():
 		return nil
@@ -403,22 +426,36 @@ func (e *Ears) Run(ctx context.Context, of hub.File, told func(at int64, waits e
 	}
 }
 
-// watches has the other hear them while the listener does not, and no longer. It is over with ctx,
-// or once neither can.
-func (e *Ears) watches(ctx context.Context, other *standIn, deaf func()) {
+// watches has the other hear them while the listener does not, and no longer, until tries ends.
+// The other runs until ctx ends, so that it outlives a listener that does not start. told is
+// given how the other comes: whole of all is the listener's, which is here.
+func (e *Ears) watches(tries, ctx context.Context, other *standIn, whole, all int64, told func(at int64, waits error)) {
+	said, waited := all, false
+	var failed time.Time // when the other was last found not to come
 	for heard := time.Now(); ; {
 		switch {
 		case e.Listener.There():
-			heard = time.Now()
+			heard, failed = time.Now(), time.Time{}
 			other.ends()
+		case other.gone() && failed.IsZero():
+			failed = time.Now()
+		case other.gone() && time.Since(failed) > asksAgain:
+			failed = time.Time{}
+			other.ends()      // asked for anew the next time round
+			other.begins(ctx) // at once, or all seems here for a moment
 		case other.over == nil && e.Whisper != nil && time.Since(heard) > misses:
-			deaf()
 			other.begins(ctx)
 		}
+		at, waits := all, error(nil)
+		if other.over != nil && !other.by.There() {
+			at, waits = other.comes(whole, all, other.lacks())
+		}
+		if at != said || (waits != nil) != waited {
+			said, waited = at, waits != nil
+			told(at, waits)
+		}
 		select {
-		case <-ctx.Done():
-			return
-		case <-other.over:
+		case <-tries.Done():
 			return
 		case <-time.After(50 * time.Millisecond):
 		}
@@ -443,6 +480,7 @@ func (s *standIn) begins(ctx context.Context) {
 	ctx, s.end = context.WithCancel(ctx)
 	over, comes := make(chan struct{}), !WhisperSmall.Seems(s.by.Folder)
 	s.over = over
+	s.waits.Store(nil)
 	go func() {
 		defer close(over)
 		s.why = s.by.Run(ctx, WhisperSmall, func(at int64, waits error) {
@@ -460,6 +498,38 @@ func (s *standIn) ends() {
 		<-s.over
 		s.over = nil
 	}
+}
+
+// gone is whether it was asked to hear them, and never will.
+func (s *standIn) gone() bool {
+	select {
+	case <-s.over:
+		return true
+	default:
+		return false
+	}
+}
+
+// comes is what they are told of it while it does not hear them: whole of all is the listener's.
+// Where it waits, something is still to come, or they would be shown nothing.
+func (s *standIn) comes(whole, all int64, waits error) (int64, error) {
+	had := s.had.Load()
+	at := min(whole+had, all)
+	if waits != nil {
+		at = max(min(at, all-(WhisperSmall.Size-had), all-1), 0)
+	}
+	return at, waits
+}
+
+// lacks is why it does not hear them yet, or why it never will. It was asked to.
+func (s *standIn) lacks() error {
+	if s.gone() {
+		return s.why
+	}
+	if waits := s.waits.Load(); waits != nil {
+		return *waits
+	}
+	return nil
 }
 
 // hears waits until it hears them, or never will. told is given why it waits, a few times a second.

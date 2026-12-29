@@ -123,7 +123,7 @@ func TestADrawingIsSeenAndWorkedWithTheMouse(t *testing.T) {
 		{act.Mouse{Do: steps.Scroll, Up: true}, "up"},
 	} {
 		time.Sleep(600 * time.Millisecond) // two clicks in a row would be a double one
-		c.do.X, c.do.Y = x, y
+		c.do.X, c.do.Y, c.do.Window = x, y, p.Window
 		was := len(d.done())
 		if err := on.Mouse(t.Context(), d.App, c.do); err != nil {
 			t.Errorf("%s: %v", c.says, err)
@@ -139,7 +139,7 @@ func TestADrawingIsSeenAndWorkedWithTheMouse(t *testing.T) {
 	t.Logf("%q", d.done())
 	d.sees(t, on, true) // what came of the click
 
-	if err := on.Mouse(t.Context(), d.App, act.Mouse{Do: steps.Hover, X: x, Y: y}); err != nil {
+	if err := on.Mouse(t.Context(), d.App, act.Mouse{Do: steps.Hover, X: x, Y: y, Window: p.Window}); err != nil {
 		t.Error(err)
 	}
 	soon(t, "it is pointed at", func() bool { return slices.Contains(d.done(), "over") })
@@ -169,7 +169,7 @@ func TestWhoMovesTheMouseIsKnown(t *testing.T) {
 	besides(t)
 	d := newDrawing()
 	on := show(t, d.Program)
-	_, x, y := d.sees(t, on, false)
+	p, x, y := d.sees(t, on, false)
 	rests := func() time.Duration {
 		r, err := on.Rests(t.Context())
 		if err != nil {
@@ -178,7 +178,7 @@ func TestWhoMovesTheMouseIsKnown(t *testing.T) {
 		return r
 	}
 	soon(t, "nobody is at the mouse", func() bool { return rests() > time.Second })
-	if err := on.Mouse(t.Context(), d.App, act.Mouse{Do: steps.Click, X: x, Y: y}); err != nil {
+	if err := on.Mouse(t.Context(), d.App, act.Mouse{Do: steps.Click, X: x, Y: y, Window: p.Window}); err != nil {
 		t.Fatal(err)
 	}
 	for range 10 {
@@ -196,11 +196,12 @@ func TestAPlaceThatIsCoveredIsNotClicked(t *testing.T) {
 	besides(t)
 	under, over := newDrawing(), newDrawing()
 	on := show(t, under.Program)
-	_, x, y := under.sees(t, on, false)
+	p, x, y := under.sees(t, on, false)
 	top := show(t, over.Program)
 	soon(t, "it is in front", func() bool { app, err := top.Front(t.Context()); return err == nil && app.PID == over.PID })
 	over.sees(t, top, false)
 	for _, m := range []act.Mouse{{Do: steps.Click, X: x, Y: y}, {Do: steps.Scroll, X: x, Y: y}, {Do: steps.Drag, X: x, Y: y, ToX: x + 50, ToY: y}} {
+		m.Window = p.Window
 		if err := on.Mouse(t.Context(), under.App, m); err == nil {
 			t.Errorf("%s: it says that it did", m.Do)
 		}

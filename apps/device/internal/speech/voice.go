@@ -10,7 +10,8 @@ import (
 type Tells func(frame []byte) bool
 
 const (
-	// likely is from when on it is a voice, two times in a row, and unlikely when it is over. Of 39
+	// likely is from when on it is a voice, two times with none in between that is unlikely, which is
+	// when it is over. Of 39
 	// noises, tones and hums none came to .25, and in 288 lines, some as soft as a whisper, a voice
 	// was known after 35 ms in half of them, and after 234 in all.
 	likely   = .5

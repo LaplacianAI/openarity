@@ -94,7 +94,7 @@ public final class Core {
 	}
 
 	/// macOS lets a program take pictures from its next start on. So once they allowed it, it is
-	/// started again, as soon as nobody is at work.
+	/// started again, as soon as nobody is at work or talks, and nothing they said is kept there.
 	private func awaits() {
 		allows?.cancel()
 		allows = Task { [program] in
@@ -102,7 +102,7 @@ public final class Core {
 				try? await Task.sleep(for: Self.asksEach)
 				guard !Task.isCancelled, !over else { return }
 				guard await Self.says(yes: program, to: "sees") else { continue }
-				while shows.busy || shows.ask != nil {
+				while shows.busy || shows.ask != nil || !shows.kept.isEmpty || shows.voice?.talks == true {
 					try? await Task.sleep(for: Self.asksEach)
 					if Task.isCancelled || over { return }
 				}

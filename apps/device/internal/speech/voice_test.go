@@ -114,3 +114,22 @@ func TestTheRealOneTakesFrames(t *testing.T) {
 		}
 	}
 }
+
+// A noise that went on for long is over as soon as a short one: what comes next is a new sound.
+func TestALongNoiseIsOver(t *testing.T) {
+	t.Parallel()
+	r := &room{}
+	for range 30 * 50 {
+		r.hears(pretend.Sound(20*time.Millisecond, pretend.Hush), 3)
+	}
+	for i := range 20 * 50 {
+		r.hears(pretend.Sound(20*time.Millisecond, 900+1500*(i%5)), 1.3)
+	}
+	frames := 0
+	for ; r.loud > 0; frames++ {
+		r.hears(pretend.Sound(20*time.Millisecond, pretend.Hush), 1.3)
+	}
+	if frames > loudest {
+		t.Errorf("it is over after %d frames of silence", frames)
+	}
+}
