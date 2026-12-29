@@ -28,6 +28,7 @@ func TestTheModelItself(t *testing.T) {
 
 	type row struct {
 		Said, App, Title, Button string
+		Place                    understand.Place
 		Window, Risky            bool
 		Names                    []string
 	}
@@ -66,6 +67,22 @@ func TestTheModelItself(t *testing.T) {
 	t.Logf("windows: %d of 60 needed, %d of 60 for nothing, %s each", needed, forNothing, (time.Since(began) / time.Duration(asked)).Round(time.Millisecond))
 	if needed < 52 || forNothing > 22 {
 		t.Errorf("%d of 60 that were needed go along, and %d of 60 for nothing; it was 55 and 19", needed, forNothing)
+	}
+	opened, wrongly := 0, 0
+	began = time.Now()
+	for _, r := range rows("places.jsonl") {
+		at := understand.Places{Model: m, Agents: func() []string { return []string{"Coder", "Research"} }}.Of(t.Context(), r.Said)
+		if at == understand.Nowhere {
+			continue
+		}
+		if opened++; at != r.Place {
+			wrongly++
+			t.Logf("%q opens %s", r.Said, at)
+		}
+	}
+	t.Logf("places: %d of 87 opened, %d of these wrongly, %s each", opened, wrongly, (time.Since(began) / 150).Round(time.Millisecond))
+	if opened < 52 || wrongly > 2 {
+		t.Errorf("%d of 87 places are opened, and %d of these wrongly; it was 55 and 1", opened, wrongly)
 	}
 	judge, found, missed, right, all := &understand.Judge{Model: m}, 0, 0, 0, 0
 	for _, r := range rows("buttons.jsonl") {

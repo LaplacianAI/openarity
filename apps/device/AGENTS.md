@@ -50,6 +50,7 @@ apps/device/
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
       handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
     understand/  what the app makes by itself of something said, while they still talk
+      place.go     where on their computer something begins that they ask for: mail, calendar, chat, files, the web, or nowhere
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
