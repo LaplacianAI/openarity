@@ -53,3 +53,15 @@ func TestWhatIsMeantForAnAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatTurnsItRound(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"Oh no! Open it from Google Chrome.": true, "No, my calendar": true, "sorry, wait, the other one": true, "Actually, in Chrome": true,
+		"Oh, can you see my screen?": false, "Okay, open Notes": false, "Open my mail": false, "": false, "now open it": false,
+	} {
+		if got := Corrects(said); got != want {
+			t.Errorf("%q: %v, want %v", said, got, want)
+		}
+	}
+}

@@ -29,6 +29,14 @@ var isMeant = Question{
 // corrects is how people begin who turn round what goes on.
 var corrects = regexp.MustCompile(`(?i)^(?:no|not|wait|actually|instead|hold on|hang on)\b`)
 
+// sighs are what people say before that: "Oh no!"
+var sighs = regexp.MustCompile(`(?i)^(?:(?:oh|ah|uh|um|hey|sorry|okay|ok)\b[ ,.!]*)+`)
+
+// Corrects is whether they turn round what was just done: "Oh no! Open it in Chrome."
+func Corrects(said string) bool {
+	return corrects.MatchString(sighs.ReplaceAllString(words.Plain(said), ""))
+}
+
 // Is is whether it is. Rules look first, so that what is clearly asked for waits for nobody. busy
 // is that an agent is at work, which they may correct. Where nobody can tell, it is.
 func (m Meant) Is(ctx context.Context, said string, busy bool) bool {

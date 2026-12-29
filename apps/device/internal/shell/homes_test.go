@@ -200,3 +200,24 @@ func TestWhereTheirThingsAreStaysAsTheySignOut(t *testing.T) {
 		t.Errorf("then their things are at %+v", now.Homes)
 	}
 }
+
+// An agent opened the wrong mail the first time, and that was kept. As they say so, what it opens
+// then is theirs from now on. Another one that they only ask for does not take its place.
+func TestAHomeThatWasWrongIsLearnedAnew(t *testing.T) {
+	t.Parallel()
+	gmail := session.Step{App: "Google Chrome", Site: "mail.google.com"}
+	for said, want := range map[string]string{
+		"Oh no! Open it from Google Chrome.": "Gmail, in Chrome",
+		"No, in Chrome":                      "Gmail, in Chrome",
+		"open my Gmail too":                  "Mail app",
+		"now open Gmail":                     "Mail app",
+	} {
+		s := New(Options{System: &dana{}, Hands: desk(), Begins: begins, Show: func(Shows) {}})
+		s.change(func() { s.begins("can you open my mail") })
+		s.learnsHome(session.Step{App: "Mail"})
+		s.change(func() { s.begins(said) })
+		if s.learnsHome(gmail); s.now.Homes[0].Is != want {
+			t.Errorf("after %q their mail is at %q, want %q", said, s.now.Homes[0].Is, want)
+		}
+	}
+}

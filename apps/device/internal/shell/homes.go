@@ -114,7 +114,8 @@ func (h homes) at(ctx context.Context, s service) (act.Home, bool) {
 	return act.Home{}, false
 }
 
-// learnsHome keeps where something of theirs is as an agent opens it for the first time.
+// learnsHome keeps where something of theirs is as an agent opens it for the first time, or
+// another one than before after they said that it was wrong: "No, open it in Chrome".
 func (s *Shell) learnsHome(st session.Step) {
 	if st.Own || s.o.Begins == nil {
 		return
@@ -127,13 +128,25 @@ func (s *Shell) learnsHome(st session.Step) {
 		if !by.has(h) {
 			continue
 		}
-		if _, known := s.choices.home(by.of); !known {
+		if was, known := s.choices.home(by.of); !known || !by.has(was) && understand.Corrects(s.lastSaid()) {
 			err := s.choices.setHome(by.of, h)
 			s.change(func() { s.now.Homes = s.homesNow() })
 			s.kept(err)
 		}
 		return
 	}
+}
+
+// lastSaid is what they said last, as it is on show.
+func (s *Shell) lastSaid() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range slices.Backward(s.now.Talk) {
+		if e.Kind == Said {
+			return e.Text
+		}
+	}
+	return ""
 }
 
 // byThemselves are the things that open by themselves, in the order that they are shown in.
