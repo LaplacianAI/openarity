@@ -11,6 +11,9 @@
 {"do":"may","yes":true}
 {"do":"app","text":"Slack","yes":true}
 {"do":"sees","text":"Blender","yes":true}
+{"do":"home"}
+{"do":"home","text":"Mail app","by":"mail"}
+{"do":"home","by":"mail"}
 {"do":"pictures"}
 {"do":"hear","yes":true}
 {"do":"hear"}

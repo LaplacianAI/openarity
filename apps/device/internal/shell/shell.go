@@ -117,6 +117,7 @@ type Shell struct {
 	weighed chan struct{} // closed once it is known of all they said whether it goes out
 	talking chan struct{} // closed once they are done with what they say at the moment
 	called  []string      // whom they can turn to, by name
+	apps    []string      // the apps that are installed, as they looked last
 
 	coming []coming // how each of o.Models comes
 	picks  picks
@@ -146,7 +147,7 @@ func New(o Options) *Shell {
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
-	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
+	s.now.May, s.now.Apps, s.now.Homes, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), s.homesNow(), o.Allowed(), []Entry{}
 	if o.Microphone != nil && o.Ear != nil {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
 	}
@@ -324,7 +325,7 @@ func (s *Shell) forgets(why string) error {
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.outs)
@@ -398,6 +399,8 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.lends(d.Text, d.Yes)
 	case DoSees:
 		s.showsIt(d.Text, d.Yes)
+	case DoHome:
+		go s.settlesHome(ctx, understand.Place(d.By), d.Text)
 	case DoPictures:
 		s.change(func() {
 			s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoPictures })

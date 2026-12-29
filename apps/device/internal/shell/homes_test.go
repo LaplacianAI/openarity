@@ -129,3 +129,74 @@ func TestAHomeIsLearnedOnce(t *testing.T) {
 		t.Error("it is kept though nothing opens by it")
 	}
 }
+
+// They see where their things are, choose another place among those that there are here, and have
+// one forgotten. It is kept for the next time, and what an agent opens then is learned again.
+func TestTheyChooseWhereTheirThingsAre(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	program := func(name string) *pretend.Program { return &pretend.Program{App: act.App{Name: name}} }
+	var last Shows
+	shell := func() *Shell {
+		return New(Options{System: &dana{}, Hands: pretend.New(program("Desk"), program("Slack"), program("Mail")), Folder: folder, Begins: begins, Show: func(now Shows) { last = now }})
+	}
+	s := shell()
+	at := func(of understand.Place) Home {
+		t.Helper()
+		i := slices.IndexFunc(last.Homes, func(h Home) bool { return h.Of == of })
+		if len(last.Homes) != 3 || i < 0 {
+			t.Fatalf("their things are shown as %+v", last.Homes)
+		}
+		return last.Homes[i]
+	}
+	last = s.now
+	if got := at(understand.Chat); got.Is != "" || slices.Contains(got.Could, "Slack app") || !slices.Contains(got.Could, "Slack, in your browser") {
+		t.Errorf("before anybody looked their chat is %+v", got)
+	}
+	s.settlesHome(t.Context(), "", "")
+	if got := at(understand.Chat); !slices.Contains(got.Could, "Slack app") || slices.Contains(got.Could, "WhatsApp app") || slices.Contains(got.Could, "Mail app") {
+		t.Errorf("their chat could be at %q", got.Could)
+	}
+	s.learnsHome(session.Step{App: "Google Chrome", Site: "mail.google.com"})
+	if got := at(understand.Mail).Is; got != "Gmail, in Chrome" {
+		t.Errorf("what was learned is shown as %q", got)
+	}
+	for _, to := range []struct{ to, is string }{{"Mail app", "Mail app"}, {"Nobody knows it", "Mail app"}, {"Outlook, in your browser", "Outlook, in your browser"}} {
+		if s.settlesHome(t.Context(), understand.Mail, to.to); at(understand.Mail).Is != to.is {
+			t.Errorf("after %q it is at %q", to.to, at(understand.Mail).Is)
+		}
+	}
+	again := shell()
+	if h, _ := again.choices.home(understand.Mail); h != (act.Home{Address: "https://outlook.live.com", Called: "Outlook"}) || again.now.Homes[0].Is != "Outlook, in your browser" {
+		t.Errorf("the next time it is at %+v, and shown as %+v", h, again.now.Homes)
+	}
+	again.settlesHome(t.Context(), understand.Mail, "")
+	if _, known := shell().choices.home(understand.Mail); known || at(understand.Mail).Is != "" {
+		t.Errorf("it is not forgotten: %+v", at(understand.Mail))
+	}
+	again.learnsHome(session.Step{App: "Mail"})
+	if got := at(understand.Mail).Is; got != "Mail app" {
+		t.Errorf("then it is learned as %q", got)
+	}
+	off := New(Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}})
+	if off.now.Homes != nil {
+		t.Errorf("nothing opens by itself, and it shows %+v", off.now.Homes)
+	}
+}
+
+// They choose it in the window, and it stays as this computer is signed out: their mail is where it
+// was, whoever's agents work here.
+//
+//nolint:paralleltest // the key store is the process's
+func TestWhereTheirThingsAreStaysAsTheySignOut(t *testing.T) {
+	a := starts(t, newTeam(t, nil), func(o *Options) { o.Begins = begins })
+	a.does(Does{Do: DoHome})
+	a.until("the apps of this computer are among them", func(now Shows) bool { return slices.Contains(now.Homes[0].Could, "Mail app") })
+	a.does(Does{Do: DoHome, By: "mail", Text: "Mail app"})
+	a.until("it is chosen", func(now Shows) bool { return now.Homes[0].Is == "Mail app" })
+	a.does(Does{Do: DoUnlink})
+	now := a.until("it is signed out", func(now Shows) bool { return now.Linked == nil })
+	if len(now.Homes) != 3 || now.Homes[0].Is != "Mail app" {
+		t.Errorf("then their things are at %+v", now.Homes)
+	}
+}

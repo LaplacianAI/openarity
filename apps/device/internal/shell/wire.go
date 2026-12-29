@@ -5,6 +5,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // Shows is all that is on show, each time whole: whoever draws it needs nothing that was
@@ -40,6 +41,8 @@ type Shows struct {
 	Ask  *Ask   `json:"ask,omitempty"`
 	Kept string `json:"kept,omitempty"`
 	Apps []App  `json:"apps"` // those they were asked about, by name
+	// Homes is where their things are that open by themselves; none where nothing does.
+	Homes []Home `json:"homes,omitempty"`
 
 	// Aim is where their mouse does something just now, and Waits that they have it.
 	Aim   *Aim   `json:"aim,omitempty"`
@@ -287,6 +290,14 @@ type App struct {
 	Seen bool `json:"seen,omitempty"`
 }
 
+// Home is where something Of theirs is, which opens by itself as they ask for it: what it Is at,
+// if that is known, and what it Could be at.
+type Home struct {
+	Of    understand.Place `json:"of"`
+	Is    string           `json:"is,omitempty"`
+	Could []string         `json:"could"`
+}
+
 // Does is something they did.
 type Does struct {
 	Do   string `json:"do"`
@@ -297,7 +308,7 @@ type Does struct {
 	Ask int   `json:"ask,omitempty"`
 	MS  int64 `json:"ms,omitempty"`
 	// By is who it is about of those who do the smaller jobs (Who.ID), For which of these
-	// jobs, and Key what opens it.
+	// jobs, and Key what opens it. By is what it is of theirs too (Home.Of).
 	By  string      `json:"by,omitempty"`
 	For string      `json:"for,omitempty"`
 	Key keys.Secret `json:"key,omitempty"`
@@ -316,7 +327,10 @@ const (
 	DoMay    = "may"    // agents may use this computer, or not
 	DoApp    = "app"    // agents may use the app Text, or not
 	DoSees   = "sees"   // agents may see the window of the app Text, or not
-	DoHear   = "hear"   // it hears them, or is muted
+	// DoHome is that something By of theirs is at Text, one of those that it could be at, or, with
+	// none, that nobody is to know. With no By they look at where their things are.
+	DoHome = "home"
+	DoHear = "hear" // it hears them, or is muted
 	// DoPictures shows them where the system lets this app take pictures.
 	DoPictures = "pictures"
 	DoMic      = "mic" // they are shown where the system lets this app hear them

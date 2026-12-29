@@ -13,6 +13,7 @@ let acme = Linked(server: "https://openarity.example.com", team: "Acme", person:
 	now.allowed = true
 	now.may = true
 	now.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24"), App(name: "Slack", may: false, since: "2026-12-26")]
+	now.homes = [Home(of: "mail", is: "Gmail, in Chrome", could: ["Gmail, in your browser", "Mail app"]), Home(of: "calendar", is: "Calendar app", could: ["Calendar app"]), Home(of: "chat", could: ["Slack app"])]
 	change(&now)
 	let model = Model(core: Core(shows: now))
 	model.page = page
@@ -216,7 +217,7 @@ try MainActor.assumeIsolated {
 			Aimed(aim: Aim(id: 1, x: 100, y: 100))
 			Aimed(aim: Aim(id: 2, x: 100, y: 100, toX: 260, toY: 40))
 		}.padding(30).background(Color(white: dark ? 0.2 : 0.8)), "aimed", dark: dark, to: folder)
-		try draw(Settings(model: with { $0.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24", sees: true, seen: true), App(name: "Slack", may: false, since: "2026-12-26")] }).frame(width: 690, height: 500), "settings-sight", dark: dark, to: folder)
+		try draw(Settings(model: with { $0.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24", sees: true, seen: true), App(name: "Slack", may: false, since: "2026-12-26")] }).frame(width: 690, height: 720), "settings-sight", dark: dark, to: folder)
 		try draw(HStack(alignment: .top, spacing: 20) {
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.browser = true })
 			Start(model: with { $0.allowed = false; $0.coming = Coming(got: 412, of: 812) })
@@ -227,7 +228,7 @@ try MainActor.assumeIsolated {
 			Start(model: with { $0.voice = Voice(on: false) })
 			Start(model: with { $0.voice = Voice(on: true) })
 		}.padding(20), "start-heard", dark: dark, to: folder)
-		try draw(Settings(model: with { _ in }).frame(width: 690, height: 440), "settings", dark: dark, to: folder)
+		try draw(Settings(model: with { _ in }).frame(width: 690, height: 640), "settings", dark: dark, to: folder)
 		try draw(Settings(model: with(.you) { _ in }).frame(width: 690, height: 300), "settings-you", dark: dark, to: folder)
 		try draw(VStack(spacing: 24) {
 			Settings(model: with(.models) { $0.models = models() }).frame(width: 690, height: 430)

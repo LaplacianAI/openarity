@@ -85,6 +85,7 @@ struct Apps: View {
 			}
 		}
 		Group {
+			if !now.homes.isEmpty { Homes(model: model) }
 			Rows(title: "Allowed", small: "asked once for each app") {
 				if now.apps.isEmpty { Text("None yet. You are asked as an agent wants to work in one.").foregroundStyle(Look.dim).padding(13).frame(maxWidth: .infinity, alignment: .leading) }
 				ForEach(now.apps) { app in
@@ -134,6 +135,42 @@ struct Apps: View {
 	static func name(of app: URL) -> String {
 		let shown = FileManager.default.displayName(atPath: app.path)
 		return shown.lowercased().hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+	}
+}
+
+/// Homes is where their mail is, their calendar and their chat: these open by themselves.
+struct Homes: View {
+	let model: Model
+
+	var body: some View {
+		Rows(title: "Where your things are", small: "opened at once as you ask for them") {
+			ForEach(model.core.shows.homes) { home in
+				if home.id != model.core.shows.homes.first?.id { Hair().padding(.leading, 54) }
+				let name = home.of.capitalized
+				Row(icon: Self.icon(home.of), title: name, text: home.is ?? "Not known yet. It is kept the first time an agent opens it for you.") {
+					Picks(says: home.is == nil ? "Choose" : "Change") {
+						ForEach(home.could, id: \.self) { at in
+							Toggle(at, isOn: Binding(get: { home.is == at }, set: { _ in model.core.does(Does(.home, text: at, by: home.of)) }))
+						}
+						if home.is != nil {
+							Divider()
+							Button("Forget it") { model.core.does(Does(.home, by: home.of)) }
+						}
+					}
+					.accessibilityLabel("\(home.is == nil ? "Choose" : "Change") where your \(home.of) is")
+				}
+			}
+		}
+		.onAppear { model.core.does(Does(.home)) } // and it is seen which apps there are by now
+	}
+
+	static func icon(_ of: String) -> String {
+		switch of {
+		case "mail": "envelope"
+		case "calendar": "calendar"
+		case "chat": "bubble.left"
+		default: "square.grid.2x2"
+		}
 	}
 }
 

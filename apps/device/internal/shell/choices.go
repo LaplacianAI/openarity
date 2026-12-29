@@ -134,6 +134,13 @@ func (c *choices) setHome(of understand.Place, h act.Home) error {
 	return c.keep()
 }
 
+func (c *choices) forgetHome(of understand.Place) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.Homes, of)
+	return c.keep()
+}
+
 func (c *choices) models() providers.Chosen {
 	c.mu.Lock()
 	defer c.mu.Unlock()

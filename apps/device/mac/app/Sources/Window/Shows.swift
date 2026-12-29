@@ -19,12 +19,13 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var ask: Ask?
 	public var kept = ""
 	public var apps: [App] = []
+	public var homes: [Home] = []
 	public var aim: Aim?
 	public var waits: Waits?
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, homes, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +45,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
 		kept = try c.decodeIfPresent(String.self, forKey: .kept) ?? ""
 		apps = try c.decode([App].self, forKey: .apps)
+		homes = try c.decodeIfPresent([Home].self, forKey: .homes) ?? []
 		aim = try c.decodeIfPresent(Aim.self, forKey: .aim)
 		waits = try c.decodeIfPresent(Waits.self, forKey: .waits)
 	}
@@ -448,9 +450,24 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 	}
 }
 
+/// Home is where something of theirs is that opens by itself, as "mail": what it is at, if that is
+/// known, and what it could be at.
+public struct Home: Decodable, Equatable, Identifiable, Sendable {
+	public var of: String
+	public var `is`: String?
+	public var could: [String]
+	public var id: String { of }
+
+	public init(of: String, is at: String? = nil, could: [String] = []) {
+		self.of = of
+		self.is = at
+		self.could = could
+	}
+}
+
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
 
 	public var `do`: Deed
 	public var text: String?

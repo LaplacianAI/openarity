@@ -296,6 +296,20 @@
       "seen": true
     }
   ],
+  "homes": [
+    {
+      "of": "mail",
+      "is": "Gmail, in Chrome",
+      "could": [
+        "Gmail, in your browser",
+        "Mail app"
+      ]
+    },
+    {
+      "of": "chat",
+      "could": []
+    }
+  ],
   "aim": {
     "id": 9,
     "x": 412,

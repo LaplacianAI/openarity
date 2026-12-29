@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"regexp"
@@ -126,8 +127,81 @@ func (s *Shell) learnsHome(st session.Step) {
 			continue
 		}
 		if _, known := s.choices.home(by.of); !known {
-			s.kept(s.choices.setHome(by.of, h))
+			err := s.choices.setHome(by.of, h)
+			s.change(func() { s.now.Homes = s.homesNow() })
+			s.kept(err)
 		}
 		return
 	}
+}
+
+// byThemselves are the things that open by themselves, in the order that they are shown in.
+var byThemselves = []understand.Place{understand.Mail, understand.Calendar, understand.Chat}
+
+// couldBe is all that something of theirs could be at here, by the name that each is shown by.
+func (s *Shell) couldBe(of understand.Place) (all []act.Home) {
+	for _, by := range services {
+		if by.of != of {
+			continue
+		}
+		for _, app := range by.apps {
+			if slices.Contains(s.apps, app) {
+				all = append(all, act.Home{App: app})
+			}
+		}
+		if len(by.sites) > 0 {
+			all = append(all, act.Home{Address: "https://" + by.sites[0], Called: by.called})
+		}
+	}
+	return all
+}
+
+// shownAs is what a place is called: "Slack app", or "Gmail, in Chrome".
+func shownAs(h act.Home) string {
+	if h.Address == "" {
+		return Clean(h.App) + " app"
+	}
+	return Clean(h.Called + ", in " + cmp.Or(strings.TrimPrefix(h.App, "Google "), "your browser"))
+}
+
+// homesNow is where their things are, as it is shown. The lock is held.
+func (s *Shell) homesNow() (all []Home) {
+	if s.o.Begins == nil {
+		return nil
+	}
+	for _, of := range byThemselves {
+		at := Home{Of: of, Could: []string{}}
+		if h, known := s.choices.home(of); known {
+			at.Is = shownAs(h)
+		}
+		for _, h := range s.couldBe(of) {
+			at.Could = append(at.Could, shownAs(h))
+		}
+		all = append(all, at)
+	}
+	return all
+}
+
+// settlesHome is that something of theirs is elsewhere, by the name that is shown as, or that
+// nobody is to know where. With no such thing they only look, and then it is seen what is
+// installed by now.
+func (s *Shell) settlesHome(ctx context.Context, of understand.Place, to string) {
+	if of == "" {
+		apps, err := s.on.Apps(ctx)
+		if err == nil {
+			s.change(func() { s.apps = apps; s.now.Homes = s.homesNow() })
+		}
+		return
+	}
+	s.mu.Lock()
+	could := s.couldBe(of)
+	s.mu.Unlock()
+	var err error
+	if at := slices.IndexFunc(could, func(h act.Home) bool { return shownAs(h) == to }); at >= 0 {
+		err = s.choices.setHome(of, could[at])
+	} else if to == "" {
+		err = s.choices.forgetHome(of)
+	}
+	s.change(func() { s.now.Homes = s.homesNow() })
+	s.kept(err)
 }
