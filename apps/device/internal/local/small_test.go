@@ -111,3 +111,41 @@ func TestASmallModelGetsItsEyes(t *testing.T) { //nolint:paralleltest // it chan
 		}
 	}
 }
+
+// A part that sees and that its engine cannot run takes nothing away: the model decides by words.
+func TestASmallModelRunsWithoutEyesThatFail(t *testing.T) { //nolint:paralleltest // it changes which model has any
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	of, see := hub.File{Name: "m.gguf", Sum: sum, Size: 3}, hub.File{Repo: "a/b", Name: "broken.gguf", Sum: sum, Size: 3}
+	eyes[sum] = see
+	defer delete(eyes, sum)
+	s := &Small{Kept: &Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
+	for _, f := range []hub.File{of, see} {
+		if err := os.WriteFile(f.In(s.Folder), []byte("abc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, end := context.WithCancel(t.Context())
+	over := make(chan error, 1)
+	go func() { over <- s.Run(ctx, of, func(int64, error) {}) }()
+	for began := time.Now(); !s.There(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(began) > 30*time.Second {
+			t.Fatal("it is never there")
+		}
+	}
+	q := understand.Question{Text: "which?", Answers: understand.Facts{{Name: "a", Is: "one"}}}
+	if _, err := s.Ask(t.Context(), nil, q); err != nil {
+		t.Error(err)
+	}
+	q.Pictures = [][]byte{[]byte("p")}
+	if _, err := s.Ask(t.Context(), nil, q); !errors.Is(err, errNoEyes) {
+		t.Errorf("asked about a picture: %v", err)
+	}
+	end()
+	if err := <-over; err != nil {
+		t.Error(err)
+	}
+}

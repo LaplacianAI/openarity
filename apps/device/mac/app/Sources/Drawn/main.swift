@@ -76,6 +76,34 @@ let steps = [
 ]
 let send = Ask(id: 7, title: "“Friday works for me.” Send it to Priya Nair?", yes: "Send", no: "No")
 
+/// A button as this Mac sees it that knows its picture alone.
+@MainActor func publish() -> Data? {
+	let image = NSImage(size: NSSize(width: 320, height: 200), flipped: false) { all in
+		NSColor(white: 0.24, alpha: 1).setFill()
+		all.fill()
+		NSColor(srgbRed: 0.3, green: 0.45, blue: 1, alpha: 1).setFill()
+		NSBezierPath(roundedRect: NSRect(x: 100, y: 74, width: 120, height: 52), xRadius: 8, yRadius: 8).fill()
+		("Publish" as NSString).draw(at: NSPoint(x: 121, y: 86), withAttributes: [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white])
+		return true
+	}
+	return image.tiffRepresentation
+}
+
+let blender = [
+	Entry(id: 2, kind: .step, who: "Max", in: "Blender", text: "Looked at the window", ms: 140),
+	Entry(id: 3, kind: .step, who: "Max", in: "Blender", text: "Clicked “the red ball”", ms: 120),
+	Entry(id: 4, kind: .now, who: "Max", in: "Blender", text: "Drags it onto the cube"),
+]
+
+/// Those of work by a picture, with their mouse.
+@MainActor func sights() -> [(String, Model)] { [
+	("At work", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.aim = Aim(id: 9, x: 1, y: 1) }),
+	("They touch it", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.waits = Waits(who: "Max", app: "Blender") }),
+	("It asks", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Click “Publish” in Figma?", yes: "Click it", no: "No", spot: publish()) }),
+	("To see an app", with { $0.ask = Ask(id: 8, title: "Let agents see Safari?", body: [.init(text: "Max needs more than the names in its window. With a picture of it they also work with your mouse there.")], small: "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it when they are done. Deleting, sending and paying ask you each time.", yes: "Let them see it", no: "Not now", app: "Safari") }),
+	("macOS too", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 5, kind: .note, title: "The system has to allow pictures too", text: "Switch Openarity on in the list that opens. It records no sound.", do: "pictures")] }),
+] }
+
 /// They are made anew for each picture: a card goes away by itself after a while.
 @MainActor func bubbles() -> [(String, Model)] { [
 	("At rest", with { _ in }),
@@ -165,6 +193,12 @@ try MainActor.assumeIsolated {
 	for dark in [false, true] {
 		try draw(Sheet(dark: dark, all: bubbles()), "bubble", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: heard()), "bubble-heard", dark: dark, to: folder)
+		try draw(Sheet(dark: dark, all: sights()), "sight", dark: dark, to: folder)
+		try draw(HStack(alignment: .bottom, spacing: 40) {
+			Aimed(aim: Aim(id: 1, x: 100, y: 100))
+			Aimed(aim: Aim(id: 2, x: 100, y: 100, toX: 260, toY: 40))
+		}.padding(30).background(Color(white: dark ? 0.2 : 0.8)), "aimed", dark: dark, to: folder)
+		try draw(Settings(model: with { $0.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24", sees: true, seen: true), App(name: "Slack", may: false, since: "2026-12-26")] }).frame(width: 690, height: 500), "settings-sight", dark: dark, to: folder)
 		try draw(HStack(alignment: .top, spacing: 20) {
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.browser = true })
 			Start(model: with { $0.allowed = false; $0.coming = Coming(got: 412, of: 812) })

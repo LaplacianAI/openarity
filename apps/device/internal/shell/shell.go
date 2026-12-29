@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -88,6 +89,7 @@ type Shell struct {
 	toLink   chan string   // the server they want this computer linked to
 	toUnlink chan bool     // that it is to be signed out, and whether that holds where the server cannot be told
 	toHear   chan wish     // that it is to hear them, or to be muted, in the order they said so
+	muted    atomic.Bool   // what they said of that last
 	toPick   chan picking  // what they want of who does the smaller jobs
 
 	mu     sync.Mutex

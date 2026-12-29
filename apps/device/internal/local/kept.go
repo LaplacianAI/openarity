@@ -38,13 +38,23 @@ func (k *Kept) run(ctx context.Context, of hub.File, serves func(engine, model s
 	if err != nil {
 		return err
 	}
-	k.serve(ctx, serves(k.Engine, model))
+	k.serve(ctx, serves(k.Engine, model), nil)
 	return nil
 }
 
-// serve runs an engine by a command, until ctx ends and the engine with it.
-func (k *Kept) serve(ctx context.Context, command []string) {
+// serve runs an engine by a command, until ctx ends and the engine with it. never is called where it
+// does not start, if there is one, and else it is tried again and again.
+func (k *Kept) serve(ctx context.Context, command []string, never func()) {
 	e := Start(ctx, k.Guard, command, "/health")
+	if never != nil {
+		go func() {
+			select {
+			case <-e.Never():
+				never()
+			case <-e.Over():
+			}
+		}()
+	}
 	k.by.Store(e)
 	defer k.by.Store(nil)
 	<-e.Over()

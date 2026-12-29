@@ -21,7 +21,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		model.opensStart = { [weak self] in self?.start() }
 		model.opensSettings = { [weak self] in self?.settings() }
 		let bubble = Bubble(model: model)
-		parts = [bubble, Ring(model: model), Menu(model: model) { NSApp.terminate(nil) }, Keys(model: model), Leaving(model: model)]
+		parts = [bubble, Ring(model: model), Spot(model: model), Menu(model: model) { NSApp.terminate(nil) }, Keys(model: model), Leaving(model: model)]
 		core.start()
 		bubble.show()
 		Task { // the first time, what is to be done once is shown

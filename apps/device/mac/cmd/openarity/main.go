@@ -40,6 +40,12 @@ func main() {
 	if len(os.Args) > 2 && os.Args[1] == guards {
 		os.Exit(local.Guard(os.Args[2:], os.Stdin))
 	}
+	if len(os.Args) == 2 && os.Args[1] == "sees" { // the window asks whether one that starts now may take pictures
+		if !(mac{}).MaySee() {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t := terminal{out: os.Stdout, system: mac{}}
