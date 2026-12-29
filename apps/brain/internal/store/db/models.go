@@ -492,6 +492,7 @@ type Look struct {
 	Problem string
 	Screen  *string
 	Read    bool
+	Picture []byte
 }
 
 type McpOauthClient struct {

@@ -190,6 +190,67 @@ func TestAPlaceThatChanged(t *testing.T) {
 	}
 }
 
+// A picture is of the window that was read, and else there is none: nobody has looked whether
+// another one is private, or where a password stands in it. A box on the window is part of it.
+func TestAPictureIsOfTheWindowThatWasRead(t *testing.T) {
+	t.Parallel()
+	lies := func(d *drawn, dy float64) {
+		look := d.Look
+		d.Look = func() act.Picture { p := look(); p.Y += dy; return p }
+	}
+	for name, c := range map[string]struct {
+		change func(d *drawn)
+		says   string
+	}{
+		"it is":      {func(d *drawn) { lies(d, 1.5) }, ""},
+		"another is": {func(d *drawn) { lies(d, 30) }, "No picture: another window is in front than in the picture: look again."},
+		"it is a box on": {func(d *drawn) {
+			d.Items = []screen.Item{{Kind: screen.Dialog, X: 50, Y: 70, W: 400, H: 300}}
+			lies(d, 30)
+		}, ""},
+		"it is a button": {func(d *drawn) {
+			d.Items = []screen.Item{{Kind: screen.Button, X: 50, Y: 70, W: 400, H: 300}}
+			lies(d, 30)
+		}, "No picture: another window is in front than in the picture: look again."},
+		"another comes": {func(d *drawn) {
+			look := d.Look
+			d.Look = func() act.Picture { p := look(); d.X += 30; return p }
+		}, "No picture: another window is in front than in the picture: look again."},
+	} {
+		d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+		d.on = pretend.New(&d.Program)
+		c.change(d)
+		sight, err := act.New(d.on, d.sam, nil, d.App, "").Look(t.Context(), true)
+		if err != nil || (sight.Picture != nil) != (c.says == "") || sight.NoPicture != c.says {
+			t.Errorf("%s: a picture is given: %v, and it says %q (%v)", name, sight.Picture != nil, sight.NoPicture, err)
+		}
+	}
+}
+
+// A palette of the same app lies over the place: the click would be one in that. And where a click
+// brings up a box of its own, of which there is no picture yet, something did change.
+func TestAnotherWindowOfTheSameApp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{}, nil)
+		d.on.Change(func() { d.Over = 8 })
+		if got := d.does(t, `click 200,200 "the red ball"`); got.Next != act.Failed || !strings.Contains(got.Text, "another window lies on top") || len(d.Clicks) != 0 || strings.Contains(got.Text, "Nobody knows") {
+			t.Errorf("under a palette it ended %d with %q, and clicked %+v", got.Next, got.Text, d.Clicks)
+		}
+		d.on.Change(func() {
+			d.Over = 7 // itself
+			click, look := d.Mouse, d.Look
+			d.Mouse = func(m act.Mouse) {
+				click(m)
+				d.Look = func() act.Picture { p := look(); p.W = 90; return p }
+			}
+		})
+		if got := d.does(t, `click 200,200 "the red ball"`); got.Next != act.More || !slices.Equal(got.Done, []string{"Clicked “the red ball”"}) {
+			t.Errorf("with a box that comes up it ended %d with %q, and did %q", got.Next, got.Text, got.Done)
+		}
+	})
+}
+
 // While their hand is on the mouse nothing is clicked. It goes on once they have left it alone for
 // two seconds, and is over after five minutes.
 func TestTheirHandIsOnTheMouse(t *testing.T) {
