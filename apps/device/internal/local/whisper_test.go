@@ -50,8 +50,9 @@ func TestTheEarIsAsked(t *testing.T) {
 		names          []string
 		careful        bool
 	}{
-		{"en", "in en at 0 and 0 as verbose_json over 300, told " + inEnglish + " Coder, Priya Nair.: 32044 bytes at 16000", []string{"Coder", "Priya Nair"}, false},
-		{"ta", "in ta at 0 and 0 as verbose_json over 300, told Coder.: 32044 bytes at 16000", []string{"Coder"}, false},
+		{"en", "in en at 0 and 0 as verbose_json over 300, told Open a new tab + Next tab + Coder + Priya Nair: 32044 bytes at 16000", []string{"Coder", "Priya Nair"}, false},
+		{"en", "", []string{"Echo", "Priya Nair"}, false},
+		{"ta", "in ta at 0 and 0 as verbose_json over 300, told Coder: 32044 bytes at 16000", []string{"Coder"}, false},
 		{"ta", "in ta at 0 and 0 as verbose_json over 1000, told : 32044 bytes at 16000", nil, true},
 		{"ta", "in ta at 0 and 0 as verbose_json over 300, told : 32044 bytes at 16000", nil, false},
 		{"or-IN", "in auto at 0 and 0 as verbose_json over 300, told : 32044 bytes at 16000", nil, false},

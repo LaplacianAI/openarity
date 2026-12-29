@@ -36,6 +36,12 @@ func TestMain(m *testing.M) {
 			if strings.HasSuffix(os.Args[len(os.Args)-1], "broken.gguf") { // the part that sees
 				engine(os.Args[4], "broken")
 			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "deaf.gguf") {
+				engine(os.Args[4], "deaf")
+			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "late.gguf") {
+				engine(os.Args[4], "late")
+			}
 			engine(os.Args[4], "ready")
 		case "app":
 			e := start(context.Background(), "ready")
@@ -74,12 +80,25 @@ func engine(socket, how string) {
 			_, _ = io.WriteString(w, `{"segments":[{"te`)
 		default:
 			text := fmt.Sprintf("in %s at %s and %s as %s over %s, told %s: %d bytes at %d", is("language"), is("temperature"), is("temperature_inc"),
-				is("response_format"), is("audio_ctx"), is("prompt"), head.Size, binary.LittleEndian.Uint32(sound[24:]))
+				is("response_format"), is("audio_ctx"), strings.NewReplacer(". ", " + ", ", ", " + ", ".", "").Replace(is("prompt")), head.Size, binary.LittleEndian.Uint32(sound[24:]))
+			if strings.Contains(is("prompt"), "Echo") { // it says what it was told, as where nobody talks
+				text = is("prompt")
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"segments": []map[string]any{{"text": text}}})
 		}
 	})
 	http.HandleFunc("/v1/systemone", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"answers":{"q":{"probabilities":{"a":0.9,"b":0.1}}}}`)
+	})
+	http.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"chat_template":"{{ '<asr_text>' }}"}`)
+	})
+	http.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
+		if how == "deaf" || how == "late" && time.Since(began) < 1500*time.Millisecond {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
 	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(1) })
 	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)

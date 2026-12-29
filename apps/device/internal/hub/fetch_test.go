@@ -500,3 +500,39 @@ func TestOneFileComesOnce(t *testing.T) {
 		}
 	})
 }
+
+// One that has a part comes with it, and how much is here is told of both. It is here only with
+// its part, and both are kept.
+func TestAPartComesWithIt(t *testing.T) {
+	t.Parallel()
+	folder, sum := t.TempDir(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	f := File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: 3, Part: &File{Repo: "a/b", Name: "part.gguf", Sum: sum, Size: 3}}
+	if f.Whole() != 6 {
+		t.Errorf("it is %d bytes", f.Whole())
+	}
+	if err := os.WriteFile(f.In(folder), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f.Seems(folder) || f.Here(folder) {
+		t.Error("it is here without its part")
+	}
+	if err := os.WriteFile(f.Part.In(folder), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Seems(folder) || !f.Here(folder) {
+		t.Error("it is not here with its part")
+	}
+	var told []int64
+	if at, err := Get(t.Context(), f, folder, func(at int64, _ error) { told = append(told, at) }); err != nil || at != f.In(folder) {
+		t.Errorf("it is at %q, %v", at, err)
+	}
+	if !slices.Equal(told, []int64{3, 6}) {
+		t.Errorf("they are told of %d bytes", told)
+	}
+	if err := Tidy(folder, []File{f}); err != nil || !f.Here(folder) {
+		t.Errorf("one of them was removed, %v", err)
+	}
+	if err := Tidy(folder, nil); err != nil || f.Seems(folder) || f.Part.Seems(folder) {
+		t.Errorf("one of them stays, %v", err)
+	}
+}

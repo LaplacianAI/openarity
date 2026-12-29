@@ -6,12 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 // With Hugging Face itself and a real engine: DEVICE_TEST_SHELF is a folder that a model of
-// 874 MB may come to, and DEVICE_TEST_EAR where whisper.cpp's server lies. It is looked for,
+// 264 MB may come to, and DEVICE_TEST_EAR where whisper.cpp's server lies. It is looked for,
 // comes, and hears a line that a voice of macOS says into a file. Nobody hears that.
 func TestTheShelfItself(t *testing.T) {
 	folder, engine := os.Getenv("DEVICE_TEST_SHELF"), os.Getenv("DEVICE_TEST_EAR")
@@ -19,7 +20,7 @@ func TestTheShelfItself(t *testing.T) {
 		t.Skip("DEVICE_TEST_SHELF and DEVICE_TEST_EAR are not set")
 	}
 	self, _ := os.Executable()
-	s := &Shelf{Folder: folder, Memory: 16 << 30, By: func(providers.Job) *Kept {
+	s := &Shelf{Folder: folder, Memory: 16 << 30, By: func(providers.Job, hub.File) *Kept {
 		return &Kept{Folder: folder, Engine: engine, Guard: []string{self, "guard"}}
 	}}
 	for job, texts := range map[providers.Job][]string{
@@ -32,8 +33,8 @@ func TestTheShelfItself(t *testing.T) {
 			t.Logf("%s %s, in %s: %s of %d, %s, for %q; %s %q %v", job, text, time.Since(began).Round(time.Millisecond), is.File.ID(), len(is.Files), is.Licence, is.Speech, is.Why, is.Names, err)
 		}
 	}
-	is, err := s.Look(t.Context(), providers.Hears, WhisperTurbo.ID())
-	if err != nil || is.File != WhisperTurbo {
+	is, err := s.Look(t.Context(), providers.Hears, WhisperSmall.ID())
+	if err != nil || is.File != WhisperSmall {
 		t.Fatalf("it is %+v by now, %v", is.File, err)
 	}
 	began := time.Now()

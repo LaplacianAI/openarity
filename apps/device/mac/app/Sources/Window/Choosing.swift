@@ -96,7 +96,7 @@ struct Could: View {
 							if now.shelf == true, job != .says, who.row == last?.row {
 								Hair().padding(.leading, 41)
 								Button { model.page = .look(job) } label: {
-									Row1(who: Who(id: "hugging face", name: "From Hugging Face", says: job == .hears ? "any Whisper file that runs here" : "any model that gives chances"), work: work) { Goes() }
+									Row1(who: Who(id: "hugging face", name: "From Hugging Face", says: job == .hears ? "any GGUF speech model, or Whisper file" : "any model that gives chances"), work: work) { Goes() }
 								}
 								.buttonStyle(.plain)
 							}
