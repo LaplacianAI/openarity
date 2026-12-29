@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,6 +64,9 @@ type MCPClients interface {
 type Builder struct {
 	store      BuildStore
 	looks      LookStore // what comes back from the computers its runs work
+	behind     BehindStore
+	logger     *slog.Logger  // of what goes on behind a run
+	waitsFor   time.Duration // behindAfter, unless a test shortens it
 	objects    Objects
 	mcp        MCPClients
 	graph      *GraphDeps
@@ -211,6 +215,8 @@ type Built struct {
 	takers takerSource
 	// works is the computer the run may work, nil where it has none.
 	works *computer
+	// behind is what goes on behind the run, nil for one that waits for each call.
+	behind *lanes
 	// memories is every memory the prompt carries.
 	memories []uuid.UUID
 }
@@ -630,6 +636,13 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	built.noteReads()
+	if built.behind = lanesOf(b.behind, b.logger, run, built.reads, func(ctx context.Context, kind string, p any) error {
+		return b.note(ctx, run.ID, l.Worker, kind, p)
+	}); built.behind != nil {
+		built.behind.after = cmp.Or(b.waitsFor, behindAfter)
+		built.Spec.Tools = append(built.Spec.Tools, built.behind.tool())
+		built.Spec.Around = built.behind.around
+	}
 	return built, nil
 }
 
@@ -851,6 +864,8 @@ func reserved(name string, r reservedFor) bool {
 		return r.show
 	case RememberToolName:
 		return r.remember
+	case BehindToolName:
+		return r.look
 	case LookToolName:
 		return r.look
 	}
