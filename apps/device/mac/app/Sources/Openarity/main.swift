@@ -24,10 +24,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		parts = [bubble, Ring(model: model), Menu(model: model) { NSApp.terminate(nil) }, Keys(model: model), Leaving(model: model)]
 		core.start()
 		bubble.show()
-		Task { // what is still to be done once is shown first
+		Task { // the first time, what is to be done once is shown
 			while !core.begun, !core.broken { try? await Task.sleep(for: .milliseconds(50)) }
 			guard core.begun else { return }
-			if core.shows.linked == nil || !core.shows.allowed { start() }
+			if core.shows.linked == nil { start() }
 		}
 	}
 

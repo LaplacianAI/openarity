@@ -340,7 +340,9 @@ func TestAnotherWishIsNoAnswerAboutAnApp(t *testing.T) {
 //
 //nolint:paralleltest // the key store is the process's
 func TestALinkedComputerIsNeverShownAsNone(t *testing.T) {
-	a := starts(t, newTeam(t, func(*run) {}), nil)
+	a := starts(t, newTeam(t, func(*run) {}), func(o *Options) {
+		New(*o).Do(t.Context(), Does{Do: DoMay, Yes: true}) // something changes before it is known
+	})
 	a.seen.Lock()
 	defer a.seen.Unlock()
 	if first := a.all[0]; first.Linked == nil || first.Linked.Team != "Acme" {
@@ -355,14 +357,13 @@ func TestNumbersGoOnInTheNextApp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		most := 0
 		for range 3 {
-			var now Shows
-			s := New(Options{System: &dana{}, Show: func(is Shows) { now = is }})
+			s := New(Options{System: &dana{}, Show: func(Shows) {}})
 			for i := range 40 {
-				if s.note(Entry{Text: "x"}); i == 0 && now.Talk[0].ID <= most {
-					t.Errorf("its first number is %d, and the one before had %d", now.Talk[0].ID, most)
+				if s.note(Entry{Text: "x"}); i == 0 && s.now.Talk[0].ID <= most {
+					t.Errorf("its first number is %d, and the one before had %d", s.now.Talk[0].ID, most)
 				}
 			}
-			most = now.Talk[len(now.Talk)-1].ID
+			most = s.now.Talk[len(s.now.Talk)-1].ID
 			time.Sleep(time.Second) // the window waits for as long
 		}
 	})
