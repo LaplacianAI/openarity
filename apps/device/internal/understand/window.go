@@ -71,6 +71,9 @@ type Window struct {
 	Off   bool
 }
 
+// comes is a model that may not be there yet. Then no window is looked at for it.
+type comes interface{ There() bool }
+
 const (
 	inWindow = "the window in front"
 	// surely is how likely it has to be. Both together, 55 of 60 windows that
@@ -98,6 +101,9 @@ func (w Window) About(ctx context.Context, said string, front func(context.Conte
 	case Points(said):
 		return true
 	case w.Model == nil:
+		return false
+	}
+	if m, is := w.Model.(comes); is && !m.There() {
 		return false
 	}
 	sight, err := front(ctx)

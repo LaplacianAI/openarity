@@ -8,7 +8,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
-	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 var errNoHands = errors.New("agents can work a Mac only, as yet")
@@ -23,8 +22,9 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 		return errNoHands
 	}
 	window := os.Getppid()
-	return shell.Serve(ctx, shell.Options{
-		System: on, Hands: hands, Own: func(app act.App) bool { return app.PID == window }, Mind: understand.Window{},
+	self, _ := os.Executable()
+	return shell.Serve(ctx, helped(shell.Options{
+		System: on, Hands: hands, Own: func(app act.App) bool { return app.PID == window },
 		Called: "Mac", Folder: folder(), Version: version(),
-	}, in, out)
+	}, self), in, out)
 }
