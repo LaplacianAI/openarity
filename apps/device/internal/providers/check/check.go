@@ -94,7 +94,7 @@ func (s Server) run(t *testing.T, answers http.HandlerFunc) offer.Access {
 			answers(w, r)
 		}
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() { _ = srv.Config.Close() }) // its own Close drops the connections of the tests beside it as well
 	return offer.Access{Key: key, Account: s.Account, Model: "a-model", Address: srv.URL + s.At}
 }
 
