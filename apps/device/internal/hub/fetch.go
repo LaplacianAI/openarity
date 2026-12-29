@@ -10,21 +10,27 @@ import (
 	"hash"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 // File is one file there, at one version of it, so what it holds never changes.
 type File struct {
-	Repo    string // "labqoat/qev-0.8b-GGUF"
-	Version string // a commit there
-	Name    string
-	Size    int64  // in bytes
-	Sum     string // its SHA-256, in hex
+	Repo    string `json:"repo"`    // "labqoat/qev-0.8b-GGUF"
+	Version string `json:"version"` // a commit there
+	Name    string `json:"name"`
+	Size    int64  `json:"size"` // in bytes
+	Sum     string `json:"sum"`  // its SHA-256, in hex
 }
+
+// ID is what a file is called among all there: "labqoat/qev-0.8b-GGUF/qev-0.8b-Q8_0.gguf".
+func (f File) ID() string { return f.Repo + "/" + f.Name }
 
 const (
 	host = "https://huggingface.co"
@@ -57,9 +63,21 @@ func Get(ctx context.Context, f File, folder string, told func(at int64, waits e
 	return ways{&http.Client{}, free}.get(ctx, f, folder, told)
 }
 
+// one lets one at a time get a file: two would write over each other.
+var one sync.Map // by where it is, a chan struct{} that takes one
+
 func (w ways) get(ctx context.Context, f File, folder string, told func(int64, error)) (string, error) {
-	path := filepath.Join(folder, f.Sum[:12]+"-"+f.Name)
+	path := f.In(folder)
+	is, _ := one.LoadOrStore(path, make(chan struct{}, 1))
+	turn, _ := is.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+		defer func() { <-turn }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	if f.is(path) {
+		told(f.Size, nil)
 		return path, nil
 	}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -68,9 +86,7 @@ func (w ways) get(ctx context.Context, f File, folder string, told func(int64, e
 	for wait, wrong := waits, 0; ; wait = min(2*wait, waitsMost) {
 		at, more, err := w.goesOn(ctx, f, path+".part", told)
 		if err == nil {
-			err = os.Rename(path+".part", path)
-			f.tidy(folder)
-			return path, err
+			return path, os.Rename(path+".part", path)
 		}
 		if errors.Is(err, errWrong) {
 			if wrong++; wrong == 1 { // what was kept from another time may have been damaged here
@@ -91,6 +107,12 @@ func (w ways) get(ctx context.Context, f File, folder string, told func(int64, e
 		}
 	}
 }
+
+// In is where a file is kept in a folder. It says itself which it is, whatever its name.
+func (f File) In(folder string) string { return filepath.Join(folder, f.Sum[:12]+"-"+f.base()) }
+
+// base is its name alone, without the folders that it lies in there.
+func (f File) base() string { return path.Base(f.Name) }
 
 // is is whether all of the file is at a place, and nothing else. That takes a second or
 // two for a big one.
@@ -131,8 +153,8 @@ func (w ways) goesOn(ctx context.Context, f File, path string, told func(int64, 
 		return 0, false, err
 	}
 	if had := p.at; had < f.Size {
-		if left, err := w.room(filepath.Dir(path)); err == nil && left-(f.Size-had) < spare {
-			return had, false, fmt.Errorf("there is not enough room on the disk: it takes %.0f MB, and 2 GB have to stay free", float64(f.Size)/1e6)
+		if err := w.fits(filepath.Dir(path), f.Size-had, f.Size); err != nil {
+			return had, false, err
 		}
 		if err := w.asks(ctx, f, p); err != nil {
 			return p.at, p.at > had, err
@@ -151,7 +173,7 @@ func (w ways) asks(ctx context.Context, f File, p *part) error {
 	defer end()
 	alive := time.AfterFunc(quiet, end)
 	defer alive.Stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, host+"/"+f.Repo+"/resolve/"+f.Version+"/"+url.PathEscape(f.Name), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, host+f.at(), nil)
 	if err != nil {
 		return err
 	}
@@ -231,12 +253,29 @@ func (p *part) anew() error {
 	return err
 }
 
-// tidy removes other versions of the file, which an older app of ours had.
-func (f File) tidy(folder string) {
+// Fits is an error where there is no room for all of a file on the disk of a folder.
+func Fits(folder string, f File) error { return ways{room: free}.fits(folder, f.Size, f.Size) }
+
+func (w ways) fits(folder string, more, all int64) error {
+	if left, err := w.room(folder); err == nil && left-more < spare {
+		return fmt.Errorf("there is not enough room on the disk: it takes %.0f MB, and 2 GB have to stay free", float64(all)/1e6)
+	}
+	return nil
+}
+
+// ours is what this package calls a file.
+var ours = regexp.MustCompile(`^[0-9a-f]{12}-.`)
+
+// Tidy removes from a folder what is none of some files, also what is there of one in part. The
+// same file may be in two repositories, and is kept here once: so it goes with the last of them.
+func Tidy(folder string, keep []File) (err error) {
 	all, _ := os.ReadDir(folder)
 	for _, is := range all {
-		if name := strings.TrimSuffix(is.Name(), ".part"); strings.HasSuffix(name, "-"+f.Name) && !strings.HasPrefix(name, f.Sum[:12]) {
-			_ = os.Remove(filepath.Join(folder, is.Name()))
+		name := strings.TrimSuffix(is.Name(), ".part")
+		kept := func(f File) bool { return strings.EqualFold(filepath.Base(f.In(folder)), name) } // as most disks have it
+		if ours.MatchString(name) && !slices.ContainsFunc(keep, kept) {
+			err = errors.Join(err, os.Remove(filepath.Join(folder, is.Name())))
 		}
 	}
+	return err
 }

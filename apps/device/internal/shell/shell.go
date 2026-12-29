@@ -15,6 +15,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -62,6 +63,10 @@ type Options struct {
 	Voice   speech.Voice
 	Speaker speech.Speaker
 	Voices  string
+	// Shelf is where models stand that they get themselves; none where they cannot. Others are
+	// some that they are told of.
+	Shelf  Shelf
+	Others []Other
 	// Called is what people call such a computer: "Mac".
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
@@ -124,7 +129,7 @@ func New(o Options) *Shell {
 		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, runs: map[string]going{}, outs: map[string]*readOut{},
-		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}},
+		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
 	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
@@ -372,7 +377,7 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.lends(d.Text, d.Yes)
 	case DoHear:
 		s.hear(d.Yes)
-	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead:
+	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead, DoLook, DoGet, DoDrop:
 		s.picked(ctx, d)
 	case DoHush:
 		s.quiet()

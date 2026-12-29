@@ -3,6 +3,8 @@ package local
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,6 +97,43 @@ func TestTheEarItself(t *testing.T) {
 		}()
 		h.Hear(t.Context(), from)
 		t.Logf("%-55q first words after %s, all of it %s after the last: %q", line, first.Round(10*time.Millisecond), (done - ends).Round(10*time.Millisecond), got)
+	}
+}
+
+// With a real engine and its model (TestTheEarItself), nobody is heard where nobody talks. The
+// noises are made here.
+func TestTheEarItselfInARoomWhereNobodyTalks(t *testing.T) {
+	engine, model := os.Getenv("DEVICE_TEST_EAR"), os.Getenv("DEVICE_TEST_EAR_MODEL")
+	if engine == "" || model == "" {
+		t.Skip("DEVICE_TEST_EAR and DEVICE_TEST_EAR_MODEL are not set")
+	}
+	self, _ := os.Executable()
+	w := &Whisper{Kept: &Kept{}}
+	e := Start(t.Context(), []string{self, "guard"}, listens(engine, model), "/health")
+	w.by.Store(e)
+	client(t, e)
+	how := speech.How{Languages: []string{"en-IN"}, Names: []string{"Priya Raman", "Invoices", "Blender"}}
+	some := rand.New(rand.NewPCG(7, 7)) //nolint:gosec // only a noise
+	for name, loud := range map[string]func(at float64) float64{
+		"a room":        func(float64) float64 { return 0 },
+		"a breath":      func(at float64) float64 { return .03 * math.Exp(-(at-.9)*(at-.9)/.04) },
+		"a bump":        func(at float64) float64 { return .2 * math.Exp(-8*math.Abs(at-.7)) },
+		"typing":        func(at float64) float64 { return .1 * math.Exp(-60*math.Mod(at, .14)) },
+		"two coughs":    func(at float64) float64 { return .15 * math.Exp(-12*math.Mod(at+.3, 1)) },
+		"a fan goes on": func(at float64) float64 { return .02 * min(1, max(0, at-.5)) },
+	} {
+		for _, soft := range []float64{.2, .7, .95} { // how dull it is
+			var b []byte
+			last := 0.
+			for i := range 2 * speech.Rate {
+				last = soft*last + (1-soft)*some.NormFloat64()
+				v := last * math.Sqrt((1+soft)/(1-soft)) * (.0015 + loud(float64(i)/speech.Rate))
+				b = binary.LittleEndian.AppendUint16(b, uint16(int16(32767*max(-1, min(1, v))))) //nolint:gosec // its bits
+			}
+			if got, _, err := w.Words(t.Context(), b, how); err != nil || got != "" {
+				t.Errorf("%s, as dull as %v: %q, %v", name, soft, got, err)
+			}
+		}
 	}
 }
 

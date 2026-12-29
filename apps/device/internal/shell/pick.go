@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -23,6 +25,13 @@ type picks struct {
 	whys map[providers.Job]string // why the one they chose does not do it
 	try  *Try
 	ends func() // the try
+
+	tries   sync.WaitGroup      // those by an engine of their own
+	look    *Look               // what they look for on Hugging Face
+	unlooks func()              // which ends that
+	found   map[string]hub.File // what was found there, by its name
+	mine    map[string]coming   // how each of those comes that they got, by its name
+	stops   map[string]func()   // ends that one of them comes, while it does
 }
 
 // picking is something they want of who does the smaller jobs. A try is over with ctx: they may
@@ -56,6 +65,7 @@ func (s *Shell) chooses(ctx context.Context) {
 	if s.o.Who == nil {
 		return
 	}
+	defer s.picks.tries.Wait()
 	s.recalls(ctx)
 	for {
 		select {
@@ -74,6 +84,14 @@ func (s *Shell) recalls(ctx context.Context) {
 		c.Speaks = []string{speech.Speaks(s.o.Locale(ctx))}
 	}
 	s.takes(c)
+	if s.o.Shelf != nil {
+		if !s.choices.lost { // or they are on no list, and it would take them all away
+			_ = s.o.Shelf.Tidy(c.Files())
+		}
+		for _, f := range c.Files() {
+			s.comesToo(ctx, f)
+		}
+	}
 	for _, p := range providers.All {
 		key, err := keys.Of(p.ID)
 		switch {
@@ -145,10 +163,12 @@ func (s *Shell) comes(job providers.Job) int {
 func (s *Shell) pick(ctx context.Context, d picking) {
 	job, c := providers.Job(d.For), s.o.Who.Chosen()
 	p, away := providers.Find(d.By)
-	if (d.Do == DoPick || d.Do == DoTry && d.Yes) && !slices.Contains(providers.Jobs, job) {
-		return
-	}
 	d.Text = strings.TrimSpace(d.Text)
+	if d.Do == DoPick || d.Do == DoTry && d.Yes {
+		if !slices.Contains(providers.Jobs, job) || d.By == providers.Here && !s.here(c, job, d.Text) {
+			return
+		}
+	}
 	switch d.Do {
 	case DoPick:
 		if away || d.By == providers.Here || d.By == providers.Rules && job == providers.Decides {
@@ -197,6 +217,14 @@ func (s *Shell) pick(ctx context.Context, d picking) {
 		if d.Yes {
 			s.tries(d.ctx, c, d.Does)
 		}
+	case DoLook:
+		if s.o.Shelf != nil && slices.Contains(providers.Jobs, job) {
+			s.finds(ctx, job, d.Text)
+		}
+	case DoGet:
+		s.gets(ctx, c, job, d.Text)
+	case DoDrop:
+		s.drops(c, job, d.Text)
 	}
 }
 
@@ -312,11 +340,12 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 
 // offers puts on show who does the smaller jobs, and who else could. The lock is held.
 func (s *Shell) offers() {
+	s.now.Coming = s.together(s.coming)
 	if s.o.Who == nil {
 		return
 	}
 	c := s.o.Who.Chosen()
-	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try}
+	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try, Look: s.picks.look, Shelf: s.o.Shelf != nil}
 	if s.reads != nil {
 		says := s.work(providers.Says, c)
 		s.now.Models.Says, s.now.Models.Reads = &says, !c.Quiet
@@ -334,8 +363,13 @@ func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 	w := Work{By: by.By, Model: by.Model, MS: s.o.Who.Took(job).Milliseconds(), Why: s.picks.whys[job]}
 	if i := s.comes(job); i >= 0 {
 		w.By = cmp.Or(w.By, providers.Here)
-		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Models[i].Name, Says: s.coming[i].says(s.o.Models[i].Size), Here: true})
+		is := s.coming[i]
+		if by.By == providers.Here && by.Model != "" { // that is how theirs comes
+			is = coming{}
+		}
+		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Models[i].Name, Says: is.says(s.o.Models[i].Size), Here: true})
 	}
+	w.Who = append(w.Who, s.mine(job, c)...)
 	if in := s.voices(c.Speaks); job == providers.Says && in != "" {
 		w.By = cmp.Or(w.By, providers.Here)
 		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Voices, Says: in, Here: true})
@@ -408,6 +442,8 @@ func (c coming) says(size int64) string {
 	switch {
 	case c.why != "":
 		return "It did not come: " + c.why
+	case c.of > 0 && c.at < c.of && c.waits:
+		return fmt.Sprintf("%d of %d MB. It goes on once there is internet", mb(c.at), mb(c.of))
 	case c.of > 0 && c.at < c.of:
 		return fmt.Sprintf("%d of %d MB", mb(c.at), mb(c.of))
 	}
