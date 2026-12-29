@@ -163,6 +163,7 @@ func (dana) Platform() string                          { return "macos" }
 func (dana) Locale(context.Context) string             { return "en_IN" }
 func (dana) Allowed() bool                             { return false }
 func (dana) Allow(context.Context) error               { return nil }
+func (dana) AllowPictures(context.Context) error       { return nil }
 func (dana) Hands() (act.Computer, func())             { return nil, func() {} }
 func (dana) Microphone() speech.Microphone             { return nil }
 func (dana) Voice() (providers.Voices, speech.Speaker) { return nil, nil }

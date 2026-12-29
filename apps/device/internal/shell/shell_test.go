@@ -279,7 +279,7 @@ func TestTwoWantTheSameApp(t *testing.T) {
 	}
 	for _, who := range []string{"Max", "Kim"} {
 		go func() {
-			may, err := (person{a.Shell, t.Context()}).MayUse(t.Context(), who, act.App{PID: 1, Name: "Mail"})
+			may, err := (person{a.Shell, t.Context()}).MayUse(t.Context(), who, act.App{PID: 1, Name: "Mail"}, false)
 			got <- may && err == nil
 		}()
 	}
@@ -309,7 +309,7 @@ func TestAnAppTheyLetNeedsNoTurn(t *testing.T) {
 	a.asked("“Friday”")
 	ctx, late := context.WithTimeout(t.Context(), 2*time.Second)
 	defer late()
-	if may, err := (person{a.Shell, t.Context()}).MayUse(ctx, "Kim", act.App{PID: 1, Name: "Mail"}); !may || err != nil {
+	if may, err := (person{a.Shell, t.Context()}).MayUse(ctx, "Kim", act.App{PID: 1, Name: "Mail"}, false); !may || err != nil {
 		t.Errorf("may use it: %v (%v)", may, err)
 	}
 }
@@ -323,7 +323,7 @@ func TestAnotherWishIsNoAnswerAboutAnApp(t *testing.T) {
 	a := starts(t, s, nil)
 	got := make(chan bool, 1)
 	go func() {
-		may, _ := (person{a.Shell, t.Context()}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"})
+		may, _ := (person{a.Shell, t.Context()}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"}, false)
 		got <- may
 	}()
 	a.does(Does{Do: DoSay, Text: "read me the first one", Ask: a.asked("Let agents use Mail?").ID, MS: 900})
@@ -743,7 +743,7 @@ func TestAnAnswerThatCameTooSoon(t *testing.T) {
 func TestWhatIsLeftOutIsSaidAgain(t *testing.T) {
 	a := starts(t, newTeam(t, func(*run) {}), nil)
 	go func() {
-		_, _ = (person{a.Shell, t.Context()}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"})
+		_, _ = (person{a.Shell, t.Context()}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"}, false)
 	}()
 	first := a.asked("Let agents use Mail?")
 	a.does(Does{Do: DoSay, Text: "no", Ask: first.ID, MS: 100})

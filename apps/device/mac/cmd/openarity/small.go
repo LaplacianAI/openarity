@@ -31,7 +31,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	var model understand.Model
 	whisper, hears := kept("whisper-server", o.Folder, self)
 	llama, decides := kept("llama-server", o.Folder, self)
-	hearing, deciding := &local.Whisper{Kept: whisper}, &local.Small{Kept: llama}
+	hearing, deciding := &local.Whisper{Kept: whisper}, &local.Small{Kept: llama, Blind: o.Hands != nil && !o.Hands.Pictures()}
 	if decides {
 		model = deciding
 	}
@@ -39,7 +39,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 		ear = hearing
 	}
 	who := providers.New(providers.Own{Ear: ear, Model: model, Voice: voices}, keys.Of)
-	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model()}, understand.Window{Model: who.Model()}
+	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model(), Changed: who.Changed}, understand.Window{Model: who.Model()}
 	if decides {
 		o.Models = append(o.Models, comes(who, providers.Decides, "qev 0.8B", "Everything works without it, but you are asked a little more often.", deciding.Run))
 		o.Others = append(o.Others, shell.Other{Job: providers.Decides, Name: "Kev 4B", File: local.Kev, Licence: "apache-2.0"})
@@ -57,7 +57,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	if len(o.Others) > 0 {
 		by := map[providers.Job]string{providers.Hears: "whisper-server", providers.Decides: "llama-server"}
 		o.Shelf = &local.Shelf{
-			Folder: whisper.Folder, Memory: memory(), Own: slices.Collect(maps.Values(ours)),
+			Folder: whisper.Folder, Memory: memory(), Own: append(slices.Collect(maps.Values(ours)), local.QevEyes),
 			By: func(job providers.Job) *local.Kept {
 				if by[job] == "" {
 					return nil

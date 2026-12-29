@@ -1468,7 +1468,7 @@ func TestALookTellsNoMoreThanTheBrainTakes(t *testing.T) {
 		for i := range 250 {
 			j.done = append(j.done, fmt.Sprint(i, strings.Repeat("ß", 2000)))
 		}
-		j.look(t.Context(), "look")
+		j.look(t.Context(), "look", false)
 		got := b.looks["look"].answer
 		if got == nil || len(got.Done) != 200 || !strings.HasPrefix(got.Done[199], "249ß") || got.Problem == "" {
 			t.Fatalf("the brain took %+v, want the last 200 lines", got)

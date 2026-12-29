@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -22,6 +23,7 @@ type deed struct {
 	it   screen.Item // none for keys that go wherever they go
 	keys steps.Keys  // none where the item is pressed
 	what string      // it, once it is done: "Pressed “Send”"
+	why  string      // what keys do, as an agent says, where no menu tells it
 }
 
 // byKeys is whether keys are pressed, and not the item.
@@ -161,7 +163,11 @@ func (w *Worker) menu(ctx context.Context, path string) error {
 
 // keys presses a shortcut or a single key. Return goes to the field that was
 // typed in last, or the one with the cursor, and is asked about as it is there.
-func (w *Worker) keys(ctx context.Context, s string) error {
+//
+// Where a window tells nothing, and no menu says what keys do, the agent does. Its words are shown in
+// the question. They free a letter alone from it, as a drawing has one for each tool: what a letter
+// does there can be undone. A key such as delete, or a shortcut, they never free.
+func (w *Worker) keys(ctx context.Context, s, why string) error {
 	k, ok := steps.ParseKeys(s)
 	if !ok {
 		return fmt.Errorf("%s is no key and no shortcut", quote(s))
@@ -181,7 +187,14 @@ func (w *Worker) keys(ctx context.Context, s string) error {
 	if at := w.cursor(v); k.Key == "return" && at >= 0 {
 		return w.enter(ctx, v[at], k)
 	}
-	return w.either(ctx, v, pressingKeys(k, "", w.allSaid()), deed{keys: k, what: "Pressed " + k.String()})
+	d, r := deed{keys: k, what: "Pressed " + k.String()}, pressingKeys(k, "", w.allSaid())
+	if why != "" && r != free && Bare(v) && w.who.Sees(w.app) {
+		d.why, d.what = why, d.what+", "+quote(why)
+		if k.Mods == 0 && utf8.RuneCountInString(k.Key) == 1 && !w.asks(ctx, pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()), why) {
+			r = free
+		}
+	}
+	return w.either(ctx, v, r, d)
 }
 
 // cursor is the place of the field that keys go to, or -1.

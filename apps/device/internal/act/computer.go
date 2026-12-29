@@ -7,6 +7,7 @@ package act
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -35,6 +36,10 @@ type App struct {
 // handed is one they read. Several goroutines may use them: they do one thing at a
 // time.
 type Computer interface {
+	// Pictures is whether these hands take pictures of windows. Where they take none,
+	// nobody is asked about them.
+	Pictures() bool
+
 	// Front is the app in front of the person.
 	Front(ctx context.Context) (App, error)
 	// Read is the app's front window, or ErrNoWindow. A field that says who gets
@@ -79,6 +84,19 @@ type Computer interface {
 	// Browse opens an address, in app when that is a browser, else in the
 	// browser the person uses.
 	Browse(ctx context.Context, address string, app App) error
+
+	// Bare is whether the app's window tells nothing of what is in it (Bare). That is all that
+	// is known of an app before its person lets it be used.
+	Bare(ctx context.Context, app App) (bool, error)
+	// See is the app's front window as it looks, and nothing else, also where something lies on
+	// it. It is ErrNoLeave where the system has to allow that first, and ErrNoPicture where it
+	// has none.
+	See(ctx context.Context, app App) (Picture, error)
+	// Mouse does something with the mouse, in the app in front, and puts the pointer back.
+	Mouse(ctx context.Context, app App, m Mouse) error
+	// Rests is how long the person has left the mouse and the keys alone. What these hands
+	// do with them does not count.
+	Rests(ctx context.Context) (time.Duration, error)
 }
 
 // SameThing is whether something still goes by what it was called. A row and a box in

@@ -75,7 +75,8 @@ func TestAYesWaitsForWhatTheySaidSince(t *testing.T) {
 // calm is a judge that takes every button for harmless.
 type calm struct{}
 
-func (calm) Risky(context.Context, act.App, string) (bool, error) { return false, nil }
+func (calm) Risky(context.Context, act.App, string) (bool, error)   { return false, nil }
+func (calm) RiskyAt(context.Context, act.App, []byte) (bool, error) { return false, nil }
 
 // A yes may wait for words that are on their way as the lid is closed. As it opens
 // their agent has long given up, and the words do not matter any more.

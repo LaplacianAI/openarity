@@ -41,6 +41,11 @@ func (mac) Allow(ctx context.Context) error {
 	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Run()
 }
 
+// AllowPictures shows them the list where macOS lets this app take pictures of windows.
+func (mac) AllowPictures(ctx context.Context) error {
+	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").Run()
+}
+
 // memory is how much this Mac has, in bytes.
 func memory() int64 {
 	n, err := unix.SysctlUint64("hw.memsize")

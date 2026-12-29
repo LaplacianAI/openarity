@@ -275,14 +275,28 @@
       "y": 2,
       "w": 90,
       "h": 28
-    }
+    },
+    "spot": "YSBwaWN0dXJl"
   },
   "kept": "Hello",
   "apps": [
     {
       "name": "Mail",
       "may": true,
-      "since": "2026-12-24"
+      "since": "2026-12-24",
+      "sees": true,
+      "seen": true
     }
-  ]
+  ],
+  "aim": {
+    "id": 9,
+    "x": 412,
+    "y": 300,
+    "toX": 690,
+    "toY": 360
+  },
+  "waits": {
+    "who": "Max",
+    "app": "Blender"
+  }
 }

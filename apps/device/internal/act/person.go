@@ -10,8 +10,20 @@ import (
 type Person interface {
 	// MayUse is whether they let the agent work in an app: its words then go to
 	// their team's agents. They are asked once for each app. One that is not
-	// open yet is known by its name alone.
-	MayUse(ctx context.Context, app App) (bool, error)
+	// open yet is known by its name alone. Where it is bare, a yes lets agents see it too.
+	MayUse(ctx context.Context, app App, bare bool) (bool, error)
+	// MaySee is whether they let agents see an app they may use, as a picture of its window.
+	// They are asked once, unless a yes to use it said so.
+	MaySee(ctx context.Context, app App, bare bool) (bool, error)
+	// Sees is that as things stand, as Uses is.
+	Sees(app App) bool
+	// NoPictures is that the system has to let this app take pictures first.
+	NoPictures()
+	// Waits is that they have the mouse, and the work goes on once they leave it alone, or
+	// that it does.
+	Waits(app App, yes bool)
+	// Aims is what is about to be done with their mouse.
+	Aims(m Mouse)
 	// Uses is whether they let agents use an app as things stand. They are never
 	// asked, and may have taken a yes back.
 	Uses(app App) bool
@@ -40,6 +52,8 @@ type Question struct {
 	// sentence, so whoever puts the question shows these beside it.
 	Holds, To  string
 	Files, Set []string
+	// Spot is a picture of the place that would be clicked, where it is known by that alone.
+	Spot []byte
 
 	about string // all that a yes to it is given to
 }
@@ -61,4 +75,7 @@ type Answer struct {
 // a rule asks about is asked whatever a judge says.
 type Judge interface {
 	Risky(ctx context.Context, app App, button string) (bool, error)
+	// RiskyAt is the same of what is in the middle of a picture. It is an error where the
+	// judge cannot see.
+	RiskyAt(ctx context.Context, app App, spot []byte) (bool, error)
 }

@@ -32,7 +32,13 @@ type Brain interface {
 type Person interface {
 	// MayUse and Ask are as in act.Person. The first is for an agent that wants to
 	// work in an app.
-	MayUse(ctx context.Context, agent string, app act.App) (bool, error)
+	MayUse(ctx context.Context, agent string, app act.App, bare bool) (bool, error)
+	// MaySee, Sees, NoPictures, Waits and Aims are as in act.Person too.
+	MaySee(ctx context.Context, agent string, app act.App, bare bool) (bool, error)
+	Sees(app act.App) bool
+	NoPictures()
+	Waits(agent string, app act.App, yes bool)
+	Aims(m act.Mouse)
 	Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error)
 	// Does is what an agent does here from now on, or, with no words, that this is over.
 	// Did is what it has done. One step brings both, or the first alone where nothing
@@ -151,6 +157,7 @@ type words struct {
 	here   bool   // whether they point at it themselves: the work goes on there
 	app    act.App
 	list   screen.List // that window's, if it went along
+	saw    *act.Worker // and who took its picture, if one did
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
@@ -300,8 +307,8 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 		s.mu.Unlock()
 		out.Text = w.text
 	}
-	if window := s.shows(ctx, w); s.allowed() {
-		out.Computer = &agents.Computer{Screen: window}
+	if window, picture := s.shows(ctx, w); s.allowed() {
+		out.Computer = &agents.Computer{Screen: window, Picture: picture}
 	}
 	if w.on == nil {
 		s.queues(ctx, w)
@@ -359,6 +366,17 @@ func (s *Session) Names(ctx context.Context, most int) []string {
 	return names
 }
 
+// shown is a window as an agent is told it, and its picture, if there is one.
+func shown(sight act.Sight) (window string, picture []byte) {
+	if sight.Picture != nil {
+		var err error
+		if picture, err = sight.Picture.JPEG(); err != nil {
+			sight.Picture, sight.NoPicture = nil, "No picture: "+err.Error()+"."
+		}
+	}
+	return sight.String(), picture
+}
+
 // showsIn is how long words wait for the window they are about.
 const showsIn = time.Second
 
@@ -369,9 +387,9 @@ const unshown = "(It was not sent along. Call look first: it shows you the windo
 // shows is the window that goes along with something said, or none. Words never
 // wait for the person to let an app be used, nor for an app that hangs, and go out
 // also where a window is not to be shown: the agent hears why as it looks.
-func (s *Session) shows(ctx context.Context, w *words) string {
+func (s *Session) shows(ctx context.Context, w *words) (window string, picture []byte) {
 	if !s.allowed() {
-		return ""
+		return "", nil
 	}
 	ctx, done := context.WithTimeout(ctx, showsIn)
 	defer done()
@@ -379,18 +397,18 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 		w.app, _ = s.on.Front(ctx) // with none, a step says what is wrong
 	}
 	if !w.first || s.worksIn(w.app) {
-		return ""
+		return "", nil
 	}
 	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
 	if !s.mind.About(ctx, w.theirs, looks.Glance) {
-		return ""
+		return "", nil
 	}
-	sight, err := looks.Look(ctx)
+	sight, err := looks.Look(ctx, false)
 	if err != nil {
-		return unshown
+		return unshown, nil
 	}
-	w.about, w.list = true, sight.List
-	return sight.String()
+	w.about, w.list, w.saw = true, sight.List, looks
+	return shown(sight)
 }
 
 // worksIn is whether an agent is at work in an app. It sees that window by itself,

@@ -15,15 +15,19 @@ import (
 // left out where the words are not about it: the agent looks if they are.
 type Computer struct {
 	Screen string `json:"screen,omitempty"`
+	// Picture is that window as a JPEG, where it tells nothing and they let agents see it.
+	Picture []byte `json:"picture,omitempty"`
 }
 
 // Asked is what an agent asks of one computer of the person's: to Do a step, in
 // the words that steps.Parse reads, or, by its name, a Look, which is to tell what
-// became of the steps before it and to show the window as it is now.
+// became of the steps before it and to show the window as it is now, with a Picture of it
+// where the agent wants one.
 type Asked struct {
 	DeviceID string `json:"device_id"`
 	Do       string `json:"do"`
 	Look     string `json:"look"`
+	Picture  bool   `json:"picture"`
 }
 
 // AskedIn is what an event asks of a computer, if it does.
@@ -56,6 +60,7 @@ type Answer struct {
 	Done    []string `json:"done,omitempty"`
 	Problem string   `json:"problem,omitempty"`
 	Screen  *string  `json:"screen,omitempty"`
+	Picture []byte   `json:"picture,omitempty"` // of it, as a JPEG
 }
 
 // answerTries is how often an answer is sent before it is given up: the agent

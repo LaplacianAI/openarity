@@ -38,6 +38,10 @@ type Shows struct {
 	Ask  *Ask   `json:"ask,omitempty"`
 	Kept string `json:"kept,omitempty"`
 	Apps []App  `json:"apps"` // those they were asked about, by name
+
+	// Aim is where their mouse does something just now, and Waits that they have it.
+	Aim   *Aim   `json:"aim,omitempty"`
+	Waits *Waits `json:"waits,omitempty"`
 }
 
 // Coming is how many small models are on their way to this computer, and how much of them
@@ -237,6 +241,8 @@ type Ask struct {
 	Again bool   `json:"again,omitempty"` // it changed while they thought
 	// Ring is where on the screen the button is that it is about, from the top left.
 	Ring *Box `json:"ring,omitempty"`
+	// Spot is a picture of what it is about, a JPEG, where it is known by that alone.
+	Spot []byte `json:"spot,omitempty"`
 }
 
 // Part is some of what goes along.
@@ -265,6 +271,9 @@ type App struct {
 	Name  string `json:"name"`
 	May   bool   `json:"may"`
 	Since string `json:"since"` // the day they said so: "2026-12-24"
+	// Sees is whether agents may see its window, as a picture, and Seen that they needed to.
+	Sees bool `json:"sees,omitempty"`
+	Seen bool `json:"seen,omitempty"`
 }
 
 // Does is something they did.
@@ -295,8 +304,11 @@ const (
 	DoAllow  = "allow"  // they are shown where the system lets this app work others
 	DoMay    = "may"    // agents may use this computer, or not
 	DoApp    = "app"    // agents may use the app Text, or not
+	DoSees   = "sees"   // agents may see the window of the app Text, or not
 	DoHear   = "hear"   // it hears them, or is muted
-	DoMic    = "mic"    // they are shown where the system lets this app hear them
+	// DoPictures shows them where the system lets this app take pictures.
+	DoPictures = "pictures"
+	DoMic      = "mic" // they are shown where the system lets this app hear them
 
 	DoPick  = "pick"  // By does a job from now on, by its model Text
 	DoTry   = "try"   // By does it once, or, with no Yes, need not any more
@@ -324,5 +336,8 @@ func asks(q act.Question) *Ask {
 		a.with("also", set)
 	}
 	a.with("", q.Holds)
+	if a.Spot = q.Spot; len(q.Spot) > 0 {
+		a.Small = "It is known by this picture alone, and may send, delete or pay for something."
+	}
 	return a
 }

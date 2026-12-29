@@ -29,12 +29,14 @@ func (m model) There() bool {
 
 // Ask asks whoever it is. The one here is asked as well where one that is somewhere else
 // takes a third of the time there is, and the first answer counts: whoever asks waits for
-// little.
+// little. A question with a picture goes to the chosen one alone: whether it sees was tried on
+// it, and another one's answer tells nothing of that.
 func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Question) (map[string]float64, error) {
 	chosen, here := m.now()
-	here = here && is(m.own.Model)
+	sees := len(q.Pictures) > 0
+	here = here && is(m.own.Model) && (!sees || chosen == nil)
 	f, waits := chosen, ctx
-	if f != nil && failed(m.Set, f, func() { _, _ = m.far(waits, chosen, state, q) }) {
+	if f != nil && !sees && failed(m.Set, f, func() { _, _ = m.far(waits, chosen, state, q) }) {
 		f = nil
 	}
 	if f == nil && !here {
