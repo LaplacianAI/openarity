@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -166,6 +167,67 @@ func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 	}
 	if kept := scalarOf[int](t, f, `SELECT count(*) FROM agent_messages WHERE body::text LIKE '%5521%' OR body::text LIKE '%Message sent%'`); kept != 0 {
 		t.Errorf("%d messages of its transcript keep what the window said", kept)
+	}
+}
+
+// The ball has no name. The agent asks for a picture, is refused with it by a model
+// that takes none, and goes on without. The picture is in no transcript and no
+// event, and gone with the run.
+func TestARunWithAPictureThatItsModelDoesNotTake(t *testing.T) {
+	const drawn = "\xff\xd8 a red ball"
+	model := streaming{newScripted()}
+	f := newExecFixture(t, model.scripted)
+	device, mark := f.worksAComputer(t, model, "App: Blender.")
+	see := looking(answer("I look.\n", 10, 5), "c1")
+	see.resp.Message.ToolCalls[0].Arguments = json.RawMessage(`{"picture":true}`)
+	model.turns = []turn{
+		see,
+		{err: &agent.ModelError{Status: 400, Code: "invalid_request_error"}},
+		answer("I cannot see it.", 10, 5),
+	}
+	f.theirComputer(t, device, db.AnswerLookParams{Done: []string{}, Screen: ptr("App: Blender."), Picture: []byte(drawn)})
+
+	f.mustExecute(t)
+	f.wantAnswer(t, "I cannot see it.")
+	reqs := model.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("the model was asked %d times, want once more without the picture", len(reqs))
+	}
+	var with, without bool
+	for _, m := range reqs[1].Messages {
+		with = with || slices.ContainsFunc(m.Content, func(c agent.Content) bool { return c.Type == agent.ContentImage && string(c.Blob.Data) == drawn })
+	}
+	for _, m := range reqs[2].Messages {
+		with = with && !slices.ContainsFunc(m.Content, func(c agent.Content) bool { return c.Type == agent.ContentImage })
+		without = without || strings.Contains(textOf([]agent.Message{m}), "guess nothing of what is in it")
+	}
+	if !with || !without {
+		t.Errorf("it is shown the picture once: %v, and then told that it cannot see it: %v", with, without)
+	}
+	for i, want := range []bool{false, true, false} { // an app that sends none does not know these steps
+		told := textOf([]agent.Message{{Content: reqs[i].System}}) + textOf(reqs[i].Messages)
+		if got := strings.Contains(told, mark+` click 412,300 "the red ball"`); got != want || strings.Contains(told, "%!") {
+			t.Errorf("request %d tells how to click by a picture: %v, want %v", i, got, want)
+		}
+	}
+	asked := false
+	for _, e := range f.events(t) {
+		if e.Kind == kindDevice {
+			asked = asked || payload[devicePayload](t, e).Picture
+		}
+		if strings.Contains(string(e.Payload), "red ball") {
+			t.Errorf("the event %s keeps the picture: %s", e.Kind, e.Payload)
+		}
+	}
+	if !asked {
+		t.Error("their computer was not asked for a picture")
+	}
+	if n := scalarOf[int](t, f, `SELECT count(*) FROM looks`); n != 0 {
+		t.Errorf("%d looks are left once the run is over", n)
+	}
+	drawn64 := base64.StdEncoding.EncodeToString([]byte(drawn))
+	if kept := scalarOf[int](t, f, `SELECT count(*) FROM agent_messages WHERE body::text LIKE '%red ball%' OR body::text LIKE $1`, "%"+drawn64[:12]+"%"); kept != 0 {
+		t.Errorf("%d messages of its transcript keep the picture", kept)
 	}
 }
 
