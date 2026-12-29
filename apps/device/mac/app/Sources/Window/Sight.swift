@@ -80,7 +80,7 @@ struct Theirs: View {
 				StopButton(model: model)
 				EndButton(model: model)
 			}
-			Text("\(waits.who) goes on in \(waits.app) once you leave it alone for 2 seconds.").foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true)
+			Text("\(waits.who) goes on once you are in \(waits.app) and leave mouse and keys alone for 2 seconds.").foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true)
 		}
 	}
 }

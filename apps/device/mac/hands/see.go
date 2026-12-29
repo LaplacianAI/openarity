@@ -78,8 +78,8 @@ func (*Hands) See(ctx context.Context, app act.App) (act.Picture, error) {
 	return act.Picture{Image: m, X: float64(p.x), Y: float64(p.y), W: float64(p.w), H: float64(p.h), Window: uint64(p.window)}, nil
 }
 
-// Mouse does something with the mouse at a place that the app has to itself.
-func (*Hands) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
+// Mouse does something with the mouse at a place that the window has to itself.
+func (*Hands) Mouse(ctx context.Context, _ act.App, m act.Mouse) error {
 	what, times, by := C.int(C.mouse_click), 1, 0
 	switch m.Do { //nolint:exhaustive // the others are done with no mouse
 	case steps.Click:
@@ -101,7 +101,7 @@ func (*Hands) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 	covered := false
 	if err := first(ctx, func() {
 		at, to := C.CGPoint{x: C.CGFloat(m.X), y: C.CGFloat(m.Y)}, C.CGPoint{x: C.CGFloat(m.ToX), y: C.CGFloat(m.ToY)}
-		covered = C.mouse_does(C.int(app.PID), what, at, to, C.int(times), C.int(by)) != 0
+		covered = C.mouse_does(C.uint32_t(m.Window), what, at, to, C.int(times), C.int(by)) != 0
 	}); err != nil {
 		return err
 	}
