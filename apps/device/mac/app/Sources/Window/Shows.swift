@@ -21,12 +21,13 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var apps: [App] = []
 	public var homes: [Home] = []
 	public var hour: Hour?
+	public var asks = Asks(way: .ask)
 	public var aim: Aim?
 	public var waits: Waits?
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, homes, hour, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, homes, hour, asks, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,6 +49,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		apps = try c.decode([App].self, forKey: .apps)
 		homes = try c.decodeIfPresent([Home].self, forKey: .homes) ?? []
 		hour = try c.decodeIfPresent(Hour.self, forKey: .hour)
+		asks = try c.decodeIfPresent(Asks.self, forKey: .asks) ?? Asks(way: .ask)
 		aim = try c.decodeIfPresent(Aim.self, forKey: .aim)
 		waits = try c.decodeIfPresent(Waits.self, forKey: .waits)
 	}
@@ -466,6 +468,22 @@ public struct Home: Decodable, Equatable, Identifiable, Sendable {
 	}
 }
 
+/// Asks is how much they are asked, and until when, if that ends by itself.
+public struct Asks: Decodable, Equatable, Sendable {
+	public enum Way: String, Decodable, Sendable { case ask, auto, full }
+
+	public var way: Way
+	public var until: Int64?
+
+	public init(way: Way, until: Int64? = nil) {
+		self.way = way
+		self.until = until
+	}
+
+	/// When it ends, as a clock has it.
+	var ends: String? { until.map { Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } }
+}
+
 /// Hour is how many minutes of what was on the screen are kept, on this Mac alone.
 public struct Hour: Decodable, Equatable, Sendable {
 	public var minutes: Int
@@ -484,7 +502,7 @@ public struct Hour: Decodable, Equatable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
 
 	public var `do`: Deed
 	public var text: String?

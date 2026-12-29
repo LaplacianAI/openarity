@@ -679,3 +679,38 @@ func TestAQuestionFollowsItsButton(t *testing.T) {
 		t.Errorf("it is shown at %v, want %v", places, want)
 	}
 }
+
+// Whoever decides on a question without them has to know what they said for it, and whether it
+// pays or takes something away for good. An address that is only opened says so.
+func TestWhatAQuestionTells(t *testing.T) {
+	t.Parallel()
+	for step, c := range map[string]struct{ grave, opens bool }{
+		`press "Send"`:                {},
+		`press "Delete"`:              {},
+		`press "Pay now"`:             {grave: true},
+		`press "Buy"`:                 {grave: true},
+		`press "Delete my account"`:   {grave: true},
+		`press "Delete permanently"`:  {grave: true},
+		`press "Empty Trash"`:         {grave: true},
+		`web "https://quux.example/"`: {opens: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			desk := window(act.App{Name: "Desk"}, "Desk", func() (all []screen.Item) {
+				for _, b := range []string{"Send", "Delete", "Pay now", "Buy", "Delete my account", "Delete permanently", "Empty Trash"} {
+					all = append(all, item(0, screen.Button, b))
+				}
+				return all
+			})
+			desk.Go = func(string) {}
+			var got []act.Question
+			who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+				got = append(got, q)
+				return act.Answer{Of: q}
+			}}}
+			run(t, pretend.New(desk), who, nil, desk.App, "look at this", step)
+			if len(got) != 1 || got[0].Said != "look at this" || got[0].Grave != c.grave || got[0].Opens != c.opens {
+				t.Errorf("%s: they are asked %+v", step, got)
+			}
+		})
+	}
+}

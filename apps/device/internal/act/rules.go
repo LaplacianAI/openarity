@@ -514,6 +514,9 @@ var (
 	hidden = regexp.MustCompile(`(?i)[(\[—–-] ?(?:incognito|inprivate|private browsing|private)[)\]]?\s*$|^(?:new )?(?:incognito|private)(?: browsing| tab| window)\b|[—–-] \[?inprivate\]?(?: |$)`)
 )
 
+// grave is in the names of what pays, or takes something away that does not come back.
+var grave = regexp.MustCompile(`(?i)\b(?:pay(?:ment)?|buy|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|invest|trade|sell|permanently|forever|for good|erase|wipe|destroy|format|factory|empty (?:the )?(?:trash|bin)|(?:delete|remove|close) (?:my |your |the |this )?(?:account|all|everything))\b`)
+
 func untouchable(app App) bool { return app.Kind == Locked || never.MatchString(app.Name) }
 
 func private(v screen.View) bool { return hidden.MatchString(v.Title()) }

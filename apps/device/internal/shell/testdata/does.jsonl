@@ -13,6 +13,8 @@
 {"do":"sees","text":"Blender","yes":true}
 {"do":"home","text":"Notes","by":"2"}
 {"do":"home","by":"2"}
+{"do":"asks","text":"auto"}
+{"do":"asks","text":"full","yes":true}
 {"do":"keeps","text":"60"}
 {"do":"forgets"}
 {"do":"pictures"}

@@ -44,6 +44,17 @@ such as “stop” or “mute”. What you type is answered on the screen alone,
 any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
 it off, or choose another voice.
 
+How much it asks you is yours to choose, in the settings or in the menu bar:
+
+- **Ask first:** once for each app, and each time before something is sent, deleted or paid. It
+  begins so.
+- **Auto:** no question for an app, or to see one. What you told it to do is done, sending too. It asks
+  where you did not say so yourself, and before it pays or deletes for good.
+- **Full access:** it never asks, for an hour or until you end it. The edge of the bubble is red all that
+  time. A page or a mail can trick an agent, and nothing stops that then.
+
+Password managers, Keychain, System Settings and private windows stay out of all three.
+
 What is in the window in front of you goes along with what you say aloud, where agents may use that
 app: it is read on your Mac as you begin to talk, so that your agent does not have to ask for it. How
 long each part of an answer takes is in `~/Library/Logs/Openarity/openarity.log`, in milliseconds,

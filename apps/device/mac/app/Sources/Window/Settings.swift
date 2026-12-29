@@ -84,6 +84,7 @@ struct Apps: View {
 				if now.allowed { Switch(on: now.may, label: "Agents may use this Mac") { model.core.does(Does(.may, yes: $0)) } } else { Button("Open System Settings") { model.core.does(Does(.allow)) }.buttonStyle(WindowButton()) }
 			}
 		}
+		Ways(model: model)
 		Group {
 			if let hour = now.hour { Kept(model: model, hour: hour) }
 			if !now.homes.isEmpty { Homes(model: model) }
@@ -136,6 +137,57 @@ struct Apps: View {
 	static func name(of app: URL) -> String {
 		let shown = FileManager.default.displayName(atPath: app.path)
 		return shown.lowercased().hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+	}
+}
+
+/// Ways is how much they are asked. The last way is confirmed here, and ends after an hour if they
+/// do not say otherwise.
+struct Ways: View {
+	let model: Model
+	@State private var sure = false
+	private var now: Asks { model.core.shows.asks }
+
+	var body: some View {
+		Rows(title: "How much it asks you", small: "also in the menu bar") {
+			way(.ask, "Ask first", "Once for each app, and each time before something is sent, deleted or paid.")
+			Hair().padding(.leading, 44)
+			way(.auto, "Auto", "No question for an app, or to see one. It does what you told it to, sending too. It asks where you did not say so yourself, and before it pays or deletes for good.")
+			Hair().padding(.leading, 44)
+			way(.full, "Full access" + (now.way == .full ? now.ends.map { ", until \($0)" } ?? ", until you switch it off" : "…"), "It never asks, not even before it pays. A page or a mail can trick an agent, and nothing stops that then.")
+			if sure {
+				Hair()
+				Row(title: "Let agents do anything here, without a question?", text: "Passwords, Keychain and System Settings stay out of it. “Stop” ends what goes on at any time.") {
+					Button("Cancel") { sure = false }.buttonStyle(WindowButton())
+					Button("Until I end it") { full(true) }.buttonStyle(WindowButton())
+					Button("For an hour") { full(false) }.buttonStyle(WindowButton(main: true))
+				}
+			}
+		}
+	}
+
+	private func full(_ forGood: Bool) {
+		sure = false
+		model.core.does(Does(.asks, text: "full", yes: forGood))
+	}
+
+	private func way(_ w: Asks.Way, _ title: String, _ text: String) -> some View {
+		Button {
+			sure = w == .full && now.way != .full
+			if w != .full { model.core.does(Does(.asks, text: w.rawValue)) }
+		} label: {
+			HStack(alignment: .top, spacing: 11) {
+				Circle().strokeBorder(now.way == w ? (w == .full ? Look.wrong : Look.mint) : Look.edge, lineWidth: now.way == w ? 5.5 : 1.5).frame(width: 18, height: 18).padding(.top, 1)
+				VStack(alignment: .leading, spacing: 2) {
+					Text(title).fontWeight(.medium)
+					Text(text).font(.small12).foregroundStyle(Look.dim).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+				}
+				Spacer(minLength: 0)
+			}
+			.padding(.horizontal, 13).padding(.vertical, 10)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityAddTraits(now.way == w ? .isSelected : [])
 	}
 }
 

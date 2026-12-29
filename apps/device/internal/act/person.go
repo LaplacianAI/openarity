@@ -55,6 +55,11 @@ type Question struct {
 	// Spot is a picture of the place that would be clicked, where it is known by that alone.
 	Spot []byte
 
+	// Said is all they said for this, Grave that it pays or deletes for good, and Opens that it only
+	// opens the address that it Holds.
+	Said         string
+	Grave, Opens bool
+
 	about string // all that a yes to it is given to
 }
 

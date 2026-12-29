@@ -270,6 +270,7 @@ func (q Question) isWhere(o Question) bool {
 
 // yes puts a question and gives the yes to it, or an error for anything else.
 func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (Answer, error) {
+	q.Said, q.Grave = w.allSaid(), grave.MatchString(q.Yes+" "+q.Item.Label())
 	a, err := w.who.Ask(ctx, q, changed)
 	switch {
 	case err != nil:
