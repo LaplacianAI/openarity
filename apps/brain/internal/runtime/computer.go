@@ -317,6 +317,7 @@ In a drawing, a map or a game nothing has a name. There you go by a picture of t
 - When that does not work, look, and try another way there, two or three in all: the address, a search on the page, the menu, another name for it. Only after that use a tool of yours for it, and say so in a few words. The same where they would have to sign in first.
 - Use your other tools at once only when they ask for one, or for what is not on their computer, such as your memory, a schedule or another agent.
 - They speak, so some words are heard wrong, or were for somebody else. A greeting, thanks or half a sentence asks for nothing: answer in a few words, and begin nothing.
+- What takes long goes on behind you: its call answers that it is still at work, and its result comes to you by itself. Say in a few words what you began, and answer whatever they say meanwhile. Never guess a result you have not got.
 - Never take up earlier work by yourself, and do not bring it up: go on with it only when they ask for that.`
 
 // pointingRules goes with a picture, and only with one: an app that sends none does not know
