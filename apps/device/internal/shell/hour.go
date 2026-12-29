@@ -1,0 +1,141 @@
+package shell
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/reel"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
+)
+
+// usually is how much of the screen is kept before they chose, in minutes.
+const usually = 10
+
+// pastMost is how many pictures the model is asked about: each takes it time.
+const pastMost = 4
+
+// keeps is how much of the screen is kept, in minutes.
+func (c *choices) keeps() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Keeps == nil {
+		return usually
+	}
+	return *c.Keeps
+}
+
+func (c *choices) setKeeps(minutes int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Keeps = &minutes
+	return c.keep()
+}
+
+// watches keeps the last while of the screen until ctx ends: while they are not muted, and of apps
+// that agents may see alone.
+func (s *Shell) watches(ctx context.Context) {
+	if s.o.Reel == nil {
+		return
+	}
+	if err := s.o.Reel.Keeps(time.Duration(s.choices.keeps()) * time.Minute); err != nil {
+		s.notKept(err)
+	}
+	w := reel.Watch{
+		Reel: s.o.Reel, On: s.on, Failed: s.notKept,
+		Sees: func(app act.App) bool { p := person{s, ctx}; return p.Uses(app) && p.Sees(app) },
+		While: func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.now.Voice != nil && s.now.Voice.On && s.now.Linked != nil && s.now.May && s.now.Allowed
+		},
+	}
+	w.Run(ctx)
+	_ = s.o.Reel.Forget() // nobody could read it any more
+}
+
+func (s *Shell) notKept(err error) {
+	s.note(Entry{Title: "What was on your screen is not kept", Text: sentence(Clean(err.Error())) + "."})
+}
+
+// hourNow is how that stands, as it is shown. The lock is held.
+func (s *Shell) hourNow() *Hour {
+	if s.o.Reel == nil {
+		return nil
+	}
+	return &Hour{Minutes: s.choices.keeps()}
+}
+
+// keepsFor is how much of it they want kept, in minutes. forgets has all of it gone, and it goes on.
+func (s *Shell) keepsFor(text string) {
+	minutes, err := strconv.Atoi(text)
+	if err != nil || minutes < 0 || minutes > 60 || s.o.Reel == nil {
+		return
+	}
+	kept := s.choices.setKeeps(minutes)
+	err = s.o.Reel.Keeps(time.Duration(minutes) * time.Minute)
+	s.change(func() { s.now.Hour = s.hourNow() })
+	s.kept(kept)
+	if err != nil {
+		s.notKept(err)
+	}
+}
+
+func (s *Shell) forgetsHour() {
+	if s.o.Reel == nil {
+		return
+	}
+	if err := s.o.Reel.Forget(); err != nil {
+		s.note(Entry{Title: "Not all of it is forgotten", Text: sentence(Clean(err.Error())) + "."})
+		return
+	}
+	s.note(Entry{Text: "What was on your screen is forgotten."})
+}
+
+// past is what was on their screen before (session.Past).
+type past struct{ *Shell }
+
+var _ session.Past = past{}
+
+func (p past) Of(ctx context.Context, said string) (what string, picture []byte, is bool) {
+	now := time.Now()
+	at, is := understand.Past(said, now)
+	if !is || p.o.Reel == nil {
+		return "", nil, false
+	}
+	some := p.o.Reel.Around(said, at, pastMost)
+	told := make([]string, len(some))
+	for i, s := range some {
+		told[i] = fmt.Sprintf("%s: %s, %s. In it: %s", Clean(s.App), Clean(s.Title), since(now.Sub(s.At)), cutTo(Clean(s.Says), 200))
+	}
+	i, is := p.o.Which(ctx, said, told)
+	if !is {
+		return "", nil, false
+	}
+	picture, err := p.o.Reel.Picture(some[i].ID)
+	if err != nil { // it is too old by now
+		return "", nil, false
+	}
+	return fmt.Sprintf("%s, in %s, as it was %s", Clean(some[i].Title), Clean(some[i].App), since(now.Sub(some[i].At))), picture, true
+}
+
+// since is how long ago something was, in words.
+func since(d time.Duration) string {
+	switch {
+	case d < 90*time.Second:
+		return fmt.Sprintf("%d seconds ago", int(d.Seconds()))
+	case d < 90*time.Minute:
+		return fmt.Sprintf("%d minutes ago", int(d.Round(time.Minute).Minutes()))
+	}
+	return fmt.Sprintf("%d hours ago", int(d.Round(time.Hour).Hours()))
+}
+
+func cutTo(s string, most int) string {
+	if r := []rune(s); len(r) > most {
+		return string(r[:most]) + "…"
+	}
+	return s
+}

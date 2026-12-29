@@ -49,6 +49,12 @@ app: it is read on your Mac as you begin to talk, so that your agent does not ha
 long each part of an answer takes is in `~/Library/Logs/Openarity/openarity.log`, in milliseconds,
 and nothing of what you said or saw.
 
+While it is not muted it remembers what was on your screen, for ten minutes, or for an hour if you
+choose that. So you can ask “what was that error a minute ago?”, and your agent gets the picture of
+that moment. It is of apps alone that you let agents see, never of a private window, and it stays
+on your Mac: locked, and gone once Openarity ends. “Forget it now” is in the settings and in the
+menu bar.
+
 Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
 opens by itself, before your agent does its first step, in any app and on any site. "No, in the
 browser" changes that, and the settings show all of it, to be changed or forgotten. "Open" and the

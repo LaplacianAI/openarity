@@ -85,6 +85,7 @@ struct Apps: View {
 			}
 		}
 		Group {
+			if let hour = now.hour { Kept(model: model, hour: hour) }
 			if !now.homes.isEmpty { Homes(model: model) }
 			Rows(title: "Allowed", small: "asked once for each app") {
 				if now.apps.isEmpty { Text("None yet. You are asked as an agent wants to work in one.").foregroundStyle(Look.dim).padding(13).frame(maxWidth: .infinity, alignment: .leading) }
@@ -135,6 +136,27 @@ struct Apps: View {
 	static func name(of app: URL) -> String {
 		let shown = FileManager.default.displayName(atPath: app.path)
 		return shown.lowercased().hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+	}
+}
+
+/// Kept is how much of the screen is kept, so that they can speak of what they saw before.
+struct Kept: View {
+	let model: Model
+	let hour: Hour
+
+	var body: some View {
+		Rows(title: "What was on your screen", small: "on this Mac alone") {
+			Row(icon: "clock.arrow.circlepath", title: hour.minutes == 0 ? "Nothing is kept" : "It remembers \(Hour.says(hour.minutes).lowercased())", text: "So you can ask “what was that error a minute ago?” Only while it is not muted, of apps that agents may see, and never of a private window. It is locked, and gone once Openarity ends.") {
+				Picks(says: "Change") {
+					ForEach([60, 10, 0], id: \.self) { m in
+						Toggle(Hour.says(m), isOn: Binding(get: { hour.minutes == m }, set: { _ in model.core.does(Does(.keeps, text: "\(m)")) }))
+					}
+					Divider()
+					Button("Forget it now") { model.core.does(Does(.forgets)) }
+				}
+				.accessibilityLabel("Change how much of your screen it remembers")
+			}
+		}
 	}
 }
 

@@ -30,6 +30,7 @@ import Testing
 		))
 		#expect(now.aim == Aim(id: 9, x: 412, y: 300, toX: 690, toY: 360) && now.waits == Waits(who: "Max", app: "Blender"))
 		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24", sees: true, seen: true)])
+		#expect(now.hour == Hour(minutes: 60))
 		#expect(now.homes == [Home(id: "2", is: "Acme, in Chrome", said: ["open my tasks", "what is due today"])])
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
@@ -60,7 +61,7 @@ import Testing
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {
 		let does = [
 			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900),
-			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.home, text: "Notes", by: "2"), Does(.home, by: "2"), Does(.pictures),
+			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.home, text: "Notes", by: "2"), Does(.home, by: "2"), Does(.keeps, text: "60"), Does(.forgets), Does(.pictures),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),

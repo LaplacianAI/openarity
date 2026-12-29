@@ -42,6 +42,8 @@ type Shows struct {
 	Apps []App  `json:"apps"` // those they were asked about, by name
 	// Homes are the places that open by themselves, those they were at last first.
 	Homes []Home `json:"homes,omitempty"`
+	// Hour is how much of the screen is kept; none where nothing can be.
+	Hour *Hour `json:"hour,omitempty"`
 
 	// Aim is where their mouse does something just now, and Waits that they have it.
 	Aim   *Aim   `json:"aim,omitempty"`
@@ -297,6 +299,11 @@ type Home struct {
 	Said []string `json:"said"`
 }
 
+// Hour is how many Minutes of what was on the screen are kept, on this computer alone. 0 is none.
+type Hour struct {
+	Minutes int `json:"minutes"`
+}
+
 // Does is something they did.
 type Does struct {
 	Do   string `json:"do"`
@@ -328,7 +335,11 @@ const (
 	DoSees   = "sees"   // agents may see the window of the app Text, or not
 	// DoHome is that the place By is the app Text from now on, or, with none, is forgotten.
 	DoHome = "home"
-	DoHear = "hear" // it hears them, or is muted
+	// DoKeeps is that so many minutes of the screen are kept as Text says, and DoForgets that all
+	// of it is forgotten.
+	DoKeeps   = "keeps"
+	DoForgets = "forgets"
+	DoHear    = "hear" // it hears them, or is muted
 	// DoPictures shows them where the system lets this app take pictures.
 	DoPictures = "pictures"
 	DoMic      = "mic" // they are shown where the system lets this app hear them
