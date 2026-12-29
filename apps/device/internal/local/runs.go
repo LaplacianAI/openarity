@@ -24,15 +24,17 @@ var (
 	torch      = regexp.MustCompile(`(?i)\.(?:safetensors|pt|pth|ckpt)$|pytorch_model.*\.bin$`)
 	// hurried are those that are made to take less time, as far as their names tell.
 	hurried = regexp.MustCompile(`(?i)turbo|distil`)
+	// rounded is how a file says how exact its numbers are.
+	rounded = regexp.MustCompile(`(?i)[-_.](?:i?q\d\w*|b?f16|f32)$`)
 )
 
 // Runs is which files of a repository do a job on this computer, the biggest first. With
 // none, why says it as people are told.
 func Runs(job providers.Job, r hub.Repo) (files []hub.File, why string) {
-	var sound *hub.File // the smallest: it is no worse at hearing
+	var sounds []hub.File
 	for _, f := range r.Files {
-		if forSound.MatchString(path.Base(f.Name)) && (sound == nil || f.Size < sound.Size) {
-			sound = &f
+		if forSound.MatchString(path.Base(f.Name)) {
+			sounds = append(sounds, f)
 		}
 	}
 	for _, f := range r.Files {
@@ -40,8 +42,8 @@ func Runs(job providers.Job, r hub.Repo) (files []hub.File, why string) {
 		case noModel.MatchString(name):
 		case job == providers.Hears && forWhisper.MatchString(name), job != providers.Hears && r.Decides != "" && forLlama.MatchString(name):
 			files = append(files, f)
-		case job == providers.Hears && r.Decides == "" && sound != nil && forLlama.MatchString(name):
-			f.Part = sound
+		case job == providers.Hears && r.Decides == "" && len(sounds) > 0 && forLlama.MatchString(name):
+			f.Part = partOf(f, sounds)
 			files = append(files, f)
 		}
 	}
@@ -65,6 +67,27 @@ func Runs(job providers.Job, r hub.Repo) (files []hub.File, why string) {
 	default:
 		return nil, "It is no GGUF file of a model that gives chances, such as qev or Kev."
 	}
+}
+
+// partOf is which part belongs to a model: one in the same folder, that is called most like it. Of
+// these it is the smallest, which is no worse at hearing.
+func partOf(f hub.File, parts []hub.File) *hub.File {
+	called := func(name string) string {
+		name = strings.TrimSuffix(strings.ToLower(path.Base(name)), ".gguf")
+		return strings.TrimLeft(strings.TrimPrefix(rounded.ReplaceAllString(name, ""), "mmproj"), "-_.")
+	}
+	like := func(p hub.File) (n int) {
+		a, b := called(f.Name), called(p.Name)
+		for n < min(len(a), len(b)) && a[n] == b[n] {
+			n++
+		}
+		if path.Dir(p.Name) == path.Dir(f.Name) {
+			n += 1 << 10
+		}
+		return n
+	}
+	best := slices.MinFunc(parts, func(a, b hub.File) int { return cmp.Or(cmp.Compare(like(b), like(a)), cmp.Compare(a.Size, b.Size)) })
+	return &best
 }
 
 // Heads is how much of a file for whisper.cpp tells what it is.

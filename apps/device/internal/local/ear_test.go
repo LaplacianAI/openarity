@@ -170,8 +170,8 @@ func TestWhoHearsThemMeanwhile(t *testing.T) { //nolint:paralleltest // it chang
 		t.Fatal(err)
 	}
 	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
-	was := WhisperSmall
-	defer func() { WhisperSmall = was }()
+	was, long := WhisperSmall, misses
+	defer func() { WhisperSmall, misses = was, long }()
 	WhisperSmall = hub.File{Repo: "a/w", Name: "w.bin", Sum: sum, Size: 3}
 	for name, c := range map[string]struct {
 		part      string
@@ -179,10 +179,15 @@ func TestWhoHearsThemMeanwhile(t *testing.T) { //nolint:paralleltest // it chang
 		want      string
 		over, all int64
 	}{
-		"it is on its way":  {"part.gguf", false, "in en", 0, 6 + 1<<60},
+		"it is on its way":  {"part.gguf", false, "in en", 0, 3 + 1<<60},
 		"it is here":        {"part.gguf", true, "By llama", 6, 6},
 		"it does not start": {"broken.gguf", true, "in en", 6, 6},
+		"it is deaf":        {"deaf.gguf", true, "in en", 6, 6},
 	} {
+		misses = time.Hour
+		if c.part == "deaf.gguf" { // that shows only after a while
+			misses = 300 * time.Millisecond
+		}
 		folder := t.TempDir()
 		kept := func() *Kept { return &Kept{Folder: folder, Engine: self, Guard: []string{self, "guard"}} }
 		of := hub.File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: 3, Part: &hub.File{Repo: "a/b", Name: c.part, Sum: sum, Size: 3}}
@@ -229,5 +234,100 @@ func TestWhoHearsThemMeanwhile(t *testing.T) { //nolint:paralleltest // it chang
 	}
 	if _, _, err := (&Ears{}).Words(t.Context(), nil, speech.How{}); err == nil {
 		t.Error("nobody hears, and says nothing of it")
+	}
+}
+
+// Where nobody can hear them, they are told why, and it is not tried for ever.
+func TestNobodyHearsThem(t *testing.T) { //nolint:paralleltest // it changes which model stands in
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	was, long := WhisperSmall, misses
+	defer func() { WhisperSmall, misses = was, long }()
+	misses = 300 * time.Millisecond
+	WhisperSmall = hub.File{Repo: "a/w", Name: "w.bin", Sum: sum, Size: 1 << 60} // no disk has room for it
+	for part, size := range map[string]int64{"deaf.gguf": 3, "broken.gguf": 3, "part.gguf": 1 << 60} {
+		folder := t.TempDir()
+		kept := func() *Kept { return &Kept{Folder: folder, Engine: self, Guard: []string{self, "guard"}} }
+		of := hub.File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: size, Part: &hub.File{Repo: "a/b", Name: part, Sum: sum, Size: 3}}
+		if size == 3 {
+			for _, f := range []hub.File{of, *of.Part} {
+				if err := os.WriteFile(f.In(folder), []byte("abc"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		ctx, end := context.WithTimeout(t.Context(), 30*time.Second)
+		err := (&Ears{Whisper: &Whisper{Kept: kept()}, Listener: &Listener{Kept: kept()}}).Run(ctx, of, func(int64, error) {})
+		if ctx.Err() != nil || err == nil || !strings.Contains(err.Error(), "not enough room") {
+			t.Errorf("%s: %v, %v", part, err, ctx.Err())
+		}
+		end()
+	}
+}
+
+// One that hears them again takes over from the one that stood in, and one that did not come is
+// asked for again.
+func TestTheOneThatStandsInGoesAgain(t *testing.T) { //nolint:paralleltest // it changes which model stands in
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	was, long, again := WhisperSmall, misses, asksAgain
+	defer func() { WhisperSmall, misses, asksAgain = was, long, again }()
+	asksAgain = 50 * time.Millisecond
+	WhisperSmall = hub.File{Repo: "a/w", Name: "w.bin", Sum: sum, Size: 3}
+	folder := t.TempDir()
+	kept := func() *Kept { return &Kept{Folder: folder, Engine: self, Guard: []string{self, "guard"}} }
+	of := hub.File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: 3, Part: &hub.File{Repo: "a/b", Name: "part.gguf", Sum: sum, Size: 1 << 60}}
+	if err := os.WriteFile(WhisperSmall.In(folder), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := &Ears{Whisper: &Whisper{Kept: kept()}, Listener: &Listener{Kept: kept()}}
+	ctx, end := context.WithCancel(t.Context())
+	over, asked := make(chan error, 1), make(chan struct{}, 100)
+	go func() {
+		over <- e.Run(ctx, of, func(_ int64, waits error) {
+			if waits != nil {
+				select {
+				case asked <- struct{}{}:
+				default:
+				}
+			}
+		})
+	}()
+	for range 3 {
+		select {
+		case <-asked:
+		case <-time.After(30 * time.Second):
+			t.Fatal("it is not asked for again")
+		}
+	}
+	end()
+	if err := <-over; err == nil {
+		t.Error("nothing is said of the one that never came")
+	}
+
+	misses = 0 // the one that is here is slower than that, so the other begins at once
+	of.Part.Size = 3
+	for _, f := range []hub.File{of, *of.Part} {
+		if err := os.WriteFile(f.In(folder), []byte("abc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, end = context.WithCancel(t.Context())
+	defer end()
+	go func() { over <- e.Run(ctx, of, func(int64, error) {}) }()
+	for began := time.Now(); !e.Listener.There() || e.Whisper.There(); time.Sleep(20 * time.Millisecond) {
+		if time.Since(began) > 30*time.Second {
+			t.Fatalf("the model hears %v, and the one that stood in %v", e.Listener.There(), e.Whisper.There())
+		}
+	}
+	end()
+	if err := <-over; err != nil {
+		t.Error(err)
 	}
 }

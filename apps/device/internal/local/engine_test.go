@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 			if strings.HasSuffix(os.Args[len(os.Args)-1], "broken.gguf") { // the part that sees
 				engine(os.Args[4], "broken")
 			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "deaf.gguf") {
+				engine(os.Args[4], "deaf")
+			}
 			engine(os.Args[4], "ready")
 		case "app":
 			e := start(context.Background(), "ready")
@@ -85,6 +88,10 @@ func engine(socket, how string) {
 		_, _ = io.WriteString(w, `{"chat_template":"{{ '<asr_text>' }}"}`)
 	})
 	http.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
+		if how == "deaf" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
 	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(1) })

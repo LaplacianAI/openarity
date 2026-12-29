@@ -78,10 +78,12 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	if o.Speaker != nil {
 		o.Voice, o.Voices = who.Voice(), "Voices of macOS"
 	}
+	come := []hub.File{local.WhisperSmall, local.Qev, local.QevEyes} // with this app, and stay
 	if o.Microphone != nil {
 		o.Ear = who.Ear()
 		if whispers || decides {
 			usual, others := hears(memory(), decides, whispers)
+			come = append(come, usual.file)
 			o.Models = append(o.Models, comes(who, providers.Hears, usual.name, usual.file, "It can’t hear you without it, but you can type.", hearing.Takes, hearing.Run))
 			for _, e := range others {
 				o.Others = append(o.Others, shell.Other{Job: providers.Hears, Name: e.name, File: e.file, Licence: e.licence})
@@ -90,7 +92,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	}
 	if len(o.Others) > 0 {
 		o.Shelf = &local.Shelf{
-			Folder: llama.Folder, Memory: memory(), Own: []hub.File{local.WhisperSmall, local.Qwen, local.Qev, local.QevEyes},
+			Folder: llama.Folder, Memory: memory(), Own: come,
 			By: func(job providers.Job, f hub.File) *local.Kept {
 				if job == providers.Says {
 					return nil

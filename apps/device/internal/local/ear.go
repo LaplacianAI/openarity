@@ -321,14 +321,21 @@ func (e *Ears) Words(ctx context.Context, sound []byte, how speech.How) (string,
 
 // Takes is how much there is to get of a model, with what hears them until it is here.
 func (e *Ears) Takes(of hub.File) int64 {
-	if listened(of) && e.Whisper != nil && !of.Seems(e.Whisper.Folder) {
+	if listened(of) && e.Whisper != nil && !of.Seems(e.Whisper.Folder) && !WhisperSmall.Seems(e.Whisper.Folder) {
 		return of.Whole() + WhisperSmall.Size
 	}
 	return of.Whole()
 }
 
+// misses is after how long that a model does not hear them another does, and asksAgain after how
+// long one is asked for anew that did not come.
+var misses, asksAgain = 20 * time.Second, time.Hour
+
+var errDeaf = errors.New("it does not hear")
+
 // Run gets a model and has it listen, until ctx ends. One for llama.cpp is big: until it is here,
-// and where it does not start, the small Whisper hears them. told is as in hub.Get.
+// and whenever it does not hear them for a while, the small Whisper does. told is as in hub.Get. An
+// error is why the model does not come or hear, once nobody else hears them either.
 func (e *Ears) Run(ctx context.Context, of hub.File, told func(at int64, waits error)) error {
 	switch {
 	case !listened(of) && e.Whisper != nil:
@@ -337,56 +344,137 @@ func (e *Ears) Run(ctx context.Context, of hub.File, told func(at int64, waits e
 		return errNoEar
 	}
 	all := e.Takes(of)
-	var had atomic.Int64 // of what stands in
-	in, out := context.WithCancel(ctx)
-	defer out()
-	var stands chan struct{}
-	standsIn := func() {
-		if e.Whisper == nil || stands != nil {
-			return
-		}
-		stands = make(chan struct{})
-		go func() {
-			defer close(stands)
-			_ = e.Whisper.Run(in, WhisperSmall, func(at int64, _ error) { had.Store(at) }) // of the other they are told why it does not come
-		}()
-	}
-	defer func() {
-		if out(); stands != nil {
-			<-stands
-		}
-	}()
+	other := &standIn{by: e.Whisper}
+	defer other.ends()
 	if !of.Seems(e.Listener.Folder) {
-		standsIn()
+		other.begins(ctx)
 	}
-	if _, err := hub.Get(ctx, of, e.Listener.Folder, func(at int64, waits error) { told(at+had.Load(), waits) }); err != nil {
-		if ctx.Err() == nil && stands != nil { // it hears them all the same
-			told(all, nil)
-			<-ctx.Done()
+	for {
+		var here int64
+		_, err := hub.Get(ctx, of, e.Listener.Folder, func(at int64, waits error) {
+			here = at
+			told(min(at+other.had.Load(), all), waits)
+		})
+		if err == nil {
+			break
 		}
-		return err
+		if ctx.Err() != nil {
+			return err
+		}
+		told(here, err)
+		if other.begins(ctx); !other.hears(ctx, func(waits error) { told(min(here+other.had.Load(), all), waits) }) {
+			if ctx.Err() != nil {
+				return err
+			}
+			return errors.Join(err, other.why)
+		}
+		told(all, nil) // somebody hears them
+		select {
+		case <-ctx.Done():
+			return err
+		case <-other.over:
+			return errors.Join(err, other.why)
+		case <-time.After(asksAgain):
+		}
 	}
 	told(all, nil)
-	tries, blind := context.WithCancel(ctx)
-	defer blind()
-	if stands != nil {
-		go func() { // until the other hears them
-			for tries.Err() == nil && !e.Listener.There() {
-				time.Sleep(50 * time.Millisecond)
-			}
-			if tries.Err() == nil {
-				out()
-			}
-		}()
-	}
-	e.Listener.run(tries, of, blind)
+	tries, end := context.WithCancel(ctx)
+	defer end()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		e.watches(tries, other, func() { told(all, errDeaf) })
+		end()
+	}()
+	e.Listener.run(tries, of, end)
+	end()
+	<-watched
 	if ctx.Err() != nil {
 		return nil
 	}
-	standsIn()
-	if stands == nil {
-		return errors.New("it does not start")
+	if other.begins(ctx); other.over == nil {
+		return errDeaf
 	}
-	<-ctx.Done()
-	return nil
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-other.over:
+		return errors.Join(errDeaf, other.why)
+	}
+}
+
+// watches has the other hear them while the listener does not, and no longer. It is over with ctx,
+// or once neither can.
+func (e *Ears) watches(ctx context.Context, other *standIn, deaf func()) {
+	for heard := time.Now(); ; {
+		switch {
+		case e.Listener.There():
+			heard = time.Now()
+			other.ends()
+		case other.over == nil && e.Whisper != nil && time.Since(heard) > misses:
+			deaf()
+			other.begins(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-other.over:
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// standIn is the small Whisper while it hears them for another.
+type standIn struct {
+	by    *Whisper // or none
+	end   context.CancelFunc
+	over  chan struct{} // closed once it hears nobody any more, and none while nobody asked it to
+	why   error         // it does not, once that is closed
+	had   atomic.Int64  // how much of it came by now, if it was not here
+	waits atomic.Pointer[error]
+}
+
+// begins has it hear them, if it does not yet, until ctx ends or it is told to end.
+func (s *standIn) begins(ctx context.Context) {
+	if s.by == nil || s.over != nil {
+		return
+	}
+	ctx, s.end = context.WithCancel(ctx)
+	over, comes := make(chan struct{}), !WhisperSmall.Seems(s.by.Folder)
+	s.over = over
+	go func() {
+		defer close(over)
+		s.why = s.by.Run(ctx, WhisperSmall, func(at int64, waits error) {
+			if comes {
+				s.had.Store(at)
+			}
+			s.waits.Store(&waits)
+		})
+	}()
+}
+
+func (s *standIn) ends() {
+	if s.over != nil {
+		s.end()
+		<-s.over
+		s.over = nil
+	}
+}
+
+// hears waits until it hears them, or never will. told is given why it waits, a few times a second.
+func (s *standIn) hears(ctx context.Context, told func(waits error)) bool {
+	for s.over != nil && !s.by.There() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-s.over:
+			return false
+		case <-time.After(100 * time.Millisecond):
+			if waits := s.waits.Load(); waits != nil {
+				told(*waits)
+			}
+		}
+	}
+	return s.over != nil
 }
