@@ -1,0 +1,114 @@
+//go:build darwin
+
+#include <math.h>
+#include <time.h>
+#include <unistd.h>
+#include "see.h"
+
+// When the person last did something, as far as it is known: macOS counts what is sent here as theirs.
+static double theirs, sent;
+
+// now goes on evenly, whatever becomes of the time of day.
+static double now(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / NSEC_PER_SEC; }
+
+static double last(void) { return now() - CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType); }
+
+// ours is how long after one of ours macOS may count it.
+static const double ours = .06;
+
+// held is whether they hold a button down, which says nothing more until it is let go. None of ours
+// is as this is asked.
+static bool held(void) {
+	for (CGMouseButton b = kCGMouseButtonLeft; b <= kCGMouseButtonCenter; b++)
+		if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, b)) return true;
+	return false;
+}
+
+double mouse_rests(void) {
+	if (held()) return theirs = now(), 0;
+	double at = last();
+	if (!sent || at > sent + ours) theirs = at;
+	return now() - theirs;
+}
+
+void mouse_ours(void) {
+	mouse_rests(); // what they did before it
+	sent = now();
+}
+
+static void post(CGEventType type, CGPoint at, CGMouseButton button, int count) {
+	CGEventRef e = CGEventCreateMouseEvent(NULL, type, at, button);
+	if (count) CGEventSetIntegerValueField(e, kCGMouseEventClickState, count);
+	CGEventSetFlags(e, 0); // what they hold down is no part of it
+	CGEventPost(kCGHIDEventTap, e);
+	CFRelease(e);
+	sent = now();
+}
+
+// isfree is whether a click there is one in the window.
+static bool isfree(uint32_t window, CGPoint at) { return window && see_whose(at) == window; }
+
+static CGPoint pointer(void) {
+	CGEventRef e = CGEventCreate(NULL);
+	CGPoint at = CGEventGetLocation(e);
+	CFRelease(e);
+	return at;
+}
+
+int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by) {
+	if (!isfree(window, at) || (what == mouse_drag && !isfree(window, to))) return 1;
+	CGPoint back = pointer();
+	mouse_ours();
+	post(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
+	usleep(16000); // some take a click only where the pointer is already
+	switch (what) {
+	case mouse_click:
+		for (int i = 1; i <= times; i++) {
+			post(kCGEventLeftMouseDown, at, kCGMouseButtonLeft, i);
+			usleep(20000); // an app that draws itself looks at the mouse now and then
+			post(kCGEventLeftMouseUp, at, kCGMouseButtonLeft, i);
+			usleep(20000);
+		}
+		break;
+	case mouse_right:
+		post(kCGEventRightMouseDown, at, kCGMouseButtonRight, 1);
+		usleep(20000);
+		post(kCGEventRightMouseUp, at, kCGMouseButtonRight, 1);
+		break;
+	case mouse_drag: {
+		int steps = 4 + (int)(hypot(to.x - at.x, to.y - at.y) / 25);
+		if (steps > 40) steps = 40;
+		post(kCGEventLeftMouseDown, at, kCGMouseButtonLeft, 1);
+		usleep(40000);
+		for (int i = 1; i <= steps; i++) {
+			double way = (double)i / steps;
+			post(kCGEventLeftMouseDragged, CGPointMake(at.x + (to.x - at.x) * way, at.y + (to.y - at.y) * way), kCGMouseButtonLeft, 1);
+			usleep(10000);
+		}
+		usleep(40000);
+		post(kCGEventLeftMouseUp, to, kCGMouseButtonLeft, 1);
+		break;
+	}
+	case mouse_wheel: {
+		CGEventRef w = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, by);
+		CGEventSetLocation(w, at);
+		CGEventSetFlags(w, 0);
+		CGEventPost(kCGHIDEventTap, w);
+		CFRelease(w);
+		sent = now();
+		break;
+	}
+	case mouse_hover:
+		return 0; // what comes up under the pointer goes with it, so it stays
+	}
+	usleep(16000);
+	CGPoint left = what == mouse_drag ? to : at, is = pointer();
+	if (fabs(is.x - left.x) > 3 || fabs(is.y - left.y) > 3) { // they moved it meanwhile, and have it
+		theirs = now(), sent = 0;
+		return 0;
+	}
+	CGWarpMouseCursorPosition(back);
+	CGAssociateMouseAndMouseCursorPosition(1); // or macOS holds their own mouse still for a moment
+	sent = now();
+	return 0;
+}

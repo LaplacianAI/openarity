@@ -22,6 +22,12 @@ instead, from any app. Esc twice stops everything while an agent works. macOS as
 its leave again after each build, as nobody has signed it yet. What went wrong is
 written to `~/Library/Logs/Openarity/openarity.log`.
 
+In a drawing, a map or a game nothing has a name that a system could tell. There agents work by a
+picture of that one window and with your mouse, once you allowed it for the app: it goes to your
+team's model, and is deleted when the job ends. Before each click the app looks whether the place is
+still as it was, and asks you where it may send, delete or pay. Touch the mouse and it is yours: they
+go on once you have left it alone for two seconds.
+
 What you say becomes words on your Mac, while you still say it.
 At a short pause an agent begins on what it has, where that names what to open or whom to
 answer, and gets the rest once you are done. Nothing is asked, sent or deleted while you

@@ -47,7 +47,7 @@ func serves(engine, model string) []string {
 }
 
 // Run gets a model and runs it, until ctx ends (Kept). One that has a part that sees is started
-// anew with it once that is here: nobody waits for it.
+// anew with it once that is here: nobody waits for it. Where it does not start with it, it runs without.
 func (s *Small) Run(ctx context.Context, of hub.File, told func(at int64, waits error)) error {
 	see, has := eyes[of.Sum]
 	if !has || s.Blind {
@@ -66,15 +66,19 @@ func (s *Small) Run(ctx context.Context, of hub.File, told func(at int64, waits 
 				here()
 			}
 		}()
-		s.serve(without, serves(s.Engine, model))
+		s.serve(without, serves(s.Engine, model), nil)
 		here()
 		if err := <-over; err != nil || ctx.Err() != nil {
 			return nil //nolint:nilerr // it ran without, and with ctx it is over
 		}
 	}
+	with, blind := context.WithCancel(ctx)
+	defer blind()
 	s.sees.Store(true)
-	defer s.sees.Store(false)
-	s.serve(ctx, append(serves(s.Engine, model), "--mmproj", see.In(s.Folder)))
+	s.serve(with, append(serves(s.Engine, model), "--mmproj", see.In(s.Folder)), blind)
+	if s.sees.Store(false); ctx.Err() == nil { // it does not start with it: then it decides by words
+		s.serve(ctx, serves(s.Engine, model), nil)
+	}
 	return nil
 }
 

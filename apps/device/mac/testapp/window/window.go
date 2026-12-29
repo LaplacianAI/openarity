@@ -215,6 +215,9 @@ func Pointer() (x, y float64) {
 	return float64(p.x), float64(p.y)
 }
 
+// Nudge moves the mouse a little, as the person does.
+func Nudge() { C.window_nudge() }
+
 // Held is how many pieces of memory this process holds that Go does not know of,
 // once Go has let go of what it can.
 func Held() int {

@@ -31,6 +31,7 @@ public final class Model {
 		case unlinked
 		case down
 		case ask(Ask)
+		case waits(Waits)
 		case lost(kept: String)
 		case talk([Entry], busy: Bool)
 	}
@@ -39,6 +40,7 @@ public final class Model {
 		let now = core.shows
 		if core.broken { return .down }
 		if let ask = now.ask { return .ask(ask) }
+		if now.busy, let waits = now.waits { return .waits(waits) }
 		if !now.kept.isEmpty || now.lost { return .lost(kept: now.kept) }
 		if now.linked == nil { return core.begun ? .unlinked : .rest } // it is not known before
 		let new = now.talk.filter { $0.id > seen }

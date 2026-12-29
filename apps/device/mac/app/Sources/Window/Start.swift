@@ -5,6 +5,7 @@ import SwiftUI
 public struct Start: View {
 	let model: Model
 	let done: () -> Void
+	@State private var late = false // they were in System Settings, and it is not on here yet
 	@State private var address = ""
 
 	public init(model: Model, done: @escaping () -> Void = {}) {
@@ -80,7 +81,11 @@ public struct Start: View {
 				Small("It reads the window in front of you, and presses and types for you, in the apps you let it.")
 			} else {
 				Small("It reads the window in front of you, presses and types for you. macOS calls this Accessibility, and shows a list: switch Openarity on there.")
-				Button { model.core.does(Does(.allow)) } label: { Label("Open System Settings", systemImage: "arrow.up.forward.square") }.buttonStyle(WindowButton(main: now.linked != nil)).padding(.top, 4)
+				Button {
+					model.core.does(Does(.allow))
+					Task { try? await Task.sleep(for: .seconds(20)); late = true }
+				} label: { Label("Open System Settings", systemImage: "arrow.up.forward.square") }.buttonStyle(WindowButton(main: now.linked != nil)).padding(.top, 4)
+				if late { Small("Is it on there already? Then macOS still means an older Openarity: take it out of the list with −, and add it again with +.") }
 			}
 		}
 	}

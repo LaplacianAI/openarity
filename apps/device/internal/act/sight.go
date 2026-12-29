@@ -43,6 +43,9 @@ type Mouse struct {
 	X, Y     float64
 	ToX, ToY float64 // where a drag ends
 	Up       bool    // which way a scroll goes
+	// Window is the one in the picture (Picture.Window). Where another one is on top at the place,
+	// also of the same app, nothing is done.
+	Window uint64
 }
 
 var (
@@ -146,7 +149,7 @@ func (w *Worker) picture(ctx context.Context) (Picture, error) {
 	}
 	// It may have become a private one, or another, while it was taken.
 	now, err := w.look(ctx)
-	if err != nil || now.Title() != v.Title() {
+	if err != nil || now.Title() != v.Title() || !p.of(v) || !p.of(now) {
 		return Picture{}, errOther
 	}
 	// A password box may have come or moved meanwhile: it is painted over where it was and where it is.
@@ -158,6 +161,15 @@ func (w *Worker) picture(ctx context.Context) (Picture, error) {
 		}
 	}
 	return p, nil
+}
+
+// of is whether the picture is of the window that was read, or of a box on it: what lies on top of
+// that is a window of its own, which nobody has looked at.
+func (p Picture) of(v screen.View) bool {
+	near := func(a, b float64) bool { return math.Abs(a-b) <= 2 }
+	return slices.ContainsFunc(v, func(t screen.Item) bool {
+		return (t.Kind == screen.Window || t.Kind == screen.Dialog) && near(t.X, p.X) && near(t.Y, p.Y) && near(t.W, p.W) && near(t.H, p.H)
+	})
 }
 
 // dot is where a place of the screen is in the picture, and point where on the screen a dot of it is.
@@ -389,7 +401,7 @@ func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps
 
 // clicks does the step, and waits a moment for what comes of it.
 func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error {
-	m := Mouse{Do: s.Verb, Up: s.Text == "up"}
+	m := Mouse{Do: s.Verb, Up: s.Text == "up", Window: before.Window}
 	m.X, m.Y = before.point(s.On.X, s.On.Y)
 	if s.Verb == steps.Drag {
 		m.ToX, m.ToY = before.point(s.To.X, s.To.Y)
@@ -404,7 +416,9 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 		return Held("the person does not want " + w.app.Name + " seen")
 	}
 	w.who.Aims(m)
-	if err := w.on.Mouse(ctx, w.app, m); err != nil {
+	if err := w.on.Mouse(ctx, w.app, m); isHeld(err) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
 	}
 	what := sighted[s.Verb]
@@ -422,7 +436,7 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 // shows waits until the window looks other than before and then holds still, or another app came to
 // the front, where the work goes on.
 func (w *Worker) shows(ctx context.Context, before Picture) (changed bool, then error) {
-	last := before
+	last, others := before, 0
 	for began := time.Now(); time.Since(began) < showsIn; {
 		if err := pause(ctx, 10*lookEvery); err != nil {
 			return changed, err
@@ -431,7 +445,12 @@ func (w *Worker) shows(ctx context.Context, before Picture) (changed bool, then 
 			w.app = front
 			return true, w.mayUse(ctx, w.app)
 		}
-		now, err := w.picture(ctx) // by the same way as any other: it may be a private one by now
+		now, err := w.picture(ctx)    // by the same way as any other: it may be a private one by now
+		if errors.Is(err, errOther) { // such as a box that came up: there is no picture of that yet
+			if changed, others = true, others+1; others > 1 {
+				return true, nil
+			}
+		}
 		if err != nil {
 			continue
 		}

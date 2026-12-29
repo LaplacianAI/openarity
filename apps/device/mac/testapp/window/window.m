@@ -48,6 +48,12 @@ static NSString *str(const char *s) { return s ? [@(s) stringByReplacingOccurren
 @property BOOL writes, lost; // where it is lost, only its window is known to be there
 @end
 
+// Canvas is a drawing: a square on white, in the colour its text says. It tells nothing of what is on
+// it, and of the mouse what was done and where, counted from its top left.
+@interface Canvas : NSView
+@property NSString *colour;
+@end
+
 @interface Desk : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate, WKScriptMessageHandler>
 @property NSWindow *window, *sheet;
 @property NSMutableArray<NSWindow *> *closed;                 // kept, as many an app does
@@ -83,6 +89,37 @@ static void did(int what, Thing *t, NSString *text) {
 	[self.text appendString:e.characters];
 	did(WINDOW_WROTE, [desk.drawn objectForKey:self], self.text);
 }
+@end
+
+@implementation Canvas {
+	NSPoint from;
+	BOOL dragged;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+- (void)drawRect:(NSRect)r {
+	[NSColor.whiteColor setFill];
+	NSRectFill(self.bounds);
+	[[self.colour isEqual:@"blue"] ? NSColor.blueColor : NSColor.redColor setFill];
+	NSRectFill(NSMakeRect(300, 200, 40, 40));
+}
+- (NSPoint)at:(NSEvent *)e { return [self convertPoint:e.locationInWindow fromView:nil]; }
+- (void)tell:(NSString *)what { did(WINDOW_WROTE, [desk.drawn objectForKey:self], what); }
+- (void)mouseDown:(NSEvent *)e { from = [self at:e]; dragged = NO; }
+- (void)mouseDragged:(NSEvent *)e { dragged = YES; }
+- (void)mouseUp:(NSEvent *)e {
+	NSPoint p = [self at:e];
+	[self tell:dragged ? [NSString stringWithFormat:@"drag %.0f,%.0f %.0f,%.0f", from.x, from.y, p.x, p.y] : [NSString stringWithFormat:@"click %ld %.0f,%.0f", (long)e.clickCount, p.x, p.y]];
+}
+- (void)rightMouseDown:(NSEvent *)e { NSPoint p = [self at:e]; [self tell:[NSString stringWithFormat:@"right %.0f,%.0f", p.x, p.y]]; }
+- (void)scrollWheel:(NSEvent *)e { if (e.scrollingDeltaY != 0) [self tell:e.scrollingDeltaY > 0 ? @"up" : @"down"]; }
+- (void)updateTrackingAreas {
+	for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a];
+	[self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSMakeRect(300, 200, 40, 40) options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways owner:self userInfo:nil]];
+	[super updateTrackingAreas];
+}
+- (void)mouseEntered:(NSEvent *)e { [self tell:@"over"]; }
 @end
 
 @implementation Desk
@@ -124,6 +161,7 @@ static void did(int what, Thing *t, NSString *text) {
 
 - (NSView *)make:(Thing *)t {
 	NSString *k = t.kind;
+	if ([t.hint isEqual:@"canvas"]) return [[Canvas alloc] initWithFrame:NSMakeRect(0, 0, 520, 420)];
 	if ([t.hint hasPrefix:@"bare"]) {
 		Bare *b = [Bare new];
 		b.lost = [t.hint isEqual:@"bare, lost"];
@@ -201,6 +239,9 @@ static void did(int what, Thing *t, NSString *text) {
 		for (Thing *in in t.inside) [holds addObject:@[@(in.at), in.value]];
 		NSString *all = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:holds options:0 error:nil] encoding:NSUTF8StringEncoding];
 		if ([was.html isEqual:t.html]) [page evaluateJavaScript:[NSString stringWithFormat:@"hold(%@)", all] completionHandler:nil];
+	} else if ([v isKindOfClass:Canvas.class]) {
+		((Canvas *)v).colour = t.value;
+		v.needsDisplay = YES;
 	} else if ([v isKindOfClass:Bare.class]) {
 		v.accessibilityLabel = t.name;
 		((Bare *)v).text = [t.value mutableCopy];
@@ -248,7 +289,7 @@ static void did(int what, Thing *t, NSString *text) {
 		if (!v) [box addSubview:self.views[is] = v = [self make:t]];
 		[self fill:v with:t];
 		if ([t.hint isEqual:@"bare, hidden"]) { v.frame = NSMakeRect(-400, 8, 0, 0); continue; } // where nobody sees it
-		CGFloat high = [v isKindOfClass:NSScrollView.class] || [v isKindOfClass:WKWebView.class] ? v.frame.size.height : 24;
+		CGFloat high = [v isKindOfClass:NSScrollView.class] || [v isKindOfClass:WKWebView.class] || [v isKindOfClass:Canvas.class] ? v.frame.size.height : 24;
 		if (rows) [self list:((NSScrollView *)v).documentView of:rows];
 		if ([t.kind isEqual:@"group"]) high = [self draw:t.inside in:v as:is used:used];
 		v.frame = NSMakeRect(8, y, 520, high);
@@ -412,6 +453,13 @@ long window_held(void) {
 	malloc_statistics_t all;
 	malloc_zone_statistics(NULL, &all);
 	return all.blocks_in_use;
+}
+
+void window_nudge(void) {
+	CGPoint p = window_pointer();
+	CGEventRef e = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(p.x + 1, p.y), kCGMouseButtonLeft);
+	CGEventPost(kCGHIDEventTap, e);
+	CFRelease(e);
 }
 
 CGPoint window_pointer(void) {
