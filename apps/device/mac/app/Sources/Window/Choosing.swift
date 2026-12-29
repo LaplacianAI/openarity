@@ -1,14 +1,39 @@
 import SwiftUI
 
 extension Job {
-	var title: String { self == .hears ? "Hearing" : "Small decisions" }
+	var title: String {
+		switch self {
+		case .hears: "Hearing"
+		case .says: "Voice"
+		case .decides: "Small decisions"
+		}
+	}
 
 	/// What is told of those that are here, and of those that are not.
-	var here: String { self == .hears ? "what you say stays here" : "what is in front stays here" }
-	var away: String { self == .hears ? "what you say is sent there" : "your words, and names in front, are sent there" }
+	var here: String {
+		switch self {
+		case .hears: "what you say stays here"
+		case .says: "answers stay here"
+		case .decides: "what is in front stays here"
+		}
+	}
+
+	var away: String {
+		switch self {
+		case .hears: "what you say is sent there"
+		case .says: "answers are sent there"
+		case .decides: "your words, and names in front, are sent there"
+		}
+	}
 }
 
 extension Who {
+	/// Which row it is: several models of this Mac do the same job.
+	var row: String { id + (of ?? "") }
+
+	/// Whether it is the one that does a job.
+	func does(_ work: Work) -> Bool { id == work.by && (here != true || of == work.model) }
+
 	/// Its name inside a sentence.
 	var inside: String { at == true ? name.prefix(1).lowercased() + name.dropFirst() : name }
 }
@@ -21,10 +46,11 @@ struct Jobs: View {
 		if let now = model.core.shows.models {
 			Quietly("The thinking stays with your agents and your team’s models. These smaller jobs are yours to give to somebody.")
 			Rows {
-				ForEach([Job.hears, .decides].filter { now.of($0) != nil }, id: \.self) { job in
-					if job == .decides, now.hears != nil { Hair().padding(.leading, 13) }
+				let jobs = [Job.hears, .says, .decides].filter { now.of($0) != nil }
+				ForEach(jobs, id: \.self) { job in
+					if job != jobs.first { Hair().padding(.leading, 13) }
 					Button { model.page = .job(job) } label: {
-						Row(title: job.title, text: Self.says(now.of(job)!)) { Goes() }.contentShape(Rectangle())
+						Row(title: job.title, text: job == .says && now.reads != true ? "Answers are not read out" : Self.says(now.of(job)!)) { Goes() }.contentShape(Rectangle())
 					}
 					.buttonStyle(.plain)
 				}
@@ -35,8 +61,8 @@ struct Jobs: View {
 	}
 
 	static func says(_ work: Work) -> String {
-		guard let who = work.does else { return "nobody yet" }
-		return who.id == "rules" ? who.name : who.here == true ? "\(who.name), on this Mac" : who.name + (work.model.map { ", \($0)" } ?? "")
+		guard let who = work.who.first(where: { $0.does(work) }) ?? work.does else { return "nobody yet" }
+		return who.id == "rules" || who.name.hasSuffix("macOS") ? who.name : who.here == true ? "\(who.name), on this Mac" : who.name + (work.model.map { ", \($0)" } ?? "")
 	}
 }
 
@@ -48,32 +74,70 @@ struct Could: View {
 	var body: some View {
 		Back(to: "Models", at: job.title) { model.page = .models }
 		if let now = model.core.shows.models, let work = now.of(job) {
-			if job == .hears {
+			switch job {
+			case .hears:
 				Rows { Row(title: "You speak", text: "") { Speaks(now: now) { model.core.does(Does(.speak, text: $0)) } } }
-			} else {
+			case .says:
+				Rows { Row(title: "Read answers out", text: "Those to what you say aloud. What you type is answered on the screen.") { Switch(on: now.reads == true, label: "Read answers out") { model.core.does(Does(.read, yes: $0)) } } }
+			case .decides:
 				Quietly("Does your window go along with what you say? Do you have to be asked about a button that no rule knows? What a rule asks about is always asked.")
 			}
 			let here = work.who.filter { $0.here == true }, away = work.who.filter { $0.here != true }
-			if !here.isEmpty {
-				Rows(title: "On this Mac", small: job.here) {
-					ForEach(here) { who in
-						if who.id != here.first?.id { Hair().padding(.leading, 41) }
-						Button { model.core.does(Does(.pick, by: who.id, for: job)) } label: { Row1(who: who, work: work) { EmptyView() } }
-							.buttonStyle(.plain).accessibilityAddTraits(who.id == work.by ? .isSelected : [])
-					}
-				}
-			}
-			Rows(title: "In the cloud", small: job.away) {
-				ForEach(away) { who in
-					if who.id != away.first?.id { Hair().padding(.leading, 41) }
-					Button { model.page = .who(who.id, for: job) } label: {
-						Row1(who: who, work: work) {
-							if who.key == true || who.at == true { Goes() } else { Text("Add key").font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(minHeight: 28).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.button)).overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.edge)) }
+			let last = here.last { $0.id != "rules" } // of the models: what else there is stands after it
+			Group {
+				if !here.isEmpty {
+					Rows(title: "On this Mac", small: job.here) {
+						ForEach(here, id: \.row) { who in
+							if who.row != here.first?.row { Hair().padding(.leading, 41) }
+							Button { opens(who) } label: {
+								Row1(who: who, work: work) { if who.gets == true { Pill("Get") } else if job == .says || who.of != nil { Goes() } }
+							}
+							.buttonStyle(.plain).accessibilityAddTraits(who.does(work) ? .isSelected : [])
+							if now.shelf == true, job != .says, who.row == last?.row {
+								Hair().padding(.leading, 41)
+								Button { model.page = .look(job) } label: {
+									Row1(who: Who(id: "hugging face", name: "From Hugging Face", says: job == .hears ? "any Whisper file that runs here" : "any model that gives chances"), work: work) { Goes() }
+								}
+								.buttonStyle(.plain)
+							}
 						}
 					}
-					.buttonStyle(.plain).accessibilityAddTraits(who.id == work.by ? .isSelected : [])
+				}
+				Rows(title: "In the cloud", small: job.away) {
+					ForEach(away) { who in
+						if who.id != away.first?.id { Hair().padding(.leading, 41) }
+						Button { model.page = .who(who.id, for: job) } label: {
+							Row1(who: who, work: work) {
+								if who.key == true || who.at == true { Goes() } else { Pill("Add key") }
+							}
+						}
+						.buttonStyle(.plain).accessibilityAddTraits(who.id == work.by ? .isSelected : [])
+					}
 				}
 			}
+			.opacity(job == .says && now.reads != true ? 0.55 : 1)
+		}
+	}
+
+	/// One of this Mac is chosen at once where it comes with this app, and is tried first where
+	/// they got it, or could.
+	private func opens(_ who: Who) {
+		if let of = who.of {
+			model.page = .mine(of, for: job)
+		} else if job == .says {
+			model.page = .who(who.id, for: job)
+		} else {
+			model.core.does(Does(.pick, by: who.id, for: job))
+		}
+	}
+
+	/// What a row offers, which is pressed with the row.
+	private struct Pill: View {
+		let text: String
+		init(_ text: String) { self.text = text }
+		var body: some View {
+			Text(text).font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(minHeight: 28)
+				.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.button)).overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.edge))
 		}
 	}
 
@@ -83,14 +147,14 @@ struct Could: View {
 		let work: Work
 		@ViewBuilder let control: Control
 
-		private var on: Bool { who.id == work.by }
+		private var on: Bool { who.does(work) }
 
 		var body: some View {
 			HStack(spacing: 12) {
 				Circle().strokeBorder(on ? Look.mint : Look.edge, lineWidth: on ? 5 : 1.5).frame(width: 16, height: 16).accessibilityHidden(true)
 				VStack(alignment: .leading, spacing: 1) {
 					Text(who.name).fontWeight(.medium)
-					Text(who.says).font(.small12).foregroundStyle(Look.dim)
+					Text(who.says).font(.small12).foregroundStyle(who.failed == true ? Look.wrong : Look.dim)
 					if on, let why = work.why { Text(why).font(.small12).foregroundStyle(Look.wrong) }
 				}
 				.fixedSize(horizontal: false, vertical: true)
@@ -113,8 +177,13 @@ struct Draft: Equatable {
 	var key = ""
 	var place = ""
 	var model = ""
-	/// They write the model's name themselves, and do not choose it from a list.
+	var voice = ""
+	/// They write the model's name, or the voice's, themselves, and do not choose it from a list.
 	var names = false
+	var namesVoice = false
+
+	/// The model as the program beneath is told it, with its voice after it.
+	func which(_ who: Who) -> String { voice.isEmpty ? model : "\(model.isEmpty ? who.models?.first ?? "" : model) \(voice)" }
 
 	/// Whether that one can be tried with it.
 	func opens(_ who: Who) -> Bool {
@@ -160,11 +229,18 @@ struct One: View {
 		Back(to: job.title, at: who?.name ?? "") { model.page = .job(job) }
 			.onAppear {
 				draft.place = who?.where ?? ""
-				if work?.by == id { draft.model = work?.model ?? "" }
+				if work?.by == id, let model = work?.model {
+					let parts = model.split(separator: " ", maxSplits: job == .says ? 1 : 0).map(String.init)
+					(draft.model, draft.voice) = (parts.first ?? "", parts.dropFirst().first ?? "")
+				}
 				if who?.open == true { model.core.does(Does(.has, by: id)) }
 			}
 			.onDisappear { ends() }
-		if let now, let work, let who {
+		if let work, let who, who.here == true {
+			Rows { Row(title: who.name, text: who.says) { EmptyView() } }
+			Quietly("macOS has more voices, and better ones, in System Settings under Accessibility. The one you choose there for a language speaks here.")
+			TryCard(job: job, try: ours, ready: true, uses: work.by == id ? nil : "these", begins: tries, ends: ends, allows: {}, use: use)
+		} else if let now, let work, let who {
 			Rows {
 				if let wants = who.wants {
 					Field(name: wants, hint: who.at == true ? "gateway.example.com" : "", text: $draft.place, does: gives)
@@ -187,15 +263,10 @@ struct One: View {
 					}
 				}
 				Hair().padding(.leading, 13)
-				if who.lists, !draft.names {
-					Row(title: "Model", text: "") { Has(who: who, chosen: chosen, model: $draft.model, names: $draft.names) }
-				} else {
-					Field(name: "Model", hint: "its name there", text: Binding(get: { draft.model }, set: { (draft.model, draft.names) = ($0, true) }), does: {}) {
-						if who.lists {
-							Button { (draft.model, draft.names) = ("", false) } label: { Image(systemName: "list.bullet").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
-								.buttonStyle(.plain).foregroundStyle(Look.dim).help("Choose from a list").accessibilityLabel("Choose from a list")
-						}
-					}
+				Which(title: "Model", hint: "its name there", usual: who.at == true ? "" : who.models?.first ?? "", all: (who.models ?? []).map { AVoice(id: $0, name: $0) }, others: (who.others ?? []).map { AVoice(id: $0, name: $0) }, at: who.inside, chosen: $draft.model, names: $draft.names)
+				if job == .says, who.voiced != true {
+					Hair().padding(.leading, 13)
+					Which(title: "Voice", hint: "its name there", usual: "", all: [AVoice(id: "", name: "The usual one")] + voices(who), others: [], at: who.inside, chosen: $draft.voice, names: $draft.namesVoice)
 				}
 				if job == .hears {
 					Hair().padding(.leading, 13)
@@ -205,18 +276,20 @@ struct One: View {
 				}
 			}
 			Quietly(says(who, work))
-			TryCard(job: job, try: ours, ready: draft.opens(who), uses: uses ? nil : who.inside, begins: tries, ends: ends, allows: { model.core.does(Does(.mic)) }) {
-				model.core.does(Does(.pick, text: draft.model, by: id, for: job))
-				model.page = .job(job)
-			}
+			TryCard(job: job, try: ours, ready: draft.opens(who), uses: uses ? nil : who.inside, begins: tries, ends: ends, allows: { model.core.does(Does(.mic)) }, use: use)
 		}
 	}
 
-	/// The model as it is shown: with none named it is the usual one. No gateway has one.
-	private var chosen: String { draft.model.isEmpty ? who?.at == true ? "" : who?.models?.first ?? "" : draft.model }
+	private var which: String { who.map(draft.which) ?? "" }
+	/// The voices that speak by the model that stands here.
+	private func voices(_ who: Who) -> [AVoice] {
+		let model = draft.model.isEmpty ? who.models?.first : draft.model
+		return (who.voices ?? []).filter { $0.of == nil || $0.of == model }
+	}
+
 	/// The try, if it is of what stands here.
-	private var ours: Try? { now?.try.flatMap { $0.for == job && $0.by == id && ($0.model ?? "") == draft.model && who.map(draft.told) == true ? $0 : nil } }
-	private var uses: Bool { work?.by == id && (work?.model ?? "") == draft.model }
+	private var ours: Try? { now?.try.flatMap { $0.for == job && $0.by == id && ($0.model ?? "") == which && who.map(draft.told) == true ? $0 : nil } }
+	private var uses: Bool { work?.by == id && (work?.model ?? "") == which }
 
 	private func gives() {
 		guard let who else { return }
@@ -225,7 +298,12 @@ struct One: View {
 
 	private func tries() {
 		gives()
-		model.core.does(Does(.try, text: draft.model, yes: true, by: id, for: job))
+		model.core.does(Does(.try, text: which, yes: true, by: id, for: job))
+	}
+
+	private func use() {
+		model.core.does(Does(.pick, text: which, by: id, for: job))
+		model.page = .job(job)
 	}
 
 	private func ends() {
@@ -234,35 +312,57 @@ struct One: View {
 
 	private func says(_ who: Who, _ work: Work) -> String {
 		let kept = who.key == true ? "Your key is in your Keychain. " : "Your key goes into your Keychain. "
-		guard let here = work.who.first(where: { $0.here == true && $0.id != "rules" }) else {
-			return kept + (job == .hears ? "Where \(who.inside) does not answer in 2 s, the bubble says so." : "Where \(who.inside) does not answer, you are asked a little more often.")
+		let here = work.who.first { $0.here == true && $0.id != "rules" }
+		let then = switch job {
+		case .hears: here.map { "If \(who.inside) does not answer in 2 s, \($0.name) on this Mac steps in, and the bubble says so." } ?? "Where \(who.inside) does not answer in 2 s, the bubble says so."
+		case .says: here == nil ? "Where \(who.inside) does not answer in 2 s, the answer is on the screen." : "If \(who.inside) does not answer in 2 s, or has no voice for a language, a voice of macOS speaks."
+		case .decides: here.map { "If \(who.inside) takes long, \($0.name) on this Mac is asked too, and the first answer counts." } ?? "Where \(who.inside) does not answer, you are asked a little more often."
 		}
-		return kept + (job == .hears ? "If \(who.inside) does not answer in 2 s, \(here.name) on this Mac steps in, and the bubble says so." : "If \(who.inside) takes long, \(here.name) on this Mac is asked too, and the first answer counts.")
+		return kept + then
 	}
 }
 
-/// Has is which models somebody has at the moment: those that do the job, what else there is,
-/// and any other by its name.
-private struct Has: View {
-	let who: Who
-	let chosen: String
-	@Binding var model: String
+/// Which is a model or a voice of somebody: one from a list of what there is at the moment, or
+/// any by its name.
+private struct Which: View {
+	let title: String
+	let hint: String
+	/// The one that is taken where they choose none, or nothing.
+	let usual: String
+	let all: [AVoice]
+	/// What else there is, which may not do the job.
+	let others: [AVoice]
+	let at: String
+	@Binding var chosen: String
 	@Binding var names: Bool
 
+	private var now: String { chosen.isEmpty ? usual : chosen }
+	private var lists: Bool { !all.isEmpty || !others.isEmpty }
+	private var says: String { (all + others).first { $0.id == now }?.name ?? (now.isEmpty ? "Choose one" : now) }
+
 	var body: some View {
-		Picks(says: chosen.isEmpty ? "Choose one" : chosen) {
-			if let models = who.models, !models.isEmpty { list(models) }
-			if let others = who.others, !others.isEmpty {
-				SwiftUI.Menu("Others at \(who.inside)") { list(others) }
+		if lists, !names {
+			Row(title: title, text: "") {
+				Picks(says: says) {
+					if !all.isEmpty { list(all) }
+					if !others.isEmpty { SwiftUI.Menu("Others at \(at)") { list(others) } }
+					Divider()
+					Button("Another name…") { (chosen, names) = ("", true) }
+				}
+				.accessibilityLabel("\(title) \(says)")
 			}
-			Divider()
-			Button("Another name…") { (model, names) = ("", true) }
+		} else {
+			Field(name: title, hint: hint, text: Binding(get: { chosen }, set: { (chosen, names) = ($0, true) }), does: {}) {
+				if lists {
+					Button { (chosen, names) = ("", false) } label: { Image(systemName: "list.bullet").font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
+						.buttonStyle(.plain).foregroundStyle(Look.dim).help("Choose from a list").accessibilityLabel("Choose from a list")
+				}
+			}
 		}
-		.accessibilityLabel("Model \(chosen)")
 	}
 
-	private func list(_ all: [String]) -> some View {
-		Picker("Model", selection: Binding(get: { chosen }, set: { model = $0 })) { ForEach(all, id: \.self) { Text($0).tag($0) } }.pickerStyle(.inline).labelsHidden()
+	private func list(_ all: [AVoice]) -> some View {
+		Picker(title, selection: Binding(get: { now }, set: { chosen = $0 })) { ForEach(all) { Text($0.name).tag($0.id) } }.pickerStyle(.inline).labelsHidden()
 	}
 }
 
@@ -288,7 +388,7 @@ struct TryCard: View {
 					case .well: Image(systemName: "checkmark.circle").foregroundStyle(Look.mint)
 					case .late: Image(systemName: "exclamationmark.triangle").foregroundStyle(Look.late)
 					case .not: Image(systemName: "xmark.circle").foregroundStyle(Look.wrong)
-					case .on, .listens, nil: EmptyView()
+					case .on, .listens, .speaks, nil: EmptyView()
 					}
 					VStack(alignment: .leading, spacing: 2) {
 						Text(title).fontWeight(.medium)
@@ -296,14 +396,14 @@ struct TryCard: View {
 					}
 					.fixedSize(horizontal: false, vertical: true)
 					Spacer(minLength: 0)
-					if went == .listens { Wave(color: Look.mint).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 } }
+					if went == .listens || went == .speaks { Wave(color: Look.mint).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 } }
 				}
 				.accessibilityElement(children: .combine)
 				HStack(spacing: 8) {
 					switch went {
-					case .on, .listens: Button("Stop", action: ends).buttonStyle(WindowButton())
+					case .on, .listens, .speaks: Button("Stop", action: ends).buttonStyle(WindowButton())
 					case .well, .late, .not, nil:
-						Button(action: begins) { Label(went == nil ? "Try it" : "Try again", systemImage: job == .hears ? "mic" : "play") }.buttonStyle(WindowButton(main: went == nil)).disabled(!ready)
+						Button(action: begins) { Label(went == nil ? (job == .says ? "Listen" : "Try it") : (job == .says ? "Listen again" : "Try again"), systemImage: job == .hears ? "mic" : job == .says ? "speaker.wave.2" : "play") }.buttonStyle(WindowButton(main: went == nil)).disabled(!ready)
 					}
 					if `try`?.do == Does.Deed.mic.rawValue { Button("Open System Settings", action: allows).buttonStyle(WindowButton()) }
 					Spacer(minLength: 0)
@@ -320,22 +420,31 @@ struct TryCard: View {
 		}
 	}
 
+	private var quoted: String { `try`?.title.map { "“\($0)”" } ?? "" }
+
 	private var title: String {
-		switch went {
-		case nil: job == .hears ? "Try it with your own voice first" : "Try it first"
-		case .on: "One moment…"
-		case .listens: `try`?.title.map { "“\($0)”" } ?? "Say something"
-		case .well, .late: job == .hears ? "“\(`try`?.title ?? "")”" : `try`?.title ?? ""
-		case .not: "It did not work"
+		switch (went, job) {
+		case (nil, .hears): "Try it with your own voice first"
+		case (nil, .says): "Listen to it first"
+		case (nil, .decides): "Try it first"
+		case (.on, _): "One moment…"
+		case (.listens, _): quoted.isEmpty ? "Say something" : quoted
+		case (.speaks, _): quoted
+		case (.well, .decides), (.late, .decides): `try`?.title ?? ""
+		case (.well, _), (.late, _): quoted
+		case (.not, _): "It did not work"
 		}
 	}
 
 	private var text: String {
-		switch went {
-		case nil: job == .hears ? "You see what it hears, and how long it takes. Your agents are told none of it." : "It is asked about a window that is made up, and you see how long it takes."
-		case .on: ""
-		case .listens: `try`?.title == nil ? "Such as: reply to Priya that Friday works." : ""
-		case .well, .late, .not: `try`?.text ?? ""
+		switch (went, job) {
+		case (nil, .hears): "You see what it hears, and how long it takes. Your agents are told none of it."
+		case (nil, .says): "It says a sentence, and you see how soon it begins."
+		case (nil, .decides): "It is asked about a window that is made up, and you see how long it takes."
+		case (.on, _): `try`?.text ?? ""
+		case (.speaks, _): ""
+		case (.listens, _): quoted.isEmpty ? "Such as: reply to Priya that Friday works." : ""
+		case (.well, _), (.late, _), (.not, _): `try`?.text ?? ""
 		}
 	}
 }
@@ -371,7 +480,7 @@ struct Speaks: View {
 }
 
 /// A menu, as a button of this window.
-private struct Picks<Content: View>: View {
+struct Picks<Content: View>: View {
 	let says: String
 	@ViewBuilder let content: Content
 
@@ -387,7 +496,7 @@ private struct Picks<Content: View>: View {
 }
 
 /// A name, and what they write beside it.
-private struct Field<Control: View>: View {
+struct Field<Control: View>: View {
 	let name: String
 	let hint: String
 	@Binding var text: String
@@ -427,7 +536,7 @@ extension Field where Control == EmptyView {
 }
 
 /// The way back, and where they are.
-private struct Back: View {
+struct Back: View {
 	let to: String
 	let at: String
 	let goes: () -> Void
@@ -451,12 +560,12 @@ private struct Back: View {
 }
 
 /// That a row leads somewhere.
-private struct Goes: View {
+struct Goes: View {
 	var body: some View { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.dim).accessibilityHidden(true) }
 }
 
 /// Something that is said in a page beside its rows.
-private struct Quietly: View {
+struct Quietly: View {
 	let text: String
 	init(_ text: String) { self.text = text }
 	var body: some View { Text(text).font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }

@@ -5,7 +5,10 @@ import (
 	"os/exec"
 	"sync/atomic"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	ofmac "github.com/LaplacianAI/openarity/apps/device/mac/hands"
 	"github.com/LaplacianAI/openarity/apps/device/mac/sound"
@@ -18,7 +21,10 @@ func (mac) Hands() (on act.Computer, done func()) {
 }
 
 // Microphone is this Mac's. It is off until somebody listens.
-func (mac) Microphone() speech.Microphone { return sound.Microphone{} }
+func (mac) Microphone() speech.Microphone { return &sound.Microphone{} }
+
+// Voice is that of macOS, out of the loudspeaker that is chosen there.
+func (mac) Voice() (providers.Voices, speech.Speaker) { return sound.Voice{}, &sound.Speaker{} }
 
 func (mac) Allowed() bool { return ofmac.Allowed() }
 
@@ -33,6 +39,15 @@ func (mac) Allow(ctx context.Context) error {
 		return nil
 	}
 	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Run()
+}
+
+// memory is how much this Mac has, in bytes.
+func memory() int64 {
+	n, err := unix.SysctlUint64("hw.memsize")
+	if err != nil {
+		return 8 << 30 // none has less
+	}
+	return int64(n) //nolint:gosec // no Mac has as much
 }
 
 // withHands has something done beside macOS's own loop, which hands need.

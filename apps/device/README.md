@@ -29,6 +29,15 @@ talk. To a question you say yes, no, or what to change. “Go ahead”, “do it
 button says are a yes too. “Okay” and “yeah” count only with one of these beside them, as
 you may be saying them to somebody else.
 
+What an agent answers to something you said aloud is read out to you while it writes it: the
+first three sentences, and the rest is on the screen. It is silent as soon as you talk. Where
+that was only a door, it goes on where it was. “Stop” ends it, and what agents do on your Mac as
+well. It does not hear itself: macOS takes its voice out of what the microphone hears. With
+several loudspeakers at once macOS cannot, so there it hears only what ends it while it reads,
+such as “stop” or “mute”. What you type is answered on the screen alone, and nothing is read out
+any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
+it off, or choose another voice.
+
 Muted means that the microphone is off. It is so each time the app starts, and from when you
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
@@ -45,22 +54,31 @@ Together they take about 1.5 GB of memory, and neither comes where less than 2 G
 disk would stay free. To be rid of them, quit Openarity and remove that folder; they come
 again with the next start.
 
-Who does these two jobs is yours to choose, in Settings under Models:
+Who does these two jobs, and who reads out, is yours to choose, in Settings under Models:
 
-| | Hearing | Small decisions |
-| --- | --- | --- |
-| On your Mac | Whisper small | qev 0.8B, or rules alone |
-| Elsewhere | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together | TypeSafe, Ollama, Cloudflare |
-| Where you say | your gateway, such as LiteLLM or OmniRoute | your gateway |
-| What it gets to know | the sound while you talk, and if you allow that names from your window and of your agents | what you said, the app, its window's title and eight names in it, or a button's name |
+| | Hearing | Voice | Small decisions |
+| --- | --- | --- | --- |
+| On your Mac | Whisper small, Whisper large v3 turbo, or another from Hugging Face | those of macOS | qev 0.8B, Kev 4B, another from Hugging Face, or rules alone |
+| Elsewhere | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together | Sarvam AI, Deepgram, ElevenLabs, Groq, Together | TypeSafe, Ollama, Cloudflare |
+| Where you say | your gateway, such as LiteLLM or OmniRoute | your gateway | your gateway |
+| What it gets to know | the sound while you talk, and if you allow that names from your window and of your agents | the sentences that are read out | what you said, the app, its window's title and eight names in it, or a button's name |
 
 You give a key, which goes into your Keychain and into no file, and try it with your own
 voice before you use it. Which models there are the app asks whoever you gave a key to, so a
-new one is there to choose the day it comes out. Some do not tell: any model can be chosen
-by its name, too. Where one does not hear you within 2 seconds, or decides too late, your Mac
+new one is there to choose the day it comes out. Some do not tell: any model, and any
+voice, can be chosen by its name, too. Where one does not hear you within 2 seconds, or decides too late, your Mac
 does it, and the bubble says so once. English suits Whisper small well. For Tamil, Hindi and
 others, also mixed with English, say in Settings what you speak, and try one that is made
 for that.
+
+**From Hugging Face** you write a name, an address or a few words, such as “whisper tamil”.
+Before anything comes you are told whether it runs on your Mac, what it takes, and its licence.
+Hearing runs Whisper files made for whisper.cpp, which are called `ggml-….bin`, and small
+decisions run GGUF files of models that give chances. What wants you to agree to its terms there
+first cannot be had. One comes once, goes on where it stopped, and has to match the fingerprint
+that Hugging Face gives. An engine of its own opens it, and never the app itself. You try it
+before you use it, as a bigger one hears more and takes longer: on an M1 Whisper large v3 turbo
+took 1.2 seconds for a sentence, and Whisper small 0.2.
 
 The same without a window, in a terminal:
 

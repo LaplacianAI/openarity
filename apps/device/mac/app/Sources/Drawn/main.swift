@@ -19,7 +19,7 @@ let acme = Linked(server: "https://openarity.example.com", team: "Acme", person:
 	return model
 }
 
-func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> Models {
+func models(hears: String = "here", why: String? = nil, says: String = "here", reads: Bool = true, try is: Try? = nil) -> Models {
 	Models(
 		hears: Work(by: hears, model: hears == "here" ? nil : "whisper-1", ms: 310, why: why, who: [
 			Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
@@ -37,8 +37,29 @@ func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> M
 			Who(id: "cloudflare", name: "Cloudflare", says: "Clef", models: ["clef"], key: true, last: "77ab", wants: "Account ID", where: "0a1b2c3d"),
 			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", models: ["clef-2"], others: ["gpt-6"], wants: "Address", where: "https://gateway.example.com", at: true),
 		]),
+		says: Work(by: says, ms: 90, who: [
+			Who(id: "here", name: "Voices of macOS", says: "Rishi for English, Vani for Tamil", here: true),
+			Who(id: "sarvam", name: "Sarvam AI", says: "Bulbul v4: Tamil, Hindi, English (India) and eight more", models: ["bulbul:v4-flash"], key: true, last: "3f2a"),
+			Who(id: "deepgram", name: "Deepgram", says: "Aura-2: English and six more", models: ["aura-2"], voiced: true),
+			Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2: Tamil, Hindi, English and more", models: ["eleven_multilingual_v2", "eleven_v4"], voices: [AVoice(id: "x7", name: "Sam’s own")], key: true, last: "77ab"),
+			Who(id: "groq", name: "Groq", says: "Orpheus: English", models: ["canopylabs/orpheus-v1-english"]),
+			Who(id: "together", name: "Together", says: "Kokoro: English, Hindi and six more", models: ["hexgrad/Kokoro-82M"]),
+			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", wants: "Address", at: true),
+		]), reads: reads,
 		speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], try: `is`
 	)
+}
+
+let turbo = "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin"
+
+/// The same with models that they got from Hugging Face, or could.
+func theirs(look: Search? = nil, try is: Try? = nil, _ change: (inout Who) -> Void = { $0.gets = true }) -> Models {
+	var all = models(try: `is`)
+	var own = Who(id: "here", name: "Whisper large v3 turbo", says: "874 MB", here: true, of: turbo, page: "https://huggingface.co/ggerganov/whisper.cpp", licence: "mit")
+	change(&own)
+	all.hears?.who.insert(own, at: 1)
+	(all.shelf, all.look) = (true, look)
+	return all
 }
 
 @MainActor func typing(_ m: Model, _ text: String = "") -> Model {
@@ -181,6 +202,38 @@ try MainActor.assumeIsolated {
 				one("gateway", .decides, nil)
 			}
 		}, "models-one", dark: dark, to: folder)
+		let voice = { (id: String, t: Try?) in Settings(model: with(.who(id, for: .says)) { $0.models = models(try: t) }).frame(width: 690, height: 430) }
+		try draw(HStack(alignment: .top, spacing: 24) {
+			VStack(spacing: 24) {
+				Settings(model: with(.models) { $0.models = models(reads: false) }).frame(width: 690, height: 430)
+				Settings(model: with(.job(.says)) { $0.models = models() }).frame(width: 690, height: 660)
+			}
+			VStack(spacing: 24) {
+				voice("here", nil)
+				voice("elevenlabs", Try(for: .says, by: "elevenlabs", went: .speaks, title: "This is how your agents sound."))
+				voice("sarvam", Try(for: .says, by: "sarvam", went: .well, title: "உங்கள் முகவர்கள் இப்படித்தான் பேசுவார்கள்.", text: "It began after 0.6 s."))
+			}
+		}, "models-voice", dark: dark, to: folder)
+		let found = { (l: Search?) in Settings(model: with(.look(.hears)) { $0.models = theirs(look: l) }).frame(width: 690, height: 430) }
+		let mine = { (of: String, change: (inout Who) -> Void, t: Try?) in Settings(model: with(.mine(of, for: .hears)) { $0.models = theirs(try: t, change) }).frame(width: 690, height: 430) }
+		try draw(HStack(alignment: .top, spacing: 24) {
+			VStack(spacing: 24) {
+				Settings(model: with(.job(.hears)) { $0.models = theirs { $0.comes = true; $0.says = "437 of 874 MB" } }).frame(width: 690, height: 560)
+				found(nil)
+				found(Search(for: .hears, text: "whisper tamil fast", went: .well, names: ["shiyammm/whisper-tamil-medium-ggml", "Pomni/whisper-tamil-small-ggml-allquants", "ceylonailabs/whisper-small-tamil-ggml"], with: "whisper tamil"))
+			}
+			VStack(spacing: 24) {
+				found(Search(for: .hears, text: "somebody/whisper-tamil-ggml", went: .well, of: "somebody/whisper-tamil-ggml/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/somebody/whisper-tamil-ggml", files: [.init(id: "somebody/whisper-tamil-ggml/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB"), .init(id: "b", name: "ggml-model-q5_0.bin", size: "539 MB")]))
+				found(Search(for: .hears, text: "vasista22/whisper-tamil-medium", went: .not, why: "It has PyTorch files. Hearing runs Whisper files made for whisper.cpp, which are called ggml-….bin."))
+				found(Search(for: .hears, text: "ggerganov/whisper.cpp", went: .on))
+			}
+			VStack(spacing: 24) {
+				mine(turbo, { $0.gets = true }, nil)
+				mine(turbo, { $0.comes = true; $0.says = "437 of 874 MB. It goes on once there is internet" }, nil)
+				mine(turbo, { $0.comes = true; $0.failed = true; $0.says = "There is not enough room on the disk: it takes 874 MB, and 2 GB have to stay free." }, nil)
+				mine(turbo, { _ in }, Try(for: .hears, by: "here", model: turbo, went: .late, title: "Reply to Priya that Friday works for me", text: "Heard in 1.9 s. Your agents start that much later."))
+			}
+		}, "models-own", dark: dark, to: folder)
 	}
 	print("drawn to \(folder.path)")
 }

@@ -123,9 +123,10 @@ func TestAFileIsGotOnce(t *testing.T) {
 			}
 		}
 	}
-	again, err := s.from().get(t.Context(), file, folder, func(int64, error) { t.Error("told of what is there already") })
-	if err != nil || again != path || len(s.asked) != 1 {
-		t.Errorf("the second time it is %s (%v), after %d requests, want %s after the first alone", again, err, len(s.asked), path)
+	var told []int64
+	again, err := s.from().get(t.Context(), file, folder, func(at int64, _ error) { told = append(told, at) })
+	if err != nil || again != path || len(s.asked) != 1 || !slices.Equal(told, []int64{file.Size}) {
+		t.Errorf("the second time it is %s (%v), after %d requests, and %v bytes are said to be there; want %s after the first alone", again, err, len(s.asked), told, path)
 	}
 }
 
@@ -393,28 +394,51 @@ func TestADiskIsNotFilledUp(t *testing.T) {
 	}
 }
 
-// Each version takes as much as the one before.
-func TestOldVersionsGo(t *testing.T) {
+// What is on no list goes, as another version that an older app of ours had. What they got
+// themselves stays, also where not all of it is there yet, and so does what is not ours.
+func TestWhatIsOnNoListGoes(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
-	stay := []string{"another.gguf", "0123456789ab-another.gguf", "choices.json"}
-	for _, name := range append([]string{"0123456789ab-a model.gguf", "ba9876543210-a model.gguf.part"}, stay...) {
+	comes := of([]byte("another"))
+	comes.Name = "in/another.gguf"
+	names := []string{file.Sum[:12] + "-a model.gguf", "0123456789ab-a model.gguf", "ba9876543210-a model.gguf.part", comes.Sum[:12] + "-another.gguf.part", "another.gguf", "choices.json", "0123456789ab"}
+	for _, name := range names {
 		if err := os.WriteFile(filepath.Join(folder, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := (&shelf{ways: []way{whole}}).from().get(t.Context(), file, folder, nobody); err != nil {
+	left := func() (all []string) {
+		is, _ := os.ReadDir(folder)
+		for _, e := range is {
+			all = append(all, e.Name())
+		}
+		return all
+	}
+	same := file // in the repository of somebody else, who calls it a little differently
+	same.Repo, same.Name = "somebody/else", strings.ToUpper(file.Name)
+	for _, keep := range [][]File{{file, comes}, {same, comes}} {
+		want := []string{"0123456789ab", names[0], names[3], "another.gguf", "choices.json"}
+		if err := Tidy(folder, keep); err != nil {
+			t.Error(err)
+		}
+		if slices.Sort(want); !slices.Equal(left(), want) {
+			t.Errorf("with %q the folder has %q, want %q", keep[0].Repo, left(), want)
+		}
+	}
+	for range 2 { // also where they are gone already
+		if err := Tidy(folder, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	if want := []string{"0123456789ab", "another.gguf", "choices.json"}; !slices.Equal(left(), want) {
+		t.Errorf("without them it has %q, want %q", left(), want)
+	}
+	stays := filepath.Join(folder, names[0])
+	if err := errors.Join(os.Mkdir(stays, 0o700), os.WriteFile(filepath.Join(stays, "x"), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	all, _ := os.ReadDir(folder)
-	for _, is := range all {
-		got = append(got, is.Name())
-	}
-	want := append([]string{file.Sum[:12] + "-" + file.Name}, stay...)
-	slices.Sort(want)
-	if slices.Sort(got); !slices.Equal(got, want) {
-		t.Errorf("the folder has %q, want %q", got, want)
+	if err := Tidy(folder, nil); err == nil {
+		t.Error("nobody is told that one takes its room still")
 	}
 }
 
@@ -443,3 +467,36 @@ func TestTheyAreToldHowMuchIsThere(t *testing.T) {
 type reader func([]byte) (int, error)
 
 func (r reader) Read(p []byte) (int, error) { return r(p) }
+
+// Two who want the same file have it one after the other, and it comes once.
+func TestOneFileComesOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		slow := func(r *http.Request, from int) (*http.Response, error) {
+			time.Sleep(time.Second)
+			return whole(r, from)
+		}
+		s, folder := &shelf{ways: []way{slow}}, t.TempDir()
+		w := s.from()
+		got := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := w.get(t.Context(), file, folder, nobody)
+				got <- err
+			}()
+		}
+		if err := errors.Join(<-got, <-got); err != nil {
+			t.Error(err)
+		}
+		if len(s.asked) != 1 {
+			t.Errorf("it was asked for %d times", len(s.asked))
+		}
+		over, end := context.WithCancel(t.Context())
+		end()
+		is, _ := one.LoadOrStore(file.In(folder), make(chan struct{}, 1))
+		is.(chan struct{}) <- struct{}{} //nolint:forcetypeassert,errcheck // it is one
+		if _, err := w.get(over, file, folder, nobody); !errors.Is(err, context.Canceled) {
+			t.Errorf("whoever wants it no more waits: %v", err)
+		}
+	})
+}

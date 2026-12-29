@@ -271,6 +271,7 @@ func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (
 	case err != nil:
 		return a, err
 	case a.Said != "":
+		w.aloud = a.Aloud
 		return a, otherWords(a.Said)
 	case !a.Yes:
 		return a, errRefused

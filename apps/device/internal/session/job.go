@@ -236,7 +236,7 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:
-		w := &words{key: agents.NewKey(), text: r.Text + noYes, theirs: r.Text, app: j.w.App(), bot: j.s.botOf(j)}
+		w := &words{key: agents.NewKey(), text: r.Text + noYes, theirs: r.Text, said: saidIf(r.Aloud), app: j.w.App(), bot: j.s.botOf(j)}
 		j.failed, j.heard = saidElse, w.key
 		j.say(w)
 	case act.Refused:

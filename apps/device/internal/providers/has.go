@@ -26,6 +26,7 @@ func (s *Set) Has(ctx context.Context, c Chosen, id string) ([]offer.Model, erro
 var hints = map[Job]*regexp.Regexp{
 	Hears:   regexp.MustCompile(`(?i)whisper|transcri|scribe|parakeet|canary|voxtral|nova-?\d|saaras|speech-to-text|(?:^|[^a-z])(?:asr|stt)(?:[^a-z]|$)`),
 	Decides: regexp.MustCompile(`(?i)decision|system-?one|(?:^|[^a-z])(?:jev|clef|kev|qev|laya)(?:[^a-z]|$)`),
+	Says:    regexp.MustCompile(`(?i)orpheus|kokoro|bulbul|aura-?\d|eleven_|speech-\d|text-to-speech|(?:^|[^a-z])(?:tts|voice|piper|sonic)(?:[^a-z]|$)`),
 }
 
 // named is whether something can be the name of a model: it goes into a request, and on show.
@@ -52,4 +53,14 @@ func Models(job Job, known []string, has []offer.Model) (models, others []string
 		}
 	}
 	return models, others
+}
+
+// Speakers are the voices that one speaks with, as far as it tells.
+func Speakers(has []offer.Model) (all []offer.Model) {
+	for _, v := range has {
+		if v.For == offer.AVoice {
+			all = append(all, v)
+		}
+	}
+	return all
 }

@@ -24,7 +24,7 @@ func (m model) now() (f *far[understand.Model], here bool) {
 // There is whether it can be asked at once.
 func (m model) There() bool {
 	f, here := m.now()
-	return f != nil || here && is(m.model)
+	return f != nil || here && is(m.own.Model)
 }
 
 // Ask asks whoever it is. The one here is asked as well where one that is somewhere else
@@ -32,7 +32,7 @@ func (m model) There() bool {
 // little.
 func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Question) (map[string]float64, error) {
 	chosen, here := m.now()
-	here = here && is(m.model)
+	here = here && is(m.own.Model)
 	f, waits := chosen, ctx
 	if f != nil && failed(m.Set, f, func() { _, _ = m.far(waits, chosen, state, q) }) {
 		f = nil
@@ -55,7 +55,7 @@ func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Que
 			if f != nil {
 				a.likely, a.err = m.far(ctx, f, state, q)
 			} else {
-				a.likely, a.err = m.model.Ask(ctx, state, q)
+				a.likely, a.err = m.own.Model.Ask(ctx, state, q)
 			}
 			if a.err == nil && ctx.Err() == nil {
 				m.done(Decides, began)
@@ -108,42 +108,4 @@ func (m model) far(ctx context.Context, f *far[understand.Model], state understa
 	likely, err := f.by.Ask(ctx, state, q)
 	worked(m.Set, f, err)
 	return likely, err
-}
-
-// While runs the model on this computer until ctx ends, but for while the rules decide
-// alone. What run says as it ends by itself comes back.
-func (s *Set) While(ctx context.Context, run func(context.Context) error) error {
-	state := func() (alone bool, changed <-chan struct{}) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.chosen.Decides.By == Rules, s.changed
-	}
-	for ctx.Err() == nil {
-		alone, changed := state()
-		if alone {
-			select {
-			case <-changed:
-			case <-ctx.Done():
-			}
-			continue
-		}
-		on, off := context.WithCancel(ctx)
-		go func() {
-			for alone := false; !alone; {
-				select {
-				case <-changed:
-					alone, changed = state()
-				case <-on.Done():
-					return
-				}
-			}
-			off()
-		}()
-		err := run(on)
-		stopped := on.Err() != nil
-		if off(); !stopped {
-			return err
-		}
-	}
-	return nil
 }

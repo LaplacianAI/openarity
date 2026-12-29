@@ -207,7 +207,7 @@ struct Talk: View {
 				if busy {
 					Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).help("Stop everything (esc esc)")
 				} else {
-					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away").accessibilityLabel("Put away")
+					Button { model.enough(of: last) } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away").accessibilityLabel("Put away")
 					if let answer { copy(answer.text) }
 				}
 				EndButton(model: model)
@@ -219,21 +219,21 @@ struct Talk: View {
 			if let answer { Answer(text: answer.text, dim: showsSteps) }
 			if !notes.isEmpty { Bounded(most: 260) { VStack(alignment: .leading, spacing: 9) { ForEach(notes) { note(told: $0, titled: $0.id != head?.id) } } } }
 		}
-		.accessibilityAction(named: "Put away") { away() }
-		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all
-			if was, !now, let answer { tell(String(Answer.set(answer.text).characters)) }
+		.accessibilityAction(named: "Put away") { model.enough(of: last) }
+		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all, unless it is read out to them
+			if was, !now, let answer, answer.aloud != true { tell(String(Answer.set(answer.text).characters)) }
 		}
 		.onHover { over = $0 }
-		.task(id: Stay(last: talk.last?.id ?? 0, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing || talks)) {
+		.task(id: Stay(last: last, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing || talks)) {
 			guard !busy, !over, !model.typing, !talks else { return }
 			try? await Task.sleep(for: Model.stays(talk))
-			if !Task.isCancelled { away() }
+			if !Task.isCancelled { model.puts(away: last) }
 		}
 	}
 
 	private struct Stay: Equatable { let last, length: Int, stays: Bool }
 
-	private func away() { model.puts(away: talk.last?.id ?? 0) }
+	private var last: Int { talk.last?.id ?? 0 }
 
 	private func copy(_ text: String) -> some View {
 		Button {
@@ -268,7 +268,7 @@ struct Talk: View {
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
 		case .mic: ("Open System Settings", Does(.mic))
-		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, nil: nil
+		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, nil: nil
 		}
 	}
 }

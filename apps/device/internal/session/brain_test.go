@@ -520,6 +520,18 @@ type person struct {
 	lost  []string
 	// untold is what no agent was told of, that was not done.
 	untold []string
+	aloud  []string // the runs that have something they said aloud, and "not r1" those that they typed to
+}
+
+func (p *person) Reaches(runs []string, said time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, run := range runs {
+		if said.IsZero() || time.Since(said) > time.Minute {
+			run = "not " + run
+		}
+		p.aloud = append(p.aloud, run)
+	}
 }
 
 func (p *person) NotDone(agent, why string) {
