@@ -20,7 +20,7 @@ type Shelf struct {
 	Folder string
 	Memory int64 // of this computer, in bytes
 	// By is what runs a model that does a job, or none where the engine for that is not there.
-	By func(job providers.Job) *Kept
+	By func(job providers.Job, f hub.File) *Kept
 	// Own are the models that come with this app.
 	Own []hub.File
 }
@@ -69,7 +69,16 @@ func (s *Shelf) Look(ctx context.Context, job providers.Job, text string) (Found
 		}
 		is.File = is.Files[i]
 	}
-	if job == providers.Hears {
+	switch {
+	case job == providers.Hears && is.File.Part != nil:
+		begins, err := s.Site.Begins(ctx, *is.File.Part, HeadsOfSound)
+		if err != nil {
+			return Found{}, err
+		}
+		if !Sounds(begins) {
+			is.Why = "It sees pictures, and does not hear."
+		}
+	case job == providers.Hears:
 		begins, err := s.Site.Begins(ctx, is.File, Heads)
 		if err != nil {
 			return Found{}, err
@@ -84,8 +93,8 @@ func (s *Shelf) Look(ctx context.Context, job providers.Job, text string) (Found
 	room := hub.Fits(s.Folder, is.File)
 	switch {
 	case is.Why != "":
-	case is.File.Size > s.Memory/4*3:
-		is.Why = fmt.Sprintf("It takes %.0f GB of memory. This computer has %.0f GB for all that runs on it.", float64(is.File.Size)/1e9, float64(s.Memory)/(1<<30))
+	case is.File.Whole() > s.Memory/4*3:
+		is.Why = fmt.Sprintf("It takes %.0f GB of memory. This computer has %.0f GB for all that runs on it.", float64(is.File.Whole())/1e9, float64(s.Memory)/(1<<30))
 	case room != nil:
 		is.Why = strings.ToUpper(room.Error()[:1]) + room.Error()[1:] + "."
 	}
@@ -95,15 +104,23 @@ func (s *Shelf) Look(ctx context.Context, job providers.Job, text string) (Found
 // finds is some models that do a job here, with these words in their names, or with the first
 // of them where there is none with all.
 func (s *Shelf) finds(ctx context.Context, job providers.Job, text string) (Found, error) {
-	kind := "gguf"
+	kinds := []string{"gguf"}
 	if job == providers.Hears {
-		kind = "ggml"
+		kinds = []string{"ggml", "gguf"}
 	}
 	all := strings.Fields(text)
 	for words := all; len(words) > 0; words = words[:len(words)-1] {
-		names, err := s.Site.Find(ctx, strings.Join(words, " ")+" "+kind, finds)
-		if err != nil {
-			return Found{}, err
+		var names []string
+		for _, kind := range kinds {
+			some, err := s.Site.Find(ctx, strings.Join(words, " ")+" "+kind, finds)
+			if err != nil {
+				return Found{}, err
+			}
+			for _, name := range some {
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+			}
 		}
 		run, errs := make([]bool, len(names)), make([]error, len(names))
 		var looks sync.WaitGroup
@@ -111,7 +128,9 @@ func (s *Shelf) finds(ctx context.Context, job providers.Job, text string) (Foun
 			looks.Go(func() {
 				r, err := s.Site.Look(ctx, name)
 				files, _ := Runs(job, r)
-				if run[i] = err == nil && len(files) > 0 && !r.Asks; !errors.Is(err, hub.ErrNone) {
+				// Whether a GGUF file hears is seen in the file, so here it goes by what it says.
+				hears := job != providers.Hears || r.Hears || len(files) > 0 && files[0].Part == nil
+				if run[i] = err == nil && len(files) > 0 && hears && !r.Asks; !errors.Is(err, hub.ErrNone) {
 					errs[i] = err
 				}
 			})
@@ -149,7 +168,7 @@ func (s *Shelf) Tidy(got []hub.File) error { return hub.Tidy(s.Folder, slices.Co
 // once it does, and over is closed.
 func (s *Shelf) Runs(ctx context.Context, job providers.Job, f hub.File) (own providers.Own, over <-chan error) {
 	ended := make(chan error, 1)
-	by := s.By(job)
+	by := s.By(job, f)
 	if by == nil {
 		ended <- errors.New("nothing runs such a model here")
 		close(ended)
@@ -157,8 +176,13 @@ func (s *Shelf) Runs(ctx context.Context, job providers.Job, f hub.File) (own pr
 	}
 	var run func(context.Context, hub.File, func(at int64, waits error)) error
 	if job == providers.Hears {
-		w := &Whisper{Kept: by}
-		own.Ear, run = w, w.Run
+		e := &Ears{}
+		if listened(f) {
+			e.Listener = &Listener{Kept: by}
+		} else {
+			e.Whisper = &Whisper{Kept: by}
+		}
+		own.Ear, run = e, e.Run
 	} else {
 		m := &Small{Kept: by}
 		own.Model, run = m, m.Run

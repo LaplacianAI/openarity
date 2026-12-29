@@ -48,15 +48,16 @@ Muted means that the microphone is off. It is so each time the app starts, and f
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
 
-Once it is linked, two small models come in the background, once, from Hugging Face into
+Once it is linked, three small models come in the background, once, from Hugging Face into
 `~/Library/Application Support/Openarity/models`, and run on your Mac:
 
-- **One that hears you,** 264 MB (Whisper small). Without it you type.
+- **Two that hear you:** Whisper small, 264 MB, is here soon and hears you until Qwen3-ASR 0.6B is,
+  1 GB. On a Mac with less than 12 GB of memory it is Whisper small alone. Without one you type.
 - **One that decides two small things,** 812 MB, so that you are asked less: whether your
   window goes along with what you say, and whether a button nobody knows does harm.
   Without it you are asked a little more often.
 
-Together they take about 1.5 GB of memory, and neither comes where less than 2 GB of the
+Together they take about 2.5 GB of memory, or 1.5 GB with Whisper small, and none comes where less than 2 GB of the
 disk would stay free. To be rid of them, quit Openarity and remove that folder; they come
 again with the next start.
 
@@ -64,7 +65,7 @@ Who does these two jobs, and who reads out, is yours to choose, in Settings unde
 
 | | Hearing | Voice | Small decisions |
 | --- | --- | --- | --- |
-| On your Mac | Whisper small, Whisper large v3 turbo, or another from Hugging Face | those of macOS | qev 0.8B, Kev 4B, another from Hugging Face, or rules alone |
+| On your Mac | Qwen3-ASR 0.6B, Whisper small, or another from Hugging Face | those of macOS | qev 0.8B, Kev 4B, another from Hugging Face, or rules alone |
 | Elsewhere | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together | Sarvam AI, Deepgram, ElevenLabs, Groq, Together | TypeSafe, Ollama, Cloudflare |
 | Where you say | your gateway, such as LiteLLM or OmniRoute | your gateway | your gateway |
 | What it gets to know | the sound while you talk, and if you allow that names from your window and of your agents | the sentences that are read out | what you said, the app, its window's title and eight names in it, or a button's name |
@@ -73,18 +74,19 @@ You give a key, which goes into your Keychain and into no file, and try it with 
 voice before you use it. Which models there are the app asks whoever you gave a key to, so a
 new one is there to choose the day it comes out. Some do not tell: any model, and any
 voice, can be chosen by its name, too. Where one does not hear you within 2 seconds, or decides too late, your Mac
-does it, and the bubble says so once. English suits Whisper small well. For Tamil, Hindi and
-others, also mixed with English, say in Settings what you speak, and try one that is made
-for that.
+does it, and the bubble says so once. English and Hindi suit
+Qwen3-ASR well. For Tamil, also mixed with English, say in Settings what you speak, and try one
+that is made for that: of those that run on a Mac none we tried got it right.
 
 **From Hugging Face** you write a name, an address or a few words, such as “whisper tamil”.
 Before anything comes you are told whether it runs on your Mac, what it takes, and its licence.
-Hearing runs Whisper files made for whisper.cpp, which are called `ggml-….bin`, and small
-decisions run GGUF files of models that give chances. What wants you to agree to its terms there
+Hearing runs GGUF files of speech models that come with their part for sound, `mmproj-….gguf`, and
+Whisper files made for whisper.cpp, `ggml-….bin`. Small decisions run GGUF files of models that give
+chances. PyTorch files do not run in the app: run such a model on a server, and choose your gateway. What wants you to agree to its terms there
 first cannot be had. One comes once, goes on where it stopped, and has to match the fingerprint
 that Hugging Face gives. An engine of its own opens it, and never the app itself. You try it
-before you use it, as a bigger one hears more and takes longer: on an M1 Whisper large v3 turbo
-took 1.2 seconds for a sentence, and Whisper small 0.2.
+before you use it, as a bigger one takes longer: on an M1 Qwen3-ASR 1.7B took three times as
+long as the one of 0.6B, and heard no more.
 
 The same without a window, in a terminal:
 

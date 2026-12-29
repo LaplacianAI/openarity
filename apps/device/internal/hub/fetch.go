@@ -27,6 +27,22 @@ type File struct {
 	Name    string `json:"name"`
 	Size    int64  `json:"size"` // in bytes
 	Sum     string `json:"sum"`  // its SHA-256, in hex
+	// Part is another that it needs to be of use, as one that hears needs the part for sound.
+	Part *File `json:"part,omitempty"`
+}
+
+// Whole is its size with its part.
+func (f File) Whole() int64 {
+	if f.Part != nil {
+		return f.Size + f.Part.Whole()
+	}
+	return f.Size
+}
+
+// Seems is whether all of it is in a folder, with its part, by the size alone. That takes no time.
+func (f File) Seems(folder string) bool {
+	is, err := os.Stat(f.In(folder))
+	return err == nil && is.Size() == f.Size && (f.Part == nil || f.Part.Seems(folder))
 }
 
 // ID is what a file is called among all there: "labqoat/qev-0.8b-GGUF/qev-0.8b-Q8_0.gguf".
@@ -59,8 +75,20 @@ type ways struct {
 // It has its name there only once its sum was right, and that is looked at again each
 // time: a disk may lose some of it later. Where all of it is there nobody is asked for
 // anything.
+//
+// With one that has a part both come, the part first.
 func Get(ctx context.Context, f File, folder string, told func(at int64, waits error)) (string, error) {
-	return ways{&http.Client{}, free}.get(ctx, f, folder, told)
+	return ways{&http.Client{}, free}.both(ctx, f, folder, told)
+}
+
+func (w ways) both(ctx context.Context, f File, folder string, told func(int64, error)) (string, error) {
+	if f.Part == nil {
+		return w.get(ctx, f, folder, told)
+	}
+	if _, err := w.get(ctx, *f.Part, folder, told); err != nil {
+		return "", err
+	}
+	return w.get(ctx, f, folder, func(at int64, waits error) { told(f.Part.Size+at, waits) })
 }
 
 // one lets one at a time get a file: two would write over each other.
@@ -109,7 +137,9 @@ func (w ways) get(ctx context.Context, f File, folder string, told func(int64, e
 }
 
 // Here is whether all of a file is in a folder, and right.
-func (f File) Here(folder string) bool { return f.is(f.In(folder)) }
+func (f File) Here(folder string) bool {
+	return f.is(f.In(folder)) && (f.Part == nil || f.Part.Here(folder))
+}
 
 // In is where a file is kept in a folder. It says itself which it is, whatever its name.
 func (f File) In(folder string) string { return filepath.Join(folder, f.Sum[:12]+"-"+f.base()) }
@@ -257,7 +287,9 @@ func (p *part) anew() error {
 }
 
 // Fits is an error where there is no room for all of a file on the disk of a folder.
-func Fits(folder string, f File) error { return ways{room: free}.fits(folder, f.Size, f.Size) }
+func Fits(folder string, f File) error {
+	return ways{room: free}.fits(folder, f.Whole(), f.Whole())
+}
 
 func (w ways) fits(folder string, more, all int64) error {
 	if left, err := w.room(folder); err == nil && left-more < spare {
@@ -275,7 +307,13 @@ func Tidy(folder string, keep []File) (err error) {
 	all, _ := os.ReadDir(folder)
 	for _, is := range all {
 		name := strings.TrimSuffix(is.Name(), ".part")
-		kept := func(f File) bool { return strings.EqualFold(filepath.Base(f.In(folder)), name) } // as most disks have it
+		kept := func(f File) bool { // as most disks have it
+			for ; ; f = *f.Part {
+				if strings.EqualFold(filepath.Base(f.In(folder)), name) || f.Part == nil {
+					return strings.EqualFold(filepath.Base(f.In(folder)), name)
+				}
+			}
+		}
 		if ours.MatchString(name) && !slices.ContainsFunc(keep, kept) {
 			err = errors.Join(err, os.Remove(filepath.Join(folder, is.Name())))
 		}

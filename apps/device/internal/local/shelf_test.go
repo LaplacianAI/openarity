@@ -87,8 +87,11 @@ func TestWhetherAModelRunsHere(t *testing.T) {
 			"a/judge":       `"gguf":{"decision_type":"kev"},|kev-bf16.gguf 300,kev-q8.gguf 90,mmproj-kev.gguf 10`,
 			"a/chats":       `"gguf":{"chat_template":"{{"},|chat.gguf 100`,
 			"a/on-the-disk": `|ggml-small.bin 1000000000000000000`,
+			"a/listens":     `|ear-q8.gguf 300,ear-bf16.gguf 900,mmproj-ear.gguf 100`,
+			"a/sees":        `|eye-q8.gguf 300,mmproj-eye.gguf 100`,
+			"a/both-big":    `|ear.gguf 5000,mmproj-ear.gguf 2000`,
 		},
-		files: map[string][]byte{"ggml-large.bin": begins(51866), "ggml-small.bin": begins(51865), "ggml-base.en.bin": begins(51864), "ggml-odd.bin": []byte("GGUF"), "ggml-huge.bin": begins(51866)},
+		files: map[string][]byte{"ggml-large.bin": begins(51866), "ggml-small.bin": begins(51865), "ggml-base.en.bin": begins(51864), "ggml-odd.bin": []byte("GGUF"), "ggml-huge.bin": begins(51866), "mmproj-ear.gguf": []byte("GGUFclip.has_audio_encoder\x07\x00\x00\x00\x01"), "mmproj-eye.gguf": []byte("GGUFclip.has_vision_encoder\x07\x00\x00\x00\x01")},
 	}
 	s := &Shelf{Site: hub.Site{By: at}, Folder: t.TempDir(), Memory: 8000}
 	for text, c := range map[string]struct {
@@ -107,6 +110,9 @@ func TestWhetherAModelRunsHere(t *testing.T) {
 		"a/asks":              {providers.Hears, "", 0, "", "agree to its terms"},
 		"a/huge":              {providers.Hears, "", 0, "", "of memory"},
 		"a/on-the-disk":       {providers.Hears, "", 0, "", "memory"},
+		"a/listens":           {providers.Hears, "ear-bf16.gguf", 2, "", ""},
+		"a/sees":              {providers.Hears, "", 0, "", "does not hear"},
+		"a/both-big":          {providers.Hears, "", 0, "", "of memory"},
 		"a/judge":             {providers.Decides, "kev-bf16.gguf", 2, "", ""},
 		"a/chats":             {providers.Decides, "", 0, "", "to chat with"},
 	} {
@@ -139,8 +145,8 @@ func TestWhetherAModelRunsHere(t *testing.T) {
 func TestSomeThatRunHere(t *testing.T) {
 	t.Parallel()
 	at := &site{
-		models: map[string]string{"x/busy": "busy", "a/tamil-ggml": `|ggml-model.bin 100`, "b/tamil-ggml": `|model.onnx 100`, "c/asks-ggml": `"gated":"auto",|ggml-x.bin 1`, "d/x-ggml": `|ggml-x.bin 1`, "e/kev": `"gguf":{"decision_type":"kev"},|kev.gguf 1`},
-		finds:  map[string]string{"whisper tamil ggml": "a/tamil-ggml b/tamil-ggml c/asks-ggml d/x-ggml not/there", "kev gguf": "e/kev", "busy ggml": "x/busy b/tamil-ggml", "some ggml": "x/busy d/x-ggml", "gone ggml": "not/there b/tamil-ggml"},
+		models: map[string]string{"x/busy": "busy", "a/tamil-ggml": `|ggml-model.bin 100`, "b/tamil-ggml": `|model.onnx 100`, "c/asks-ggml": `"gated":"auto",|ggml-x.bin 1`, "d/x-ggml": `|ggml-x.bin 1`, "e/kev": `"gguf":{"decision_type":"kev"},|kev.gguf 1`, "f/tamil-asr": `"pipeline_tag":"automatic-speech-recognition",|ear.gguf 1,mmproj-ear.gguf 1`, "g/tamil-eye": `"pipeline_tag":"image-text-to-text",|eye.gguf 1,mmproj-eye.gguf 1`},
+		finds:  map[string]string{"whisper tamil ggml": "a/tamil-ggml b/tamil-ggml c/asks-ggml d/x-ggml not/there", "whisper tamil gguf": "a/tamil-ggml g/tamil-eye f/tamil-asr", "kev gguf": "e/kev", "busy ggml": "x/busy b/tamil-ggml", "some ggml": "x/busy d/x-ggml", "gone ggml": "not/there b/tamil-ggml"},
 	}
 	s := &Shelf{Site: hub.Site{By: at}, Folder: t.TempDir(), Memory: 8000}
 	for _, c := range []struct {
@@ -149,8 +155,8 @@ func TestSomeThatRunHere(t *testing.T) {
 		want []string
 		with string
 	}{
-		{providers.Hears, "whisper tamil", []string{"a/tamil-ggml", "d/x-ggml"}, ""},
-		{providers.Hears, "whisper tamil medium mine", []string{"a/tamil-ggml", "d/x-ggml"}, "whisper tamil"},
+		{providers.Hears, "whisper tamil", []string{"a/tamil-ggml", "d/x-ggml", "f/tamil-asr"}, ""},
+		{providers.Hears, "whisper tamil medium mine", []string{"a/tamil-ggml", "d/x-ggml", "f/tamil-asr"}, "whisper tamil"},
 		{providers.Decides, "kev", []string{"e/kev"}, ""},
 		{providers.Hears, "nobody has this", nil, ""},
 		{providers.Hears, "gone", nil, ""}, // one that is found, and nobody may see
@@ -176,7 +182,7 @@ func TestOneIsTriedBesideTheOther(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder, abc := t.TempDir(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-	s := &Shelf{Folder: folder, By: func(job providers.Job) *Kept {
+	s := &Shelf{Folder: folder, By: func(job providers.Job, _ hub.File) *Kept {
 		if job == providers.Says {
 			return nil
 		}

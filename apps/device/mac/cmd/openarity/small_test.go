@@ -78,7 +78,7 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if len(o.Models) != 1 || o.Models[0].Job != providers.Decides || o.Models[0].Size != local.Qev.Size {
 		t.Fatalf("with an engine: %+v", o)
 	}
-	if s, is := o.Shelf.(*local.Shelf); !is || s.By(providers.Decides) == nil || s.By(providers.Hears) != nil || s.By(providers.Says) != nil {
+	if s, is := o.Shelf.(*local.Shelf); !is || s.By(providers.Decides, local.Qev) == nil || s.By(providers.Hears, local.Qwen) == nil || s.By(providers.Hears, local.WhisperSmall) != nil || s.By(providers.Says, local.Qev) != nil {
 		t.Error("a model may be got that no engine here runs")
 	}
 	if _, err := o.Judge.Risky(t.Context(), act.App{Name: "Mail"}, "Publish"); err == nil {
@@ -116,7 +116,7 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if len(o.Others) != 1 || o.Others[0].Job != providers.Decides || o.Shelf == nil {
 		t.Fatalf("they may get %+v", o.Others)
 	}
-	if _, over := o.Shelf.Runs(t.Context(), providers.Hears, local.WhisperTurbo); <-over == nil {
+	if _, over := o.Shelf.Runs(t.Context(), providers.Hears, local.WhisperSmall); <-over == nil {
 		t.Error("an ear is tried with nothing that runs it")
 	}
 	kev := local.Kev
@@ -126,5 +126,29 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	var size int64
 	if err := o.Models[0].Run(t.Context(), func(_, of int64, _ error) { size = of }); err == nil || size != kev.Size {
 		t.Errorf("one of %d bytes comes, want %d (%v)", size, kev.Size, err)
+	}
+}
+
+// The better ear takes more memory. Where there is little of it, or no engine for the one, it is the other.
+func TestWhichEarComesFirst(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		memory             int64
+		byLlama, byWhisper bool
+		usual, other       string
+	}{
+		{16 << 30, true, true, "Qwen3-ASR 0.6B", "Whisper small"},
+		{8 << 30, true, true, "Whisper small", "Qwen3-ASR 0.6B"},
+		{16 << 30, false, true, "Whisper small", ""},
+		{8 << 30, true, false, "Qwen3-ASR 0.6B", ""},
+	} {
+		usual, others := hears(c.memory, c.byLlama, c.byWhisper)
+		other := ""
+		if len(others) > 0 {
+			other = others[0].name
+		}
+		if usual.name != c.usual || other != c.other {
+			t.Errorf("%+v: %q comes first, and %q may be got", c, usual.name, other)
+		}
 	}
 }

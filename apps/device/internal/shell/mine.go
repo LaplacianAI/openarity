@@ -76,11 +76,11 @@ func (s *Shell) shown(job providers.Job, text string, is local.Found, err error)
 	case len(is.Names) > 0:
 		l.Went, l.With = WentWell, is.With
 	default:
-		l.Went, l.Of, l.Size, l.Page = WentWell, is.File.ID(), size(is.File.Size), hub.Page(is.File)
+		l.Went, l.Of, l.Size, l.Page = WentWell, is.File.ID(), size(is.File.Whole()), hub.Page(is.File)
 		l.Does = does(job, is.Speech)
 		for _, f := range is.Files {
 			s.picks.found[f.ID()] = f
-			l.Files = append(l.Files, AFile{ID: f.ID(), Name: Clean(f.Name), Size: size(f.Size)})
+			l.Files = append(l.Files, AFile{ID: f.ID(), Name: Clean(f.Name), Size: size(f.Whole())})
 		}
 	}
 	return l
@@ -153,7 +153,7 @@ func (s *Shell) comesToo(ctx context.Context, f hub.File) {
 	s.change(func() {
 		if goes = s.picks.stops[id] == nil; goes {
 			s.picks.stops[id] = func() { end(); <-over }
-			s.picks.mine[id] = coming{of: f.Size}
+			s.picks.mine[id] = coming{of: f.Whole()}
 			s.offers()
 		}
 	})
@@ -164,10 +164,10 @@ func (s *Shell) comesToo(ctx context.Context, f hub.File) {
 	go func() {
 		defer close(over)
 		defer end()
-		err := s.o.Shelf.Get(ctx, f, func(at int64, waits error) { tells(coming{at: at, of: f.Size, waits: waits != nil}) })
-		is := coming{at: f.Size, of: f.Size}
+		err := s.o.Shelf.Get(ctx, f, func(at int64, waits error) { tells(coming{at: at, of: f.Whole(), waits: waits != nil}) })
+		is := coming{at: f.Whole(), of: f.Whole()}
 		if err != nil {
-			is = coming{of: f.Size, why: Clean(err.Error())}
+			is = coming{of: f.Whole(), why: Clean(err.Error())}
 		}
 		tells(is)
 		s.change(func() {
@@ -227,7 +227,7 @@ func (s *Shell) mine(job providers.Job, c providers.Chosen) (all []Who) {
 		named[o.File.ID()] = o.Name
 	}
 	one := func(f hub.File) Who {
-		return Who{ID: providers.Here, Of: f.ID(), Name: cmp.Or(named[f.ID()], Clean(local.Called(f))), Says: size(f.Size), Page: hub.Page(f), Here: true}
+		return Who{ID: providers.Here, Of: f.ID(), Name: cmp.Or(named[f.ID()], Clean(local.Called(f))), Says: size(f.Whole()), Page: hub.Page(f), Here: true}
 	}
 	for _, f := range c.Got[job] {
 		w, is := one(f), s.picks.mine[f.ID()]
@@ -238,7 +238,7 @@ func (s *Shell) mine(job providers.Job, c providers.Chosen) (all []Who) {
 		case w.Failed:
 			w.Says = sentence(is.why) + "."
 		case w.Comes:
-			w.Says = is.says(f.Size)
+			w.Says = is.says(f.Whole())
 		}
 		all = append(all, w)
 	}
