@@ -22,6 +22,9 @@ import (
 // asked.
 const maxSaid = 100 << 10
 
+// maxSay is the most of a request to say something: a form's, and a picture.
+const maxSay = 1<<20 + maxPicture/3*4
+
 // keyPattern is the key an app says something under.
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -124,7 +127,7 @@ func (h *handler) said(ctx context.Context, s speaker, external string) (db.Mess
 // asked, and a key.
 func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 	var req sayRequest
-	if !api.DecodeJSON(w, r, &req) {
+	if !api.DecodeJSONWithin(w, r, &req, maxSay) {
 		return req, false
 	}
 	problem := ""
@@ -139,6 +142,8 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = "key must be 1 to 64 letters, digits, - or _"
 	case req.Computer != nil && badScreen(&req.Computer.Screen):
 		problem = screenRule
+	case req.Computer != nil && badPicture(req.Computer.Picture, &req.Computer.Screen):
+		problem = pictureRule
 	case req.Notice && req.BotID == nil:
 		problem = "a notice is for one bot: bot_id must say which"
 	default:

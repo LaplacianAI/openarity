@@ -409,6 +409,68 @@ func TestDiscoveryHonoursTheTimeout(t *testing.T) {
 	}
 }
 
+// holdsReplies is an MCP server that asks n times while it lists its tools,
+// and holds every reply up.
+func holdsReplies(t *testing.T, n int) string {
+	t.Helper()
+	held := make(chan struct{}, n)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID     json.RawMessage
+			Method string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		switch m.Method {
+		case "initialize":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"s","version":"1"}}}`, m.ID)
+		case "tools/list":
+			w.Header().Set("Content-Type", "text/event-stream")
+			for i := range n {
+				_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":\"p%d\",\"method\":\"ping\"}\n\n", i)
+				_ = http.NewResponseController(w).Flush()
+			}
+			select {
+			case <-held:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"one\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n", m.ID)
+		case "": // a reply, or that the session is over
+			if r.Method == http.MethodPost {
+				held <- struct{}{}
+				<-r.Context().Done()
+			}
+		case "server/discover": // asked first, by a client of the newest protocol
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// A server that asks on and on, and takes no reply, is given up on well before
+// the timeout, and its error says why.
+func TestDiscoveryCutsOffAServerThatTakesNoReply(t *testing.T) {
+	t.Parallel()
+	_, err := New(&fakeSecrets{}, Policy{Allow: allowAll}, 30*time.Second).Discover(t.Context(), urlRow(holdsReplies(t, 1000)))
+	if err == nil || !strings.Contains(err.Error(), "the server was cut off: it left 100 of its own requests") {
+		t.Errorf("err %v, want the server cut off", err)
+	}
+}
+
+// One reply held up does not hold up discovery, which has its answer.
+func TestAReplyHeldUpDoesNotHoldUpDiscovery(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	tools, err := New(&fakeSecrets{}, Policy{Allow: allowAll}, 30*time.Second).Discover(t.Context(), urlRow(holdsReplies(t, 1)))
+	if took := time.Since(start); err != nil || len(tools) != 1 || took > 5*time.Second {
+		t.Errorf("%d tools after %v, err %v; want one at once", len(tools), took, err)
+	}
+}
+
 // The timeout covers reading the secret too: a secret store that hangs is a
 // discovery that hangs.
 func TestTheTimeoutCoversReadingTheSecret(t *testing.T) {

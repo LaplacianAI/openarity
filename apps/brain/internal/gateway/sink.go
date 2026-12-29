@@ -84,6 +84,8 @@ type Computer struct {
 	// Screen is what the window in front says, as the list its steps go by.
 	// Empty where the words did not seem to be about it.
 	Screen string
+	// Picture is that window as a JPEG, where its app tells no names.
+	Picture []byte
 }
 
 type Sink interface {
