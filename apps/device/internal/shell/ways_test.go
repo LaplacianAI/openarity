@@ -113,26 +113,24 @@ func TestFullAccessEnds(t *testing.T) {
 // They choose it in the window. What is no way changes nothing.
 func TestTheyChooseHowMuchTheyAreAsked(t *testing.T) {
 	t.Parallel()
-	var last Shows
-	s := New(Options{System: &dana{}, Hands: desk(), Show: func(now Shows) { last = now }})
-	s.early = false
+	s := New(Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}})
 	if s.now.Asks != (Asks{Way: WayAsk}) {
 		t.Errorf("it begins with %+v", s.now.Asks)
 	}
 	s.Do(t.Context(), Does{Do: DoAsks, Text: "auto"})
-	if last.Asks != (Asks{Way: WayAuto}) {
-		t.Errorf("it is %+v", last.Asks)
+	if s.now.Asks != (Asks{Way: WayAuto}) {
+		t.Errorf("it is %+v", s.now.Asks)
 	}
 	s.Do(t.Context(), Does{Do: DoAsks, Text: "full"})
-	if in := time.Until(time.UnixMilli(last.Asks.Until)); last.Asks.Way != WayFull || in < 59*time.Minute || in > time.Hour {
-		t.Errorf("it is %+v, for %s", last.Asks, in)
+	if in := time.Until(time.UnixMilli(s.now.Asks.Until)); s.now.Asks.Way != WayFull || in < 59*time.Minute || in > time.Hour {
+		t.Errorf("it is %+v, for %s", s.now.Asks, in)
 	}
 	s.Do(t.Context(), Does{Do: DoAsks, Text: "anything"})
-	if last.Asks.Way != WayFull {
-		t.Errorf("then it is %+v", last.Asks)
+	if s.now.Asks.Way != WayFull {
+		t.Errorf("then it is %+v", s.now.Asks)
 	}
 	s.Do(t.Context(), Does{Do: DoAsks, Text: "full", Yes: true})
-	if last.Asks != (Asks{Way: WayFull}) {
-		t.Errorf("for good it is %+v", last.Asks)
+	if s.now.Asks != (Asks{Way: WayFull}) {
+		t.Errorf("for good it is %+v", s.now.Asks)
 	}
 }
