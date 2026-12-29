@@ -277,9 +277,11 @@ compiler, and `depguard` refuses the import.
   another order made 48 right of 55. Before another model, or another way to ask
   one, measure it: `TestTheModelItself` runs the real one.
 - **A model that a stranger made is a file, and never opened here.** What it is its repository and
-  its first 48 bytes tell (`local.Runs`, `local.Whispers`), it stays at the version that was
+  the first bytes of its file tell (`local.Runs`, `local.Whispers`, `local.Sounds`), it stays at the version that was
   looked at, and has to have the sum that Hugging Face gave (`hub.Get`). An engine of its own
   opens it. It does its job only once it was tried, and all of it is there (`Shell.here`).
+- **A speech model is told no language at first** (`local.Listener`). Told one it makes words of any
+  noise. It is told one only where it found another than they speak, or doubted a word.
 - **An engine ends with the app, however that ends.** It is started with this
   program as its guard (`local.Guard`), which sees the app go. So whatever starts
   an engine has a command for that.

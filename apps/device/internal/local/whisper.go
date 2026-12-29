@@ -32,13 +32,6 @@ var WhisperSmall = hub.File{
 	Size: 264464607, Sum: "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
 }
 
-// WhisperTurbo hears more of what is said, above all in other languages than English, and takes
-// longer for it.
-var WhisperTurbo = hub.File{
-	Repo: "ggerganov/whisper.cpp", Version: "5359861c739e955e79d9a303bcbc70fb988958b1", Name: "ggml-large-v3-turbo-q8_0.bin",
-	Size: 874188075, Sum: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
-}
-
 func listens(engine, model string) []string {
 	return []string{engine, "-m", model, "--host", Socket}
 }

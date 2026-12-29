@@ -19,22 +19,16 @@ import (
 )
 
 // With a real engine and its model, how well and how soon they are heard: DEVICE_TEST_EAR is
-// where whisper.cpp's server lies, and DEVICE_TEST_EAR_MODEL the model. A voice of macOS
-// says the lines, into files. Nobody hears it.
+// where whisper.cpp's server lies, and DEVICE_TEST_EAR_MODEL the model. With a GGUF file it is
+// llama.cpp's, and DEVICE_TEST_EAR_PART the part for sound. A voice of macOS says the lines, into
+// files. Nobody hears it.
 func TestTheEarItself(t *testing.T) {
 	engine, model := os.Getenv("DEVICE_TEST_EAR"), os.Getenv("DEVICE_TEST_EAR_MODEL")
 	if engine == "" || model == "" || runtime.GOOS != "darwin" {
 		t.Skip("DEVICE_TEST_EAR and DEVICE_TEST_EAR_MODEL are not set, or this is no Mac")
 	}
-	self, _ := os.Executable()
-	w := &Whisper{Kept: &Kept{}}
-	e := Start(t.Context(), []string{self, "guard"}, listens(engine, model), "/health")
-	w.by.Store(e)
 	began := time.Now()
-	client(t, e)
-	if _, _, err := w.Words(t.Context(), make([]byte, 2*speech.Rate), speech.How{Languages: []string{"en-IN"}}); err != nil { // the first is slow
-		t.Fatal(err)
-	}
+	w := itself(t, engine, model)
 	t.Logf("ready after %s", time.Since(began).Round(time.Millisecond))
 	b, err := os.ReadFile("testdata/said.txt")
 	if err != nil {
@@ -100,6 +94,27 @@ func TestTheEarItself(t *testing.T) {
 	}
 }
 
+// itself is a real ear, once it heard something: the first is slow.
+func itself(t *testing.T, engine, model string) speech.Ear {
+	t.Helper()
+	self, _ := os.Executable()
+	kept, command := &Kept{}, listens(engine, model)
+	var ear speech.Ear = &Whisper{Kept: kept}
+	if strings.HasSuffix(model, ".gguf") {
+		command = hears(engine, model, os.Getenv("DEVICE_TEST_EAR_PART"))
+		ear = &Listener{Kept: kept}
+	}
+	kept.by.Store(Start(t.Context(), []string{self, "guard"}, command, "/health"))
+	client(t, kept.by.Load())
+	if l, is := ear.(*Listener); is && !l.warms(t.Context()) {
+		t.Fatal("it does not hear")
+	}
+	if _, _, err := ear.Words(t.Context(), make([]byte, 2*speech.Rate), speech.How{Languages: []string{"en-IN"}}); err != nil {
+		t.Fatal(err)
+	}
+	return ear
+}
+
 // With a real engine and its model (TestTheEarItself), nobody is heard where nobody talks. The
 // noises are made here.
 func TestTheEarItselfInARoomWhereNobodyTalks(t *testing.T) {
@@ -107,11 +122,7 @@ func TestTheEarItselfInARoomWhereNobodyTalks(t *testing.T) {
 	if engine == "" || model == "" {
 		t.Skip("DEVICE_TEST_EAR and DEVICE_TEST_EAR_MODEL are not set")
 	}
-	self, _ := os.Executable()
-	w := &Whisper{Kept: &Kept{}}
-	e := Start(t.Context(), []string{self, "guard"}, listens(engine, model), "/health")
-	w.by.Store(e)
-	client(t, e)
+	w := itself(t, engine, model)
 	how := speech.How{Languages: []string{"en-IN"}, Names: []string{"Priya Raman", "Invoices", "Blender"}}
 	some := rand.New(rand.NewPCG(7, 7)) //nolint:gosec // only a noise
 	for name, loud := range map[string]func(at float64) float64{

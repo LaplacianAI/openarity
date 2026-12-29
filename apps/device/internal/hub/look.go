@@ -28,6 +28,7 @@ type Repo struct {
 	Asks    bool     // it wants them to agree to its terms first, with an account there
 	Decides string   // which kind of model that decides it is (decision_type), or none
 	Speaks  bool     // it is one to talk with
+	Hears   bool     // it says that it is one that hears
 }
 
 const (
@@ -48,7 +49,8 @@ func (s Site) Look(ctx context.Context, repo string) (Repo, error) {
 	}
 	var is struct {
 		Sha   string
-		Gated any // "auto" or "manual", or false
+		Gated any    // "auto" or "manual", or false
+		Does  string `json:"pipeline_tag"`
 		Card  struct {
 			Licence  any `json:"license"` // one, or several
 			Language any // so is this
@@ -66,7 +68,7 @@ func (s Site) Look(ctx context.Context, repo string) (Repo, error) {
 	if err := json.Unmarshal(body, &is); err != nil || !version.MatchString(is.Sha) {
 		return Repo{}, errOther
 	}
-	r := Repo{Asks: is.Gated != nil && is.Gated != false, Decides: is.GGUF.Decides, Speaks: is.GGUF.Speaks != ""}
+	r := Repo{Asks: is.Gated != nil && is.Gated != false, Decides: is.GGUF.Decides, Speaks: is.GGUF.Speaks != "", Hears: is.Does == "automatic-speech-recognition"}
 	r.Licence = strings.Join(all(is.Card.Licence), ", ")
 	r.Speech = all(is.Card.Language)
 	for _, f := range is.Siblings { // what is small has no sum, and is no model

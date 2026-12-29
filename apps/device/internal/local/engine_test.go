@@ -81,6 +81,12 @@ func engine(socket, how string) {
 	http.HandleFunc("/v1/systemone", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"answers":{"q":{"probabilities":{"a":0.9,"b":0.1}}}}`)
 	})
+	http.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"chat_template":"{{ '<asr_text>' }}"}`)
+	})
+	http.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
+	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(1) })
 	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
 	if err == nil {
