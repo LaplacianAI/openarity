@@ -206,8 +206,11 @@ func TestAPlaceThatIsCoveredIsNotClicked(t *testing.T) {
 		}
 	}
 	time.Sleep(200 * time.Millisecond)
-	if a, b := under.done(), over.done(); len(a)+len(b) != 0 {
-		t.Errorf("what is covered was told %q, and what covers it %q", a, b)
+	for who, d := range map[string]*drawing{"what is covered": under, "what covers it": over} {
+		// The pointer may rest there from before.
+		if did := slices.DeleteFunc(d.done(), func(what string) bool { return what == "over" }); len(did) != 0 {
+			t.Errorf("%s was told %q", who, did)
+		}
 	}
 	// It is seen all the same, without what lies on it.
 	if _, err := on.See(t.Context(), under.App); err != nil {
