@@ -61,6 +61,7 @@ if [ "$arch" = arm64 ]; then
 	done
 	cp "$from/LICENSE" "$app/Contents/Resources/llama.cpp LICENSE"
 fi
+cp ../internal/speech/silero/LICENSE "$app/Contents/Resources/Silero VAD LICENSE" # its model is in the program
 if [ "$arch" = arm64 ] && [ -z "${EAR:-}" ]; then
 	from=app/.build/whisper-$commit
 	EAR=$from/build/bin/whisper-server

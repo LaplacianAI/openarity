@@ -16,6 +16,9 @@ type Hearing struct {
 	// Names gives the words on the screen in front of them, as they begin to talk. It may
 	// take a while: what is heard until then goes without. There may be none.
 	Names func(ctx context.Context) []string
+	// Voices tells a voice from another sound, from a new one's start on. Without it whatever is
+	// louder than the room is taken for one.
+	Voices func() Tells
 	// Say is given what they say, one after the other. The next pass over the sound waits
 	// until it returns.
 	Say func(Heard)
@@ -27,6 +30,7 @@ type Hearing struct {
 
 const (
 	kept  = second / 3 / frame * frame // from before they are heard to talk, so that no first sound is lost
+	woken = second/frame*frame + kept  // and until it is known whether that is a voice
 	tail  = second * 8 / 100           // a pass has to go so far past their last word to have all of it
 	least = second / 2                 // what is worth a pass
 	step  = second * 16 / 100          // a pass for so much more of them
@@ -46,6 +50,11 @@ const (
 func (h *Hearing) Hear(ctx context.Context, sound <-chan []byte) {
 	var r room
 	var rest, before []byte
+	var tells Tells // while something is loud, and is no voice yet
+	above := float64(aboveRoom)
+	if h.Voices != nil && h.Voices() != nil {
+		above = besides
+	}
 	var now *talk
 	last := make(chan struct{}) // closed once all of the one before is said
 	close(last)
@@ -81,10 +90,25 @@ func (h *Hearing) Hear(ctx context.Context, sound <-chan []byte) {
 				continue
 			}
 			before = append(before, f...)
-			before = before[max(0, len(before)-kept):]
-			if r.hears(f) {
+			loud := r.hears(f, above)
+			switch {
+			case tells != nil:
+				before = before[max(0, len(before)-woken):]
+				if loud = tells(f); !loud && r.loud == 0 { // it is over, and nobody said a word
+					tells = nil
+				}
+			default:
+				before = before[max(0, len(before)-kept):]
+				if loud && h.Voices != nil {
+					if tells = h.Voices(); tells != nil {
+						loud = tells(before)
+					}
+				}
+			}
+			if loud {
 				now = h.begins(ctx, before, r.floor, last)
-				last, r.loud, before = now.over, 0, nil
+				now.tells = tells
+				last, r.loud, before, tells = now.over, 0, nil, nil
 			}
 		}
 	}
@@ -96,6 +120,7 @@ type talk struct {
 	ctx    context.Context //nolint:containedctx // ends with the talk
 	drop   context.CancelFunc
 	floor  float64       // how loud the room is
+	tells  Tells         // whether that is a voice, or none
 	lately []float64     // how loud each frame of the last seconds was
 	noise  bool          // the room is louder than it was as they began
 	news   chan struct{} // something came
@@ -155,7 +180,11 @@ func (t *talk) hears(f []byte) bool {
 			t.floor, t.noise = low, true
 		}
 	}
-	if v > max(voice/2, t.peak*quieter, 2*t.floor) {
+	talks, above := true, 2.
+	if t.tells != nil {
+		talks, above = t.tells(f), besides
+	}
+	if talks && v > max(voice/2, t.peak*quieter, above*t.floor) {
 		gap := lasts(t.silent)
 		if gap >= paused { // they went on: so this is how they talk
 			t.h.pauses.add(gap)
