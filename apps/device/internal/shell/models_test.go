@@ -24,9 +24,14 @@ func TestASmallModelComes(t *testing.T) {
 	type tells = func(at, of int64, waits error)
 	began, next := make(chan tells), make(chan error)
 	small := func(o *Options) {
-		o.Models = []Model{{Without: "You are asked more often.", Run: func(_ context.Context, told func(at, of int64, waits error)) error {
+		o.Models = []Model{{Without: "You are asked more often.", Run: func(ctx context.Context, told func(at, of int64, waits error)) error {
 			began <- told
-			return <-next
+			select {
+			case err := <-next:
+				return err
+			case <-ctx.Done(): // else what failed here would never be told
+				return ctx.Err()
+			}
 		}}}
 	}
 	keyring.MockInit()
