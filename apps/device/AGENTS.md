@@ -50,7 +50,7 @@ apps/device/
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
       handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
     understand/  what the app makes by itself of something said, while they still talk
-      place.go     where on their computer something begins that they ask for: mail, calendar, chat, files, the web, or nowhere
+      place.go     at which of the places they were at something begins that they ask for, or at none. It knows no app by name
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
@@ -102,7 +102,7 @@ apps/device/
       behind.go    what an agent's tools do behind it while it hears them: on show until that is over, and ended alone
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
-      homes.go     where their mail, calendar and chat are: kept as an agent opens them, and opened by itself from then on
+      homes.go     the places they were at, in any app: kept with what they said as an agent opened them, and opened by itself from then on
       choices.go   what they chose, in a file of this app's folder
       besides.go   what they are at is the app they came from, and never this one
       words.go     what others wrote, tamed; who answers them
@@ -442,6 +442,11 @@ compiler, and `depguard` refuses the import.
   no other way in that keeps how the rest is set. So its line breaks become spaces,
   and Chrome has to be in front: behind another app it makes no text of keys. The
   agent is told to open it first.
+- **It knows no app and no site by name.** It does what a person can do, in every app, also in one
+  that nobody here has seen. So there is no list of apps or services, no rule and no question for one
+  of them: what there is comes from the computer at that moment, and from what the person did and
+  said. Only what is off limits is named, and some sites where people search
+  (`internal/act/rules.go`). `TestItKnowsNoAppByName` holds it.
 - **Which app they let agents use is known by its name,** as they see it. Another app
   of the same name counts as that one.
 - **Which menus are the person's own is known by their English names:** History,

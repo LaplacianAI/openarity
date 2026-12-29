@@ -298,16 +298,12 @@
   ],
   "homes": [
     {
-      "of": "mail",
-      "is": "Gmail, in Chrome",
-      "could": [
-        "Gmail, in your browser",
-        "Mail app"
+      "id": "2",
+      "is": "Acme, in Chrome",
+      "said": [
+        "open my tasks",
+        "what is due today"
       ]
-    },
-    {
-      "of": "chat",
-      "could": []
     }
   ],
   "aim": {

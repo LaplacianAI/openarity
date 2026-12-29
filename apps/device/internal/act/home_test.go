@@ -113,3 +113,52 @@ func TestAHomeThatIsNone(t *testing.T) {
 		}
 	}
 }
+
+// notes is a person who is told what was done, and which place that opened.
+type notes struct {
+	*person
+	w     **act.Worker
+	opens *[]act.Home
+}
+
+func (n notes) Did(what string) {
+	n.person.Did(what)
+	*n.opens = append(*n.opens, (*n.w).Opened())
+}
+
+// Each step tells which place it opened, so that this can be found again: an app, or a site by what
+// its pages go by. A search is no place, nor is a browser of which nothing is wanted yet.
+func TestWhichPlaceAStepOpened(t *testing.T) {
+	t.Parallel()
+	const at = "https://quux.example/board"
+	for name, c := range map[string]struct {
+		step, title string
+		want        act.Home
+	}{
+		"an app":                       {`open "Mail"`, "", act.Home{App: "Mail"}},
+		"a browser":                    {`open "Chrome"`, "Start", act.Home{}},
+		"a site":                       {`web "` + at + `"`, "Board (3) | Quux - Chrome - Sam", act.Home{App: "Chrome", Address: at, Called: "Quux"}},
+		"one with a dash in a word":    {`web "` + at + `"`, "My to-do list", act.Home{App: "Chrome", Address: at, Called: "quux.example"}},
+		"one whose title has a person": {`web "` + at + `"`, "Board – sam@example.com", act.Home{App: "Chrome", Address: at, Called: "quux.example"}},
+		"a search":                     {`web "` + at + `?q=shoes"`, "Shoes - Quux", act.Home{}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			shown := act.Page{Address: "https://news.example/", Loaded: true}
+			browser := window(act.App{Name: "Chrome", Kind: act.Browser}, c.title, func() []screen.Item { return []screen.Item{item(0, screen.Page, shown.Address)} })
+			browser.Page = func() act.Page { return shown }
+			browser.Go = func(address string) { shown.Address = address }
+			mail := inbox()
+			var w *act.Worker
+			var opens []act.Home
+			desk := window(act.App{Name: "Desk"}, "Desk", func() []screen.Item { return nil })
+			w = act.New(pretend.New(desk, &mail.Program, browser), notes{&person{}, &w, &opens}, nil, desk.App, "open Mail and Chrome, and quux.example/board, and the board with shoes")
+			lines := make(chan string, 1)
+			lines <- c.step
+			close(lines)
+			w.Run(t.Context(), screen.List{}, lines, nil)
+			if len(opens) == 0 || opens[0] != c.want || w.Opened() != (act.Home{}) {
+				t.Errorf("%s: it opened %+v, want %+v, and later %+v", name, opens, c.want, w.Opened())
+			}
+		})
+	}
+}

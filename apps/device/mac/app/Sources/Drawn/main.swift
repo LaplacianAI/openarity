@@ -13,7 +13,7 @@ let acme = Linked(server: "https://openarity.example.com", team: "Acme", person:
 	now.allowed = true
 	now.may = true
 	now.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24"), App(name: "Slack", may: false, since: "2026-12-26")]
-	now.homes = [Home(of: "mail", is: "Gmail, in Chrome", could: ["Gmail, in your browser", "Mail app"]), Home(of: "calendar", is: "Calendar app", could: ["Calendar app"]), Home(of: "chat", could: ["Slack app"])]
+	now.homes = [Home(id: "3", is: "Linear, in Chrome", said: ["open my tasks"]), Home(id: "1", is: "Numbers", said: ["show me the budget"])]
 	change(&now)
 	let model = Model(core: Core(shows: now))
 	model.page = page

@@ -13,30 +13,20 @@ import (
 	"time"
 )
 
-// wanted is a sentence, the place that it is to open if any, and what qev-0.8b said as it was asked
-// of that. They were all written before the first of them was asked.
-type wanted struct {
-	Said   string
-	Place  Place
-	Likely map[string]float64
-}
-
-func wishes(t *testing.T) (all []wanted) {
+// rows are the lines of a file of testdata.
+func rows[T any](t *testing.T, file string) (all []T) {
 	t.Helper()
-	f, err := os.Open("testdata/places.jsonl")
+	f, err := os.Open("testdata/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
 	for lines := bufio.NewScanner(f); lines.Scan(); {
-		var w wanted
-		if err := json.Unmarshal(lines.Bytes(), &w); err != nil {
+		var one T
+		if err := json.Unmarshal(lines.Bytes(), &one); err != nil {
 			t.Fatal(err)
 		}
-		all = append(all, w)
-	}
-	if len(all) != 150 {
-		t.Fatalf("%d sentences, want 150", len(all))
+		all = append(all, one)
 	}
 	return all
 }
@@ -65,98 +55,135 @@ func (m *says) Ask(ctx context.Context, state Facts, q Question) (map[string]flo
 	}
 }
 
-func team() []string { return []string{"Coder", "Research"} }
+var team = []string{"Coder", "Research"}
 
-// How well it is told, as it was measured. A change that makes it worse is seen here: fewer places
+// How well it is told, as it was measured: ten places with three things they said at each, 81 other
+// sentences, and what qev-0.8b said to each. A change that makes it worse is seen here: fewer places
 // that open by themselves, or more that open wrongly, which is what they would mind.
 func TestWhereItBegins(t *testing.T) {
 	t.Parallel()
-	var right, opened, wrong int
-	for _, w := range wishes(t) {
+	var were []Place
+	var names []string
+	for _, w := range rows[struct {
+		Name, Is string
+		Heard    []string
+	}](t, "were.jsonl") {
+		were, names = append(were, Place{w.Is, w.Heard}), append(names, w.Name)
+	}
+	var right, wrong, places, all int
+	for _, w := range rows[struct {
+		Said, At string
+		Likely   map[string]float64
+	}](t, "places.jsonl") {
 		m := &says{likely: w.Likely}
-		at := Places{Model: m, Agents: team}.Of(t.Context(), w.Said)
-		if (m.asked > 0) != (w.Likely != nil) {
-			t.Errorf("%q: the model is asked %d times, and it is written down that it said %v: ask it anew", w.Said, m.asked, w.Likely)
-		}
-		if at == w.Place {
-			right++
-		}
-		if at != Nowhere {
-			if opened++; at != w.Place {
-				wrong++
-				t.Logf("%q opens %s", w.Said, at)
+		at, is := Places{m}.Of(t.Context(), w.Said, were, team)
+		for _, a := range m.q.Answers {
+			if _, told := w.Likely[a.Name]; !told {
+				t.Errorf("%q: it is not written down what the model says of %q: ask it anew (TestTheModelItself)", w.Said, a.Name)
 			}
 		}
+		if (m.asked > 0) != (w.Likely != nil) {
+			t.Errorf("%q: the model is asked %d times, and it is written down that it said %v", w.Said, m.asked, w.Likely)
+		}
+		if all++; w.At != "" {
+			places++
+		}
+		switch {
+		case is && names[at] == w.At:
+			right++
+		case is:
+			wrong++
+			t.Logf("%q opens %s", w.Said, names[at])
+		}
 	}
-	t.Logf("%d of 150 right, %d of 87 opened, %d of these wrongly", right, opened, wrong)
-	if right < 116 || opened < 55 || wrong > 1 {
-		t.Errorf("%d of 150 are right, %d are opened, and %d of these wrongly; it was 116, 55 and 1", right, opened, wrong)
+	if all != 81 || places != 46 || right < 32 || wrong > 2 {
+		t.Errorf("%d of %d places are opened, and %d wrongly, for %d sentences; it was 32 of 46, 2 and 81", right, places, wrong, all)
 	}
 }
 
 // Sure is what counts, and that somebody can tell. Else an agent does all of it, as ever.
 func TestNothingOpensWhereNobodyIsSure(t *testing.T) {
 	t.Parallel()
-	open := func(how float64) map[string]float64 {
-		return map[string]float64{"open": how, "later": 0, "other": 1 - how}
-	}
-	mail := func(how float64) map[string]float64 { return map[string]float64{"mail": how, "nowhere": 1 - how} }
+	were := []Place{{"Blorp", []string{"show me the zibbles"}}, {"Quux, in Chrome", []string{"can you open my board"}}}
+	board := func(how float64) map[string]float64 { return map[string]float64{"board": how, elsewhereYet: 1 - how} }
+	const none = -1
 	for name, c := range map[string]struct {
 		said  string
 		m     *says
-		want  Place
+		want  int
 		asked int
 	}{
-		"a word names it":            {"Check my mail", &says{likely: open(.7)}, Mail, 1},
-		"and the model is not sure":  {"Check my mail", &says{likely: open(.59)}, Nowhere, 1},
-		"no word names it":           {"Did Priya write to me today?", &says{likely: mail(.7)}, Mail, 1},
-		"and nobody is sure":         {"Did Priya write to me today?", &says{likely: mail(.59)}, Nowhere, 1},
-		"nowhere is sure":            {"Tell me a joke", &says{likely: map[string]float64{"nowhere": .9}}, Nowhere, 1},
-		"it is for later":            {"Remind me to check my mail", &says{likely: open(1)}, Nowhere, 0},
-		"it is for another agent":    {"Please tell Coder, the mail server is down", &says{likely: open(1)}, Nowhere, 0},
-		"it is to ask one":           {"Ask research", &says{likely: mail(1)}, Nowhere, 0},
-		"somebody of a like name":    {"Tell Coderre by mail that I am late", &says{likely: open(1)}, Mail, 1},
-		"it is about one":            {"Did Coder send me a mail?", &says{likely: open(1)}, Mail, 1},
-		"it is done here":            {"go to sleep", &says{likely: mail(1)}, Nowhere, 0},
-		"it is about what they see":  {"Fill in this form with my address", &says{likely: mail(1)}, Nowhere, 0},
-		"nothing was said":           {" …", &says{likely: mail(1)}, Nowhere, 0},
-		"the model is not there yet": {"Check my mail", &says{likely: open(1), away: true}, Nowhere, 0},
-		"the model fails":            {"Check my mail", &says{likely: open(1), err: errors.New("away")}, Nowhere, 1},
-		"it fails at the other":      {"Did Priya write to me today?", &says{likely: mail(1), err: errors.New("away")}, Nowhere, 1},
-		"the model is slow":          {"Check my mail", &says{likely: open(1), takes: time.Minute}, Nowhere, 1},
+		"it is sure":                 {"what is new on the board", &says{likely: board(.7)}, 1, 1},
+		"the other one":              {"any zibbles", &says{likely: map[string]float64{"zibbl": .8}}, 0, 1},
+		"it is not sure":             {"what is new on the board", &says{likely: board(.49)}, none, 1},
+		"nowhere is sure":            {"Tell me a joke", &says{likely: board(.1)}, none, 1},
+		"it is for later":            {"Remind me to check the board", &says{likely: board(1)}, none, 0},
+		"it is for another agent":    {"Please tell Coder, the board is down", &says{likely: board(1)}, none, 0},
+		"it is to ask one":           {"Ask research", &says{likely: board(1)}, none, 0},
+		"somebody of a like name":    {"Tell Coderre on the board that I am late", &says{likely: board(1)}, 1, 1},
+		"it is about one":            {"Did Coder write on the board?", &says{likely: board(1)}, 1, 1},
+		"it is done here":            {"go to sleep", &says{likely: board(1)}, none, 0},
+		"nothing was said":           {" …", &says{likely: board(1)}, none, 0},
+		"the model is not there yet": {"open my board", &says{likely: board(1), away: true}, none, 0},
+		"the model fails":            {"open my board", &says{likely: board(1), err: errors.New("away")}, none, 1},
+		"the model is slow":          {"open my board", &says{likely: board(1), takes: time.Minute}, none, 1},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			began := time.Now()
-			if got := (Places{Model: c.m, Agents: team}).Of(t.Context(), c.said); got != c.want || c.m.asked != c.asked {
-				t.Errorf("%s: %q begins at %q, and the model is asked %d times; want %q and %d", name, c.said, got, c.m.asked, c.want, c.asked)
+			got, is := Places{c.m}.Of(t.Context(), c.said, were, team)
+			if !is {
+				got = none
+			}
+			if got != c.want || c.m.asked != c.asked {
+				t.Errorf("%s: %q begins at %d, and the model is asked %d times; want %d and %d", name, c.said, got, c.m.asked, c.want, c.asked)
 			}
 			if took := time.Since(began); took > time.Second {
 				t.Errorf("%s: it took %s", name, took)
 			}
 		})
 	}
-	if got := (Places{}).Of(t.Context(), "Check my mail"); got != Nowhere {
-		t.Errorf("with no model it begins at %q", got)
+	if _, is := (Places{}).Of(t.Context(), "open my board", were, team); is {
+		t.Error("with no model it begins somewhere")
+	}
+	if m := (&says{likely: board(1)}); true {
+		if _, is := (Places{m}).Of(t.Context(), "open my board", nil, team); is || m.asked != 0 {
+			t.Error("nobody was anywhere, and it begins somewhere")
+		}
 	}
 }
 
-// The model is told whom they have, and what each answer stands for: asked with the names alone it
-// was right about half as often.
-func TestWhatTheModelIsToldOfAPlace(t *testing.T) {
+// The model is told of a few places alone, each by what they call it: those that fit the words come
+// first, and then those they were at last.
+func TestWhichPlacesTheModelIsAskedAbout(t *testing.T) {
 	t.Parallel()
-	m := &says{likely: map[string]float64{"web": .9}}
-	if got := (Places{Model: m, Agents: team}).Of(t.Context(), "Find a plumber near me"); got != Web {
-		t.Errorf("it begins at %q", got)
+	var were []Place
+	for _, called := range []string{"zibbles", "bloops", "quuxes", "frobs", "gronks", "flimps", "elsewhere"} {
+		were = append(were, Place{strings.ToUpper(called), []string{"open my " + called}})
 	}
-	if at := slices.IndexFunc(m.state, func(f Fact) bool { return f.Name == "agents of the team" }); at < 0 || m.state[at].Is != "Coder, Research" || m.state[len(m.state)-1].Is != "Find a plumber near me" {
-		t.Errorf("it is told %v", m.state)
-	}
-	if len(m.q.Answers) != len(places)+2 {
-		t.Errorf("it may answer %v", m.q.Answers)
-	}
-	for _, a := range m.q.Answers {
-		if means, is := a.Is.(string); !is || !strings.Contains(means, "For example: ") {
-			t.Errorf("%s has no example: %v", a.Name, a.Is)
+	were = append(were, Place{"Blorp", []string{"open my bloops"}}, Place{"Snork", []string{"hm"}})
+	ask := func(said string) (names []string, q Question) {
+		m := &says{}
+		_, _ = Places{m}.Of(t.Context(), said, were, nil)
+		for _, a := range m.q.Answers {
+			names = append(names, a.Name)
 		}
+		return names, m.q
+	}
+	names, q := ask("are there new flimps")
+	if want := []string{"flimps", "zibbles", "bloops", "quuxes", "frobs", elsewhereYet}; !slices.Equal(names, want) {
+		t.Errorf("it is asked about %q, want %q", names, want)
+	}
+	if got := q.Answers[0].Is; got != "where they were as they said “open my flimps”: FLIMPS" {
+		t.Errorf("the first is told as %v", got)
+	}
+	if names, _ = ask("the bloops and the elsewhere"); !slices.Equal(names[:3], []string{"bloops", "elsewhere 2", "bloops 2"}) {
+		t.Errorf("two of one name, and one that is called like none, are %q", names)
+	}
+	were = []Place{{"One", []string{"the blue one there"}}, {"Two", []string{"open my mail"}}}
+	if names, _ = ask("the blue mail"); names[0] != "mail" {
+		t.Errorf("what they call it does not come first: %q", names)
+	}
+	if got := nameOf(Place{Is: "Snork", Said: []string{"hm"}}, nil); got == "" {
+		t.Error("one has no name")
 	}
 }

@@ -86,7 +86,11 @@ func (w *Worker) launch(ctx context.Context, name string) error {
 	if err := w.goTo(ctx, func(a App) bool { return a.PID == app.PID || words.Calls(name, a.Name) >= words.Ending }, name); err != nil {
 		return err
 	}
+	if w.app.Kind != Browser { // which says nothing of what is wanted there
+		w.opens = Home{App: name}
+	}
 	w.did("Opened " + name)
+	w.opens = Home{}
 	// Its window may still be opening. One that opens none has its menus.
 	for began := time.Now(); time.Since(began) < frontIn; {
 		v, err := w.look(ctx)
@@ -173,8 +177,8 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	at, err := w.lands(ctx, host, before)
-	if w.site = ""; at == host {
-		w.site = host
+	if at == host && u.RawQuery == "" { // a search is of that moment alone
+		w.opens = Home{App: w.app.Name, Address: u.String(), Called: w.pageCalled(ctx, host)}
 	}
 	switch {
 	case at == host:
@@ -184,7 +188,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 	default:
 		w.did("Opened " + host + ", and its page is not there yet")
 	}
-	w.site = "" // which is of that step alone
+	w.opens = Home{} // which is of that step alone
 	return err
 }
 

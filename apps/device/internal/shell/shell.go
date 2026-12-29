@@ -56,9 +56,10 @@ type Options struct {
 	// Meant is whether what was heard is for an agent, one of which may be busy; none has all of
 	// it go out.
 	Meant func(ctx context.Context, said string, busy bool) bool
-	// Begins is where on their computer something begins that they say, which is then opened at
-	// once. agents are whom they can turn to. With none of it an agent opens it.
-	Begins func(ctx context.Context, said string, agents []string) understand.Place
+	// Begins is at which of all places that they were at something begins that they say, by its
+	// number, which is then opened at once, if at one. agents are whom they can turn to. With none of
+	// it an agent opens it.
+	Begins func(ctx context.Context, said string, all []understand.Place, agents []string) (at int, is bool)
 	// Models are those that all of this asks on this computer. There may be none.
 	Models []Model
 	// Who is who hears them and makes the small decisions, where they may choose that. Ear,
@@ -119,6 +120,7 @@ type Shell struct {
 	called  []string      // whom they can turn to, by name
 	apps    []string      // the apps that are installed, as was seen when it was looked
 	looked  time.Time
+	went    ledTo
 
 	coming []coming // how each of o.Models comes
 	picks  picks
@@ -402,7 +404,7 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	case DoSees:
 		s.showsIt(d.Text, d.Yes)
 	case DoHome:
-		go s.settlesHome(ctx, understand.Place(d.By), d.Text)
+		go s.settlesHome(d.By, d.Text)
 	case DoPictures:
 		s.change(func() {
 			s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoPictures })

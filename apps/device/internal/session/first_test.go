@@ -100,7 +100,7 @@ func TestWhatTheyAskForOpensFirst(t *testing.T) {
 					t.Errorf("%s: %+v is told as an agent's", name, st)
 				}
 			}
-			want := []string{ThisComputer + ": Opens your mail", ThisComputer + ": Opened Letters"}
+			want := []string{ThisComputer + ": Opens mail", ThisComputer + ": Opened Letters"}
 			if name == "it is gone" {
 				want = want[:1]
 			} else if !c.opens {
@@ -175,10 +175,10 @@ func TestASiteIsToldWithItsStep(t *testing.T) {
 		sites := map[string]string{}
 		for _, st := range who.steps {
 			if strings.HasPrefix(st.What, "Opened") || strings.HasPrefix(st.What, "Pressed") {
-				sites[strings.Fields(st.What)[0]+" "+strings.Trim(strings.Fields(st.What)[1], ",“”")] = st.Site
+				sites[strings.Fields(st.What)[0]+" "+strings.Trim(strings.Fields(st.What)[1], ",“”")] = st.Opened.Address
 			}
 		}
-		if len(sites) != 3 || sites["Opened mail.google.com"] != "mail.google.com" || sites["Pressed one"] != "" || sites["Opened elsewhere.example"] != "" {
+		if len(sites) != 3 || sites["Opened mail.google.com"] != "https://mail.google.com" || sites["Pressed one"] != "" || sites["Opened elsewhere.example"] != "" {
 			t.Errorf("the steps %q are told with the sites %q", who.did, sites)
 		}
 	})
@@ -218,4 +218,40 @@ func TestAnAppIsOpenedWithNoAgent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Whoever hears what they say next is told what was opened with no agent, once and not for long.
+func TestAnAgentHearsWhatWasOpenedWithoutIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(*run) {})
+		s := New(b, mac, pretend.New(board("Board", "one"), board("Letters", "from Priya")), &person{}, nil, nil)
+		s.Allow(true)
+		told := func(said string) bool {
+			if err := s.Say(t.Context(), said); err != nil {
+				t.Fatal(err)
+			}
+			last := b.said[len(b.said)-1].Computer
+			return last != nil && strings.HasPrefix(last.Screen, "(Just before, they said “open Letters”, and this computer opened Letters for it.)\n")
+		}
+		opens := func() {
+			if err := s.OpensApp(t.Context(), "Letters", "open Letters"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if told("how are you") {
+			t.Error("nothing was opened, and it is told")
+		}
+		if opens(); !told("no, the other one") || told("and now") {
+			t.Error("it is not told once")
+		}
+		opens()
+		if s.openedAlone(&words{ours: true}) != "" || !told("no, the other one") {
+			t.Error("what this computer says itself takes it away")
+		}
+		opens()
+		if time.Sleep(aloneFor + time.Second); told("no, the other one") {
+			t.Error("it is told late")
+		}
+	})
 }

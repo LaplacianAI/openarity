@@ -44,10 +44,10 @@ such as “stop” or “mute”. What you type is answered on the screen alone,
 any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
 it off, or choose another voice.
 
-Your mail, your calendar and your chat open by themselves as you ask for them, before your agent does
-anything. Your agent opens each of them the first time, and your Mac keeps where that was. It opens
-them and nothing more, where agents may use your Mac, and not while you type or an agent is at work.
-A search that you ask for (“search for running shoes”) opens the same way.
+Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
+opens by itself, before your agent does its first step, in any app and on any site. "No, in the
+browser" changes that, and the settings show all of it, to be changed or forgotten. "Open" and the
+name of an app opens that with no agent at all.
 
 When a tool of an agent takes long, such as a search of your mail, it goes on by itself and you
 can talk of something else. It stands under the answer with its time. The cross beside it ends that

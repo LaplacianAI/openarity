@@ -450,18 +450,17 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 	}
 }
 
-/// Home is where something of theirs is that opens by itself, as "mail": what it is at, if that is
-/// known, and what it could be at.
+/// Home is a place that they were at, in any app, which opens by itself as they ask for the like of
+/// what they said then.
 public struct Home: Decodable, Equatable, Identifiable, Sendable {
-	public var of: String
-	public var `is`: String?
-	public var could: [String]
-	public var id: String { of }
+	public var id: String
+	public var `is`: String
+	public var said: [String]
 
-	public init(of: String, is at: String? = nil, could: [String] = []) {
-		self.of = of
+	public init(id: String, is at: String, said: [String]) {
+		self.id = id
 		self.is = at
-		self.could = could
+		self.said = said
 	}
 }
 

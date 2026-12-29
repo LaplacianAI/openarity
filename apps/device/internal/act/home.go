@@ -3,6 +3,7 @@ package act
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -11,9 +12,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
-// Home is where something of theirs is, as their mail: an App, and where that is a browser the
-// Address of a site too, whose tab is Called something. With an address alone it is in the browser
-// they use.
+// Home is a place that they were at: an App, and where that is a browser the Address of a site
+// too, which its pages are Called by. With an address alone it is in the browser they use.
 type Home struct {
 	App     string `json:"app,omitempty"`
 	Address string `json:"address,omitempty"`
@@ -107,7 +107,7 @@ func (w *Worker) toTab(ctx context.Context, host, called string) bool {
 	at := -1
 	for i, t := range v {
 		if t.Kind == screen.Choice && t.Enabled && v.Part(i) < 0 && slices.Contains(words.Of(t.Label()), lastOf(called)) && strings.Contains(words.Fold(t.Label()), words.Fold(called)) {
-			at = i // the last one: a mail that speaks of Gmail has that before it in its title
+			at = i // the last one: a page that speaks of a site has that before it in its title
 		}
 	}
 	if at < 0 || w.still(ctx) != nil || w.on.Press(ctx, w.app, v[at]) != nil {
@@ -138,3 +138,27 @@ func (w *Worker) atSite(ctx context.Context, host string) bool {
 	u, err := url.Parse(w.page(ctx).Address)
 	return err == nil && site(u.Hostname()) == host
 }
+
+// pageCalled is what the pages of a site go by, as the last part of a title has it: "Inbox (3) |
+// Acme" in the browser Chrome is Acme. Where a title has no such part it is the site itself.
+func (w *Worker) pageCalled(ctx context.Context, host string) string {
+	v, err := w.look(ctx)
+	if err != nil {
+		return host
+	}
+	title, _, _ := strings.Cut(v.Title(), " - "+w.app.Name)
+	parts := titleParts.Split(title, -1)
+	if len(parts) < 2 {
+		return host
+	}
+	if last := strings.TrimSpace(parts[len(parts)-1]); last != "" && len(last) <= calledMost && !strings.Contains(last, "@") {
+		return last
+	}
+	return host
+}
+
+// titleParts stands between the parts of a title.
+var titleParts = regexp.MustCompile(`\s+[-–—|·•]\s+`)
+
+// calledMost is how long the name of a site is, at most.
+const calledMost = 40

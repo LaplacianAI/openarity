@@ -109,8 +109,7 @@ func TestWhichAppIsToOpen(t *testing.T) {
 
 		"open the pricing page":   "",
 		"open my mail":            "",
-		"open mail":               "",
-		"open calendar":           "",
+		"open calendar":           "calendar",
 		"open a ticket":           "",
 		"open":                    "",
 		"do not open Chrome":      "",

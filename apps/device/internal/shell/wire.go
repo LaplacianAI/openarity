@@ -5,7 +5,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
-	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // Shows is all that is on show, each time whole: whoever draws it needs nothing that was
@@ -41,7 +40,7 @@ type Shows struct {
 	Ask  *Ask   `json:"ask,omitempty"`
 	Kept string `json:"kept,omitempty"`
 	Apps []App  `json:"apps"` // those they were asked about, by name
-	// Homes is where their things are that open by themselves; none where nothing does.
+	// Homes are the places that open by themselves, those they were at last first.
 	Homes []Home `json:"homes,omitempty"`
 
 	// Aim is where their mouse does something just now, and Waits that they have it.
@@ -290,12 +289,12 @@ type App struct {
 	Seen bool `json:"seen,omitempty"`
 }
 
-// Home is where something Of theirs is, which opens by itself as they ask for it: what it Is at,
-// if that is known, and what it Could be at.
+// Home is a place that they were at, which opens by itself as they ask for the like of what they
+// Said then: what it Is. It goes by its id.
 type Home struct {
-	Of    understand.Place `json:"of"`
-	Is    string           `json:"is,omitempty"`
-	Could []string         `json:"could"`
+	ID   string   `json:"id"`
+	Is   string   `json:"is"`
+	Said []string `json:"said"`
 }
 
 // Does is something they did.
@@ -308,7 +307,7 @@ type Does struct {
 	Ask int   `json:"ask,omitempty"`
 	MS  int64 `json:"ms,omitempty"`
 	// By is who it is about of those who do the smaller jobs (Who.ID), For which of these
-	// jobs, and Key what opens it. By is what it is of theirs too (Home.Of).
+	// jobs, and Key what opens it. By is a place too (Home.ID).
 	By  string      `json:"by,omitempty"`
 	For string      `json:"for,omitempty"`
 	Key keys.Secret `json:"key,omitempty"`
@@ -327,8 +326,7 @@ const (
 	DoMay    = "may"    // agents may use this computer, or not
 	DoApp    = "app"    // agents may use the app Text, or not
 	DoSees   = "sees"   // agents may see the window of the app Text, or not
-	// DoHome is that something By of theirs is at Text, one of those that it could be at, or, with
-	// none, that nobody is to know. With no By they look at where their things are.
+	// DoHome is that the place By is the app Text from now on, or, with none, is forgotten.
 	DoHome = "home"
 	DoHear = "hear" // it hears them, or is muted
 	// DoPictures shows them where the system lets this app take pictures.

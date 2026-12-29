@@ -138,39 +138,34 @@ struct Apps: View {
 	}
 }
 
-/// Homes is where their mail is, their calendar and their chat: these open by themselves.
+/// Homes are the places that open by themselves, by what they said as each was opened.
 struct Homes: View {
 	let model: Model
 
 	var body: some View {
-		Rows(title: "Where your things are", small: "opened at once as you ask for them") {
+		Rows(title: "Where your things are", small: "as you called them. It fills by itself") {
 			ForEach(model.core.shows.homes) { home in
 				if home.id != model.core.shows.homes.first?.id { Hair().padding(.leading, 54) }
-				let name = home.of.capitalized
-				Row(icon: Self.icon(home.of), title: name, text: home.is ?? "Not known yet. It is kept the first time an agent opens it for you.") {
-					Picks(says: home.is == nil ? "Choose" : "Change") {
-						ForEach(home.could, id: \.self) { at in
-							Toggle(at, isOn: Binding(get: { home.is == at }, set: { _ in model.core.does(Does(.home, text: at, by: home.of)) }))
-						}
-						if home.is != nil {
-							Divider()
-							Button("Forget it") { model.core.does(Does(.home, by: home.of)) }
-						}
+				let said = home.said.last ?? home.is
+				Row(icon: "bookmark", title: "“\(said)”", text: home.is) {
+					Picks(says: "Change") {
+						Button("Choose an app…") { chooses(home) }
+						Button("Forget it") { model.core.does(Does(.home, by: home.id)) }
 					}
-					.accessibilityLabel("\(home.is == nil ? "Choose" : "Change") where your \(home.of) is")
+					.accessibilityLabel("Change what opens for “\(said)”")
 				}
 			}
 		}
-		.onAppear { model.core.does(Does(.home)) } // and it is seen which apps there are by now
 	}
 
-	static func icon(_ of: String) -> String {
-		switch of {
-		case "mail": "envelope"
-		case "calendar": "calendar"
-		case "chat": "bubble.left"
-		default: "square.grid.2x2"
-		}
+	private func chooses(_ home: Home) {
+		let open = NSOpenPanel()
+		open.directoryURL = URL(filePath: "/Applications")
+		open.allowedContentTypes = [.application]
+		open.prompt = "Choose"
+		open.message = "What opens as you say “\(home.said.last ?? home.is)”?"
+		guard open.runModal() == .OK, let url = open.url else { return }
+		model.core.does(Does(.home, text: Apps.name(of: url), by: home.id))
 	}
 }
 

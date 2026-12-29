@@ -71,7 +71,7 @@ type Step struct {
 	Agent, App string
 	What       string        // in words for the person: "Presses “Reply”", and "Pressed “Reply”" once it is done
 	Took       time.Duration // until it was done, without the time the person took to answer
-	Site       string        // that it opened, if it did, as mail.google.com
+	Opened     act.Home      // the place that it opened, if it did
 	Own        bool          // no agent did it, but this computer by itself (ThisComputer)
 }
 
@@ -90,6 +90,7 @@ type Session struct {
 	judge act.Judge
 	mind  Mind
 	homes Homes // or none
+	alone alone // what was opened last with no agent
 
 	hearing sync.Mutex // one event is heard at a time
 
@@ -314,6 +315,7 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 	}
 	s.opensFirst(ctx, w)
 	if window, picture := s.shows(ctx, w); s.allowed() {
+		window = s.openedAlone(w) + window
 		out.Computer = &agents.Computer{Screen: window, Picture: picture}
 	}
 	if w.on == nil {

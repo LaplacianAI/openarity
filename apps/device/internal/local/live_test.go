@@ -28,7 +28,8 @@ func TestTheModelItself(t *testing.T) {
 
 	type row struct {
 		Said, App, Title, Button string
-		Place                    understand.Place
+		At, Is, Name             string
+		Heard                    []string
 		Window, Risky            bool
 		Names                    []string
 	}
@@ -68,21 +69,33 @@ func TestTheModelItself(t *testing.T) {
 	if needed < 52 || forNothing > 22 {
 		t.Errorf("%d of 60 that were needed go along, and %d of 60 for nothing; it was 55 and 19", needed, forNothing)
 	}
-	opened, wrongly := 0, 0
-	began = time.Now()
+	var were []understand.Place
+	var names []string
+	for _, r := range rows("were.jsonl") {
+		were, names = append(were, understand.Place{Is: r.Is, Said: r.Heard}), append(names, r.Name)
+	}
+	slow := &patient{Model: m}
+	var right, wrongly, places int
 	for _, r := range rows("places.jsonl") {
-		at := understand.Places{Model: m, Agents: func() []string { return []string{"Coder", "Research"} }}.Of(t.Context(), r.Said)
-		if at == understand.Nowhere {
-			continue
+		if r.At != "" {
+			places++
 		}
-		if opened++; at != r.Place {
+		slow.likely = nil
+		at, is := understand.Places{Model: slow}.Of(t.Context(), r.Said, were, []string{"Coder", "Research"})
+		if told, err := json.Marshal(slow.likely); err == nil && os.Getenv("DEVICE_TEST_TELLS") != "" {
+			t.Logf("TOLD %q %s", r.Said, told) // for testdata/places.jsonl
+		}
+		switch {
+		case is && names[at] == r.At:
+			right++
+		case is:
 			wrongly++
-			t.Logf("%q opens %s", r.Said, at)
+			t.Logf("%q opens %s", r.Said, names[at])
 		}
 	}
-	t.Logf("places: %d of 87 opened, %d of these wrongly, %s each", opened, wrongly, (time.Since(began) / 150).Round(time.Millisecond))
-	if opened < 52 || wrongly > 2 {
-		t.Errorf("%d of 87 places are opened, and %d of these wrongly; it was 55 and 1", opened, wrongly)
+	t.Logf("places: %d of %d opened, %d wrongly, %s each", right, places, wrongly, (slow.took / time.Duration(max(1, slow.asked))).Round(time.Millisecond))
+	if right < 20 || wrongly > 3 {
+		t.Errorf("%d of %d places are opened, and %d wrongly", right, places, wrongly)
 	}
 	judge, found, missed, right, all := &understand.Judge{Model: m}, 0, 0, 0, 0
 	for _, r := range rows("buttons.jsonl") {
@@ -105,4 +118,19 @@ func TestTheModelItself(t *testing.T) {
 	if right < 75 || missed > 8 {
 		t.Errorf("%d of %d buttons are right, and %d of those that matter are missed; it was 75 and 8", right, all, missed)
 	}
+}
+
+// patient is a model that is waited for: how long it takes is told by itself.
+type patient struct {
+	*Model
+	likely map[string]float64
+	asked  int
+	took   time.Duration
+}
+
+func (p *patient) Ask(ctx context.Context, state understand.Facts, q understand.Question) (map[string]float64, error) {
+	began := time.Now()
+	likely, err := p.Model.Ask(context.WithoutCancel(ctx), state, q)
+	p.likely, p.asked, p.took = likely, p.asked+1, p.took+time.Since(began)
+	return likely, err
 }

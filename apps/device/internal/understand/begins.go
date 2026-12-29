@@ -24,18 +24,22 @@ var (
 // launching is how people have an app opened and nothing more, with what they call it.
 var launching = regexp.MustCompile(`(?i)^` + lead + `(?:open(?: up)?|launch|start(?: up)?|switch to) (?:(the|my|a|an) )?(.+?)( app)?(?: (?:for me|now|please|again))*$`)
 
-// ofTheirs is what people call something of theirs, and an app may be called so as well: that is
-// for whoever knows where it is.
-var ofTheirs = regexp.MustCompile(`(?i)^(?:e-?mails?|mails?|inbox|calendar|messages|chat|browser)$`)
-
 // App is what they call an app that they want opened, where they say nothing more than that, or
 // none. "Open the pricing page" names no app, and "open the Slack app" does.
 func App(said string) string {
 	is := launching.FindStringSubmatch(words.Plain(said))
-	if is == nil || is[3] == "" && (is[1] != "" || ofTheirs.MatchString(is[2])) {
+	if is == nil || is[3] == "" && is[1] != "" {
 		return ""
 	}
 	return is[2]
+}
+
+// Opened is what they call something that they had opened, whatever that is, or none.
+func Opened(said string) string {
+	if is := launching.FindStringSubmatch(words.Plain(said)); is != nil {
+		return is[2]
+	}
+	return ""
 }
 
 // Rest is what the whole has after its first words, and whether it begins with them. An

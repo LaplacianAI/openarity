@@ -7,9 +7,10 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 )
 
-// Homes tells what of theirs something they say opens at once, before any agent does a step.
+// Homes tells which place something they say opens at once, before any agent does a step.
 type Homes interface {
-	// For is where their mail is, say, and what they call that ("mail"), or that it opens nothing.
+	// For is that place, one that they were at before, and what that is called, or that it opens
+	// nothing.
 	For(ctx context.Context, said string) (home act.Home, called string, is bool)
 }
 
@@ -51,7 +52,7 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 	front, _ := s.on.Front(ctx)
 	by := &opener{Person: s.who, began: time.Now()}
 	hands := act.New(s.on, by, nil, front, w.theirs)
-	s.who.Does(Step{Agent: ThisComputer, Own: true, App: home.App, What: "Opens your " + called})
+	s.who.Does(Step{Agent: ThisComputer, Own: true, App: home.App, What: "Opens " + called})
 	err := hands.GoesHome(ctx, home)
 	s.who.Does(Step{})
 	if err != nil {
@@ -72,7 +73,36 @@ func (s *Session) OpensApp(ctx context.Context, name, said string) error {
 	front, _ := s.on.Front(ctx)
 	s.who.Does(Step{Agent: ThisComputer, Own: true, App: name, What: "Opens " + name})
 	defer s.who.Does(Step{})
-	return act.New(s.on, &opener{Person: s.who, began: time.Now()}, nil, front, said).GoesHome(ctx, act.Home{App: name})
+	if err := act.New(s.on, &opener{Person: s.who, began: time.Now()}, nil, front, said).GoesHome(ctx, act.Home{App: name}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alone = alone{app: name, said: said, at: time.Now()}
+	return nil
+}
+
+// alone is an app that was opened with no agent, for something they said.
+type alone struct {
+	app, said string
+	at        time.Time
+}
+
+// aloneFor is how long what they say next may be about that: "no, the other one".
+const aloneFor = 2 * time.Minute
+
+// openedAlone tells an agent of it, once, with what they say next.
+func (s *Session) openedAlone(w *words) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := s.alone
+	if w.ours || last.app == "" {
+		return ""
+	}
+	if s.alone = (alone{}); time.Since(last.at) > aloneFor {
+		return ""
+	}
+	return "(Just before, they said “" + last.said + "”, and this computer opened " + last.app + " for it.)\n"
 }
 
 // atWork is whether they use their keys or their mouse, though they said this aloud, or an agent
@@ -90,7 +120,7 @@ func (s *Session) atWork(ctx context.Context, w *words) bool {
 
 // isOpen goes before the window of a place that was opened for something they said.
 func isOpen(called string) string {
-	return "(This computer has just opened their " + called + ". Go on there, and do not open it again.)\n"
+	return "(This computer has just opened " + called + ". Go on there, and do not open it again.)\n"
 }
 
 // opener is the person where something of theirs is only opened. They are not asked anything.
