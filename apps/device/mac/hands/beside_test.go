@@ -82,7 +82,12 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 			thing(1, screen.Document, "Note", holds["Note"]), mail, hidden, entry,
 		}
 	})
-	p.Press = func(it screen.Item) { note("press " + it.Label()) }
+	p.Press = func(it screen.Item) {
+		if it.Kind == screen.Text { // its hint is how it is drawn
+			it.Hint = ""
+		}
+		note("press " + it.Label())
+	}
 	p.Return = func(it screen.Item, _ steps.Keys) { note("return in " + it.Label()) }
 	p.Write = func(it screen.Item, s string) { holds[it.Label()] = s }
 	on := show(t, p)
