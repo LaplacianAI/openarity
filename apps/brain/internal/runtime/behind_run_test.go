@@ -49,6 +49,8 @@ func (f *execFixture) saysWhile(t *testing.T, cond, words string, after func()) 
 
 const inACall = `SELECT count(*) > 0 FROM run_events WHERE run_id = $1 AND kind = 'tool_call'`
 
+const stepsAsked = `SELECT count(*) FROM run_events WHERE kind = 'device'`
+
 func withWords(words string, tr turn) turn {
 	tr.resp.Message.Content = []agent.Content{{Type: agent.ContentText, Text: words}}
 	return tr
@@ -104,7 +106,7 @@ func TestARunHearsItsPersonWhileAToolIsAtWork(t *testing.T) {
 	for _, e := range f.events(t) {
 		switch e.Kind {
 		case "step":
-			steps = append(steps, string(e.Payload))
+			steps = append(steps, fmt.Sprint(payload[struct{ Step int }](t, e).Step))
 		case kindDevice:
 			if p := payload[devicePayload](t, e); p.DeviceID == device {
 				asked = append(asked, p.Do)
@@ -114,7 +116,7 @@ func TestARunHearsItsPersonWhileAToolIsAtWork(t *testing.T) {
 			behind = append(behind, fmt.Sprint(p.N, p.Tool, p.CallID, p.State))
 		}
 	}
-	if !slices.Equal(asked, []string{`press "Close"`}) || len(steps) != 3 || steps[1] == steps[2] || !slices.Equal(behind, []string{"1balancec1on", "1balancec1done"}) {
+	if !slices.Equal(asked, []string{`press "Close"`}) || !slices.Equal(steps, []string{"1", "2", "3"}) || !slices.Equal(behind, []string{"1balancec1on", "1balancec1done"}) {
 		t.Errorf("steps %q, their computer is asked %q, and behind it: %q", steps, asked, behind)
 	}
 	if n := scalarOf[int](t, f, `SELECT count(*) FROM run_behind`); n != 0 {
@@ -143,18 +145,20 @@ func TestARunStaysForWhatGoesOnBehindIt(t *testing.T) {
 	f.wantAnswer(t, "I look it up.\n\nIt is 12.")
 }
 
-// The person stops the one thing, by their app. The run ends without another word.
+// The person stops the one thing, by their app. The run ends without another word,
+// and the step its turn ended with reached their computer before that, once.
 func TestAPersonStopsOneThingBehindTheirRun(t *testing.T) {
 	model := streaming{newScripted()}
 	f := newExecFixture(t, model.scripted)
-	f.worksAComputer(t, model, "")
+	_, mark := f.worksAComputer(t, model, "App: Mail.")
 	f.heldTool(t, "balance")
-	model.turns = []turn{callTool("c1", "balance", `{}`), answer("I look it up.", 10, 5)}
+	model.turns = []turn{callTool("c1", "balance", `{}`), answer("I look it up.\n"+mark+" press \"Close\"", 10, 5)}
 	f.exec.builder.waitsFor = 20 * time.Millisecond
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		waitUntil(t, "the end of the turn", func() bool { return len(model.requests()) == 2 })
+		waitUntil(t, "the step", func() bool { return scalarOf[int](t, f, stepsAsked) == 1 })
 		if _, err := f.store.StopBehind(t.Context(), db.StopBehindParams{RunID: f.run, N: 2}); err == nil {
 			t.Error("one is stopped that there is not")
 		}
@@ -165,6 +169,9 @@ func TestAPersonStopsOneThingBehindTheirRun(t *testing.T) {
 	f.mustExecute(t)
 	<-stopped
 	f.wantAnswer(t, "I look it up.")
+	if n := scalarOf[int](t, f, stepsAsked); n != 1 {
+		t.Errorf("their computer is asked %d times, want once", n)
+	}
 }
 
 // The person stops the run. What goes on behind it ends too.

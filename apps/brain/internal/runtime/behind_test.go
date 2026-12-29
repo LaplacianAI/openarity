@@ -155,6 +155,13 @@ func TestACallGoesOnBehindTheRun(t *testing.T) {
 		if !c.behind {
 			continue
 		}
+		if c.waiting { // still at work, and it is their words the run stays for
+			soon, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			if on, err := l.stays(soon); !on || err != nil {
+				t.Errorf("%s: with words waiting the run stays %v, %v", name, on, err)
+			}
+			stop()
+		}
 		close(release)
 		if on, err := l.stays(t.Context()); !on || err != nil && !c.waiting {
 			t.Errorf("%s: the run stays %v, %v", name, on, err)
@@ -305,6 +312,9 @@ func TestWhatCameOfOneIsRead(t *testing.T) {
 		if notes := l.notes(t.Context()); len(notes) != 1 || !strings.Contains(notes[0], c.note) || strings.Contains(notes[0], "row row") {
 			t.Errorf("%s: it is told %.200q", name, notes)
 		}
+		if again := l.notes(t.Context()); len(again) != 0 {
+			t.Errorf("%s: it is told once more: %.200q", name, again)
+		}
 		r, _, err := l.tool().Call(t.Context(), json.RawMessage(`{"number":1,"do":"read"}`))
 		if (err == nil) != c.reads || c.reads && (r.Output != c.result.Output || len(r.Attach) != len(c.result.Attach)) {
 			t.Errorf("%s: read it gives %d bytes, %d files, %v", name, len(r.Output), len(r.Attach), err)
@@ -411,5 +421,18 @@ func TestAQuickCallIsWaitedForThoughTheySpeak(t *testing.T) {
 	time.AfterFunc(50*time.Millisecond, func() { close(release) })
 	if got := calls(t, l.around(tl), `1`); got != "mail 1" {
 		t.Errorf("it answers %q", got)
+	}
+}
+
+// One that is over just as it would go behind is a result, and no note.
+func TestWhatIsOverDoesNotGoBehind(t *testing.T) {
+	t.Parallel()
+	s := &behinds{}
+	l, _ := quickLanes(t, s)
+	tl, _ := slow("mail", behindNow)
+	w := l.begin(t.Context(), tl, "mail", json.RawMessage(`1`))
+	<-w.over
+	if goes, err := l.goes(t.Context(), w); goes || err != nil || s.n != 0 {
+		t.Errorf("it goes behind: %v, %v, as number %d", goes, err, s.n)
 	}
 }
