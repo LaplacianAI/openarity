@@ -1012,15 +1012,14 @@ func TestAnotherTeamBeginsAnew(t *testing.T) {
 
 func TestOnlySoMuchIsKept(t *testing.T) {
 	t.Parallel()
-	last := Shows{}
-	s := New(Options{System: &dana{}, Hands: desk(), Show: func(now Shows) { last = now }})
+	s := New(Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}})
 	s.note(Entry{Text: "x"})
-	first := last.Talk[0].ID
+	first := s.now.Talk[0].ID
 	for range 3*talkMost - 1 {
 		s.note(Entry{Text: "x"})
 	}
-	if n := len(last.Talk); n != talkMost || last.Talk[n-1].ID != first+3*talkMost-1 {
-		t.Errorf("%d are kept, and the last is %+v", n, last.Talk[n-1])
+	if n := len(s.now.Talk); n != talkMost || s.now.Talk[n-1].ID != first+3*talkMost-1 {
+		t.Errorf("%d are kept, and the last is %+v", n, s.now.Talk[n-1])
 	}
 }
 
