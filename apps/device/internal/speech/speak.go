@@ -134,7 +134,7 @@ func (s *Speaking) adds(id string, more func(*Sentences) []string) (some bool) {
 
 // goes has what stands in line said, unless it is already. The lock is held.
 func (s *Speaking) goes() {
-	if s.on != nil || len(s.line) == 0 {
+	if s.on != nil || len(s.line) == 0 || s.holds { // held, it says nothing, and is not to be taken for one that does
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
