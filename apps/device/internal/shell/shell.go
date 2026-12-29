@@ -38,6 +38,8 @@ type System interface {
 	// shows the person where to say so.
 	Allowed() bool
 	Allow(ctx context.Context) error
+	// AllowPictures shows them where to let this app take pictures of windows.
+	AllowPictures(ctx context.Context) error
 }
 
 // Options are what a shell is made of.
@@ -375,6 +377,13 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.may(d.Yes)
 	case DoApp:
 		s.lends(d.Text, d.Yes)
+	case DoSees:
+		s.showsIt(d.Text, d.Yes)
+	case DoPictures:
+		s.change(func() {
+			s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoPictures })
+		})
+		go s.shows(ctx, s.o.AllowPictures)
 	case DoHear:
 		s.hear(d.Yes)
 	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead, DoLook, DoGet, DoDrop:

@@ -38,11 +38,16 @@ func (k *Kept) run(ctx context.Context, of hub.File, serves func(engine, model s
 	if err != nil {
 		return err
 	}
-	e := Start(ctx, k.Guard, serves(k.Engine, model), "/health")
+	k.serve(ctx, serves(k.Engine, model))
+	return nil
+}
+
+// serve runs an engine by a command, until ctx ends and the engine with it.
+func (k *Kept) serve(ctx context.Context, command []string) {
+	e := Start(ctx, k.Guard, command, "/health")
 	k.by.Store(e)
 	defer k.by.Store(nil)
 	<-e.Over()
-	return nil
 }
 
 var errNotThere = errors.New("its model is not there yet")

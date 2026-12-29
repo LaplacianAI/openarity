@@ -176,6 +176,16 @@ func flag(on bool) byte {
 	return 0
 }
 
+// At is the smallest thing that a person can use at a place of the screen, if there is one.
+func (v View) At(x, y float64) (at Item, ok bool) {
+	for _, t := range v {
+		if t.Kind.Usable() && x >= t.X && y >= t.Y && x < t.X+t.W && y < t.Y+t.H && (!ok || t.W*t.H <= at.W*at.H) {
+			at, ok = t, true
+		}
+	}
+	return at, ok
+}
+
 // First is the place of the first item of a kind, or -1.
 func (v View) First(k Kind) int {
 	return slices.IndexFunc(v, func(t Item) bool { return t.Kind == k })

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 
@@ -75,9 +76,17 @@ func Request(ctx context.Context, address, model string, state understand.Facts,
 	if q.YesOrNo {
 		kind = "noul" // which has one number
 	}
-	body, err := json.Marshal(understand.Facts{{Name: "model", Is: model}, {Name: "state", Is: state}, {Name: "questions", Is: understand.Facts{
+	asks := understand.Facts{{Name: "model", Is: model}, {Name: "state", Is: state}, {Name: "questions", Is: understand.Facts{
 		{Name: "q", Is: understand.Facts{{Name: "type", Is: kind}, {Name: "instructions", Is: q.Text}, {Name: "criteria", Is: q.Answers}}},
-	}}})
+	}}}
+	if len(q.Pictures) > 0 {
+		var all []string
+		for _, p := range q.Pictures {
+			all = append(all, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(p))
+		}
+		asks = append(asks, understand.Fact{Name: "images", Is: all})
+	}
+	body, err := json.Marshal(asks)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -275,7 +276,7 @@ func TestAnAppThatIsKeptOutIsNotRead(t *testing.T) {
 		if on.Reads("Mail") != 0 || len(m.told) != 0 {
 			t.Errorf("read %d times, and told %+v; want nothing of it", on.Reads("Mail"), m.told)
 		}
-		if b.said[0].Computer == nil || *b.said[0].Computer != (agents.Computer{}) {
+		if b.said[0].Computer == nil || b.said[0].Computer.Screen != "" || b.said[0].Computer.Picture != nil {
 			t.Errorf("the brain gets %+v, want leave and no window", b.said[0].Computer)
 		}
 	})
@@ -336,6 +337,65 @@ func TestOtherWordsThanAYesAreAloudToo(t *testing.T) {
 			unsent(t, mail)
 			if len(b.said) < 2 || len(sam.aloud) != 2 || strings.HasPrefix(sam.aloud[1], "not") == aloud {
 				t.Errorf("aloud %v: %q", aloud, sam.aloud)
+			}
+		})
+	}
+}
+
+// An agent at work elsewhere is told to click in the drawing that they went to. It points in the
+// picture that came with those words, and not in none.
+func TestAPictureGoesToAnAgentAtWork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, d, m := board("Board", "one"), pretend.NewDrawing(), &minds{}
+		on := pretend.New(app, &d.Program)
+		b := newBrain(func(r *run) {
+			r.does(`press 1`)
+			r.told(t)
+			time.Sleep(10 * time.Second)
+			r.reads()
+			r.does(`click 200,200 "the red ball"`)
+			r.told(t)
+		})
+		b.to = func(w agents.Words) []agents.Taken {
+			return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: w.Text != "Press the one"}}
+		}
+		s := New(b, mac, on, &person{sees: []string{"Blender"}}, calm{}, m)
+		s.Allow(true)
+		wait := later(5*time.Second, func() {
+			on.Switch(&d.Program)
+			if err := s.tells(t.Context(), "Click the red ball on my screen", true); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.tells(t.Context(), "Press the one", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if len(b.said) != 2 || len(b.said[1].Computer.Picture) == 0 || !slices.Contains(on.Did(), "Blender: click 150,140") {
+			t.Errorf("%d were said, with %d bytes of a picture, and %q is done", len(b.said), len(b.said[len(b.said)-1].Computer.Picture), on.Did())
+		}
+	})
+}
+
+// "Click the red ball" is about the drawing in front. Its picture goes along with the words, and the
+// agent points in that with no look before it.
+func TestAPictureGoesWithTheirWords(t *testing.T) {
+	t.Parallel()
+	for name, sees := range map[string][]string{"they let it be seen": {"Blender"}, "they do not": nil} {
+		synctest.Test(t, func(t *testing.T) {
+			d, m := pretend.NewDrawing(), &minds{}
+			m.Store("Click the red ball", true)
+			on := pretend.New(&d.Program)
+			b := newBrain(func(r *run) { r.does(`click 200,200 "the red ball"`); r.told(t) })
+			s := New(b, mac, on, &person{sees: sees}, calm{}, m)
+			s.Allow(true)
+			if err := s.tells(t.Context(), "Click the red ball", true); err != nil {
+				t.Fatal(err)
+			}
+			got := b.said[0].Computer
+			if seen := sees != nil; got == nil || (len(got.Picture) > 0) != seen || (len(on.Did()) == 1) != seen || strings.Contains(got.Screen, "No picture") == seen {
+				t.Errorf("%s: the brain gets %d bytes of it with %q, and %q is done", name, len(got.Picture), got.Screen, on.Did())
 			}
 		})
 	}

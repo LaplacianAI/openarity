@@ -41,6 +41,7 @@ apps/device/
       rules.go     what may be done without a question, all of it, and how it is read from a name: of buttons, keys, files, fields and addresses; what counts as a yes, what is never touched
       worker.go    Worker: goes through the lines, finds an item as it is now, waits for what a step brought, follows a file into its app; Look, what an agent is shown
       press.go     deed, one thing done to an app; press, open, menu, keys, scroll
+      sight.go     what has no name, by a picture: Picture, Mouse, and the five checks before a click
       going.go     going, all that goes along with a deed: words, who gets them, files, how it is set
       ask.go       the question written from that; agree, the one way something is done after a yes
       write.go     type, add, Return; what of a text is the person's own
@@ -88,6 +89,7 @@ apps/device/
       person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
       voice.go     what they say aloud: muted or not, first words, answers, and nothing asked while they talk
       aloud.go     what is read out to them, and that this computer does not take itself for them
+      eyes.go      what they are asked and shown where agents work by a picture and with their mouse
       models.go    the small models on their way to this computer, told of as one
       pick.go      who does the smaller jobs: what is shown of them, and what people choose
       try.go       one of them tried, with their own voice, before they choose it
@@ -263,6 +265,14 @@ compiler, and `depguard` refuses the import.
   this Friday" does not. When it is away the rules do. Of a
   button that no rule knows it halves the needless questions. One in a script it was
   not tried in is always asked about, and one it says nothing of.
+- **What has no name is worked by a picture of its window,** and nothing else is
+  (`act/sight.go`). Five checks come before each click there, on every system: the app may be used
+  and seen, and its window is the one in the picture; the step is harmless by the agent's words, by
+  what the system knows to be there, and by the small model that sees the place and hears none of the
+  words; the place looks as it did; the person has left mouse and keys alone; and then it is done. A
+  system adds a picture of one window, the mouse, and since when nobody touched it.
+- **A model that takes no pictures says that all of them are harmless.** So `Judge.RiskyAt` tries
+  each with two whose answers are known, and an error means that the person is asked.
 - **What it is told keeps its order** (`understand.Facts`): the same words in
   another order made 48 right of 55. Before another model, or another way to ask
   one, measure it: `TestTheModelItself` runs the real one.

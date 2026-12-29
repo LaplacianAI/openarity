@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/check"
@@ -69,5 +70,26 @@ func TestWhatIsAnAnswer(t *testing.T) {
 			t.Errorf("%s: asked with %s", name, asked)
 		}
 		srv.Close()
+	}
+}
+
+// A picture goes along beside the question. With none nothing is said of any.
+func TestAPictureGoesAlong(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		pictures [][]byte
+		want     string
+	}{
+		"one":  {[][]byte{[]byte("abc")}, `"images":["data:image/jpeg;base64,YWJj"]}`},
+		"none": {nil, ""},
+	} {
+		req, err := Request(t.Context(), "https://x.test", "m", understand.Facts{{Name: "app", Is: "Figma"}}, understand.Question{Text: "?", YesOrNo: true, Pictures: c.pictures})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(req.Body)
+		if !strings.HasSuffix(string(body), c.want) || strings.Contains(string(body), "images") != (c.want != "") {
+			t.Errorf("%s: %s", name, body)
+		}
 	}
 }

@@ -316,6 +316,11 @@ func (d *dana) Allow(context.Context) error {
 	return nil
 }
 
+func (d *dana) AllowPictures(context.Context) error {
+	d.allowed.Add(100)
+	return nil
+}
+
 func (d *dana) Browse(ctx context.Context, address string) error {
 	if d.pages != nil {
 		d.pages <- address

@@ -246,7 +246,7 @@ func (s *Shell) moves(o *asked, next *Ask) (same bool) {
 	return same
 }
 
-func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, error) {
+func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool) (bool, error) {
 	name := Clean(app.Name)
 	known := func() (may, asked bool) {
 		if may, asked = p.choices.of(name); asked && !may {
@@ -267,11 +267,15 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 	}
 	who := cmp.Or(Clean(agent), "An agent")
 	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
-	a, err := p.puts(ctx, &Ask{
+	as := &Ask{
 		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
 		Body:  []Part{{Text: who + " wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
-	}, q, nil)
+	}
+	if bare {
+		as.Body[0].Text, as.Small = who+" wants to work there. "+name+" tells the system nothing of what is in its window, so your team’s agents work by a picture of it, and with your mouse.", aPicture
+	}
+	a, err := p.puts(ctx, as, q, nil)
 	if err != nil {
 		return false, err
 	}
@@ -282,6 +286,9 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 		return false, nil
 	}
 	p.lends(name, a.Yes)
+	if bare && a.Yes {
+		p.showsIt(name, true)
+	}
 	return a.Yes, nil
 }
 

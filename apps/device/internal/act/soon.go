@@ -42,7 +42,13 @@ func Soon(list screen.List, line string) string {
 		if u, err := asAddress(s.Text); err == nil {
 			return "Opens " + site(u.Hostname())
 		}
-	case steps.Click, steps.DoubleClick, steps.RightClick, steps.Hover, steps.Drag, steps.Look, steps.See, steps.Say:
+	case steps.Click, steps.DoubleClick, steps.RightClick, steps.Hover, steps.Drag:
+		if does := map[steps.Verb]string{
+			steps.Click: "Clicks", steps.DoubleClick: "Double-clicks", steps.RightClick: "Right-clicks", steps.Hover: "Points at", steps.Drag: "Drags it",
+		}[s.Verb]; s.Text != "" {
+			return does + " " + quote(s.Text)
+		}
+	case steps.Look, steps.See, steps.Say:
 	}
 	return ""
 }

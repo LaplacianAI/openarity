@@ -88,7 +88,11 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 		}
 		q.Text = ended(said) + g.notes() + " Press " + called(d.it) + near + "?"
 	case d.byKeys() && !d.inWindow():
-		q.Text, q.Yes = g.notes()+" Press "+d.keys.String()+" in "+w.app.Name+"?", "Press"
+		does := ""
+		if d.why != "" {
+			does = " to " + quote(d.why)
+		}
+		q.Text, q.Yes = g.notes()+" Press "+d.keys.String()+does+" in "+w.app.Name+"?", "Press"
 	case d.byKeys() && looksUp(d.it) && text(d.it) != "":
 		return w.lookingUp(ctx, v, d.it, text(d.it))
 	case d.byKeys():

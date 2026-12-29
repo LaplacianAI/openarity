@@ -18,10 +18,12 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var ask: Ask?
 	public var kept = ""
 	public var apps: [App] = []
+	public var aim: Aim?
+	public var waits: Waits?
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, ask, kept, apps }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, ask, kept, apps, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -40,6 +42,37 @@ public struct Shows: Decodable, Equatable, Sendable {
 		ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
 		kept = try c.decodeIfPresent(String.self, forKey: .kept) ?? ""
 		apps = try c.decode([App].self, forKey: .apps)
+		aim = try c.decodeIfPresent(Aim.self, forKey: .aim)
+		waits = try c.decodeIfPresent(Waits.self, forKey: .waits)
+	}
+}
+
+/// Aim is where something is done with their mouse just now, from the top left of the screen, and
+/// where a drag ends.
+public struct Aim: Decodable, Equatable, Identifiable, Sendable {
+	public var id: Int
+	public var x: Double
+	public var y: Double
+	public var toX: Double?
+	public var toY: Double?
+
+	public init(id: Int, x: Double, y: Double, toX: Double? = nil, toY: Double? = nil) {
+		self.id = id
+		self.x = x
+		self.y = y
+		self.toX = toX
+		self.toY = toY
+	}
+}
+
+/// Waits is that they have the mouse, and who goes on in which app once they leave it alone.
+public struct Waits: Decodable, Equatable, Sendable {
+	public var who: String
+	public var app: String
+
+	public init(who: String, app: String) {
+		self.who = who
+		self.app = app
 	}
 }
 
@@ -350,8 +383,10 @@ public struct Ask: Decodable, Equatable, Identifiable, Sendable {
 	public var app: String?
 	public var again: Bool?
 	public var ring: Box?
+	/// A picture of what it is about, where it is known by that alone.
+	public var spot: Data?
 
-	public init(id: Int, title: String, body: [Part]? = nil, small: String? = nil, yes: String, no: String, app: String? = nil, again: Bool? = nil, ring: Box? = nil) {
+	public init(id: Int, title: String, body: [Part]? = nil, small: String? = nil, yes: String, no: String, app: String? = nil, again: Bool? = nil, ring: Box? = nil, spot: Data? = nil) {
 		self.id = id
 		self.title = title
 		self.body = body
@@ -361,6 +396,7 @@ public struct Ask: Decodable, Equatable, Identifiable, Sendable {
 		self.app = app
 		self.again = again
 		self.ring = ring
+		self.spot = spot
 	}
 }
 
@@ -380,18 +416,23 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 	public var name: String
 	public var may: Bool
 	public var since: String
+	/// Agents may see its window, as a picture, and that they needed to.
+	public var sees: Bool?
+	public var seen: Bool?
 	public var id: String { name }
 
-	public init(name: String, may: Bool, since: String) {
+	public init(name: String, may: Bool, since: String, sees: Bool? = nil, seen: Bool? = nil) {
 		self.name = name
 		self.may = may
 		self.since = since
+		self.sees = sees
+		self.seen = seen
 	}
 }
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
 
 	public var `do`: Deed
 	public var text: String?
