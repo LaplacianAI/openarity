@@ -655,6 +655,10 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		turns = &staying{e: e, run: row.ID, behind: behind}
 		built.Spec.Stays = turns.stays
 	}
+	// One taken up again is its agent's: what the fast model was at is not known.
+	if fast := e.fastFor(row.ID, built, msgs); fast != nil && !resuming {
+		runCtx = withFast(runCtx, fast)
+	}
 	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, rec.events)
 	rec.lines.hold(run)
 	if opening != "" {

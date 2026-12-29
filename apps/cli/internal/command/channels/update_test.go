@@ -341,3 +341,26 @@ func TestTheAgentIsNamedByName(t *testing.T) {
 		}
 	})
 }
+
+// The fast model is sent alone, and what the channel has now is told; "" takes it away.
+func TestUpdateSetsTheFastModel(t *testing.T) {
+	for model, words := range map[string]string{" quick-one ": "fast model quick-one", "": "no fast model"} {
+		name := strings.TrimSpace(model)
+		has := "null"
+		if name != "" {
+			has = `"` + name + `"`
+		}
+		body := `{"id": "` + channelID + `", "team_id": "` + teamID + `", "provider": "device", "name": "support", "takes_fast_model": true, "fast_model": ` + has + `}`
+		script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: body}))
+		out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--fast-model", model)
+		if err != nil {
+			t.Fatalf("channels update --fast-model %q: %v\n%s", model, err, out)
+		}
+		if got := patchBody(t, script); got != `{"fast_model":"`+name+`"}` {
+			t.Errorf("sent %s", got)
+		}
+		if !strings.Contains(out, words) {
+			t.Errorf("output should say %q:\n%s", words, out)
+		}
+	}
+}

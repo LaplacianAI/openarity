@@ -193,6 +193,7 @@ type Channel struct {
 	ReplyMode       string
 	AccountRef      *string
 	DefaultAgentID  *uuid.UUID
+	FastModel       *string
 }
 
 type ChannelSender struct {

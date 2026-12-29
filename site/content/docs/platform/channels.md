@@ -384,6 +384,36 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
   loop, whatever its `pattern` is: an answer that is written twice would be done
   twice.
 
+### A fast model for quick steps
+
+An agent takes a few seconds to begin a step, as it reads its tools and what it
+remembers first. A channel of the app may name a small, fast model that is asked
+before it:
+
+```sh
+oa channels update platform "Openarity app" --fast-model claude-haiku-5-5
+```
+
+or **Fast model** in the channel's **Settings**. Both need `channel:write`, and
+`--fast-model ""` or **Use none** takes it away. The name is the one that your
+model gateway has for it. It is asked one small question before it is saved, and
+a name that it does not answer to is refused.
+
+- **What it does:** presses, opens, types and scrolls, where the window shows how.
+  It reads what was said, the window and the last few messages, and has no tools
+  and no memory.
+- **What it hands on:** whatever is more than that, asks for an answer in words, or
+  was not meant for the computer. The agent goes on in the same conversation and
+  knows each step that was done.
+- **When it is slow:** with no first line within 3 seconds, or an error, the agent
+  does it, as without one.
+- **When it is not asked:** where no window came with the words, where a file did,
+  and after 5 answers in one run.
+
+The computer asks its person the same as before, whichever of the two wrote a
+step. The run's record names the model beside the tokens that it used, and they
+count for the run.
+
 ### Signing a computer out
 
 ```sh

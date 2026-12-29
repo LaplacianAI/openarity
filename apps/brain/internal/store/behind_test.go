@@ -30,9 +30,11 @@ func TestTheBehindMigrationGoesBackWithWorkBehindARun(t *testing.T) {
 	if _, err := p.UpTo(t.Context(), runBehindProven); err != nil {
 		t.Fatalf("UpTo(%d): %v", runBehindProven, err)
 	}
+	later := channelsOfToday(t, s)
 	a := newApp(t, s, "at-work")
 	mac, _ := a.link(t, a.person, "Mac")
 	run := a.works(t, a.person, mac)
+	later()
 	exec(t, s, `INSERT INTO run_behind (run_id, n, call_id, tool) VALUES ($1, 1, 'c1', 'mail')`, run.ID)
 	exec(t, s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 1, 'behind', '{"n":1}'), ($1, 2, 'text', '{"text":"On it."}')`, run.ID)
 

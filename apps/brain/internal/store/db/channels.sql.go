@@ -157,7 +157,7 @@ INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers, defa
 VALUES ($1, $2, $3, $4,
         COALESCE($5::bool, true), $6,
         $7)
-RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id
+RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id, fast_model
 `
 
 type CreateChannelParams struct {
@@ -193,6 +193,7 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		&i.ReplyMode,
 		&i.AccountRef,
 		&i.DefaultAgentID,
+		&i.FastModel,
 	)
 	return i, err
 }
@@ -250,7 +251,7 @@ func (q *Queries) GetBot(ctx context.Context, id uuid.UUID) (Bot, error) {
 }
 
 const getChannel = `-- name: GetChannel :one
-SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id
+SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id, c.fast_model
 FROM channels c
 JOIN teams t ON t.id = c.team_id
 WHERE c.id = $1 AND t.deleted_at IS NULL
@@ -273,6 +274,7 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 		&i.ReplyMode,
 		&i.AccountRef,
 		&i.DefaultAgentID,
+		&i.FastModel,
 	)
 	return i, err
 }
@@ -519,7 +521,7 @@ func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) (
 }
 
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
-SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id,
+SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id, c.fast_model,
     b.id AS bot_id, b.agent_id AS bot_agent_id, b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
     (SELECT count(*) FROM bots cb WHERE cb.channel_id = c.id) AS bot_count,
     -- The agents of its first three bots, oldest first, for a list row.
@@ -606,6 +608,7 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 			&i.Channel.ReplyMode,
 			&i.Channel.AccountRef,
 			&i.Channel.DefaultAgentID,
+			&i.Channel.FastModel,
 			&i.BotID,
 			&i.BotAgentID,
 			&i.BotAnswersIn,
@@ -914,9 +917,10 @@ SET name = COALESCE($1::text, name),
     notify_strangers = COALESCE($4::bool, notify_strangers),
     reply_mode = COALESCE($5::text, reply_mode),
     default_agent_id = COALESCE($6::uuid, default_agent_id),
+    fast_model = CASE WHEN $7::bool THEN $8 ELSE fast_model END,
     updated_at = now()
-WHERE id = $7 AND team_id = $8
-RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id
+WHERE id = $9 AND team_id = $10
+RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id, fast_model
 `
 
 type UpdateChannelParams struct {
@@ -926,6 +930,8 @@ type UpdateChannelParams struct {
 	NotifyStrangers pgtype.Bool
 	ReplyMode       *string
 	DefaultAgentID  *uuid.UUID
+	SetFastModel    bool
+	FastModel       *string
 	ID              uuid.UUID
 	TeamID          uuid.UUID
 }
@@ -940,6 +946,8 @@ func (q *Queries) UpdateChannel(ctx context.Context, arg UpdateChannelParams) (C
 		arg.NotifyStrangers,
 		arg.ReplyMode,
 		arg.DefaultAgentID,
+		arg.SetFastModel,
+		arg.FastModel,
 		arg.ID,
 		arg.TeamID,
 	)
@@ -956,6 +964,7 @@ func (q *Queries) UpdateChannel(ctx context.Context, arg UpdateChannelParams) (C
 		&i.ReplyMode,
 		&i.AccountRef,
 		&i.DefaultAgentID,
+		&i.FastModel,
 	)
 	return i, err
 }

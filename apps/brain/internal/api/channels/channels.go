@@ -95,6 +95,17 @@ type Providers interface {
 	ReadLive(name string) bool
 }
 
+// Models asks a model one small question, for the error of one that does not
+// answer: a name that its gateway does not know would only show as a slow answer.
+type Models interface {
+	Answers(ctx context.Context, model string) error
+}
+
+// ModelRefused is what the model gateway says to a name it cannot use.
+type ModelRefused string
+
+func (r ModelRefused) Error() string { return string(r) }
+
 // Kicker has a notice sent now; a failed kick is only late, since the sweep
 // sends it within a minute.
 type Kicker interface {
@@ -116,6 +127,8 @@ type handler struct {
 	setup   *http.Client
 	kick    Kicker
 	pairing PairingStore
+	// models is nil where this brain has no model gateway to ask.
+	models Models
 	// secretTimeout bounds a bot's secret read and write with its channel
 	// held (defaultSecretTimeout).
 	secretTimeout time.Duration
@@ -123,18 +136,18 @@ type handler struct {
 
 func New(
 	logger *slog.Logger, s Store, a api.Authorizer, sec Secrets, p Providers, hookBase string,
-	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore,
+	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore, models Models,
 ) *api.Router {
-	return newHandler(logger, s, a, sec, p, hookBase, allow, setup, kick, pairing).routes()
+	return newHandler(logger, s, a, sec, p, hookBase, allow, setup, kick, pairing, models).routes()
 }
 
 func newHandler(
 	logger *slog.Logger, s Store, a api.Authorizer, sec Secrets, p Providers, hookBase string,
-	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore,
+	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore, models Models,
 ) *handler {
 	return &handler{
 		logger: logger, store: s, authz: a, secrets: sec, providers: p,
-		hookBase: strings.TrimSuffix(hookBase, "/"), allow: allow, setup: setup, kick: kick, pairing: pairing,
+		hookBase: strings.TrimSuffix(hookBase, "/"), allow: allow, setup: setup, kick: kick, pairing: pairing, models: models,
 		secretTimeout: defaultSecretTimeout,
 	}
 }
@@ -732,7 +745,7 @@ type channelEdit struct {
 // channel, and to its bot. A refusal is written to w, and is nil.
 func (h *handler) updateRows(w http.ResponseWriter, r *http.Request, row db.Channel, req updateRequest) *channelEdit {
 	if req.empty() {
-		http.Error(w, "send name, reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
+		http.Error(w, "send name, reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id, fast_model or several",
 			http.StatusBadRequest)
 		return nil
 	}
@@ -780,9 +793,15 @@ func (h *handler) updateRows(w http.ResponseWriter, r *http.Request, row db.Chan
 		return nil
 	}
 
+	// Last, as it asks the model: nothing else of the edit is refused after it.
+	fast, ok := h.fastModelOK(w, r, row, req.FastModel)
+	if !ok {
+		return nil
+	}
+
 	params := db.UpdateChannelParams{
 		ID: row.ID, TeamID: row.TeamID, Name: name, SetReplyUrl: req.ReplyURL.Set, ReplyUrl: req.ReplyURL.Value,
-		ReplyMode: req.ReplyMode,
+		ReplyMode: req.ReplyMode, SetFastModel: req.FastModel.Set, FastModel: fast,
 	}
 	if req.NotifyStrangers != nil {
 		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
@@ -843,6 +862,48 @@ func (h *handler) renameOK(w http.ResponseWriter, row db.Channel, given *string)
 		return nil, false
 	}
 	return &name, true
+}
+
+// answersWithin is how long a model may take to answer as it is chosen. One that is
+// to be fast is slow at more than a few seconds.
+const answersWithin = 10 * time.Second
+
+// fastModelOK is a fast model's name, checked and asked once, or nil for none.
+func (h *handler) fastModelOK(w http.ResponseWriter, r *http.Request, row db.Channel, given nullableString) (*string, bool) {
+	if !given.Set {
+		return nil, true
+	}
+	if row.Provider != db.DeviceProvider {
+		http.Error(w, "the "+row.Provider+" provider has no computers to work, so it takes no fast_model", http.StatusBadRequest)
+		return nil, false
+	}
+	if given.Value == nil || strings.TrimSpace(*given.Value) == "" {
+		return nil, true
+	}
+	name, ok := api.Name(*given.Value)
+	if !ok {
+		http.Error(w, "fast_model: "+api.NameRule, http.StatusBadRequest)
+		return nil, false
+	}
+	if h.models == nil || row.FastModel != nil && *row.FastModel == name {
+		return &name, true
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), answersWithin)
+	defer cancel()
+	err := h.models.Answers(ctx, name)
+	var no ModelRefused
+	switch {
+	case err == nil:
+		return &name, true
+	case errors.As(err, &no):
+		http.Error(w, fmt.Sprintf("%q was not saved: %s", name, no), http.StatusBadRequest)
+	case ctx.Err() != nil:
+		http.Error(w, fmt.Sprintf("%q was not saved: it did not answer within %s", name, answersWithin), http.StatusBadGateway)
+	default:
+		h.logger.WarnContext(r.Context(), "a fast model could not be asked", "model", name, "error", err)
+		http.Error(w, fmt.Sprintf("%q was not saved: the model gateway did not answer. Try again", name), http.StatusBadGateway)
+	}
+	return nil, false
 }
 
 func (h *handler) replyURLOK(w http.ResponseWriter, provider, raw string) bool {
@@ -981,6 +1042,7 @@ func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 	if bot != nil {
 		c.TriggerWord, c.AgentID = bot.TriggerWord, bot.AgentID
 	}
+	c.TakesFastModel, c.FastModel = row.Provider == db.DeviceProvider, row.FastModel
 	c.ReplyMode = replyFinal
 	if c.CanShowEvents {
 		c.ReplyMode = row.ReplyMode

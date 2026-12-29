@@ -27,9 +27,11 @@ func TestTheLooksMigrationGoesBackWithAComputerAtWork(t *testing.T) {
 	if _, err := p.UpTo(t.Context(), runsDeviceKey); err != nil {
 		t.Fatalf("UpTo(%d): %v", runsDeviceKey, err)
 	}
+	later := channelsOfToday(t, s)
 	a := newApp(t, s, "at-work")
 	mac, _ := a.link(t, a.person, "Mac")
 	run := a.works(t, a.person, mac)
+	later()
 	a.looks(t, run.ID, "c1")
 	// By hand: the brain of today writes a column that is not there yet.
 	exec(t, s, `INSERT INTO looks (run_id, look, state, screen) VALUES ($1, 'c1', $2, 'App: Mail.')`, run.ID, db.LookAnswered)

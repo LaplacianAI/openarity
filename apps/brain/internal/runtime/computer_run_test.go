@@ -31,7 +31,7 @@ func (f *execFixture) worksAComputer(t *testing.T, model streaming, window strin
 			t.Fatalf("ShowComputer: %v", err)
 		}
 	}
-	r, err := agent.New(Resolving(func(agent.Endpoint) (agent.ModelClient, error) { return model, nil }, f.store, f.objects), StreamingPatterns()...)
+	r, err := agent.New(FastFirst(Resolving(func(agent.Endpoint) (agent.ModelClient, error) { return model, nil }, f.store, f.objects)), StreamingPatterns()...)
 	if err != nil {
 		t.Fatalf("agent.New: %v", err)
 	}

@@ -51,6 +51,7 @@ type LookStore interface {
 	AnswerOfLook(ctx context.Context, arg db.AnswerOfLookParams) (db.AnswerOfLookRow, error)
 	LookWithWords(ctx context.Context, runID uuid.UUID) (db.LookWithWordsRow, error)
 	StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, error)
+	FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string, error)
 }
 
 // kindDevice is the event of what a run asks of its person's computer.
