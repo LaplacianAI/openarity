@@ -28,6 +28,16 @@ import Testing
 			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28)
 		))
 		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24")])
+		#expect(now.models == Models(
+			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
+				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
+				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], key: true, last: "3f2a"),
+				Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", where: "https://gateway.example.com", at: true),
+			]),
+			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], others: ["large"], key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
+			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic")
+		))
 	}
 
 	@Test func howTheSmallModelComes() {
@@ -43,6 +53,8 @@ import Testing
 			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900),
 			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
+			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
+			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
 		let want = try String(contentsOf: Self.shared.appending(path: "does.jsonl"), encoding: .utf8).split(separator: "\n").map { try read(Data($0.utf8)) }
@@ -580,6 +592,168 @@ import Testing
 		await u.click(430, 24) // “Sign out”, at the right of the row that came
 		await b.until("it is told") { b.file("told").contains("unlink") }
 		b.core.stop()
+	}
+}
+
+/// Who does the smaller jobs, as they choose it.
+@MainActor @Suite struct WhoDoesTheSmallerJobs {
+	static let gateway = Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", at: true)
+	static let sarvam = Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"])
+	static let cloudflare = Who(id: "cloudflare", name: "Cloudflare", says: "Clef", models: ["clef"], key: true, wants: "Account ID")
+
+	@Test func whatOpensOne() {
+		#expect(!Draft().opens(Self.sarvam) && Draft(key: "k").opens(Self.sarvam))
+		#expect(!Draft().opens(Self.cloudflare) && Draft(place: "a1").opens(Self.cloudflare)) // its key is kept
+		#expect(!Draft(place: "a").opens(Self.gateway) && !Draft(model: "m").opens(Self.gateway) && Draft(place: "a", model: "m").opens(Self.gateway)) // which may want no key
+	}
+
+	/// It is asked which models it has as soon as that can be. A new one is there to choose
+	/// then, and one that is in no list is there by its name.
+	@Test func whichModelsOneHas() async throws {
+		var there = Self.gateway
+		#expect(!there.open && !Self.sarvam.open && Self.cloudflare.open)
+		there.where = "https://gateway.example.com"
+		#expect(there.open && !there.lists && Self.sarvam.lists)
+		there.others = ["brand-new"]
+		#expect(there.lists)
+		for (id, asked) in [("typesafe", true), ("gateway", false)] {
+			let b = try beneath()
+			b.core.start()
+			await b.until("it is there") { b.core.shows.models != nil }
+			let m = Model(core: b.core)
+			let u = page(m, One(model: m, job: .decides, id: id))
+			defer { u.panel.orderOut(nil) }
+			if asked { await b.until("it is asked") { b.file("told").contains("has") } }
+			try await Task.sleep(for: .milliseconds(100))
+			#expect(b.file("told").contains(id) == asked)
+			b.core.stop()
+		}
+	}
+
+	/// Each is told once, and the key is nowhere here after that.
+	@Test func whatTheyWroteIsTold() {
+		var draft = Draft(key: "a key", place: "a1", model: "m")
+		let first = draft.gives(to: Self.cloudflare)
+		#expect(first == [Does(.where, text: "a1", by: "cloudflare"), Does(.key, by: "cloudflare", key: "a key"), Does(.has, by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
+		#expect(!draft.told(Self.cloudflare)) // before it says so itself
+		var known = Self.cloudflare
+		known.where = "a1"
+		#expect(draft.gives(to: known).isEmpty && draft.told(known))
+		var other = Draft(key: "k", place: "a1")
+		#expect(!other.told(known) && other.gives(to: known).count == 2 && other.told(known))
+		draft.place = ""
+		#expect(draft.gives(to: known) == [Does(.where, text: "", by: "cloudflare"), Does(.has, by: "cloudflare")])
+	}
+
+	@Test func whatIsSaidOfThem() {
+		let here = Who(id: "here", name: "Whisper small", says: "264 MB", here: true), rules = Who(id: "rules", name: "Rules only", says: "No model", here: true)
+		#expect(Jobs.says(Work(by: "here", who: [here])) == "Whisper small, on this Mac")
+		#expect(Jobs.says(Work(by: "rules", who: [rules])) == "Rules only")
+		#expect(Jobs.says(Work(by: "sarvam", who: [here, Self.sarvam])) == "Sarvam AI")
+		#expect(Jobs.says(Work(by: "gateway", model: "whisper-1", who: [Self.gateway])) == "Your gateway, whisper-1")
+		#expect(Jobs.says(Work(by: "", who: [])) == "nobody yet")
+		#expect(Self.gateway.inside == "your gateway" && Self.sarvam.inside == "Sarvam AI")
+		let all = [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")]
+		let speaks = { Speaks.says(Models(hears: nil, decides: Work(by: "", who: []), speaks: $0, languages: all)) }
+		#expect(speaks(["ta-IN"]) == "Tamil" && speaks(["en-IN", "ta-IN"]) == "English (India), with Tamil" && speaks(["xx"]) == "Choose one")
+	}
+
+	/// A program beneath that has the smaller jobs, and notes what it is told.
+	private func beneath(by: String = "here", try is: String = "") throws -> Beneath {
+		let who = #"{"id":"here","name":"qev 0.8B","says":"812 MB","here":true},{"id":"rules","name":"Rules only","says":"No model","here":true},{"id":"typesafe","name":"TypeSafe","says":"Jev","models":["jev-latest"],"key":true},{"id":"gateway","name":"Your gateway","says":"LiteLLM","wants":"Address","at":true}"#
+		return try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"models":{"decides":{"by":"\#(by)","who":[\#(who)]},"speaks":["en-IN"],"languages":[],"names":true\#(`is`)}}'; cat > told"#)
+	}
+
+	private func page(_ m: Model, _ view: some View) -> Unseen<some View> {
+		Unseen(VStack(alignment: .leading, spacing: 16) { view }.frame(width: 478), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+	}
+
+	/// One that is here is chosen by a click. One that is not opens its page: it has to be
+	/// tried first.
+	@Test func aClickChoosesOne() async throws {
+		let b = try beneath()
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models != nil }
+		let m = Model(core: b.core)
+		m.page = .job(.decides)
+		let u = page(m, Could(model: m, job: .decides))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		await u.click(200, 25) // the last one
+		#expect(m.page == .who("gateway", for: .decides) && b.file("told").isEmpty)
+		await u.click(200, 163) // the last of those that are here: two rows, a title and a gap above it
+		await b.until("it is told") { b.file("told").contains("pick") }
+		#expect(b.file("told").contains("rules") && b.file("told").contains("decides"))
+		b.core.stop()
+	}
+
+	/// Whom they tried and want to use does the job.
+	@Test func whomTheyTriedIsUsed() async throws {
+		let b = try beneath(try: #","try":{"for":"decides","by":"typesafe","went":"well","title":"It answers","text":"In 0.3 s."}"#)
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models?.try != nil }
+		let m = Model(core: b.core)
+		m.page = .who("typesafe", for: .decides)
+		let u = page(m, One(model: m, job: .decides, id: "typesafe"))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		await u.click(410, 13 + 16) // “Use TypeSafe”, at the right of the last row
+		await b.until("it is told") { b.file("told").contains("pick") }
+		#expect(m.page == .job(.decides) && b.file("told").contains("typesafe"))
+		b.core.stop()
+	}
+
+	/// A key is gone for good once it is taken away, so they are asked first.
+	@Test func takingAKeyAwayIsAskedFirst() async throws {
+		let b = try beneath()
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models != nil }
+		let m = Model(core: b.core)
+		let u = page(m, One(model: m, job: .decides, id: "typesafe"))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		let high = u.view.fittingSize.height, key = high - 22 - 16 - 24 // the first row, below the way back
+		await u.click(478 - 13 - 4 - 12, key) // the cross at its end
+		u.fits()
+		#expect(u.view.fittingSize.height > high + 40 && !b.file("told").contains("key"))
+		await u.click(478 - 60, u.view.fittingSize.height - 22 - 16 - 48 - 24) // “Take it away”, in the row that came below it
+		await b.until("it is told") { b.file("told").contains("key") }
+		#expect(b.file("told").contains("typesafe"))
+		b.core.stop()
+	}
+
+	/// Whoever leaves the page wants no try any more: the microphone is off then.
+	@Test func leavingEndsATry() async throws {
+		let b = try beneath(try: #","try":{"for":"decides","by":"typesafe","went":"listens"}"#)
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models?.try != nil }
+		let m = Model(core: b.core)
+		m.page = .who("typesafe", for: .decides)
+		let u = Unseen(Settings(model: m), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		#expect(!b.file("told").contains("try"))
+		m.page = .apps
+		await b.until("it is told") { b.file("told").contains("try") }
+		#expect(!b.file("told").contains("yes"))
+		b.core.stop()
+	}
+
+	/// What is wrong with one that does a job leads to where they may choose another.
+	@Test func aNoteLeadsThere() async throws {
+		var opened = 0
+		var now = Shows()
+		(now.linked, now.allowed, now.may) = (Linked(server: "s", team: "Acme"), true, true)
+		now.talk = [Entry(id: 1, kind: .note, title: "Sarvam AI does not answer", text: "This Mac hears you meanwhile.", do: "pick", of: "hears")]
+		let m = Model(core: Core(shows: now))
+		m.opensSettings = { opened += 1 }
+		let u = Unseen(BubbleView(model: m).fixedSize(), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		await u.click(80, 12 + 15)
+		#expect(opened == 1 && m.page == .job(.hears))
+		m.chooses(nil)
+		#expect(opened == 2 && m.page == .models)
 	}
 }
 

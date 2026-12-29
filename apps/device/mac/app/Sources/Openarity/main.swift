@@ -39,7 +39,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 	func applicationWillTerminate(_: Notification) { core.stop() }
 
 	private func start() { open("start", "Openarity", Start(model: model) { [weak self] in self?.windows["start"]?.close() }) }
-	private func settings() { open("settings", "Settings", Settings(model: model), size: CGSize(width: 690, height: 470)) }
+	private func settings() { open("settings", "Settings", Settings(model: model), size: CGSize(width: 690, height: 560)) }
 
 	/// size is that of a window whose content may have any. Another is as large as what is in it.
 	private func open(_ name: String, _ title: String, _ view: some View, size: CGSize? = nil) {
@@ -65,7 +65,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		windows[name]?.orderFrontRegardless() // macOS may say no to the first, and then it would open behind another app
 	}
 
-	func windowWillClose(_ note: Notification) { windows = windows.filter { $0.value !== note.object as? NSWindow } }
+	func windowWillClose(_ note: Notification) {
+		if windows["settings"] === note.object as? NSWindow, core.shows.models?.try != nil { core.does(Does(.try)) } // the microphone is off then
+		windows = windows.filter { $0.value !== note.object as? NSWindow }
+	}
 
 	/// Without a menu, ⌘V does nothing in an app like this one.
 	private static func edit() -> NSMenu {

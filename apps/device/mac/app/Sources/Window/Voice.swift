@@ -40,6 +40,7 @@ struct Hearing: View {
 
 /// Wave moves for as long as they are heard to talk.
 struct Wave: View {
+	var color = Look.glow
 	@Environment(\.accessibilityReduceMotion) private var still
 
 	private static let high: [CGFloat] = [6, 13, 8, 16, 11, 6]
@@ -49,7 +50,7 @@ struct Wave: View {
 			HStack(spacing: 2) {
 				ForEach(Self.high.indices, id: \.self) { i in
 					let moves = still ? 1 : 0.7 + 0.3 * sin(now.date.timeIntervalSinceReferenceDate * 9 + Double(i) * 1.7)
-					Capsule().fill(Look.glow).frame(width: 2.5, height: Self.high[i] * moves)
+					Capsule().fill(color).frame(width: 2.5, height: Self.high[i] * moves)
 				}
 			}
 		}

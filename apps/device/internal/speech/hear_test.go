@@ -37,9 +37,6 @@ func (e *ear) Words(ctx context.Context, sound []byte, how How) (words string, u
 		e.again = append(e.again, lasts(len(sound)))
 	}
 	e.mu.Unlock()
-	if how.Language != "en" {
-		return "", false, fmt.Errorf("asked in %q", how.Language)
-	}
 	if e.does != nil {
 		if err := e.does(ctx, n, names); err != nil {
 			return "", false, err
@@ -71,7 +68,9 @@ type said struct {
 func heard(t *testing.T, e *ear, h *Hearing, sound []byte) (all []said) {
 	t.Helper()
 	began := time.Now()
-	h.Ear, h.Language = e, "en"
+	if h.Ear == nil {
+		h.Ear = e
+	}
 	h.Say = func(is Heard) { all = append(all, said{is, time.Since(began)}) }
 	from := make(chan []byte)
 	go func() {
@@ -200,7 +199,7 @@ func TestASoftVoiceIsHeard(t *testing.T) {
 			return out
 		}
 		began := 0
-		h := &Hearing{Ear: &ear{}, Language: "en", Say: func(is Heard) {
+		h := &Hearing{Ear: &ear{}, Say: func(is Heard) {
 			if is.Words == "" && !is.Done {
 				began++
 			}
@@ -572,6 +571,68 @@ func TestTheyMuteWhileTheyTalk(t *testing.T) {
 			t.Errorf("then came %+v", all[n:])
 		}
 	})
+}
+
+// far is an ear that is somewhere else.
+type far struct{ *ear }
+
+func (far) Far() bool { return true }
+
+// One that is somewhere else is asked at their pauses alone, each time by a request of its
+// own. It takes long, so what they said before a pause counts though they went on by then,
+// and nobody waits for the answer to a question that is no longer the one.
+func TestAnEarThatIsSomewhereElse(t *testing.T) {
+	t.Parallel()
+	const begins, word = 1000, 260 // ms
+	for name, c := range map[string]struct {
+		script string
+		takes  time.Duration
+		pauses []string        // what they said before each
+		passes []time.Duration // how much sound was given each time, about
+		done   time.Duration   // after it began, about
+	}{
+		"no question while they talk":     {"|1000 open the second one and read it |3000", 300 * time.Millisecond, []string{"open the second one and read it"}, []time.Duration{2150}, begins + 7*word + 600},
+		"they went on after a pause":      {"|1000 reply to Priya |300 that Friday works for me |3000", 600 * time.Millisecond, []string{"reply to Priya", "reply to Priya that Friday works for me"}, []time.Duration{1200, 2800}, begins + 8*word + 300 + 80 + 600},
+		"a gap between two words is none": {"|1000 reply |120 now |3000", 600 * time.Millisecond, []string{"reply now"}, []time.Duration{680, 1000}, begins + 2*word + 120 + 80 + 600},
+		"they paused anew meanwhile":      {"|1000 reply |300 now |3000", 900 * time.Millisecond, []string{"reply now"}, []time.Duration{680, 1400}, begins + 2*word + 300 + 250 + 900},
+		"another one steps in for it":     {"|1000 open the mail |9000", 3200 * time.Millisecond, []string{"open the mail"}, []time.Duration{1200}, begins + 3*word + 80 + 3200},
+		"it is slow, and they hesitate":   {"|1000 reply to Priya |300 that |120 Friday works for me |3000", 1200 * time.Millisecond, []string{"reply to Priya", "reply to Priya that Friday works for me"}, []time.Duration{1200, 2900}, begins + 8*word + 420 + 80 + 1200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &ear{takes: c.takes, doubts: func(w string, _ bool) (string, bool) { return w, true }}
+				all := heard(t, e, &Hearing{Ear: far{e}, Names: func(context.Context) []string { return []string{"Priya"} }}, e.Says(c.script))
+				var pauses []string
+				for _, h := range all {
+					if h.Pause {
+						pauses = append(pauses, h.Words)
+					}
+				}
+				last := all[len(all)-1]
+				if want := c.pauses[len(c.pauses)-1]; !slices.Equal(pauses, c.pauses) || !last.Done || last.Words != want || last.Failed != nil || !last.Unsure {
+					t.Errorf("at pauses it heard %q, and in the end %+v, want %q", pauses, last, c.pauses)
+				}
+				near := func(got, want, by time.Duration) bool { return got > want-by && got < want+by }
+				if want := c.done * time.Millisecond; !near(last.at, want, 90*time.Millisecond) {
+					t.Errorf("all of it is known after %s, want %s", last.at, want)
+				}
+				for i, names := range e.names {
+					if !slices.Equal(names, []string{"Priya"}) {
+						t.Errorf("the %d. time it is told %q", i+1, names)
+					}
+				}
+				if len(e.passes) != len(c.passes) || len(e.again) != 0 {
+					t.Fatalf("it was asked with %v, and again with %v, want %v", e.passes, e.again, c.passes)
+				}
+				for i, got := range e.passes {
+					if want := c.passes[i] * time.Millisecond; !near(got, want, 160*time.Millisecond) {
+						t.Errorf("the %d. time it had %s of sound, want %s", i+1, got, want)
+					}
+				}
+			})
+		})
+	}
 }
 
 // A fan goes on, or music, and nobody says anything. Before long that is only the room, or

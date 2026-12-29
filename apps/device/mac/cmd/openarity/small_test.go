@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/local"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
-	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // It hears them where there is a microphone, and an engine for the ear.
@@ -29,11 +31,14 @@ func TestAnEarNeedsItsEngine(t *testing.T) {
 		t.Errorf("with no microphone: %+v", o)
 	}
 	o := helped(shell.Options{Folder: place, Microphone: deafMic{}}, self)
-	if len(o.Models) != 1 || o.Ear == nil || o.Judge != nil || o.Mind != (understand.Window{}) {
+	if len(o.Models) != 1 || o.Models[0].Job != providers.Hears || o.Models[0].Size != local.WhisperSmall.Size || o.Ear == nil {
 		t.Fatalf("with both: %+v", o)
 	}
-	if got, _, err := o.Ear.Words(t.Context(), nil, speech.How{Language: "en"}); err == nil {
+	if got, _, err := o.Ear.Words(t.Context(), nil, speech.How{}); err == nil {
 		t.Errorf("an ear that is not there yet hears %q", got)
+	}
+	if o := helped(shell.Options{Folder: t.TempDir(), Microphone: deafMic{}}, self+"-elsewhere/openarity"); len(o.Models) != 0 || o.Ear == nil || o.Who == nil {
+		t.Errorf("with no engine they may choose somebody else: %+v", o)
 	}
 }
 
@@ -47,8 +52,12 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	t.Parallel()
 	place := t.TempDir()
 	self := filepath.Join(place, "openarity")
-	if o := helped(shell.Options{Folder: place}, self); len(o.Models) != 0 || o.Judge != nil || o.Mind != (understand.Window{}) {
+	o := helped(shell.Options{Folder: place}, self)
+	if len(o.Models) != 0 || o.Who == nil {
 		t.Errorf("with no engine: %+v", o)
+	}
+	if _, err := o.Judge.Risky(t.Context(), act.App{Name: "Mail"}, "Publish"); err == nil {
+		t.Error("nobody knows what a button does")
 	}
 	if err := os.Mkdir(filepath.Join(place, "engine"), 0o700); err != nil {
 		t.Fatal(err)
@@ -63,8 +72,8 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if err := os.WriteFile(taken, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	o := helped(shell.Options{Folder: taken}, self)
-	if len(o.Models) != 1 || o.Judge == nil {
+	o = helped(shell.Options{Folder: taken}, self)
+	if len(o.Models) != 1 || o.Models[0].Job != providers.Decides || o.Models[0].Size != local.Qev.Size {
 		t.Fatalf("with an engine: %+v", o)
 	}
 	if _, err := o.Judge.Risky(t.Context(), act.App{Name: "Mail"}, "Publish"); err == nil {
@@ -79,7 +88,22 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if o.Ear != nil {
 		t.Error("it has an ear, and nothing that runs it")
 	}
-	if err := o.Models[0].Run(t.Context(), func(int64, int64, error) { t.Error("some of it came") }); err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "taken") {
+	if _, err := o.Who.Choose(providers.Chosen{Decides: providers.Choice{By: providers.Rules}}); err != nil {
+		t.Fatal(err)
+	}
+	rests, over := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer over()
+	if err := o.Models[0].Run(rests, func(int64, int64, error) {}); err != nil {
+		t.Errorf("while the rules decide it comes all the same: %v", err)
+	}
+	if _, err := o.Who.Choose(providers.Chosen{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Models[0].Run(t.Context(), func(at, of int64, _ error) {
+		if at < of {
+			t.Error("some of it came")
+		}
+	}); err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "taken") {
 		t.Errorf("a folder that cannot be made is told as %v", err)
 	}
 }

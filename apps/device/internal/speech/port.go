@@ -36,7 +36,9 @@ type Comes interface{ There() bool }
 
 // How is what an ear is told beside the sound.
 type How struct {
-	Language string // "en"
+	// Languages are what they speak, as "en-IN". With more than one they mix them, and the
+	// first is the one they speak most.
+	Languages []string
 	// Names are words that may be in it, as those on the screen in front of them. They are
 	// told so that they are spelled right.
 	Names   []string
@@ -50,7 +52,7 @@ type Heard struct {
 	// Sure is what of it will not change any more: what two passes over the sound heard
 	// the same, and at a pause all of it.
 	Sure string
-	// Pause is that they say nothing for a moment. They may go on.
+	// Pause is that they said nothing for a moment after it. They may go on, or have by now.
 	Pause bool
 	Done  bool
 	// Unsure is that the last of it may be something else.

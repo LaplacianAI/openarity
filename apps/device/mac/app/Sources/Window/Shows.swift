@@ -9,6 +9,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var why = ""
 	public var voice: Voice?
 	public var coming: Coming?
+	public var models: Models?
 	public var lost = false
 	public var allowed = false
 	public var may = false
@@ -20,7 +21,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, lost, allowed, may, busy, talk, ask, kept, apps }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, ask, kept, apps }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -30,6 +31,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
 		voice = try c.decodeIfPresent(Voice.self, forKey: .voice)
 		coming = try c.decodeIfPresent(Coming.self, forKey: .coming)
+		models = try c.decodeIfPresent(Models.self, forKey: .models)
 		lost = try c.decodeIfPresent(Bool.self, forKey: .lost) ?? false
 		allowed = try c.decode(Bool.self, forKey: .allowed)
 		may = try c.decode(Bool.self, forKey: .may)
@@ -83,6 +85,114 @@ public struct Coming: Decodable, Equatable, Sendable {
 		self.waits = waits
 		self.why = why
 		self.without = without
+	}
+}
+
+/// Models is who hears them, and who makes the small decisions. Only one that is here gets
+/// to know what they say.
+public struct Models: Decodable, Equatable, Sendable {
+	public var hears: Work?
+	public var decides: Work
+	public var speaks: [String]
+	public var languages: [Language]
+	public var names: Bool
+	public var `try`: Try?
+
+	public init(hears: Work?, decides: Work, speaks: [String], languages: [Language], names: Bool = true, try is: Try? = nil) {
+		self.hears = hears
+		self.decides = decides
+		self.speaks = speaks
+		self.languages = languages
+		self.names = names
+		self.try = `is`
+	}
+
+	/// Who does a job, and who else could.
+	func of(_ job: Job) -> Work? { job == .hears ? hears : decides }
+}
+
+public struct Language: Decodable, Equatable, Identifiable, Sendable {
+	public var code: String
+	public var name: String
+	public var id: String { code }
+
+	public init(code: String, name: String) {
+		self.code = code
+		self.name = name
+	}
+}
+
+/// Job is one of the smaller jobs that they may give to somebody.
+public enum Job: String, Codable, Sendable { case hears, decides }
+
+public struct Work: Decodable, Equatable, Sendable {
+	public var by: String
+	public var model: String?
+	public var ms: Int?
+	public var why: String?
+	public var who: [Who]
+
+	public init(by: String, model: String? = nil, ms: Int? = nil, why: String? = nil, who: [Who]) {
+		self.by = by
+		self.model = model
+		self.ms = ms
+		self.why = why
+		self.who = who
+	}
+
+	/// The one that does it.
+	var does: Who? { who.first { $0.id == by } }
+}
+
+/// Who is somebody who can do a job.
+public struct Who: Decodable, Equatable, Identifiable, Sendable {
+	public var id: String
+	public var name: String
+	public var says: String
+	public var here: Bool?
+	public var models: [String]?
+	public var others: [String]?
+	public var key: Bool?
+	public var last: String?
+	public var wants: String?
+	public var `where`: String?
+	public var at: Bool?
+
+	public init(id: String, name: String, says: String, here: Bool? = nil, models: [String]? = nil, others: [String]? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
+		self.id = id
+		self.name = name
+		self.says = says
+		self.here = here
+		self.models = models
+		self.others = others
+		self.key = key
+		self.last = last
+		self.wants = wants
+		self.where = `is`
+		self.at = at
+	}
+}
+
+/// Try is somebody who does a job once, before they choose who does it.
+public struct Try: Decodable, Equatable, Sendable {
+	public enum Went: String, Decodable, Sendable { case on, listens, well, late, not }
+
+	public var `for`: Job
+	public var by: String
+	public var model: String?
+	public var went: Went
+	public var title: String?
+	public var text: String?
+	public var `do`: String?
+
+	public init(for job: Job, by: String, model: String? = nil, went: Went, title: String? = nil, text: String? = nil, do offers: String? = nil) {
+		self.for = job
+		self.by = by
+		self.model = model
+		self.went = went
+		self.title = title
+		self.text = text
+		self.do = offers
 	}
 }
 
@@ -188,19 +298,25 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names }
 
 	public var `do`: Deed
 	public var text: String?
 	public var yes: Bool?
 	public var ask: Int?
 	public var ms: Int?
+	public var by: String?
+	public var `for`: Job?
+	public var key: String?
 
-	public init(_ deed: Deed, text: String? = nil, yes: Bool? = nil, ask: Int? = nil, ms: Int? = nil) {
+	public init(_ deed: Deed, text: String? = nil, yes: Bool? = nil, ask: Int? = nil, ms: Int? = nil, by: String? = nil, for job: Job? = nil, key: String? = nil) {
 		self.do = deed
 		self.text = text
 		self.yes = yes
 		self.ask = ask
 		self.ms = ms
+		self.by = by
+		self.for = job
+		self.key = key
 	}
 }

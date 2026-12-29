@@ -89,6 +89,11 @@ func (mac) Name(ctx context.Context) string {
 	return strings.TrimSuffix(name, ".local")
 }
 
+func (mac) Locale(ctx context.Context) string {
+	out, _ := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleLocale").Output()
+	return strings.TrimSpace(string(out))
+}
+
 func (mac) Browse(ctx context.Context, address string) error {
 	return exec.CommandContext(ctx, "/usr/bin/open", address).Run() //nolint:gosec // an address made here, of a server the person named
 }

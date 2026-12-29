@@ -16,6 +16,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -29,6 +31,8 @@ type System interface {
 	Platform() string
 	// Browse opens an address in the person's browser.
 	Browse(ctx context.Context, address string) error
+	// Locale is which language and region it is set to: "en_IN".
+	Locale(ctx context.Context) string
 	// Allowed is whether the system lets this app read and work other apps, and Allow
 	// shows the person where to say so.
 	Allowed() bool
@@ -47,6 +51,9 @@ type Options struct {
 	Mind  session.Mind
 	// Models are those that all of this asks on this computer. There may be none.
 	Models []Model
+	// Who is who hears them and makes the small decisions, where they may choose that. Ear,
+	// Judge and Mind go by it then.
+	Who *providers.Set
 	// Microphone and Ear are how they are heard. With one of them missing they type.
 	Microphone speech.Microphone
 	Ear        speech.Ear
@@ -68,7 +75,8 @@ type Shell struct {
 	turn     chan struct{} // who may ask them: one at a time
 	toLink   chan string   // the server they want this computer linked to
 	toUnlink chan bool     // that it is to be signed out, and whether that holds where the server cannot be told
-	toHear   chan bool     // that it is to hear them, or to be muted, in the order they said so
+	toHear   chan wish     // that it is to hear them, or to be muted, in the order they said so
+	toPick   chan picking  // what they want of who does the smaller jobs
 
 	mu     sync.Mutex
 	now    Shows
@@ -85,6 +93,9 @@ type Shell struct {
 	mute    func()        // the microphone, at once
 	talking chan struct{} // closed once they are done with what they say at the moment
 	called  []string      // whom they can turn to, by name
+
+	coming []coming // how each of o.Models comes
+	picks  picks
 }
 
 // going is whether a run goes on, and else it is over, whether it does a part of the work
@@ -102,14 +113,18 @@ func New(o Options) *Shell {
 	}
 	s := &Shell{
 		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
-		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan bool, 9),
+		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, runs: map[string]going{},
-		mute: func() {},
-		ids:  int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
+		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}},
+		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
 	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
 	if o.Microphone != nil && o.Ear != nil {
-		s.now.Voice = &Voice{Comes: !s.canHear()} // nobody is heard before they want that
+		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
+	}
+	if o.Who != nil {
+		o.Who.Told = func(job providers.Job, _ string, err error) { s.instead(job, err) }
+		s.offers()
 	}
 	return s
 }
@@ -128,13 +143,14 @@ func (s *Shell) change(f func()) {
 // their team's agents work here as they are asked to.
 func (s *Shell) Run(ctx context.Context) error {
 	ctx, quit := context.WithCancel(ctx)
-	var models sync.WaitGroup
-	defer models.Wait() // their engines end with this app, and tidy up
+	var beside sync.WaitGroup
+	defer beside.Wait() // engines end with this app, and tidy up, and what they chose is kept
 	defer quit()
 	go s.on.follow(ctx)
 	go s.watch(ctx)
 	go s.listens(ctx)
-	come := sync.OnceFunc(func() { models.Go(func() { s.helps(ctx) }) })
+	beside.Go(func() { s.chooses(ctx) })
+	come := sync.OnceFunc(func() { beside.Go(func() { s.helps(ctx) }) })
 	for ctx.Err() == nil { // nothing is shown before it is known whether it is linked
 		l, err := keys.Load()
 		if errors.Is(err, keys.ErrNone) {
@@ -172,7 +188,7 @@ func (s *Shell) watch(ctx context.Context) {
 		if now := s.o.Allowed(); now != was {
 			s.change(func() { s.now.Allowed = now; s.lets() })
 		}
-		if voice != nil && voice.Comes == s.canHear() {
+		if voice != nil && voice.Comes != s.earComes() {
 			s.change(func() { s.voice(func(v *Voice) { v.Comes = !v.Comes }) })
 		}
 	}
@@ -270,9 +286,10 @@ func (s *Shell) forgets(why string) error {
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
+		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 	})
@@ -333,6 +350,8 @@ func (s *Shell) Do(ctx context.Context, d Does) {
 		s.lends(d.Text, d.Yes)
 	case DoHear:
 		s.hear(d.Yes)
+	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames:
+		s.picked(ctx, d)
 	case DoMic:
 		go s.shows(ctx, func(ctx context.Context) error { return s.o.Microphone.Allow(ctx) })
 	}
@@ -380,7 +399,7 @@ func (s *Shell) says(ctx context.Context, text string) {
 // begins is that they said something new: what was on show before it is over, but for a
 // step that goes on. The lock is held.
 func (s *Shell) begins(text string) {
-	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now })
+	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick })
 	s.now.Kept, s.unsaid = "", nil
 	clear(s.begun)
 	s.enter(Entry{Kind: Said, Text: text})

@@ -94,7 +94,7 @@ public struct Start: View {
 			if voice.on {
 				Small("Say what you want, in any app. A \(now.allowed ? "tap on the right ⌥ key" : "click on its microphone") mutes it, and the microphone is off then.")
 			} else {
-				Small("Only while it is not muted. What you say becomes words on this Mac." + (voice.comes ? " It can hear you once its small model is here." : ""))
+				Small("Only while it is not muted. What you say becomes words \(place)." + (voice.comes ? " It can hear you once its small model is here." : ""))
 				HStack(spacing: 8) {
 					Button { model.mutes() } label: { Label("Allow the microphone", systemImage: "mic") }
 						.buttonStyle(WindowButton(main: now.linked != nil && now.allowed)).disabled(now.linked == nil || voice.comes)
@@ -103,6 +103,12 @@ public struct Start: View {
 				.padding(.top, 4)
 			}
 		}
+	}
+
+	/// Where that is.
+	private var place: String {
+		guard let who = now.models?.hears?.does, who.here != true else { return "on this Mac" }
+		return "at \(who.name)"
 	}
 
 	private var write: some View {

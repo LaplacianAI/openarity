@@ -34,6 +34,7 @@ enum Look {
 	static let wash = of(0x0B6A5C14, 0x5FD3BC1F)
 	static let button = of(0xFFFFFFFF, 0x3A4446FF)
 	static let wrong = of(0xA83229FF, 0xF0958CFF)
+	static let late = of(0x8A5A00FF, 0xE5B567FF)
 
 	/// Starts fast, so that it answers at once.
 	static let quick = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.18)
