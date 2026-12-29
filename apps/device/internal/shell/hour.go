@@ -53,6 +53,9 @@ func (s *Shell) watches(ctx context.Context) {
 			return s.now.Voice != nil && s.now.Voice.On && s.now.Linked != nil && s.now.May && s.now.Allowed
 		},
 	}
+	if s.o.Matters != nil {
+		w.New = func(is reel.Shot, was string, picture []byte) { go s.stirs(ctx, is, was, picture) }
+	}
 	w.Run(ctx)
 	_ = s.o.Reel.Forget() // nobody could read it any more
 }
@@ -138,4 +141,22 @@ func cutTo(s string, most int) string {
 		return string(r[:most]) + "…"
 	}
 	return s
+}
+
+// stirs tells an agent at work of something new on the screen, if that matters for it.
+func (s *Shell) stirs(ctx context.Context, is reel.Shot, was string, picture []byte) {
+	on, _, _ := s.session()
+	if on == nil {
+		return
+	}
+	now := is.App + ": " + is.Title + ". " + is.Says
+	began := time.Now()
+	told := on.Stirs(ctx, session.Stir{App: is.App, Title: is.Title, Screen: "In front of them now: " + Clean(is.App) + ", “" + Clean(is.Title) + "”\n" + cutTo(Clean(is.Says), 2000), Picture: picture}, func(ctx context.Context, asked string) bool {
+		return s.o.Matters(ctx, asked, cutTo(was, 600), cutTo(now, 600))
+	})
+	if told {
+		s.change(func() {
+			s.enter(Entry{Kind: Step, Who: s.named("This computer"), Text: "Told your agent what is new on the screen", MS: time.Since(began).Milliseconds()})
+		})
+	}
 }

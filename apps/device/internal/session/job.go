@@ -236,6 +236,9 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	j.s.who.Does(Step{Agent: j.agent, App: on.App().Name, What: act.Soon(j.list, do)})
 	r := on.Run(ctx, j.list, line, nil)
 	j.s.who.Does(Step{})
+	j.s.mu.Lock()
+	j.s.stepped = time.Now()
+	j.s.mu.Unlock()
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:

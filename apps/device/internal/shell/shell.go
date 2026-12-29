@@ -88,6 +88,8 @@ type Options struct {
 	// they mean, by its number.
 	Reel  *reel.Reel
 	Which func(ctx context.Context, said string, all []string) (at int, is bool)
+	// Matters is whether something new on the screen matters for what an agent does, or none.
+	Matters func(ctx context.Context, asked, was, is string) bool
 	// Took is told how long the parts of an answer take, or is none (session.Session.Times).
 	Took func(what string, took time.Duration)
 	// Show is given all that is on show each time some of it changed, one at a time and

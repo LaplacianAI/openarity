@@ -93,7 +93,10 @@ type Session struct {
 	alone alone    // what was opened last with no agent
 	ready *readied // the window as they began to talk, or none
 	past  Past     // or none
-	times func(what string, took time.Duration)
+	// stepped is when an agent did something here last, and stirred when one was told of something
+	// new (Stirs).
+	stepped, stirred time.Time
+	times            func(what string, took time.Duration)
 
 	hearing sync.Mutex // one event is heard at a time
 
@@ -167,6 +170,7 @@ type words struct {
 	list   screen.List // that window's, if it went along
 	saw    *act.Worker // and who took its picture, if one did
 	opened string      // what of theirs this computer opened for it, as they call it
+	new    *Stir       // what is new on the screen, where that is what this computer says
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
@@ -325,6 +329,9 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 	if s.allowed() {
 		window = s.openedAlone(w) + window
 		window, picture = s.remembers(ctx, w, window, picture)
+		if w.new != nil {
+			window, picture = w.new.Screen, w.new.Picture
+		}
 		out.Computer = &agents.Computer{Screen: window, Picture: picture}
 	}
 	if w.on == nil {

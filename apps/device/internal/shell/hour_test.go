@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,4 +93,54 @@ func TestHowLongAgo(t *testing.T) {
 	if got := cutTo("ääää", 3); got != "äää…" {
 		t.Errorf("it is cut to %q", got)
 	}
+}
+
+// An agent works, and a window pops up. It is told of that, and they see that it was.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAgentHearsOfWhatPopsUp(t *testing.T) {
+	folder := t.TempDir()
+	hour, err := reel.New(filepath.Join(folder, "hour"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := pretend.NewDrawing()
+	goes := make(chan struct{})
+	s, m := newTeam(t, func(r *run) {
+		if r.asked != "render it" {
+			return
+		}
+		r.does("scroll down")
+		r.sees()
+		<-goes
+		r.writes("a", "Rendered.")
+	}), &mic{}
+	on := pretend.New(&d.Program)
+	asked := make(chan [3]string, 9)
+	a := starts(t, s, func(o *Options) {
+		o.Microphone, o.Ear, o.Hands, o.Reel = m, m, on, hour
+		o.Matters = func(_ context.Context, asks, was, is string) bool { asked <- [3]string{asks, was, is}; return true }
+	})
+	a.does(Does{Do: DoApp, Text: "Blender", Yes: true})
+	a.does(Does{Do: DoSees, Text: "Blender", Yes: true})
+	a.does(Does{Do: DoHear, Yes: true})
+	a.until("it hears them", func(now Shows) bool { return now.Voice != nil && now.Voice.On })
+	a.does(Does{Do: DoSay, Text: "render it"})
+	a.until("it scrolled", func(now Shows) bool {
+		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Kind == Step })
+	})
+	time.Sleep(3500 * time.Millisecond) // that is not of the step any more
+	on.Change(func() { d.Title, d.Shapes[0].X = "Error", 200 })
+	a.until("they see that it is told", func(now Shows) bool {
+		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Text == "Told your agent what is new on the screen" })
+	})
+	if got := <-asked; got[0] != "render it" || !strings.Contains(got[1], "Untitled") || !strings.Contains(got[2], "Error") {
+		t.Errorf("it is asked about %q", got)
+	}
+	last := s.said[len(s.said)-1]
+	if last.Computer == nil || !strings.Contains(last.Computer.Screen, "“Error”") || len(last.Computer.Picture) == 0 {
+		t.Errorf("its agent is shown %+v", last.Computer)
+	}
+	close(goes)
+	a.until("it goes on", says("Rendered."))
 }

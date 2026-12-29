@@ -17,11 +17,15 @@ type Watch struct {
 	// kept at the moment.
 	Sees  func(act.App) bool
 	While func() bool
+	// New is told what was added, and what the window said before that, if it was of the same app. It
+	// must not wait. It may be none.
+	New func(is Shot, was string, picture []byte)
 	// Failed is told once why nothing is kept.
 	Failed func(error)
 
 	app   act.App // the last one that was added, and how it looked from afar
 	looks []uint8
+	was   string
 }
 
 const (
@@ -82,8 +86,12 @@ func (w *Watch) once(ctx context.Context) error {
 	if !w.While() { // or no more, by the time it was read
 		return nil
 	}
-	w.app, w.looks = app, now
-	return w.Reel.Add(Shot{App: app.Name, Title: title, Says: strings.Join(says, " ")}, b)
+	s := Shot{App: app.Name, Title: title, Says: strings.Join(says, " ")}
+	if w.New != nil {
+		w.New(s, w.was, b)
+	}
+	w.app, w.looks, w.was = app, now, s.App+": "+s.Title+". "+s.Says
+	return w.Reel.Add(s, b)
 }
 
 // afar is a picture as somebody sees it who stands far away, dot by dot, in grey.

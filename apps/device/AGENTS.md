@@ -89,6 +89,7 @@ apps/device/
       session.go   Session: what they say goes out with the window, in the order they said it, the first words before the rest (Talk); one chat out of all its streams, whom words reach, whose turn it is
       first.go     what they ask for opens before any agent does a step, and their agent is told
       ready.go     the window in front, read as they begin to talk, so that it goes along with their words
+      stirs.go     an agent at work is told of something new on the screen, if that matters for it
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
     shell/       the app as its person meets it. What draws it is told what is on show, and tells what they do
