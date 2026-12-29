@@ -689,9 +689,11 @@ func (q *Queries) ReopenRunDigest(ctx context.Context, runID uuid.UUID) error {
 const runHasRepeatedToolFailures = `-- name: RunHasRepeatedToolFailures :one
 SELECT EXISTS (
     SELECT 1 FROM run_events e JOIN runs r ON r.id = e.run_id
-    WHERE r.root_run_id = $1 AND e.kind = 'tool_result'
-      AND COALESCE(e.payload->>'error', '') <> ''
-    GROUP BY e.payload->>'name'
+    WHERE r.root_run_id = $1 AND (e.kind = 'tool_result' AND COALESCE(e.payload->>'error', '') <> ''
+           -- One that went on behind its run has its result there: what it was
+           -- answered with first is no failure.
+           OR e.kind = 'behind' AND e.payload->>'state' = 'failed' AND e.payload->>'cut' IS NULL)
+    GROUP BY COALESCE(e.payload->>'name', e.payload->>'tool')
     HAVING count(*) >= $2::int)::bool
 `
 

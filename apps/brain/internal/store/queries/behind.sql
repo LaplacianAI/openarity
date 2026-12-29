@@ -7,7 +7,7 @@ RETURNING n;
 
 -- What came of one, for a run that is taken up again before it read that.
 -- name: EndBehind :exec
-UPDATE run_behind SET ended_at = now(), output = sqlc.arg('output')::text
+UPDATE run_behind SET ended_at = now(), state = sqlc.arg('state')::text, output = sqlc.arg('output')::text
 WHERE run_id = sqlc.arg('run_id')::uuid AND n = sqlc.arg('n')::integer AND ended_at IS NULL;
 
 -- Whether words wait for a run, and which of what goes on behind it its person
@@ -18,9 +18,9 @@ SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = sqlc.arg('session')::t
              WHERE run_id = sqlc.arg('run_id')::uuid AND stop_at IS NOT NULL AND ended_at IS NULL)::integer[] AS stops;
 
 -- What went on behind a run and it has not read, as it is taken up again: over,
--- or cut off with the worker that made the call.
+-- or, with no state, cut off with the worker that made the call.
 -- name: LeftBehind :many
-SELECT n, tool, output, (ended_at IS NOT NULL)::bool AS ended
+SELECT n, tool, output, state
 FROM run_behind
 WHERE run_id = sqlc.arg('run_id')::uuid AND told_at IS NULL
 ORDER BY n;

@@ -195,7 +195,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
 	b.delegates = &DelegateDeps{Store: s, Run: e}
 	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace, logger: logger}
-	b.looks, b.behind = s, s
+	b.looks, b.behind, b.logger = s, s, logger
 	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq

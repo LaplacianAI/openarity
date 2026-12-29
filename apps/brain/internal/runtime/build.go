@@ -65,6 +65,7 @@ type Builder struct {
 	store      BuildStore
 	looks      LookStore // what comes back from the computers its runs work
 	behind     BehindStore
+	logger     *slog.Logger  // of what goes on behind a run
 	waitsFor   time.Duration // behindAfter, unless a test shortens it
 	objects    Objects
 	mcp        MCPClients
@@ -635,7 +636,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	built.noteReads()
-	if built.behind = lanesOf(b.behind, run, built.reads, func(ctx context.Context, kind string, p any) error {
+	if built.behind = lanesOf(b.behind, b.logger, run, built.reads, func(ctx context.Context, kind string, p any) error {
 		return b.note(ctx, run.ID, l.Worker, kind, p)
 	}); built.behind != nil {
 		built.behind.after = cmp.Or(b.waitsFor, behindAfter)

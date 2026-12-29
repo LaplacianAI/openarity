@@ -65,11 +65,12 @@ func (q *Queries) BehindNow(ctx context.Context, arg BehindNowParams) (BehindNow
 }
 
 const endBehind = `-- name: EndBehind :exec
-UPDATE run_behind SET ended_at = now(), output = $1::text
-WHERE run_id = $2::uuid AND n = $3::integer AND ended_at IS NULL
+UPDATE run_behind SET ended_at = now(), state = $1::text, output = $2::text
+WHERE run_id = $3::uuid AND n = $4::integer AND ended_at IS NULL
 `
 
 type EndBehindParams struct {
+	State  string
 	Output string
 	RunID  uuid.UUID
 	N      int32
@@ -77,12 +78,17 @@ type EndBehindParams struct {
 
 // What came of one, for a run that is taken up again before it read that.
 func (q *Queries) EndBehind(ctx context.Context, arg EndBehindParams) error {
-	_, err := q.db.Exec(ctx, endBehind, arg.Output, arg.RunID, arg.N)
+	_, err := q.db.Exec(ctx, endBehind,
+		arg.State,
+		arg.Output,
+		arg.RunID,
+		arg.N,
+	)
 	return err
 }
 
 const leftBehind = `-- name: LeftBehind :many
-SELECT n, tool, output, (ended_at IS NOT NULL)::bool AS ended
+SELECT n, tool, output, state
 FROM run_behind
 WHERE run_id = $1::uuid AND told_at IS NULL
 ORDER BY n
@@ -92,11 +98,11 @@ type LeftBehindRow struct {
 	N      int32
 	Tool   string
 	Output string
-	Ended  bool
+	State  *string
 }
 
 // What went on behind a run and it has not read, as it is taken up again: over,
-// or cut off with the worker that made the call.
+// or, with no state, cut off with the worker that made the call.
 func (q *Queries) LeftBehind(ctx context.Context, runID uuid.UUID) ([]LeftBehindRow, error) {
 	rows, err := q.db.Query(ctx, leftBehind, runID)
 	if err != nil {
@@ -110,7 +116,7 @@ func (q *Queries) LeftBehind(ctx context.Context, runID uuid.UUID) ([]LeftBehind
 			&i.N,
 			&i.Tool,
 			&i.Output,
-			&i.Ended,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}

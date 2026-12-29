@@ -16,6 +16,8 @@ CREATE TABLE run_behind (
     -- it: kept until the run has read that.
     stop_at  timestamptz,
     ended_at timestamptz,
+    -- What became of it. None is that nobody knows: it was cut off.
+    state    text CONSTRAINT run_behind_state_known CHECK (state IN ('done', 'failed', 'stopped')),
     output   text NOT NULL DEFAULT '',
     told_at  timestamptz,
     PRIMARY KEY (run_id, n)

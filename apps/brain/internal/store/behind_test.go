@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,14 +99,15 @@ func TestWhatGoesOnBehindARunIsKept(t *testing.T) {
 	if is := now(); !is.Waiting || !slices.Equal(is.Stops, []int32{1}) {
 		t.Errorf("then it is %+v", is)
 	}
-	if err := s.EndBehind(ctx, db.EndBehindParams{RunID: run.ID, N: 1, Output: "two mails"}); err != nil {
+	if err := s.EndBehind(ctx, db.EndBehindParams{RunID: run.ID, N: 1, State: "done", Output: "two mails"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.StopBehind(ctx, db.StopBehindParams{RunID: run.ID, N: 1}); !errors.Is(err, pgx.ErrNoRows) || len(now().Stops) != 0 {
 		t.Errorf("one that is over is stopped: %v, %v", err, now().Stops)
 	}
 	left, err := s.LeftBehind(ctx, run.ID)
-	if err != nil || !slices.Equal(left, []db.LeftBehindRow{{N: 1, Tool: "mail", Output: "two mails", Ended: true}, {N: 2, Tool: "logs"}}) {
+	if err != nil || len(left) != 2 || left[0].N != 1 || left[0].Tool != "mail" || left[0].Output != "two mails" || left[0].State == nil || *left[0].State != "done" ||
+		left[1] != (db.LeftBehindRow{N: 2, Tool: "logs"}) {
 		t.Errorf("left are %+v, %v", left, err)
 	}
 	if err := s.TellBehind(ctx, db.TellBehindParams{RunID: run.ID, Ns: []int32{1, 2}}); err != nil {
@@ -120,5 +122,38 @@ func TestWhatGoesOnBehindARunIsKept(t *testing.T) {
 	exec(t, s, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, run.ID)
 	if n := scalar[int](t, s, `SELECT count(*) FROM run_behind`); n != 0 {
 		t.Errorf("%d are left of a run that is over", n)
+	}
+}
+
+// A tool that failed behind its run counts as one that failed: what it was answered with first had
+// no error. One that was cut off with its worker did not fail.
+func TestWhatFailedBehindARunCounts(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	a := newApp(t, s, "fails")
+	mac, _ := a.link(t, a.person, "Mac")
+	for name, c := range map[string]struct {
+		events []string
+		want   bool
+	}{
+		"twice behind":              {[]string{`{"tool":"mail","state":"failed"}`, `{"tool":"mail","state":"failed"}`}, true},
+		"once":                      {[]string{`{"tool":"mail","state":"failed"}`, `{"tool":"mail","state":"done"}`}, false},
+		"two tools":                 {[]string{`{"tool":"mail","state":"failed"}`, `{"tool":"logs","state":"failed"}`}, false},
+		"cut off":                   {[]string{`{"tool":"mail","state":"failed","cut":true}`, `{"tool":"mail","state":"failed"}`}, false},
+		"once behind, and once not": {[]string{`{"tool":"mail","state":"failed"}`, `{"name":"mail","error":"no"}`}, true},
+	} {
+		run := a.works(t, a.person, mac)
+		for i, e := range c.events {
+			kind := "behind"
+			if strings.Contains(e, `"name"`) {
+				kind = "tool_result"
+			}
+			exec(t, s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, $4::jsonb)`, run.ID, i+1, kind, e)
+		}
+		got, err := s.RunHasRepeatedToolFailures(t.Context(), db.RunHasRepeatedToolFailuresParams{RootRunID: run.ID, AtLeast: 2})
+		if err != nil || got != c.want {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)
+		}
+		exec(t, s, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, run.ID)
 	}
 }

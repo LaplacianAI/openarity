@@ -842,6 +842,7 @@ type RunBehind struct {
 	BeganAt time.Time
 	StopAt  *time.Time
 	EndedAt *time.Time
+	State   *string
 	Output  string
 	ToldAt  *time.Time
 }

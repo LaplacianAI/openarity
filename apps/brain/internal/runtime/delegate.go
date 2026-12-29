@@ -149,7 +149,8 @@ func DelegateTool(deps DelegateDeps, caller db.Agent, run db.Run, l Lineage) age
 
 			// Whoever talks to a run at their computer is not to wait for minutes
 			// (behind.go).
-			background = background || run.DeviceID != nil && isTopLevel(run)
+			forced := !background && atAComputer(run)
+			background = background || forced
 
 			child, err := deps.Run.Delegate(ctx, Delegation{
 				Parent: run, Agent: target, Brief: brief, CallID: agent.ToolCallID(ctx), Lineage: l,
@@ -159,6 +160,9 @@ func DelegateTool(deps DelegateDeps, caller db.Agent, run db.Run, l Lineage) age
 				Budget:     harness.BudgetOf(target.TokenBudget),
 				Background: background,
 			})
+			if forced && errors.Is(err, errBackgroundFull) {
+				return "", fmt.Errorf("%d delegates are already working: wait for a report", maxBackground)
+			}
 			if err != nil {
 				return "", err
 			}
