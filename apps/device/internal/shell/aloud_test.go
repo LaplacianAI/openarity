@@ -437,7 +437,7 @@ func TestAnEchoIsNoYes(t *testing.T) {
 		got <- is
 	}()
 	a.asked("Send “Friday”?")
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("send it |2000")
 	time.Sleep(100 * time.Millisecond)
 	if len(got) != 0 || !a.reads.On() {

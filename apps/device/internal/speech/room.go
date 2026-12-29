@@ -42,6 +42,9 @@ const (
 	besides   = 1.3 // the same where a model tells voices (Hearing.Voices): then this only wakes it
 	voice     = .004
 	begins    = 4
+	// loudest is the most of them that count: a noise that went on for long is over as soon as
+	// another one.
+	loudest = 25
 )
 
 // quiet is how loud the quieter of some frames are: one of five is quieter still.
@@ -61,7 +64,7 @@ func (r *room) hears(f []byte, above float64) bool {
 	}
 	r.floor = quiet(r.lately)
 	if v > max(voice, above*r.floor) {
-		r.loud++
+		r.loud = min(r.loud+1, loudest)
 	} else {
 		r.loud = max(0, r.loud-1)
 	}
