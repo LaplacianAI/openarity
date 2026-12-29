@@ -3,6 +3,7 @@ package speech
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"slices"
 	"strings"
@@ -460,4 +461,22 @@ func TestSomethingElseIsSaidOnce(t *testing.T) {
 			t.Errorf("what does not work is told as %v", err)
 		}
 	})
+}
+
+// What is written while they still talk waits, and it is not on for that: whoever talks would seem
+// to talk over it, and it would never be said.
+func TestItIsNotOnWhileItIsHeld(t *testing.T) {
+	t.Parallel()
+	l := &loud{}
+	s, _ := speaking(l)
+	s.Holds(true)
+	for i := range 200 {
+		if s.Writes(fmt.Sprint(i), "Shall I send it?\n"); s.On() {
+			t.Fatal("it is on, and says nothing")
+		}
+	}
+	if s.Holds(false); !s.On() {
+		t.Error("it is not said once they are done")
+	}
+	s.Silent()
 }

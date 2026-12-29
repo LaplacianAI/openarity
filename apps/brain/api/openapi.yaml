@@ -584,7 +584,9 @@ paths:
       description: |
         Whichever of their devices began it. A queued or waiting run is over
         at once; one at work is asked to stop, and ends in about a second, or
-        within 15 where a schedule or a watcher began it.
+        within 15 where a schedule or a watcher began it. With `behind` only
+        that piece of what goes on behind it stops, and a 409 is that it is
+        over already.
       security:
         - deviceKey: []
       requestBody:
@@ -8478,6 +8480,14 @@ components:
         run_id:
           type: string
           format: uuid
+        behind:
+          type: integer
+          format: int32
+          minimum: 1
+          description: |
+            Stop only this piece of what goes on behind the run, by the number
+            its `behind` event gives, and leave the run. What was done of it by
+            then stays done.
 
     PendingSender:
       type: object
