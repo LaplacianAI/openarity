@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/local"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 )
 
@@ -34,6 +35,9 @@ const usage = `openarity talks to your team's agents from this Mac.
 `
 
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == guards {
+		os.Exit(local.Guard(os.Args[2:], os.Stdin))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t := terminal{out: os.Stdout, system: mac{}}

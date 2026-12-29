@@ -42,7 +42,7 @@ func (t terminal) work(ctx context.Context) error {
 		return fmt.Errorf("it cannot be told which window this is: %w", err)
 	}
 	f := &face{t: t, quit: quit, wrote: map[int]int{}}
-	s := shell.New(shell.Options{
+	s := shell.New(shell.Options{ // by the rules alone: the small model is the app's
 		System: t.system, Hands: on, Own: func(app act.App) bool { return app == here }, Mind: understand.Window{},
 		Called: "Mac", Folder: folder(), Version: version(), Show: f.show,
 	})

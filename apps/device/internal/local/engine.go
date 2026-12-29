@@ -41,9 +41,11 @@ type Engine struct {
 const Socket = "{socket}"
 
 const (
-	readyIn = 90 * time.Second // the very first start of one takes half a minute
-	endsIn  = 3 * time.Second  // after that it is killed
-	steady  = time.Minute      // one that answered for as long did not fail to start
+	readyIn = 5 * time.Minute // the very first start of one took 40 s: its system prepares it for the graphics chip
+	endsIn  = 3 * time.Second // after that it is killed
+	steady  = time.Minute     // one that answered for as long did not fail to start
+
+	toldMost = 3 // times in a row that it is written down why it stopped
 )
 
 // Start keeps an engine running until ctx ends. guard is how this program is
@@ -61,6 +63,9 @@ func Start(ctx context.Context, guard, command []string, health string) *Engine 
 			}
 			if fails++; answered > steady {
 				fails = 1
+			}
+			if fails <= toldMost {
+				fmt.Fprintln(os.Stderr, "the small model:", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -223,8 +228,8 @@ func Guard(command []string, in io.Reader) int {
 	return 0
 }
 
-// lastWords is the end of what an engine printed, for why it stopped. The rest is
-// kept nowhere: some of them write down what they are asked.
+// lastWords is the end of what an engine printed. It says why the engine stopped, in the
+// app's log too. The rest is kept nowhere: some of them write down what they are asked.
 type lastWords struct {
 	mu sync.Mutex
 	b  []byte
