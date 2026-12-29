@@ -422,7 +422,7 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 // Did is of the step that goes on. One may do several things, one after the other.
 func (a asker) Did(what string) {
 	now := time.Now()
-	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since)})
+	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since), Site: a.j.w.Site()})
 	a.j.since = now
 }
 

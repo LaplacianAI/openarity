@@ -301,7 +301,7 @@ func (p person) Does(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
 		if st.What != "" {
-			p.enter(Entry{Kind: Now, Who: Clean(st.Agent), In: Clean(st.App), Text: Clean(st.What)})
+			p.enter(Entry{Kind: Now, Who: p.by(st), In: Clean(st.App), Text: Clean(st.What)})
 		}
 	})
 }
@@ -309,8 +309,17 @@ func (p person) Does(st session.Step) {
 func (p person) Did(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
-		p.enter(Entry{Kind: Step, Who: Clean(st.Agent), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
+		p.enter(Entry{Kind: Step, Who: p.by(st), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
 	})
+	p.learnsHome(st)
+}
+
+// by is who does a step: an agent, or this computer, as people call it.
+func (p person) by(st session.Step) string {
+	if st.Own {
+		return p.named(st.Agent)
+	}
+	return Clean(st.Agent)
 }
 
 func (p person) Lost(said string, err error) {

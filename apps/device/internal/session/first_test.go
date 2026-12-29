@@ -1,0 +1,185 @@
+package session
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+)
+
+// at is where something of theirs is, whatever they say, but where that is "" or nothing of theirs.
+type at struct {
+	home  act.Home
+	takes time.Duration
+	asked []string
+}
+
+func (a *at) For(ctx context.Context, said string) (act.Home, string, bool) {
+	a.asked = append(a.asked, said)
+	select {
+	case <-time.After(a.takes):
+	case <-ctx.Done():
+		return act.Home{}, "", false
+	}
+	return a.home, "mail", a.home != act.Home{} && !strings.Contains(said, "joke")
+}
+
+// They ask for their mail, and it is in front before any agent does a step. Its agent is told, and
+// shown it. Where it cannot be opened, or they are in the middle of something, all is as ever.
+func TestWhatTheyAskForOpensFirst(t *testing.T) {
+	t.Parallel()
+	mail := act.Home{App: "Letters"}
+	for name, c := range map[string]struct {
+		said    string
+		typed   bool
+		before  func(s *Session, on *pretend.Computer)
+		home    act.Home
+		takes   time.Duration
+		keepOut []string
+		opens   bool
+		screen  string // what the agent is shown begins so
+		has     string
+	}{
+		"they say it":               {said: "Check my mail", home: mail, opens: true, screen: isOpen("mail"), has: "from Priya"},
+		"they type it":              {said: "Check my mail", typed: true, home: mail, before: func(_ *Session, on *pretend.Computer) { on.Touch() }, opens: true, screen: isOpen("mail"), has: "from Priya"},
+		"agents may not use it":     {said: "Check my mail", home: mail, keepOut: []string{"Letters"}, opens: true, screen: isOpen("mail") + unshown},
+		"they work with the mouse":  {said: "Check my mail", home: mail, before: func(_ *Session, on *pretend.Computer) { on.Touch() }},
+		"agents may use nothing":    {said: "Check my mail", home: mail, before: func(s *Session, _ *pretend.Computer) { s.Allow(false) }},
+		"it begins nowhere":         {said: "Tell me a joke", home: mail},
+		"nobody knows where it is":  {said: "Check my mail"},
+		"it is gone":                {said: "Check my mail", home: act.Home{App: "Gone"}},
+		"it takes too long to know": {said: "Check my mail", home: mail, takes: time.Minute},
+		"an agent works here":       {said: "Check my mail", home: mail, before: func(s *Session, _ *pretend.Computer) { s.jobs["r0"] = &job{s: s, run: "r0"} }},
+		"one begins as it is judged": {said: "Check my mail", home: mail, takes: 500 * time.Millisecond, before: func(s *Session, _ *pretend.Computer) {
+			time.AfterFunc(200*time.Millisecond, func() { s.mu.Lock(); s.jobs["r0"] = &job{s: s, run: "r0"}; s.mu.Unlock() })
+		}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			letters := board("Letters", "from Priya")
+			on := pretend.New(board("Board", "one"), letters)
+			b, who := newBrain(func(*run) {}), &person{keepOut: c.keepOut}
+			s := New(b, mac, on, who, nil, nil)
+			homes := &at{home: c.home, takes: c.takes}
+			s.OpensFirst(homes)
+			s.Allow(true)
+			if c.before != nil {
+				c.before(s, on)
+			}
+			began := time.Now()
+			if _, err := s.Heard(t.Context(), c.said, !c.typed); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if took := time.Since(began); took > 5*time.Second {
+				t.Errorf("%s: they waited %s", name, took)
+			}
+			if asked := len(homes.asked) > 0; asked == (name == "an agent works here" || name == "agents may use nothing") {
+				t.Errorf("%s: it is asked where that is: %v", name, asked)
+			}
+			if got := slices.Contains(on.Did(), "launch Letters"); got != c.opens {
+				t.Errorf("%s: it was opened: %v, by %q", name, got, on.Did())
+			}
+			got := ""
+			if b.said[0].Computer != nil {
+				got = b.said[0].Computer.Screen
+			}
+			if !strings.HasPrefix(got, c.screen) || c.screen == "" && got != "" || !strings.Contains(got, c.has) || c.has == "" && got != c.screen {
+				t.Errorf("%s: its agent is shown %q, want %q and %q", name, got, c.screen, c.has)
+			}
+			var steps []string
+			for _, st := range who.steps {
+				if st.What != "" {
+					steps = append(steps, st.Agent+": "+st.What)
+				}
+				if st.What != "" && !st.Own {
+					t.Errorf("%s: %+v is told as an agent's", name, st)
+				}
+			}
+			want := []string{ThisComputer + ": Opens your mail", ThisComputer + ": Opened Letters"}
+			if name == "it is gone" {
+				want = want[:1]
+			} else if !c.opens {
+				want = nil
+			}
+			if !slices.Equal(steps, want) {
+				t.Errorf("%s: they are told %q, want %q", name, steps, want)
+			}
+		})
+	}
+}
+
+// The first words of what they say open it, while they still talk. The rest does not do it again,
+// and nor does what this computer says itself, or what they said to one that asked.
+func TestAPlaceOpensOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := pretend.New(board("Board", "one"), board("Letters", "from Priya"))
+		b, homes := newBrain(func(*run) {}), &at{home: act.Home{App: "Letters"}}
+		s := New(b, mac, on, &person{}, nil, nil)
+		s.OpensFirst(homes)
+		s.Allow(true)
+		talk, sends := s.Begin("open my mail…")
+		over := make(chan error, 1)
+		go func() { over <- sends(t.Context()) }()
+		time.Sleep(time.Second)
+		if err := talk.End(t.Context(), "and read me the last", "open my mail and read me the last"); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-over; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(homes.asked, []string{"open my mail…"}) || len(on.Did()) != 1 {
+			t.Errorf("asked of %q, and did %q", homes.asked, on.Did())
+		}
+		for _, w := range []*words{{theirs: "x", first: true, ours: true}, {theirs: "x", first: true, bot: "b"}, {theirs: "x"}, {theirs: "x", first: true, app: act.App{Name: "Board"}}} {
+			s.opensFirst(t.Context(), w)
+		}
+		if len(homes.asked) != 1 {
+			t.Errorf("asked of %q", homes.asked)
+		}
+	})
+}
+
+// The site that an agent opens is told with that step alone, and not one that led on to another.
+func TestASiteIsToldWithItsStep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		page := act.Page{Loaded: true}
+		chrome := board("Chrome", "one")
+		chrome.Kind = act.Browser
+		was := chrome.Draw
+		chrome.Draw = func() []screen.Item {
+			return append(was(), screen.Item{Kind: screen.Page, Name: "page", Enabled: true})
+		}
+		chrome.Page = func() act.Page { return page }
+		chrome.Go = func(address string) {
+			if page.Address = address; strings.Contains(address, "elsewhere") {
+				page.Address = "https://signin.example/"
+			}
+		}
+		b := newBrain(func(r *run) {
+			r.does(`web "https://mail.google.com"`, `press "one"`, `web "https://elsewhere.example"`)
+			_, _ = r.sees()
+		})
+		who := &person{}
+		s := New(b, mac, pretend.New(chrome), who, nil, nil)
+		s.Allow(true)
+		if err := s.Say(t.Context(), "open mail.google.com and elsewhere.example"); err != nil {
+			t.Fatal(err)
+		}
+		sites := map[string]string{}
+		for _, st := range who.steps {
+			if strings.HasPrefix(st.What, "Opened") || strings.HasPrefix(st.What, "Pressed") {
+				sites[strings.Fields(st.What)[0]+" "+strings.Trim(strings.Fields(st.What)[1], ",“”")] = st.Site
+			}
+		}
+		if len(sites) != 3 || sites["Opened mail.google.com"] != "mail.google.com" || sites["Pressed one"] != "" || sites["Opened elsewhere.example"] != "" {
+			t.Errorf("the steps %q are told with the sites %q", who.did, sites)
+		}
+	})
+}

@@ -163,6 +163,9 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	at, err := w.lands(ctx, host, before)
+	if w.site = ""; at == host {
+		w.site = host
+	}
 	switch {
 	case at == host:
 		w.did("Opened " + host)
@@ -171,6 +174,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 	default:
 		w.did("Opened " + host + ", and its page is not there yet")
 	}
+	w.site = "" // which is of that step alone
 	return err
 }
 

@@ -71,6 +71,8 @@ type Step struct {
 	Agent, App string
 	What       string        // in words for the person: "Presses “Reply”", and "Pressed “Reply”" once it is done
 	Took       time.Duration // until it was done, without the time the person took to answer
+	Site       string        // that it opened, if it did, as mail.google.com
+	Own        bool          // no agent did it, but this computer by itself (ThisComputer)
 }
 
 // Mind tells whether something they said is about the window in front of them, which it
@@ -87,6 +89,7 @@ type Session struct {
 	who   Person
 	judge act.Judge
 	mind  Mind
+	homes Homes // or none
 
 	hearing sync.Mutex // one event is heard at a time
 
@@ -159,6 +162,7 @@ type words struct {
 	app    act.App
 	list   screen.List // that window's, if it went along
 	saw    *act.Worker // and who took its picture, if one did
+	opened string      // what of theirs this computer opened for it, as they call it
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
@@ -308,6 +312,7 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 		s.mu.Unlock()
 		out.Text = w.text
 	}
+	s.opensFirst(ctx, w)
 	if window, picture := s.shows(ctx, w); s.allowed() {
 		out.Computer = &agents.Computer{Screen: window, Picture: picture}
 	}
@@ -401,7 +406,9 @@ func (s *Session) shows(ctx context.Context, w *words) (window string, picture [
 		return "", nil
 	}
 	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
-	if !s.mind.About(ctx, w.theirs, looks.Glance) {
+	if w.opened != "" {
+		defer func() { window = isOpen(w.opened) + window }()
+	} else if !s.mind.About(ctx, w.theirs, looks.Glance) {
 		return "", nil
 	}
 	sight, err := looks.Look(ctx, false)

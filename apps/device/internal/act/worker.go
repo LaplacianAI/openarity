@@ -73,6 +73,7 @@ type Worker struct {
 	whose *whose
 	done  []string
 	shown *pictured // the last picture its agent has, if any
+	site  string    // that the step now told of opened
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -108,6 +109,10 @@ func (w *Worker) allSaid() string { return strings.Join(w.said, " ") }
 // At is that the person speaks of what is in front of them in another app by now,
 // where the work goes on then.
 func (w *Worker) At(app App) { w.app = app }
+
+// Site is the one that a step opened, as mail.google.com, while that is told (Person.Did). A site
+// that led on to another one is none.
+func (w *Worker) Site() string { return w.site }
 
 // App is where the work is now.
 func (w *Worker) App() App { return w.app }

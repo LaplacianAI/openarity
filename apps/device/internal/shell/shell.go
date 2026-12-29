@@ -56,6 +56,9 @@ type Options struct {
 	// Meant is whether what was heard is for an agent, one of which may be busy; none has all of
 	// it go out.
 	Meant func(ctx context.Context, said string, busy bool) bool
+	// Begins is where on their computer something begins that they say, which is then opened at
+	// once. agents are whom they can turn to. With none of it an agent opens it.
+	Begins func(ctx context.Context, said string, agents []string) understand.Place
 	// Models are those that all of this asks on this computer. There may be none.
 	Models []Model
 	// Who is who hears them and makes the small decisions, where they may choose that. Ear,
@@ -269,6 +272,9 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		return err
 	}
 	on := session.New(c, self.ID, s.on, person{s, ctx}, s.o.Judge, s.o.Mind)
+	if s.o.Begins != nil {
+		on.OpensFirst(homes{s})
+	}
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
 		s.now.Lost, s.s, s.team, s.called = false, on, ctx, nil

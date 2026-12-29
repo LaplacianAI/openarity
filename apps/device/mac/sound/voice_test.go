@@ -68,7 +68,7 @@ func TestAVoiceEndsAtOnce(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	over := make(chan int, 12)
+	over := make(chan int, 4) // a sentence at most waits behind the one that is said, and so does its sound
 	for range cap(over) {
 		go func() {
 			bytes := 0

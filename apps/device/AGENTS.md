@@ -84,6 +84,7 @@ apps/device/
     hub/         Hugging Face: what there is under a name, before anything of it comes (look.go), and a file, got once: it goes on where it stopped, and has its name only once its sum was right (fetch.go)
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, in the order they said it, the first words before the rest (Talk); one chat out of all its streams, whom words reach, whose turn it is
+      first.go     what they ask for opens before any agent does a step, and their agent is told
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
     shell/       the app as its person meets it. What draws it is told what is on show, and tells what they do
@@ -101,6 +102,7 @@ apps/device/
       behind.go    what an agent's tools do behind it while it hears them: on show until that is over, and ended alone
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
+      homes.go     where their mail, calendar and chat are: kept as an agent opens them, and opened by itself from then on
       choices.go   what they chose, in a file of this app's folder
       besides.go   what they are at is the app they came from, and never this one
       words.go     what others wrote, tamed; who answers them

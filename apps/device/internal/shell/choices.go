@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // choices are what they chose, kept in a file of this app's folder.
@@ -27,6 +29,9 @@ type choices struct {
 	Off  bool              `json:"off"`  // agents may not use this computer
 
 	Models providers.Chosen `json:"models"` // who does the smaller jobs
+
+	// Homes is where their mail is, their calendar and their chat, as far as it is known.
+	Homes map[understand.Place]act.Home `json:"homes,omitempty"`
 }
 
 type choice struct {
@@ -108,6 +113,24 @@ func (c *choices) setOff(off bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Off = off
+	return c.keep()
+}
+
+// home is where something of theirs is, if that is known.
+func (c *choices) home(of understand.Place) (act.Home, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h, is := c.Homes[of]
+	return h, is
+}
+
+func (c *choices) setHome(of understand.Place, h act.Home) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Homes == nil {
+		c.Homes = map[understand.Place]act.Home{}
+	}
+	c.Homes[of] = h
 	return c.keep()
 }
 
