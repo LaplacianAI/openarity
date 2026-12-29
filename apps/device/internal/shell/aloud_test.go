@@ -429,7 +429,21 @@ func TestAnEchoIsNoYes(t *testing.T) {
 	v.slow.Store(true)
 	s := newTeam(t, func(r *run) { r.writes("1", "Shall I send it?\n") })
 	a := readsOut(t, s, m, v, nil)
-	m.says("reply to Priya |2000")
+	t.Cleanup(func() {
+		if t.Failed() {
+			heard := s.heard()
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			outs := map[string]readOut{}
+			for id, o := range a.outs {
+				outs[id] = *o
+			}
+			t.Logf("ZZ heard %q\ntalk %+v\nvoice %+v\nouts %+v\nenough %v now %v\nruns %+v ons %d", heard, a.now.Talk, a.now.Voice, outs, a.enough, time.Now(), a.runs, m.ons.Load())
+		}
+	})
+	if !m.says("reply to Priya |2000") {
+		t.Log("ZZ the microphone was off for some of it")
+	}
 	v.until(t, "en-IN: Shall I send it?…")
 	got := make(chan act.Answer, 1)
 	go func() {
