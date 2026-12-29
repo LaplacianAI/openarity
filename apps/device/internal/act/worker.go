@@ -611,6 +611,14 @@ type Sight struct {
 	// NoPicture why there is none then.
 	Picture   *Picture
 	NoPicture string
+
+	page string // all the words of the web page, if one is in it
+}
+
+// For is the same for something they said, where it was looked at before that was known.
+func (s Sight) For(said string) Sight {
+	s.Fits = screen.Passages(s.page, said, passagesMost)
+	return s
 }
 
 const (
@@ -658,7 +666,8 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 	}
 	if page := v.First(screen.Page); page >= 0 {
 		if p, err := w.on.Page(ctx, w.app, v[page]); err == nil {
-			out.Fits = screen.Passages(p.Words, w.allSaid(), passagesMost)
+			out.page = p.Words
+			out = out.For(w.allSaid())
 		}
 	}
 	return out, nil

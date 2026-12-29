@@ -237,8 +237,9 @@ func (t *talk) theirs() {
 	s := t.s
 	t.itself.maybe = false
 	s.holds(true)
-	if _, team, linked := s.session(); linked && team != nil {
+	if on, team, _ := s.session(); on != nil {
 		go s.looksAtApps(team, appsLately)
+		on.Readies(team)
 	}
 	s.change(func() {
 		s.talking = make(chan struct{})

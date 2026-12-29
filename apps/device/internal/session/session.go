@@ -89,8 +89,10 @@ type Session struct {
 	who   Person
 	judge act.Judge
 	mind  Mind
-	homes Homes // or none
-	alone alone // what was opened last with no agent
+	homes Homes    // or none
+	alone alone    // what was opened last with no agent
+	ready *readied // the window as they began to talk, or none
+	times func(what string, took time.Duration)
 
 	hearing sync.Mutex // one event is heard at a time
 
@@ -313,8 +315,13 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 		s.mu.Unlock()
 		out.Text = w.text
 	}
+	began := time.Now()
 	s.opensFirst(ctx, w)
-	if window, picture := s.shows(ctx, w); s.allowed() {
+	s.took("a place to open", began)
+	began = time.Now()
+	window, picture := s.shows(ctx, w)
+	s.took("its window goes along", began)
+	if s.allowed() {
 		window = s.openedAlone(w) + window
 		out.Computer = &agents.Computer{Screen: window, Picture: picture}
 	}
@@ -406,6 +413,12 @@ func (s *Session) shows(ctx context.Context, w *words) (window string, picture [
 	}
 	if !w.first || s.worksIn(w.app) {
 		return "", nil
+	}
+	if w.opened == "" {
+		if sight, by := s.takesReady(ctx, w.app, w.theirs); by != nil {
+			w.about, w.list, w.saw = true, sight.List, by
+			return shown(sight)
+		}
 	}
 	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
 	if w.opened != "" {

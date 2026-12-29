@@ -44,6 +44,11 @@ such as “stop” or “mute”. What you type is answered on the screen alone,
 any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
 it off, or choose another voice.
 
+What is in the window in front of you goes along with what you say aloud, where agents may use that
+app: it is read on your Mac as you begin to talk, so that your agent does not have to ask for it. How
+long each part of an answer takes is in `~/Library/Logs/Openarity/openarity.log`, in milliseconds,
+and nothing of what you said or saw.
+
 Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
 opens by itself, before your agent does its first step, in any app and on any site. "No, in the
 browser" changes that, and the settings show all of it, to be changed or forgotten. "Open" and the

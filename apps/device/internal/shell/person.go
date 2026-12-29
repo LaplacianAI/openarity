@@ -310,6 +310,10 @@ func (p person) Did(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
 		p.enter(Entry{Kind: Step, Who: p.by(st), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
+		p.answered("the first step")
+		if p.o.Took != nil {
+			p.o.Took("a step", st.Took)
+		}
 	})
 	p.learnsHome(st)
 }
@@ -430,6 +434,7 @@ func (s *Shell) writes(message, who, text string) {
 	// Some begin with a blank, or say nothing else before they work.
 	if text = strings.TrimLeftFunc(text, unicode.IsSpace); text != "" {
 		s.begun[message] = s.enter(Entry{Kind: Agent, Who: who, Text: text})
+		s.answered("the first word")
 	}
 }
 

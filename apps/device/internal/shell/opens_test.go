@@ -3,6 +3,7 @@ package shell
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,4 +89,34 @@ func hearsOn(t *testing.T, s *team, m *mic, on act.Computer) *app {
 	a.until("it hears them", func(now Shows) bool { return now.Voice != nil && now.Voice.On })
 	m.says("|400")
 	return a
+}
+
+// They talk, and the window in front of them goes along with their words, though nobody could tell
+// whether it is about that. How long it all took is told, by names that say nothing of it.
+//
+//nolint:paralleltest // the key store is the process's
+func TestTheirWindowGoesAlongAsTheyTalk(t *testing.T) {
+	var mu sync.Mutex
+	took := map[string]int{}
+	s, m := newTeam(t, func(r *run) { r.writes("a", "I look."); r.writes("b", "Two new ones.") }), &mic{}
+	a := starts(t, s, func(o *Options) {
+		o.Microphone, o.Ear = m, m
+		o.Took = func(what string, _ time.Duration) { mu.Lock(); defer mu.Unlock(); took[what]++ }
+	})
+	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+	a.does(Does{Do: DoHear, Yes: true})
+	a.until("it hears them", func(now Shows) bool { return now.Voice != nil && now.Voice.On })
+	m.says("|400")
+	m.says("anything new |2000")
+	a.until("they are answered", says("Two new ones."))
+	if c := s.said[0].Computer; c == nil || !strings.Contains(c.Screen, "Priya Nair") {
+		t.Errorf("an agent is shown %+v", c)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, what := range []string{"window ready", "a place to open", "its window goes along", "the first word"} {
+		if took[what] != 1 {
+			t.Errorf("it is told %d times how long %s took: %v", took[what], what, took)
+		}
+	}
 }

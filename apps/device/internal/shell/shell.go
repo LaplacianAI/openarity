@@ -83,6 +83,8 @@ type Options struct {
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
 	Folder, Version string
+	// Took is told how long the parts of an answer take, or is none (session.Session.Times).
+	Took func(what string, took time.Duration)
 	// Show is given all that is on show each time some of it changed, one at a time and
 	// in order. It must not wait for the shell.
 	Show func(Shows)
@@ -121,6 +123,7 @@ type Shell struct {
 	apps    []string      // the apps that are installed, as was seen when it was looked
 	looked  time.Time
 	went    ledTo
+	spoke   time.Time // when they said what nobody has answered yet, or none
 
 	coming []coming // how each of o.Models comes
 	picks  picks
@@ -279,6 +282,7 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 	if s.o.Begins != nil {
 		on.OpensFirst(homes{s})
 	}
+	on.Times(s.o.Took)
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
 		s.now.Lost, s.s, s.team, s.called = false, on, ctx, nil
@@ -470,10 +474,19 @@ func (s *Shell) begins(text string) {
 	s.now.Kept, s.unsaid = "", nil
 	clear(s.begun)
 	s.enter(Entry{Kind: Said, Text: text})
+	s.spoke = time.Now()
 	if !s.off && (!s.now.May || !s.now.Allowed) {
 		s.off = true
 		s.notes(offNote(s.now.Allowed))
 	}
+}
+
+// answered is that somebody began to answer them, by a word or a step. The lock is held.
+func (s *Shell) answered(what string) {
+	if s.o.Took != nil && !s.spoke.IsZero() {
+		s.o.Took(what, time.Since(s.spoke))
+	}
+	s.spoke = time.Time{}
 }
 
 // offNote is said once, as agents may not use this computer and they speak to them.
