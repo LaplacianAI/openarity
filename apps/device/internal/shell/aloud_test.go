@@ -163,7 +163,7 @@ func TestAnswersAreReadOut(t *testing.T) {
 	a.does(Does{Do: DoRead})
 	a.until("nothing is read out", func(now Shows) bool { return !now.Models.Reads })
 	leaves := m.leaves.Load()
-	m.says("nor this |2000")
+	m.says("nor this |3000")
 	s.until(t, "it is said", func() bool { return len(s.said) == 4 })
 	a.until("all is over", func(now Shows) bool { return !now.Busy && !talks(now) })
 	time.Sleep(100 * time.Millisecond)
@@ -382,7 +382,7 @@ func TestAnAnswerWithNothingToSay(t *testing.T) {
 	if now := a.until("", func(Shows) bool { return true }); aloud("make test")(now) {
 		t.Error("code counts as read out")
 	}
-	m.says("and then |2000")
+	m.says("and then |3000")
 	a.until("the end of an answer counts as read out", aloud("Push it"))
 	v.until(t, "en-IN: Push it")
 }
