@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,8 +38,9 @@ func TestTheWindowIsReadyOnceTheySpoke(t *testing.T) {
 			b := newBrain(func(*run) {})
 			s := New(b, mac, takesTime{on}, &person{keepOut: c.keepOut}, nil, nothing{})
 			s.Allow(true)
+			var mu sync.Mutex
 			var told []string
-			s.Times(func(what string, _ time.Duration) { told = append(told, what) })
+			s.Times(func(what string, _ time.Duration) { mu.Lock(); defer mu.Unlock(); told = append(told, what) })
 			s.Readies(t.Context())
 			time.Sleep(c.talks)
 			if c.before != nil {
@@ -58,6 +60,8 @@ func TestTheWindowIsReadyOnceTheySpoke(t *testing.T) {
 			if name == "agents may not use the app" && on.Reads("Board") != 0 {
 				t.Errorf("%s: it was read", name)
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			if c.along && !slices.Contains(told, "window ready") {
 				t.Errorf("%s: it is told how long %q took", name, told)
 			}
