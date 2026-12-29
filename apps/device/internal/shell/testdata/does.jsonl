@@ -3,6 +3,7 @@
 {"do":"answer","yes":false,"ask":8,"ms":900}
 {"do":"again"}
 {"do":"stop"}
+{"do":"stop","text":"r8 1"}
 {"do":"link","text":"openarity.example.com"}
 {"do":"unlink"}
 {"do":"forget"}

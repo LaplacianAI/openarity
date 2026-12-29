@@ -375,7 +375,11 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	case DoAgain:
 		go s.again()
 	case DoStop:
-		go s.stops(ctx)
+		if d.Text != "" {
+			go s.stopsBehind(d.Text)
+		} else {
+			go s.stops(ctx)
+		}
 	case DoLink:
 		go sent(ctx, s.toLink, d.Text)
 	case DoUnlink, DoForget:

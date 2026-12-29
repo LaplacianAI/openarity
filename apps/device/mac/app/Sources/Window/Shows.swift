@@ -15,6 +15,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var may = false
 	public var busy = false
 	public var talk: [Entry] = []
+	public var behind: [Behind] = []
 	public var ask: Ask?
 	public var kept = ""
 	public var apps: [App] = []
@@ -23,7 +24,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, ask, kept, apps, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -39,6 +40,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		may = try c.decode(Bool.self, forKey: .may)
 		busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
 		talk = try c.decode([Entry].self, forKey: .talk)
+		behind = try c.decodeIfPresent([Behind].self, forKey: .behind) ?? []
 		ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
 		kept = try c.decodeIfPresent(String.self, forKey: .kept) ?? ""
 		apps = try c.decode([App].self, forKey: .apps)
@@ -360,6 +362,22 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 		self.do = offers
 		self.of = of
 		self.aloud = aloud
+	}
+}
+
+/// Behind is something an agent's tool does while the agent hears them, since a time in
+/// milliseconds as computers count them.
+public struct Behind: Decodable, Equatable, Identifiable, Sendable {
+	public var id: String
+	public var who: String?
+	public var text: String
+	public var since: Int64
+
+	public init(id: String, who: String? = nil, text: String, since: Int64) {
+		self.id = id
+		self.who = who
+		self.text = text
+		self.since = since
 	}
 }
 

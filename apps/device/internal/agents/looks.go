@@ -3,7 +3,6 @@ package agents
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 
@@ -79,13 +78,4 @@ func (c *Client) Answer(ctx context.Context, look string, a Answer) error {
 			return err
 		}
 	}
-}
-
-// Stop asks a run to stop. One that is over already is as good.
-func (c *Client) Stop(ctx context.Context, run string) error {
-	err := c.call(ctx, http.MethodPost, "/device/stop", map[string]string{"run_id": run}, nil)
-	if no := new(RefusedError); errors.As(err, &no) && no.Status == http.StatusConflict {
-		return nil
-	}
-	return err
 }

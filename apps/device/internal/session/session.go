@@ -26,6 +26,7 @@ type Brain interface {
 	Listen(ctx context.Context, after int64) agents.Heard
 	Answer(ctx context.Context, look string, a agents.Answer) error
 	Stop(ctx context.Context, run string) error
+	StopBehind(ctx context.Context, run string, n int32) error
 }
 
 // Person is who the agents work for. Several goroutines may ask them at once.
@@ -454,6 +455,12 @@ func (s *Session) Stop(ctx context.Context, runs ...string) error {
 		all = append(all, s.brain.Stop(ctx, run))
 	}
 	return errors.Join(all...)
+}
+
+// StopBehind ends one thing that goes on behind a run, by its number there. The run goes on,
+// and so does all that is done here.
+func (s *Session) StopBehind(ctx context.Context, run string, n int32) error {
+	return s.brain.StopBehind(ctx, run, n)
 }
 
 // ends ends all that goes on here, and gives the runs that still go on elsewhere.

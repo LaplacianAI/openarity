@@ -123,6 +123,22 @@ let blender = [
 	("Not linked", with { $0.linked = nil }),
 ] }
 
+/// Those with something behind an agent.
+@MainActor func lanes() -> [(String, Model)] {
+	let mail = { (s: Double) in Behind(id: "r \(s)", who: "Max", text: "Gmail search messages", since: Int64((Date.now.timeIntervalSince1970 - s) * 1000)) }
+	let asks = Entry(id: 1, kind: .said, text: "Can you see my screen?")
+	let looks = Entry(id: 2, kind: .step, who: "Max", in: "Chrome", text: "Looked at the window", ms: 240)
+	let yes = Entry(id: 3, kind: .agent, who: "Max", text: "Yes. You have a flight search open in Chrome, Chennai to Delhi.")
+	return [
+		("You ask for mail", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [Entry(id: 1, kind: .said, text: "What did Priya write last week?"), Entry(id: 2, kind: .agent, who: "Max", text: "I’m searching your mail.")]; $0.behind = [mail(3)] }),
+		("Something else", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [asks]; $0.behind = [mail(9)] }),
+		("It looks", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [asks, Entry(id: 2, kind: .now, who: "Max", in: "Chrome", text: "Looks at the window")]; $0.behind = [mail(10)] }),
+		("An answer", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [asks, looks, yes]; $0.behind = [mail(11)] }),
+		("Two, for long", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [asks, yes]; $0.behind = [mail(95), Behind(id: "x", text: "Postgres production read only query of all the orders", since: Int64(Date.now.timeIntervalSince1970 * 1000) - 4000)] }),
+		("The mail is there", with { $0.voice = Voice(on: true); $0.talk = [asks, yes, Entry(id: 4, kind: .agent, who: "Max", text: "Your mail is through. Priya wrote twice: she moved the review to Friday, and she needs the drawings by noon.")] }),
+	]
+}
+
 /// Those that it looks otherwise in where something hears them.
 @MainActor func heard() -> [(String, Model)] { [
 	("Muted", with { $0.voice = Voice(on: false) }),
@@ -195,6 +211,7 @@ try MainActor.assumeIsolated {
 		try draw(Sheet(dark: dark, all: bubbles()), "bubble", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: heard()), "bubble-heard", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: sights()), "sight", dark: dark, to: folder)
+		try draw(Sheet(dark: dark, all: lanes()), "behind", dark: dark, to: folder)
 		try draw(HStack(alignment: .bottom, spacing: 40) {
 			Aimed(aim: Aim(id: 1, x: 100, y: 100))
 			Aimed(aim: Aim(id: 2, x: 100, y: 100, toX: 260, toY: 40))
