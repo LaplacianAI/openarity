@@ -147,6 +147,10 @@ func DelegateTool(deps DelegateDeps, caller db.Agent, run db.Run, l Lineage) age
 				return "", err
 			}
 
+			// Whoever talks to a run at their computer is not to wait for minutes
+			// (behind.go).
+			background = background || run.DeviceID != nil && isTopLevel(run)
+
 			child, err := deps.Run.Delegate(ctx, Delegation{
 				Parent: run, Agent: target, Brief: brief, CallID: agent.ToolCallID(ctx), Lineage: l,
 				// A child starts from nothing on its own budget: what it

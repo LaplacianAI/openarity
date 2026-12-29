@@ -84,6 +84,7 @@ type fake struct {
 	decide     func(approvals.Answer) (db.Approval, error)
 	runs       map[uuid.UUID]error // what cancelling each of their runs says
 	cancelled  []uuid.UUID
+	behind     []db.StopBehindParams
 	channels   []db.ListDeviceChannelsRow
 	channelErr error
 
@@ -293,6 +294,15 @@ func (f *fake) LookAnswered(_ context.Context, arg db.LookAnsweredParams) (bool,
 func (f *fake) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, error) {
 	f.cancelled = append(f.cancelled, id)
 	return db.Run{ID: id}, f.runs[id]
+}
+
+// StopBehind has one piece behind each run, by the number 1.
+func (f *fake) StopBehind(_ context.Context, arg db.StopBehindParams) (int32, error) {
+	f.behind = append(f.behind, arg)
+	if err := f.runs[arg.RunID]; err != nil || arg.N == 1 {
+		return arg.N, err
+	}
+	return 0, pgx.ErrNoRows
 }
 
 // DeliverOne stores a message once for its key, as the inbox does, and says
@@ -662,12 +672,17 @@ func TestADeviceStopsOnlyARunOfItsPersonsChat(t *testing.T) {
 		want      int
 		cancelled int
 	}{
-		"one at work":        {`{"run_id":"` + working.String() + `"}`, 202, 1},
-		"one that is over":   {`{"run_id":"` + over.String() + `"}`, 409, 1},
-		"one that will not":  {`{"run_id":"` + broken.String() + `"}`, 500, 1},
-		"someone else's":     {`{"run_id":"` + uuid.NewString() + `"}`, 404, 0},
-		"none":               {`{}`, 404, 0},
-		"an id that is none": {`{"run_id":"soon"}`, 400, 0},
+		"one thing behind it":  {`{"run_id":"` + working.String() + `","behind":1}`, 202, 0},
+		"one that is no more":  {`{"run_id":"` + working.String() + `","behind":2}`, 409, 0},
+		"one behind another's": {`{"run_id":"` + uuid.NewString() + `","behind":1}`, 404, 0},
+		"a store that is down": {`{"run_id":"` + broken.String() + `","behind":1}`, 500, 0},
+		"no number":            {`{"run_id":"` + working.String() + `","behind":"all"}`, 400, 0},
+		"one at work":          {`{"run_id":"` + working.String() + `"}`, 202, 1},
+		"one that is over":     {`{"run_id":"` + over.String() + `"}`, 409, 1},
+		"one that will not":    {`{"run_id":"` + broken.String() + `"}`, 500, 1},
+		"someone else's":       {`{"run_id":"` + uuid.NewString() + `"}`, 404, 0},
+		"none":                 {`{}`, 404, 0},
+		"an id that is none":   {`{"run_id":"soon"}`, 400, 0},
 	} {
 		f := newFake()
 		f.runs = map[uuid.UUID]error{working: nil, over: pgx.ErrNoRows, broken: errDown}
