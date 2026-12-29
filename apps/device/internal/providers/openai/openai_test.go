@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -70,7 +71,7 @@ func TestThoseWhoTakeIt(t *testing.T) {
 		s.Path, s.Header, s.Sound, s.Says, s.Least = "/v1/audio/transcriptions", "Authorization: Bearer ", wav, says, []string{"model", "response_format"}
 		t.Run(name, func(t *testing.T) { t.Parallel(); check.Ear(t, s) })
 		t.Run(name+"/plain", func(t *testing.T) { t.Parallel(); check.Plain(t, s) })
-		if s.Lists, s.Listed, s.Has = "/v1/models", listed, has; s.Provider.Has != nil {
+		if s.Lists, s.Listed, s.Has = "/v1/models", listed, has; s.Provider.Has != nil && name != "together" { // which tells of others
 			t.Run(name+"/has", func(t *testing.T) { t.Parallel(); check.Has(t, s) })
 		}
 	}
@@ -101,6 +102,82 @@ func TestWhatGoesBesideTheSound(t *testing.T) {
 			if !slices.Equal(got[name], is) {
 				t.Errorf("%s: %s is %q, want %q", p.Name, name, got[name], is)
 			}
+		}
+	}
+}
+
+func text(field string) func(check.Asked) string {
+	return func(a check.Asked) string {
+		var is map[string]any
+		_ = json.Unmarshal(a.File, &is)
+		said, _ := is[field].(string)
+		return said
+	}
+}
+
+// speaks answers with a file, a part after the other.
+func speaks(w http.ResponseWriter, parts [][]byte, put func([]byte)) {
+	head := speech.WAV(nil)
+	binary.LittleEndian.PutUint32(head[24:], speech.Says)
+	w.Header().Set("Content-Type", "audio/wav")
+	_, _ = w.Write(head)
+	for _, p := range parts {
+		put(p)
+	}
+}
+
+func TestThoseWhoSpeak(t *testing.T) {
+	t.Parallel()
+	gateway := offer.Provider{ID: "gateway", Name: "Your gateway", Says: &offer.Says{Voice: Voice}}
+	for name, s := range map[string]check.Server{"groq": {Provider: Groq, At: "/v1"}, "together": {Provider: Together, At: "/v1"}, "gateway": {Provider: gateway}} {
+		s.Path, s.Header, s.Speaks, s.Text, s.Named, s.Loose = "/v1/audio/speech", "Authorization: Bearer ", speaks, text("input"), text("voice"), true
+		t.Run(name, func(t *testing.T) { t.Parallel(); check.Voice(t, s) })
+	}
+}
+
+// Together tells of its voices alone.
+func TestWhoSpeaksAtTogether(t *testing.T) {
+	t.Parallel()
+	check.Has(t, check.Server{
+		Provider: Together, At: "/v1", Lists: "/v1/voices", Header: "Authorization: Bearer ",
+		Listed: `{"data":[{"model":"hexgrad/Kokoro-2","voices":[{"id":"af_new","name":"New"},{"name":"old"},{}]},{"model":"someone/speaks","voices":[]}]}`,
+		Has: []offer.Model{
+			{Name: "hexgrad/Kokoro-2", For: "says"},
+			{Name: "af_new", Called: "New", For: "voice", Of: "hexgrad/Kokoro-2"},
+			{Name: "old", Called: "old", For: "voice", Of: "hexgrad/Kokoro-2"},
+			{Name: "someone/speaks", For: "says"},
+		},
+	})
+}
+
+// Each language has a voice of its own where there is one, and a gateway the one they name.
+func TestWhoSpeaks(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		by                    func(offer.Access) speech.Voice
+		model, language, want string
+	}{
+		{Groq.Says.Voice, "m", "en-IN", "m hannah"},
+		{Together.Says.Voice, "m", "en-US", "m af_heart"},
+		{Together.Says.Voice, "m", "en-GB", "m bf_emma"},
+		{Together.Says.Voice, "m", "hi-IN", "m hf_alpha"},
+		{Voice, "tts-1", "ta-IN", "tts-1 alloy"},
+	} {
+		var is map[string]string
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { _ = json.NewDecoder(r.Body).Decode(&is) }))
+		for _, err := range c.by(offer.Access{Model: c.model, Address: srv.URL}).Say(t.Context(), "Hello.", c.language) {
+			if err == nil {
+				t.Error("nothing is a sound")
+			}
+		}
+		srv.Close()
+		if got := is["model"] + " " + is["voice"]; got != c.want || is["response_format"] != "wav" {
+			t.Errorf("%s in %s is said by %q as %q, want %q", c.model, c.language, got, is["response_format"], c.want)
+		}
+	}
+	for _, l := range speech.Languages { // each it says it has
+		if Together.Says.In(Together.Says.Models[0], l.Code) && kokoro(l.Code) == "" {
+			t.Errorf("nobody speaks %s", l.Name)
 		}
 	}
 }

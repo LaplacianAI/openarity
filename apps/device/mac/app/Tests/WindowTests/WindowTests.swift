@@ -19,7 +19,7 @@ import Testing
 		#expect(now.linked == Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers."))
 		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.voice == Voice(on: true, comes: true, talks: true, words: "Reply to") && now.coming == Coming(many: 2, got: 412, of: 1076, waits: true, why: "no room", without: "You can type.") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
 		#expect(now.talk == [
-			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it."),
+			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it.", aloud: true),
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
 			Entry(id: 7, kind: .note, title: "Slack is off", text: "Agents may not use it.", do: "app", of: "Slack"),
 		])
@@ -31,10 +31,14 @@ import Testing
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
 				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
-				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], key: true, last: "3f2a"),
+				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "3f2a"),
 				Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", where: "https://gateway.example.com", at: true),
 			]),
-			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], others: ["large"], key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], others: ["large"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			says: Work(by: "elevenlabs", model: "eleven_v4 x7", ms: 420, why: "there is no credit left", who: [
+				Who(id: "here", name: "Voices of macOS", says: "Rishi for English", here: true),
+				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
+			]), reads: true,
 			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
 			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic")
 		))
@@ -55,6 +59,7 @@ import Testing
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
+			Does(.read, yes: true), Does(.read, yes: false), Does(.hush),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
 		let want = try String(contentsOf: Self.shared.appending(path: "does.jsonl"), encoding: .utf8).split(separator: "\n").map { try read(Data($0.utf8)) }
@@ -459,8 +464,8 @@ import Testing
 			(everywhere ? all : work).post(name: name, object: nil)
 			await b.until("it is muted") { b.core.shows.voice?.on == false }
 			(everywhere ? all : work).post(name: name, object: nil) // it may be about to hear them
-			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 2 }
-			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") })
+			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 4 }
+			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") || $0.contains("hush") }) // nor do they hear what is read out
 			withExtendedLifetime(leaving) { b.core.stop() }
 		}
 	}
@@ -628,6 +633,42 @@ import Testing
 			#expect(b.file("told").contains(id) == asked)
 			b.core.stop()
 		}
+	}
+
+	/// A voice stands after the model, which it is told with its usual name then.
+	@Test func aVoiceStandsAfterItsModel() {
+		let who = Who(id: "elevenlabs", name: "ElevenLabs", says: "", models: ["eleven_v2", "eleven_v4"])
+		#expect(Draft().which(who) == "" && Draft(model: "eleven_v4").which(who) == "eleven_v4")
+		#expect(Draft(voice: "x7").which(who) == "eleven_v2 x7" && Draft(model: "eleven_v4", voice: "x7").which(who) == "eleven_v4 x7")
+	}
+
+	/// Who reads answers out is listened to on a page of its own, also the one of macOS. The
+	/// voice they chose last stands there, and a try is of that.
+	@Test func whoReadsAnswersOut() async throws {
+		let who = #"{"id":"here","name":"Voices of macOS","says":"Rishi for English","here":true},{"id":"elevenlabs","name":"ElevenLabs","says":"v2","models":["eleven_v2"],"voices":[{"id":"x7","name":"Sam’s own"}],"key":true}"#
+		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[{"id":3,"kind":"agent","text":"Priya waits."}],"apps":[],"voice":{"on":true},"models":{"decides":{"by":"","who":[]},"says":{"by":"elevenlabs","model":"eleven_v2 x7","who":[\#(who)]},"reads":true,"speaks":["en-IN"],"languages":[],"names":true}}'; cat > told"#)
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models != nil }
+		let m = Model(core: b.core)
+		#expect(Jobs.says(b.core.shows.models!.says!) == "ElevenLabs, eleven_v2 x7")
+		m.page = .job(.says)
+		let list = page(m, Could(model: m, job: .says))
+		try await Task.sleep(for: .milliseconds(200))
+		await list.click(200, 25 + 48 + 16 + 24) // the one of macOS, above the list of the others
+		#expect(m.page == .who("here", for: .says) && b.file("told").isEmpty)
+		list.panel.orderOut(nil)
+		let one = page(m, One(model: m, job: .says, id: "elevenlabs"))
+		try await Task.sleep(for: .milliseconds(200))
+		await one.click(50, 13 + 16) // “Listen”
+		await b.until("it is told") { b.file("told").contains("try") }
+		#expect(b.file("told").contains("eleven_v2 x7") && b.file("told").contains("says"))
+		one.panel.orderOut(nil)
+
+		#expect(m.card != .rest && !b.file("told").contains("hush"))
+		m.enough(of: 3)
+		await b.until("nobody hears more of it") { b.file("told").contains("hush") }
+		#expect(m.card == .rest)
+		b.core.stop()
 	}
 
 	/// Each is told once, and the key is nowhere here after that.

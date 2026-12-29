@@ -44,8 +44,10 @@ const (
 // Report is what came of an agent's steps.
 type Report struct {
 	Next Next
-	// Text is the answer, what the person said, or what went wrong.
-	Text string
+	// Text is the answer, what the person said, or what went wrong. Aloud is that they did not
+	// type what they said.
+	Text  string
+	Aloud bool
 	// Done is what was done, a line for each step, in order.
 	Done []string
 	// Words is what the agent wrote that is no step.
@@ -65,6 +67,7 @@ type Worker struct {
 	app   App
 	may   map[string]bool // by name, the apps the person was asked about for this request
 	said  []string        // everything the person said for it
+	aloud bool            // whether they said what they answered last, and did not type it
 	typed []typed         // the fields typed in, a field once, the last one last
 	asked []string        // the words they agreed to have looked up on the web
 	whose *whose
@@ -109,7 +112,7 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 	w.done = nil
 	var talk []string
 	end := func(n Next, text string) Report {
-		return Report{Next: n, Text: text, Done: w.done, Words: strings.Join(talk, "\n"), List: list}
+		return Report{Next: n, Text: text, Aloud: w.aloud, Done: w.done, Words: strings.Join(talk, "\n"), List: list}
 	}
 	for {
 		line, more, said := next(ctx, lines, heard)

@@ -21,7 +21,7 @@ const guards = "guard"
 // helped is an app with who does the smaller jobs: those that they choose, and the small
 // models of this Mac. Each of these is there where the engine for it lies beside this
 // program, as it does in the app. The models themselves come once this Mac is linked.
-func helped(o shell.Options, self string) shell.Options {
+func helped(o shell.Options, voices providers.Voices, self string) shell.Options {
 	var ear speech.Ear
 	var model understand.Model
 	whisper, hears := kept(local.WhisperSmall, "whisper-server", o.Folder, self)
@@ -33,7 +33,7 @@ func helped(o shell.Options, self string) shell.Options {
 	if hears {
 		ear = hearing
 	}
-	who := providers.New(ear, model, keys.Of)
+	who := providers.New(providers.Own{Ear: ear, Model: model, Voice: voices}, keys.Of)
 	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model()}, understand.Window{Model: who.Model()}
 	if decides {
 		o.Models = append(o.Models, comes(providers.Decides, "qev 0.8B", qev.Of, "Everything works without it, but you are asked a little more often.",
@@ -43,6 +43,9 @@ func helped(o shell.Options, self string) shell.Options {
 					return deciding.Run(ctx, told)
 				})
 			}))
+	}
+	if o.Speaker != nil {
+		o.Voice, o.Voices = who.Voice(), "Voices of macOS"
 	}
 	if o.Microphone != nil {
 		o.Ear = who.Ear()

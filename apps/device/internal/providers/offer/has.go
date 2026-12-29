@@ -2,6 +2,7 @@ package offer
 
 import (
 	"context"
+	"iter"
 	"net/http"
 	"sync/atomic"
 )
@@ -66,4 +67,33 @@ func (p *Plain) Ask(asks func(plain bool) error) error {
 		p.is.Store(true)
 	}
 	return err
+}
+
+// Say has it say something, in the same way.
+func (p *Plain) Say(says func(plain bool) iter.Seq2[[]byte, error]) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		no := p.is.Load()
+		if !no {
+			first := true
+			for piece, err := range says(false) {
+				if no = first && refused(err); no {
+					break
+				}
+				if first = false; !yield(piece, err) {
+					return
+				}
+			}
+		}
+		if !no {
+			return
+		}
+		for piece, err := range says(true) {
+			if err == nil {
+				p.is.Store(true)
+			}
+			if !yield(piece, err) {
+				return
+			}
+		}
+	}
 }

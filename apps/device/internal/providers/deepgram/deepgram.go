@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"iter"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -19,17 +21,22 @@ const who = "Deepgram"
 var Provider = offer.Provider{ID: "deepgram", Name: who, Has: has, Hears: &offer.Hears{
 	Says: "Nova-3, with Tamil, Hindi and English (India)", Models: []string{"nova-3"},
 	Ear: func(a offer.Access) speech.Ear { return &ear{Access: a} },
+}, Says: &offer.Says{
+	Says: "Aura-2: English and six more", Models: []string{usual}, In: in, Voiced: true,
+	Voice: func(a offer.Access) speech.Voice { return &voice{a} },
 }}
 
 func at(a offer.Access) string { return cmp.Or(a.Address, "https://api.deepgram.com") }
 
 // has is which it has. Those that hear only while somebody still talks are asked another way.
 func has(ctx context.Context, a offer.Access) (all []offer.Model, err error) {
+	type one struct {
+		Name  string `json:"canonical_name"`
+		Batch bool   `json:"batch"`
+	}
 	var out struct {
-		STT []struct {
-			Name  string `json:"canonical_name"`
-			Batch bool   `json:"batch"`
-		} `json:"stt"`
+		STT []one `json:"stt"`
+		TTS []one `json:"tts"`
 	}
 	if err := a.Get(ctx, who, at(a)+"/v1/models", "Authorization", "Token "+string(a.Key), &out); err != nil {
 		return nil, err
@@ -39,7 +46,38 @@ func has(ctx context.Context, a offer.Access) (all []offer.Model, err error) {
 			all = append(all, offer.Model{Name: m.Name, For: "hears"})
 		}
 	}
+	for _, m := range out.TTS {
+		all = append(all, offer.Model{Name: m.Name, For: "says"})
+	}
 	return offer.Some(who, all)
+}
+
+// usual is no model there but a family of them: each voice is one of its own, for one
+// language, which ends its name. names are those that speak where none is named.
+const usual = "aura-2"
+
+var names = map[string]string{"en": "thalia", "es": "celeste", "de": "viktoria", "nl": "rhea", "fr": "agathe", "it": "livia", "ja": "izanami"}
+
+// in is whether one speaks a language.
+func in(model, language string) bool {
+	base := speech.Base([]string{language})
+	return model == usual && names[base] != "" || strings.HasSuffix(model, "-"+base)
+}
+
+type voice struct{ offer.Access }
+
+func (v *voice) Say(ctx context.Context, words, language string) iter.Seq2[[]byte, error] {
+	model := v.Model
+	if base := speech.Base([]string{language}); model == usual {
+		model += "-" + names[base] + "-" + base
+	}
+	q := url.Values{"model": {model}, "encoding": {"linear16"}, "container": {"wav"}, "sample_rate": {strconv.Itoa(speech.Says)}}
+	req, err := offer.JSON(ctx, at(v.Access)+"/v1/speak?"+q.Encode(), map[string]string{"text": words})
+	if err != nil {
+		return offer.Fails(err)
+	}
+	req.Header.Set("Authorization", "Token "+string(v.Key))
+	return v.Sound(who, req, 0)
 }
 
 type ear struct {
