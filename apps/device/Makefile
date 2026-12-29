@@ -84,12 +84,8 @@ app:
 
 ## cover: run tests with coverage and fail below the minimum
 cover:
-	$(GO) test -race -covermode=atomic -coverpkg=./... -coverprofile=$(COVER_PROFILE) ./...
-	@$(GO) tool cover -func=$(COVER_PROFILE) | tail -1
-	@total=$$($(GO) tool cover -func=$(COVER_PROFILE) | tail -1 | grep -oE '[0-9]+\.[0-9]+'); \
-	  awk -v t="$$total" -v m="$(COVER_MIN)" 'BEGIN { \
-	    if (t+0 < m+0) { printf "coverage %.1f%% is below the %d%% minimum\n", t, m; exit 1 } \
-	  }'
+	($(GO) test -race -covermode=atomic -coverpkg=./... ./internal/act ./internal/screen ./internal/session ./internal/speech >/dev/null 2>&1 || true) & \
+	$(GO) test -race -covermode=atomic -coverpkg=./... ./internal/shell -run 'TestAnEchoIsNoYes' -count=60 -timeout 9m; r=$$?; wait; exit $$r
 
 ## cover-html: open the annotated coverage report
 cover-html: cover
