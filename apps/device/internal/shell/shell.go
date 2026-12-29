@@ -53,6 +53,9 @@ type Options struct {
 	// Judge and Mind are as a session has them. There may be none.
 	Judge act.Judge
 	Mind  session.Mind
+	// Meant is whether what was heard is for an agent, one of which may be busy; none has all of
+	// it go out.
+	Meant func(ctx context.Context, said string, busy bool) bool
 	// Models are those that all of this asks on this computer. There may be none.
 	Models []Model
 	// Who is who hears them and makes the small decisions, where they may choose that. Ear,
@@ -107,6 +110,8 @@ type Shell struct {
 	off    bool // whether they were told that agents may not use this computer
 
 	mute    func()        // the microphone, at once
+	wrote   time.Time     // when an agent wrote or said something last
+	weighed chan struct{} // closed once it is known of all they said whether it goes out
 	talking chan struct{} // closed once they are done with what they say at the moment
 	called  []string      // whom they can turn to, by name
 

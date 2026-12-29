@@ -303,7 +303,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
 			return
 		}
-		s.does(ctx, t.d, true)
+		s.weighs(ctx, t.d)
 	case goes:
 		s.change(func() { s.saidOn(t.first, whole) })
 		on := t.on
