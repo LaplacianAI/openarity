@@ -48,6 +48,7 @@ type team struct {
 	goesOn  chan struct{} // until it is closed, more may come of what they decided
 	cut     bool          // somebody stopped listening to that before
 	stopped []string
+	refuses string // what it does not take
 	looks   map[string]chan agents.Answer
 }
 
@@ -82,6 +83,13 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 	mux.HandleFunc("POST /device/say", func(w http.ResponseWriter, r *http.Request) {
 		var a agents.Words
 		_ = json.NewDecoder(r.Body).Decode(&a)
+		s.mu.Lock()
+		no := a.Text == s.refuses
+		s.mu.Unlock()
+		if no {
+			http.Error(w, "that is too long", http.StatusRequestEntityTooLarge)
+			return
+		}
 		var is *run
 		s.change(func() {
 			s.posts++

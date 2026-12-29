@@ -21,7 +21,7 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
-	s := &Small{Of: hub.File{Name: "m.gguf", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}
+	s := &Small{&Kept{Of: hub.File{Name: "m.gguf", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
 	if err := os.WriteFile(filepath.Join(s.Folder, "ba7816bf8f01-m.gguf"), []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -35,13 +35,15 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	go func() {
 		over <- s.Run(ctx, func(int64, error) { t.Error("told of what is there already") })
 	}()
-	for began := time.Now(); !s.There() && time.Since(began) < 20*time.Second; {
-		time.Sleep(5 * time.Millisecond)
+	for began := time.Now(); !s.There(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			t.Fatal("it is never there")
+		}
 	}
 	if got, err := s.Ask(t.Context(), nil, q); err != nil || got["a"] != 0.9 {
 		t.Fatalf("it answers %v, %v", got, err)
 	}
-	socket := s.is.Load().Engine.socket
+	socket := s.by.Load().socket
 	end()
 	select {
 	case err := <-over:

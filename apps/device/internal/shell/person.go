@@ -38,12 +38,14 @@ var _ session.Person = person{}
 // asked is a question that waits for them, as it was shown each time it changed.
 type asked struct {
 	shown []shown
+	small string // what it says of itself (Ask.Small)
 	got   chan act.Answer
 }
 
 type shown struct {
 	id int
 	q  act.Question
+	at time.Time
 }
 
 // settles is how long a question has to be on show before a press on a button counts for
@@ -103,15 +105,52 @@ func (s *Shell) answers(said string, d Does) bool {
 // tooSoon is whether they said yes or no to a question before they can have read it. That
 // answers nothing, and it is for nobody else: they are asked once more, and told why.
 func (s *Shell) tooSoon(said string, d Does) bool {
+	return s.anew(said, d, func(o *asked, _ act.Answer) string {
+		if o.meant(d) < 0 {
+			return "That came before you can have read this. Say it once more."
+		}
+		return ""
+	})
+}
+
+// doubts is whether it heard a yes, and is not sure of that. A yes may send something, or
+// delete it, so they say it once more.
+func (s *Shell) doubts(said string, d Does) bool {
+	return s.anew(said, d, func(_ *asked, a act.Answer) string {
+		if a.Yes {
+			return "It may have heard you wrong. Say it once more."
+		}
+		return ""
+	})
+}
+
+// overheard is whether it heard a yes that may be for somebody else (act.Meant): they are not
+// muted while they talk to others. A question is asked once more then, and told how to answer.
+func (s *Shell) overheard(said string, d Does) bool {
+	return s.anew(said, d, func(_ *asked, a act.Answer) string {
+		switch {
+		case !a.Yes || act.Meant(said, a.Of.Yes):
+			return ""
+		case act.Named(a.Of.Yes):
+			return "Was that for this? Say “yes” then, or what the button says."
+		}
+		return "Was that for this? Say “yes” then."
+	})
+}
+
+// anew asks them once more what they said yes or no to, where that is one that does not
+// count: not is why.
+func (s *Shell) anew(said string, d Does, not func(*asked, act.Answer) string) bool {
 	s.mu.Lock()
 	o, at := s.open, s.open.at(d.Ask)
-	soon := at >= 0 && o.meant(d) < 0
-	if soon {
-		a, quick := understand.To(o.shown[at].q, said)
-		soon = quick == understand.None && a.Said == ""
+	why := ""
+	if at >= 0 {
+		if a, quick := understand.To(o.shown[at].q, said); quick == understand.None && a.Said == "" {
+			why = not(o, a)
+		}
 	}
 	s.mu.Unlock()
-	if !soon {
+	if why == "" {
 		return false
 	}
 	s.change(func() {
@@ -120,21 +159,27 @@ func (s *Shell) tooSoon(said string, d Does) bool {
 		}
 		s.ids++
 		again := *s.now.Ask
-		again.ID, again.Small = s.ids, strings.TrimSpace("That came before you can have read this. Say it once more. "+again.Small)
+		again.ID, again.Small = s.ids, strings.TrimSpace(why+" "+o.small)
 		s.now.Ask = &again
-		o.shown = append(o.shown, shown{again.ID, o.shown[len(o.shown)-1].q})
+		o.shown = append(o.shown, shown{again.ID, o.shown[len(o.shown)-1].q, time.Now()})
 	})
 	return true
 }
 
-// turns has them asked one thing at a time. What it gives ends the turn.
+// turns has them asked one thing at a time, and nothing while they talk. What it gives ends
+// the turn.
 func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 	select {
 	case s.turn <- struct{}{}:
-		return func() { <-s.turn }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	over = func() { <-s.turn }
+	if err := s.silent(ctx); err != nil {
+		over()
+		return nil, err
+	}
+	return over, nil
 }
 
 func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
@@ -155,8 +200,8 @@ func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-cha
 				return // answered a moment ago
 			}
 			s.ids++
-			as.ID, s.now.Ask, s.open = s.ids, as, o
-			o.shown = append(o.shown, shown{as.ID, q})
+			as.ID, s.now.Ask, s.open, o.small = s.ids, as, o, as.Small
+			o.shown = append(o.shown, shown{as.ID, q, time.Now()})
 		})
 	}
 	show(as, q)
@@ -219,9 +264,9 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 		return may, nil
 	}
 	who := cmp.Or(Clean(agent), "An agent")
-	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow"}
+	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
 	a, err := p.puts(ctx, &Ask{
-		Title: q.Text, Yes: "Allow " + name, No: "Not now", App: name,
+		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
 		Body:  []Part{{Text: who + " wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
 	}, q, nil)

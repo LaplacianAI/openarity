@@ -200,6 +200,12 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 			j.from.app, _ = j.s.on.Front(context.WithoutCancel(ctx)) // for what is done later as well
 		}
 		j.w = act.New(j.s.on, asker{j.s.who, j}, j.s.judge, j.from.app, j.from.theirs)
+		j.s.mu.Lock()
+		if j.s.knows == nil {
+			j.s.knows = j.w
+		}
+		j.w.Shares(j.s.knows)
+		j.s.mu.Unlock()
 	}
 	return j.w
 }

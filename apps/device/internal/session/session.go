@@ -84,8 +84,10 @@ type Session struct {
 	leave bool              // whether agents may use this computer
 	last  int64             // the last event that was heard, by its number
 	aloft map[string]*words // what was said and has not reached anyone yet, by its key
+	many  int               // how much was said so far
 	jobs  map[string]*job   // by the run each is of, until that is over
 	hands *job              // the one whose step is done now
+	knows *act.Worker       // the first there was, which all share what they know of the screen with
 	finds bool              // whether a stream finds out where the chat is
 	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 	order *order            // what came after what
@@ -148,7 +150,9 @@ type words struct {
 	done   []string
 	failed string
 
+	on     *words   // the first words of the same, which are out already
 	number int      // of the time they were said in
+	nth    int      // which of all that was said
 	lost   bool     // it reached nobody
 	runs   []string // that it reached
 }
@@ -186,13 +190,39 @@ func (s *Session) Say(ctx context.Context, text string) error {
 func (s *Session) says(ctx context.Context, text, key string, in act.App) error {
 	w := &words{key: key, text: text, theirs: text, first: true, here: understand.Here(text), app: in}
 	s.lifts(w, nil)
+	return s.goesOut(ctx, w)
+}
+
+func (s *Session) goesOut(ctx context.Context, w *words) error {
 	err := s.sends(ctx, w)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil && w.lost {
-		return &UnsaidError{Text: text, key: key, in: w.app, err: err}
+		return &UnsaidError{Text: w.theirs, key: w.key, in: w.app, err: err}
 	}
 	return err
+}
+
+// Talk is something they say aloud, whose first words go out while they still talk.
+type Talk struct {
+	s     *Session
+	first *words
+}
+
+// Begin says the first words of something. What it gives sends them, and returns as Say
+// does. What they say from now on comes after that, whenever it is called.
+func (s *Session) Begin(first string) (*Talk, func(context.Context) error) {
+	w := &words{key: agents.NewKey(), text: first, theirs: first, first: true, here: understand.Here(first)}
+	s.lifts(w, nil)
+	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
+}
+
+// End says the rest of it, now that the whole is known, and returns as Say does. The first
+// words may have reached nobody. Then all of it goes out, as the rest alone makes no sense.
+func (t *Talk) End(ctx context.Context, rest, whole string) error {
+	w := &words{key: agents.NewKey(), text: rest, theirs: whole, here: understand.Here(rest), on: t.first}
+	t.s.lifts(w, nil)
+	return t.s.goesOut(ctx, w)
 }
 
 // UnsaidError is that something they said is not known to have reached anyone.
@@ -232,7 +262,8 @@ func (s *Session) lifts(w *words, j *job) bool {
 	if j != nil && j.ended {
 		return false
 	}
-	w.number = s.order.now
+	s.many++
+	w.number, w.nth = s.order.now, s.many
 	s.aloft[w.key] = w
 	return true
 }
@@ -245,10 +276,73 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 	} else {
 		out.With = w.bot
 	}
+	if w.on != nil { // whoever has the first words sees the window by itself
+		s.arrives(ctx, w.on)
+		s.queues(ctx, w)
+		s.mu.Lock()
+		if w.on.lost {
+			w.text, w.first = w.theirs, true
+		}
+		s.mu.Unlock()
+		out.Text = w.text
+	}
 	if window := s.shows(ctx, w); s.allowed() {
 		out.Computer = &agents.Computer{Screen: window}
 	}
+	if w.on == nil {
+		s.queues(ctx, w)
+	}
 	return s.follow(ctx, w, func(after int64) agents.Heard { return s.brain.Say(ctx, out, after) })
+}
+
+// arrives waits until something they said is with somebody, or lost, however long that
+// takes: the rest of it makes no sense before that.
+func (s *Session) arrives(ctx context.Context, w *words) {
+	defer context.AfterFunc(ctx, s.stir)()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ctx.Err() == nil && s.aloft[w.key] == w {
+		s.turn.Wait()
+	}
+}
+
+// queuesIn is how long something they said waits for what they said before it.
+const queuesIn = 3 * time.Second
+
+// queues waits until what they said before this is with somebody, or lost. Whoever still
+// talks has their first words on their way already, and those may wait for the window they
+// are about: the rest would overtake them.
+func (s *Session) queues(ctx context.Context, w *words) {
+	ctx, done := context.WithTimeout(ctx, queuesIn)
+	defer done()
+	defer context.AfterFunc(ctx, s.stir)()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := func() bool {
+		for _, is := range s.aloft {
+			if !is.ours && is.nth < w.nth {
+				return true
+			}
+		}
+		return false
+	}
+	for !w.ours && ctx.Err() == nil && before() {
+		s.turn.Wait()
+	}
+}
+
+// Names are what stands in the window in front, so many at most, for whoever listens to
+// them to spell it right. Where agents may not read that there are none.
+func (s *Session) Names(ctx context.Context, most int) []string {
+	if !s.allowed() {
+		return nil
+	}
+	app, err := s.on.Front(ctx)
+	if err != nil {
+		return nil
+	}
+	names, _ := act.New(s.on, onlooker{s.who}, s.judge, app, "").Names(ctx, most)
+	return names
 }
 
 // showsIn is how long words wait for the window they are about.

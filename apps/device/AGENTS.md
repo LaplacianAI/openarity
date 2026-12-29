@@ -50,18 +50,26 @@ apps/device/
       handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
     understand/  what the app makes by itself of something said, while they still talk
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
+      begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       judge.go     Judge: a button no rule knows, as the small model sees it
-    local/       the small model: how it is asked, here or elsewhere (model.go), its engine, kept running here (engine.go), and the one of this app, which it gets and runs by itself (small.go)
+    speech/      how they are heard. port.go has Microphone and Ear, which each system and each provider implement
+      room.go      whether somebody talks, beside whatever noise there is
+      hear.go      Hearing: words while they still talk, at a pause, and once they are done; a second look with care where the ear is not sure
+      lately.go    how they pause, and how long the ear takes, as it was of late
+      pretend/     a voice whose words are hums, and an ear that knows them. Only tests import it
+    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). One decides (model.go, small.go), and one hears (whisper.go)
     hub/         a file from Hugging Face, got once: it goes on where it stopped, and has its name only once its sum was right
     session/     a person at their computer with their agents
-      session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
+      session.go   Session: what they say goes out with the window, in the order they said it, the first words before the rest (Talk); one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
     shell/       the app as its person meets it. What draws it is told what is on show, and tells what they do
       shell.go     Shell: linked or not, the session, what they switch on and off; Options, with System, the port that each system implements
       wire.go      Shows, all that is on show, and Does, what they did, as a window gets and sends them
       person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
+      voice.go     what they say aloud: muted or not, first words, answers, and nothing asked while they talk
+      models.go    the small models on their way to this computer, told of as one
       leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
@@ -79,17 +87,19 @@ apps/device/
       keys.go         keys, and the command of the menus they stand for
       apps.go         what is in front and what kind of app it is; opening apps and addresses
       ax.c, apps.m    the calls to macOS. Nothing is decided there
+    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
     app/            the app's window, in Swift, a package of its own. It draws what the program beneath it tells, and decides nothing
       Core.swift      that program: started, heard, told, and started again where it ends by itself
       Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
       Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
       Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
-      BubbleView.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Menu.swift   what is seen
+      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Menu.swift   what is seen
       Look.swift      colours, sizes and the sign
-      Keys.swift      ⌥ space, and esc twice while an agent is at work
+      Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
+      Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
       Drawn           every screen as a picture, with no window: for a look at it, and for the icon
-    scripts/build.sh  the app out of all this, and llama.cpp's server for the small model: build/Openarity.app
+    scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp and whisper.cpp: build/Openarity.app
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
@@ -187,6 +197,23 @@ compiler, and `depguard` refuses the import.
   was said with it: "stop the recording" is for an agent. At a question (`To`) it is
   no answer: "stop" ends all of it, "scroll down" scrolls and the question stands,
   "hold on" leaves them time, and "cancel" is a no.
+- **Half a sentence does nothing they would miss.** While they talk an agent begins only
+  on words that name what to open or whom to answer (`understand.Begins`), and they are
+  asked nothing, so nothing is sent or deleted (`TestNobodyIsAskedWhileTheyTalk`). The rest
+  neither overtakes the first words nor goes out without them
+  (`TestTheRestDoesNotOvertakeTheFirstWords`, `TestFirstWordsAndTheRest`).
+- **A yes that is said counts only where the ear is sure of it,** and nothing an ear is told
+  beforehand may be one: some say what they were told where there was only a noise
+  (`TestAYesThatItMayHaveMisheard`, `TestNoHintIsAYes`, `TestWhatAnEarIsTold`). Nor does one
+  that people say all day to somebody else count: "okay", "yeah", and "press it" where
+  keys are to be pressed (`act.Meant`, `TestAYesToSomebodyElse`).
+- **Muted is off.** The microphone is opened as they unmute it, and closed as they mute it,
+  sign out, quit, lock their screen, let their Mac sleep or hand it to another user. No sound
+  is kept or written down, and no word of it is in the log.
+- **Nobody is held up by a noise or by an ear that is stuck,** as they are asked nothing while
+  somebody seems to talk. What hardly changes, or an ear hears no word in, is the room before long,
+  and ten seconds after their last word they are told what was not heard
+  (`TestANoiseThatGoesOnIsTheRoom`, `TestAnEarThatIsStuck`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
   When it is wrong a window goes along for nothing, or an agent looks a second later,
   and work that goes on stays where it is: that follows only where they surely point

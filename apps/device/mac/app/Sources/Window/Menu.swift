@@ -33,10 +33,15 @@ public final class Menu: NSObject, NSMenuDelegate {
 			self?.model.core.does(now.allowed ? Does(.may, yes: $0) : Does(.allow))
 		})
 		var out = [state, .separator()]
+		if let voice = now.voice {
+			let mute = entry(voice.on ? "Mute" : "Unmute", voice.on ? "mic.slash" : "mic", #selector(mutes), enabled: now.linked != nil && !voice.comes)
+			if now.allowed { mute.badge = NSMenuItemBadge(string: "right ⌥") }
+			out.append(mute)
+		}
 		out.append(entry("Stop everything", "square", #selector(stops), "\u{1B}", [], enabled: now.busy))
 		out.append(may)
 		out.append(.separator())
-		out.append(entry("Type to them", "keyboard", #selector(types), " ", .option, enabled: now.linked != nil))
+		out.append(entry(now.voice == nil ? "Type to them" : "Type instead", "keyboard", #selector(types), " ", .option, enabled: now.linked != nil))
 		if now.linked == nil { out.append(entry("Link this Mac…", "link", #selector(starts))) } else { out.append(entry("The chat on the dashboard", "arrow.up.forward.square", #selector(dashboard))) }
 		out.append(entry("Settings…", "gearshape", #selector(settings), ",", .command))
 		out.append(entry("Quit Openarity", "xmark", #selector(quits), "q", .command))
@@ -62,6 +67,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 
 	@objc private func stops() { model.core.does(Does(.stop)) }
 	@objc private func types() { model.type() }
+	@objc private func mutes() { model.mutes() }
 	@objc private func starts() { model.opensStart() }
 	@objc private func settings() { model.opensSettings() }
 	@objc private func quits() { quit() }
@@ -90,6 +96,7 @@ struct MenuState: View {
 		if now.linked == nil { return "Not linked yet" }
 		if now.lost { return "Your team can’t be reached" }
 		if now.busy { return "An agent is at work" }
+		if now.voice?.on == true { return "It hears you" }
 		return now.may && now.allowed ? "Ready" : "Agents can’t use this Mac"
 	}
 

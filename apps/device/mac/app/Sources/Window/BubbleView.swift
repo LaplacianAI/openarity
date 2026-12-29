@@ -11,7 +11,12 @@ public struct BubbleView: View {
 	public var body: some View {
 		Group {
 			switch model.card {
-			case .rest: Pill(model: model, says: "Openarity", small: "⌥ space", icon: "keyboard")
+			case .rest:
+				if let voice = model.core.shows.voice {
+					Quiet(model: model, voice: voice)
+				} else {
+					Pill(model: model, says: "Openarity", small: "⌥ space", icon: "keyboard")
+				}
 			case .unlinked: Pill(model: model, says: "Link this Mac", icon: "link")
 			case .down: Told(model: model, icon: "exclamationmark.triangle", title: "Openarity stopped", text: "Something keeps going wrong. What it was is in the log.", button: "Start again") { model.core.start() }
 			case let .lost(kept):
@@ -22,7 +27,7 @@ public struct BubbleView: View {
 				if let app = ask.app, !app.isEmpty {
 					VStack(alignment: .trailing, spacing: 8) {
 						AppQuestion(model: model, ask: ask, app: app)
-						if model.typing { Card(model: model) { EmptyView() } }
+						if model.typing || model.core.shows.voice?.talks == true { Card(model: model) { EmptyView() } }
 					}
 				} else {
 					Question(model: model, ask: ask)
@@ -50,19 +55,26 @@ public struct BubbleView: View {
 /// A card of the bubble.
 struct Card<Content: View>: View {
 	let model: Model
+	var alone = false // nothing but the line is in it, and no button to mute it
 	@ViewBuilder let content: Content
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 9) {
 			content
-			if model.typing { Line(model: model) }
+			if let voice = model.core.shows.voice, voice.talks { Hearing(words: voice.words) }
+			if model.typing {
+				HStack(alignment: .bottom, spacing: 8) {
+					Line(model: model)
+					if alone { MicButton(model: model) }
+				}
+			}
 		}
 		.padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12))
 		.frame(width: 322, alignment: .leading)
 		.foregroundStyle(Look.bright)
+		.environment(\.colorScheme, .dark) // so are its parts that macOS draws
 		.background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Look.bubble))
 		.overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Look.bubbleEdge))
-		.environment(\.colorScheme, .dark) // so are its parts that macOS draws
 	}
 }
 
@@ -153,7 +165,7 @@ struct Told: View {
 				if let icon { Image(systemName: icon).font(.system(size: 14, weight: .medium)).accessibilityHidden(true) }
 				Text(title).font(.name13)
 				Spacer(minLength: 0)
-				TypeButton(model: model)
+				EndButton(model: model)
 			}
 			Text(text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true)
 			if let button { Button(button, action: does).buttonStyle(BubbleButton(yes: true)) }
@@ -173,7 +185,10 @@ struct Talk: View {
 	private var answer: Entry? { talk.last { $0.kind == .agent } }
 	private var said: Entry? { talk.last { $0.kind == .said } }
 	private var notes: [Entry] { talk.filter { $0.kind == .note } }
+	private var talks: Bool { model.core.shows.voice?.talks == true }
 	private var latest: Entry? { talk.last { $0.who?.isEmpty == false } }
+	/// The note that is all there is: its title is the card's.
+	private var head: Entry? { !busy && latest == nil && said == nil && notes.first?.title?.isEmpty == false ? notes.first : nil }
 	/// While they work it is the steps that count, and once it is done what was said.
 	private var showsSteps: Bool { !steps.isEmpty && (busy || answer == nil) }
 
@@ -183,6 +198,8 @@ struct Talk: View {
 				if let who = latest?.who {
 					Text(who).font(.name13).lineLimit(1)
 					if busy, let app = steps.last?.in, !app.isEmpty { Text("in \(app)").font(.small12).foregroundStyle(Look.faint).lineLimit(1) }
+				} else if let head {
+					Text(head.title!).font(.name13).fixedSize(horizontal: false, vertical: true)
 				} else {
 					Dots()
 				}
@@ -193,22 +210,22 @@ struct Talk: View {
 					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away").accessibilityLabel("Put away")
 					if let answer { copy(answer.text) }
 				}
-				TypeButton(model: model)
+				EndButton(model: model)
 			}
 			if let said, answer == nil, steps.isEmpty { Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
 			if showsSteps {
 				VStack(alignment: .leading, spacing: 5) { ForEach(steps.suffix(4)) { StepRow(step: $0) } }
 			}
 			if let answer { Answer(text: answer.text, dim: showsSteps) }
-			if !notes.isEmpty { Bounded(most: 260) { VStack(alignment: .leading, spacing: 9) { ForEach(notes) { note(told: $0) } } } }
+			if !notes.isEmpty { Bounded(most: 260) { VStack(alignment: .leading, spacing: 9) { ForEach(notes) { note(told: $0, titled: $0.id != head?.id) } } } }
 		}
 		.accessibilityAction(named: "Put away") { away() }
 		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all
 			if was, !now, let answer { tell(String(Answer.set(answer.text).characters)) }
 		}
 		.onHover { over = $0 }
-		.task(id: Stay(last: talk.last?.id ?? 0, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing)) {
-			guard !busy, !over, !model.typing else { return }
+		.task(id: Stay(last: talk.last?.id ?? 0, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing || talks)) {
+			guard !busy, !over, !model.typing, !talks else { return }
 			try? await Task.sleep(for: Model.stays(talk))
 			if !Task.isCancelled { away() }
 		}
@@ -230,9 +247,9 @@ struct Talk: View {
 			.help("Copy")
 	}
 
-	private func note(told e: Entry) -> some View {
+	private func note(told e: Entry, titled: Bool) -> some View {
 		VStack(alignment: .leading, spacing: 7) {
-			if let title = e.title, !title.isEmpty { Text(title).font(.name13).fixedSize(horizontal: false, vertical: true) }
+			if titled, let title = e.title, !title.isEmpty { Text(title).font(.name13).fixedSize(horizontal: false, vertical: true) }
 			if !e.text.isEmpty { Text(e.text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
 			if let offers = Self.offers(e) {
 				Button(offers.says) { model.core.does(offers.does) }.buttonStyle(BubbleButton(yes: true))
@@ -248,7 +265,8 @@ struct Talk: View {
 		case .allow: ("Open System Settings", Does(.allow))
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
-		case .say, .answer, .again, .stop, .link, .unlink, nil: nil
+		case .mic: ("Open System Settings", Does(.mic))
+		case .say, .answer, .again, .stop, .link, .unlink, .hear, nil: nil
 		}
 	}
 }

@@ -7,6 +7,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var browser = false
 	public var page = ""
 	public var why = ""
+	public var voice: Voice?
 	public var coming: Coming?
 	public var lost = false
 	public var allowed = false
@@ -19,7 +20,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, coming, lost, allowed, may, busy, talk, ask, kept, apps }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, lost, allowed, may, busy, talk, ask, kept, apps }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,6 +28,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
 		page = try c.decodeIfPresent(String.self, forKey: .page) ?? ""
 		why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+		voice = try c.decodeIfPresent(Voice.self, forKey: .voice)
 		coming = try c.decodeIfPresent(Coming.self, forKey: .coming)
 		lost = try c.decodeIfPresent(Bool.self, forKey: .lost) ?? false
 		allowed = try c.decode(Bool.self, forKey: .allowed)
@@ -39,18 +41,48 @@ public struct Shows: Decodable, Equatable, Sendable {
 	}
 }
 
-/// Coming is the small model on its way to this Mac, in megabytes.
+/// Voice is whether it hears them, or is muted, and what they say just now.
+public struct Voice: Decodable, Equatable, Sendable {
+	public var on: Bool
+	public var comes: Bool
+	public var talks: Bool
+	public var words: String
+
+	public init(on: Bool, comes: Bool = false, talks: Bool = false, words: String = "") {
+		self.on = on
+		self.comes = comes
+		self.talks = talks
+		self.words = words
+	}
+
+	enum CodingKeys: CodingKey { case on, comes, talks, words }
+
+	public init(from decoder: Decoder) throws {
+		let c = try decoder.container(keyedBy: CodingKeys.self)
+		on = try c.decode(Bool.self, forKey: .on)
+		comes = try c.decodeIfPresent(Bool.self, forKey: .comes) ?? false
+		talks = try c.decodeIfPresent(Bool.self, forKey: .talks) ?? false
+		words = try c.decodeIfPresent(String.self, forKey: .words) ?? ""
+	}
+}
+
+/// Coming is how many small models are on their way to this Mac, and how much of them is
+/// here, in megabytes. With a why one did not come.
 public struct Coming: Decodable, Equatable, Sendable {
+	public var many: Int
 	public var got: Int
 	public var of: Int
 	public var waits: Bool?
 	public var why: String?
+	public var without: String?
 
-	public init(got: Int, of: Int, waits: Bool? = nil, why: String? = nil) {
+	public init(many: Int = 1, got: Int = 0, of: Int = 0, waits: Bool? = nil, why: String? = nil, without: String? = nil) {
+		self.many = many
 		self.got = got
 		self.of = of
 		self.waits = waits
 		self.why = why
+		self.without = without
 	}
 }
 
@@ -156,7 +188,7 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic }
 
 	public var `do`: Deed
 	public var text: String?

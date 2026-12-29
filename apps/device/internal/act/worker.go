@@ -67,7 +67,7 @@ type Worker struct {
 	said  []string        // everything the person said for it
 	typed []typed         // the fields typed in, a field once, the last one last
 	asked []string        // the words they agreed to have looked up on the web
-	whose whose
+	whose *whose
 	done  []string
 }
 
@@ -80,8 +80,13 @@ type whose struct {
 // New is a worker for what a person said, in the app in front of them. With no
 // judge, the person is asked about every button no rule knows.
 func New(on Computer, who Person, judge Judge, app App, said string) *Worker {
-	return &Worker{on: on, who: who, judge: judge, app: app, may: map[string]bool{}, said: []string{said}}
+	return &Worker{on: on, who: who, judge: judge, app: app, may: map[string]bool{}, said: []string{said}, whose: &whose{}}
 }
+
+// Shares has it know what another worker knows of the screen, and the other way round:
+// whose mail or chat was opened last. The second half of what they say may be another
+// request. Only one of them does a step at a time.
+func (w *Worker) Shares(with *Worker) { w.whose = with.whose }
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
@@ -588,6 +593,15 @@ const (
 func (w *Worker) Glance(ctx context.Context) (Sight, error) {
 	out, _, err := w.glance(ctx)
 	return out, err
+}
+
+// Names are what stands in the window the work is in, so many at most.
+func (w *Worker) Names(ctx context.Context, most int) ([]string, error) {
+	v, err := w.look(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return v.Names(most), nil
 }
 
 func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {

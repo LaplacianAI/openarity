@@ -469,7 +469,7 @@ func TestWhatIsGivenUpAtTheEndIsTold(t *testing.T) {
 		why         string
 		done        []string
 	}{
-		"as its step waits":       {[]string{`press 1`}, 0, time.Second, cutOff, nil},
+		"as its step waits":       {[]string{`press 1`}, 120 * time.Millisecond, time.Second, cutOff, nil},
 		"in the middle of it":     {[]string{`press "No such thing"`}, time.Minute, time.Second, cutOff, nil},
 		"as it is about to say":   {[]string{`press "No such thing"`}, 2 * time.Second, 4 * time.Second, missing, nil},
 		"with one more to do":     {[]string{`press "No such thing"`, `press 1`}, 2 * time.Second, 4 * time.Second, missing, nil},
@@ -483,6 +483,7 @@ func TestWhatIsGivenUpAtTheEndIsTold(t *testing.T) {
 				s, b, _, on := atWork(t, sam, func(r *run) {
 					switch r.text {
 					case "Press it":
+						time.Sleep(50 * time.Millisecond)
 						r.does(c.steps...)
 					case notDone:
 						r.told(t)
@@ -1513,13 +1514,13 @@ func TestWhatARunBeganWithComesFirst(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mail, app, sam := inbox(), browser(), &person{}
 		b := newBrain(func(r *run) {
-			time.Sleep(2500 * time.Millisecond)
+			time.Sleep(time.Second + queuesIn + 500*time.Millisecond) // the later words are there by then
 			r.reads()
 			r.does(`web "https://linear.app"`)
 			r.told(t)
 		})
 		b.steers()
-		b.slow["Go to linear.app"] = 3 * time.Second
+		b.slow["Go to linear.app"] = 2*time.Second + queuesIn
 		on := pretend.New(&mail.Program, app)
 		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
@@ -1766,6 +1767,248 @@ func TestTheFirstTwoWordsAtOnce(t *testing.T) {
 		wait()
 		equal(t, "pressed", pressed(on), []string{"one", "two"})
 	})
+}
+
+// Whoever still talks has their first words on their way already. The window that those are
+// about takes a while to read, and the rest does not overtake them. Where they are stuck it
+// waits no longer.
+func TestTheRestDoesNotOvertakeTheFirstWords(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		slow, lost bool
+		after      time.Duration // the first, until the rest is out
+		want       []string
+	}{
+		// The first are out once the window was read twice, and the rest is ready before that.
+		"the window takes long":  {after: time.Second, want: []string{"reply to Priya", "that Friday works"}},
+		"they reached nobody":    {lost: true, after: time.Second, want: []string{"that Friday works"}},
+		"nobody says who has it": {slow: true, after: 600*time.Millisecond + queuesIn + findsIn, want: []string{"reply to Priya", "that Friday works"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newBrain(func(r *run) { time.Sleep(time.Second); r.reads() })
+				b.steers()
+				if c.slow {
+					b.slow["reply to Priya"] = time.Minute
+				}
+				if c.lost {
+					b.lost["reply to Priya"] = errors.New("no way through")
+				}
+				s := New(b, mac, slowly{pretend.New(board("Mail", "Reply"))}, &person{}, nil, &minds{})
+				s.Allow(true)
+				began, out := time.Now(), time.Duration(0)
+				wait := later(100*time.Millisecond, func() {
+					if _, err := s.Heard(t.Context(), "that Friday works"); err != nil {
+						t.Error(err)
+					}
+				})
+				rest := later(0, func() {
+					for {
+						b.mu.Lock()
+						n := slices.IndexFunc(b.heards, func(h *heard) bool { return h.words.Text == "that Friday works" })
+						if n >= 0 {
+							out = b.heards[n].at.Sub(began)
+							b.mu.Unlock()
+							return
+						}
+						b.mu.Unlock()
+						time.Sleep(10 * time.Millisecond)
+					}
+				})
+				if err := s.tells(t.Context(), "reply to Priya", true); err != nil != c.lost {
+					t.Error(err)
+				}
+				wait()
+				rest()
+				var got []string
+				for _, w := range b.said {
+					if !w.Notice {
+						got = append(got, w.Text)
+					}
+				}
+				equal(t, "the brain hears", got, c.want)
+				if out != c.after {
+					t.Errorf("the rest goes out after %s, want %s", out, c.after)
+				}
+			})
+		})
+	}
+}
+
+// What they say aloud goes out in two parts, and an agent makes sense of the second only
+// with the first. Whoever has the first sees the window by itself.
+func TestFirstWordsAndTheRest(t *testing.T) {
+	t.Parallel()
+	const first, whole = "Go to linear.app", "Go to linear.app and tell me what is new"
+	for name, c := range map[string]struct {
+		lost    []string // what reaches nobody
+		slow    bool     // nobody says for long who has the first
+		want    []string
+		windows []bool // whether one goes along
+		unsaid  string
+		after   time.Duration // they are done, until it is out
+	}{
+		"both get there":                 {want: []string{first, "and tell me what is new"}, windows: []bool{true, false}},
+		"the first words reached nobody": {lost: []string{first}, want: []string{whole}, windows: []bool{true}},
+		"the rest did not":               {lost: []string{"and tell me what is new"}, want: []string{first}, windows: []bool{true}, unsaid: whole},
+		"neither did":                    {lost: []string{first, whole}, unsaid: whole},
+		"nobody says who has the first":  {slow: true, want: []string{first, "and tell me what is new"}, windows: []bool{true, false}, after: 19 * time.Second}, // the rest makes no sense before it
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail, app, sam := inbox(), browser(), &person{}
+				b := newBrain(func(r *run) {
+					time.Sleep(4 * time.Second)
+					if r.reads(); !c.slow { // nothing is done before it is known whom that is for
+						r.does(`web "https://linear.app"`) // which they named in the first words
+						r.told(t)
+					}
+				})
+				b.steers()
+				for _, words := range c.lost {
+					b.lost[words] = errors.New("no way through")
+				}
+				if c.slow {
+					b.slow[first] = 20 * time.Second
+				}
+				m := &minds{}
+				m.Store(first, true)
+				m.Store(whole, true)
+				s := New(b, mac, pretend.New(&mail.Program, app), sam, nil, m)
+				s.Allow(true)
+				talk, sends := s.Begin(first)
+				begun := later(0, func() {
+					if err := sends(t.Context()); (err != nil) != slices.Contains(c.lost, first) {
+						t.Errorf("the first words: %v", err)
+					}
+				})
+				time.Sleep(time.Second)
+				done := time.Now()
+				err := talk.End(t.Context(), "and tell me what is new", whole)
+				begun()
+				unsaid := new(UnsaidError)
+				if errors.As(err, &unsaid); unsaid.Text != c.unsaid || (err != nil) != (c.unsaid != "") {
+					t.Errorf("the rest: %v, kept %q, want %q", err, unsaid.Text, c.unsaid)
+				}
+				var got []string
+				var windows []bool
+				for _, w := range b.said {
+					if !w.Notice {
+						got, windows = append(got, w.Text), append(windows, w.Computer != nil && w.Computer.Screen != "")
+					}
+				}
+				equal(t, "the brain hears", got, c.want)
+				if !slices.Equal(windows, c.windows) {
+					t.Errorf("windows go along with %v, want %v", windows, c.windows)
+				}
+				if last := b.heards[len(b.heards)-1]; !last.words.Notice && last.at.Sub(done) != c.after {
+					t.Errorf("the rest is out after %s, want %s", last.at.Sub(done), c.after)
+				}
+				equal(t, "asked", sam.asked, nil)
+			})
+		})
+	}
+}
+
+// The first words may be done before the rest comes, which is another job then. Whose mail
+// they opened is known in that one too, for as long as it is on the screen.
+func TestTheRestKnowsWhoseMailIsOpen(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		meanwhile string // they open that themselves
+		want      string
+	}{
+		"it is open still": {"", "“Friday works.” Send it to Priya Nair?"},
+		"they went on":     {"Dana Kim", "“Friday works.” I cannot see who gets it. Send it?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail := pretend.NewMail(
+					pretend.Letter{From: "Priya Nair", Subject: "Friday", At: "10:12", Text: "Does Friday still work for you?"},
+					pretend.Letter{From: "Dana Kim", Subject: "Lunch?", At: "11:10", Text: "At one?"})
+				sam := &person{answers: []func(context.Context, act.Question) act.Answer{func(_ context.Context, q act.Question) act.Answer { return act.Answer{Of: q} }}}
+				b := newBrain(func(r *run) {
+					if r.text == "Reply to Priya…" {
+						r.does(`press "Priya Nair"`)
+						r.told(t)
+						return
+					}
+					r.does(`press "Reply"`, `type "Message" "Friday works."`, `press "Send"`)
+					_, _ = r.sees()
+				})
+				on := pretend.New(&mail.Program)
+				s := New(b, mac, on, sam, nil, &minds{})
+				s.Allow(true)
+				talk, sends := s.Begin("Reply to Priya…")
+				if err := sends(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if c.meanwhile != "" {
+					v, _ := on.Read(t.Context(), mail.App)
+					row := slices.IndexFunc(v, func(it screen.Item) bool { return it.Kind == screen.Row && strings.Contains(it.Label(), c.meanwhile) })
+					if err := on.Press(t.Context(), mail.App, v[row]); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Second) // until it is open: at the same moment either may be first
+				}
+				if err := talk.End(t.Context(), "…that Friday works.", "Reply to Priya that Friday works."); err != nil {
+					t.Fatal(err)
+				}
+				equal(t, "asked", sam.asked, []string{c.want})
+			})
+		})
+	}
+}
+
+// Words that are said again go by the key they had: one that did get there is not said
+// twice.
+func TestWhatWasSaidAloudIsSaidAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(*run) {})
+		b.lost["Reply to Priya"], b.lost["Reply to Priya that Friday works"] = errors.New("no way through"), errors.New("no way through")
+		s := New(b, mac, pretend.New(board("Mail", "Reply")), &person{}, nil, &minds{})
+		talk, sends := s.Begin("Reply to Priya")
+		if err := sends(t.Context()); err == nil {
+			t.Fatal("it got there")
+		}
+		unsaid := new(UnsaidError)
+		if err := talk.End(t.Context(), "that Friday works", "Reply to Priya that Friday works"); !errors.As(err, &unsaid) {
+			t.Fatalf("it is told as %v", err)
+		}
+		clear(b.lost)
+		if err := s.Again(t.Context(), unsaid); err != nil {
+			t.Fatal(err)
+		}
+		if len(b.said) != 1 || b.said[0].Text != "Reply to Priya that Friday works" || b.said[0].Key != b.heards[1].words.Key {
+			t.Errorf("the brain hears %+v", b.said)
+		}
+	})
+}
+
+// An ear is told the names in front of them, where agents may read those.
+func TestNamesForAnEar(t *testing.T) {
+	t.Parallel()
+	sam := &person{keepOut: []string{"Slack"}}
+	slack := board("Slack", "Send", "Random")
+	on := pretend.New(board("Board", "one", "two", "three"), slack)
+	s := New(newBrain(func(*run) {}), mac, on, sam, nil, nil)
+	if got := s.Names(t.Context(), 9); got != nil {
+		t.Errorf("agents may not use this computer, and it reads %q", got)
+	}
+	s.Allow(true)
+	equal(t, "all", s.Names(t.Context(), 9), []string{"one", "two", "three"})
+	equal(t, "two", s.Names(t.Context(), 2), []string{"one", "two"})
+	on.Switch(slack)
+	if got := s.Names(t.Context(), 9); got != nil || on.Reads("Slack") != 0 {
+		t.Errorf("an app they keep out was read %d times, and gives %q", on.Reads("Slack"), got)
+	}
+	if len(sam.asked) != 0 {
+		t.Errorf("they were asked %q", sam.asked)
+	}
 }
 
 // Nor does anyone wait for one that is over, and found nothing out.

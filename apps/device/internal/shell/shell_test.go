@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -713,12 +712,12 @@ func TestAnAnswerThatCameTooSoon(t *testing.T) {
 		first := a.asked("Send “Friday”?")
 		a.does(Does{Do: DoSay, Text: c.says, Ask: first.ID, MS: 399})
 		if !c.again {
+			if c.says != "stop" {
+				s.until(t, name+" is said to them", func() bool { return len(s.said) == 1 })
+			}
 			time.Sleep(50 * time.Millisecond)
-			s.mu.Lock()
-			said := len(s.said)
-			s.mu.Unlock()
-			if now := a.asked("Send “Friday”?"); now.ID != first.ID || said != 1 && c.says != "stop" {
-				t.Errorf("%s: %d things are said to them, and they are asked %+v", name, said, now)
+			if now := a.asked("Send “Friday”?"); now.ID != first.ID {
+				t.Errorf("%s: they are asked %+v", name, now)
 			}
 			continue
 		}
@@ -1091,114 +1090,4 @@ func TestEndingItIsNoError(t *testing.T) {
 			t.Fatalf("it ends with %v", err)
 		}
 	}
-}
-
-// A small model comes while they do other things. It begins once this computer is linked,
-// and comes once, whatever becomes of the link.
-//
-//nolint:paralleltest // the key store is the process's
-func TestASmallModelComes(t *testing.T) {
-	type tells = func(at, of int64, waits error)
-	began, next := make(chan tells), make(chan error)
-	small := func(o *Options) {
-		o.Small = func(_ context.Context, told func(at, of int64, waits error)) error {
-			began <- told
-			return <-next
-		}
-	}
-	keyring.MockInit()
-	a := starts(t, nil, small) // linked to nobody
-	a.until("it waits to be linked", func(now Shows) bool { return now.Talk != nil })
-	select {
-	case <-began:
-		t.Error("it comes to a computer that is linked to nobody")
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	s := newTeam(t, func(*run) {})
-	a = starts(t, s, small)
-	told := <-began
-	is := func(want *Coming) func(Shows) bool {
-		return func(now Shows) bool {
-			return now.Coming == want || now.Coming != nil && want != nil && *now.Coming == *want
-		}
-	}
-	told(412_300_000, 811_846_944, nil)
-	a.until("they see how much of it is there", is(&Coming{Got: 412, Of: 812}))
-	told(412_300_000, 811_846_944, errors.New("no such host"))
-	a.until("they see that it waits", is(&Coming{Got: 412, Of: 812, Waits: true}))
-	a.does(Does{Do: DoUnlink})
-	a.until("it comes though this computer was signed out", func(now Shows) bool {
-		return now.Linked == nil && is(&Coming{Got: 412, Of: 812, Waits: true})(now)
-	})
-	a.does(Does{Do: DoLink, Text: s.URL})
-	a.until("it is linked again", func(now Shows) bool { return now.Linked != nil })
-	told(811_846_944, 811_846_944, nil)
-	a.until("it is there", is(nil))
-	select {
-	case <-began:
-		t.Error("it comes once more")
-	case <-time.After(50 * time.Millisecond):
-	}
-	next <- &fs.PathError{Op: "write", Path: "/Users/dana/Library/a.part", Err: errors.New("there is not\nenough room")}
-	a.until("they see why it does not come", is(&Coming{Got: 812, Of: 812, Why: "there is not enough room"}))
-}
-
-// There may be more room on the disk an hour later. Until then they see why it did not
-// come.
-func TestASmallModelIsTriedAgain(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		var at []time.Duration
-		began := time.Now()
-		s := New(Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}, Small: func(ctx context.Context, told func(at, of int64, waits error)) error {
-			if at = append(at, time.Since(began)); len(at) < 3 {
-				return errors.New("there is not enough room")
-			}
-			told(812e6, 812e6, nil)
-			<-ctx.Done()
-			return nil
-		}})
-		coming := func() *Coming {
-			synctest.Wait()
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.now.Coming
-		}
-		ctx, quit := context.WithCancel(t.Context())
-		go s.helps(ctx)
-		time.Sleep(comesAgain + time.Minute)
-		if got := coming(); got == nil || got.Why != "there is not enough room" {
-			t.Errorf("while it waits they see %+v", got)
-		}
-		time.Sleep(5 * comesAgain)
-		if got := coming(); !slices.Equal(at, []time.Duration{0, comesAgain, 2 * comesAgain}) || got != nil {
-			t.Errorf("it is tried after %v, and they see %+v, want each hour until it is there", at, got)
-		}
-		quit()
-	})
-}
-
-// An engine keeps files of its own while it runs, and nobody else takes them away.
-//
-//nolint:paralleltest // the key store is the process's
-func TestAnAppIsNotGoneBeforeItsEngine(t *testing.T) {
-	keyring.MockInit()
-	var gone atomic.Bool
-	t.Cleanup(func() { // after the app's own, which waits for its end
-		if !gone.Load() {
-			t.Error("the app is gone, and its engine is not")
-		}
-	})
-	runs := make(chan bool)
-	starts(t, newTeam(t, func(*run) {}), func(o *Options) {
-		o.Small = func(ctx context.Context, _ func(at, of int64, waits error)) error {
-			close(runs)
-			<-ctx.Done()
-			time.Sleep(50 * time.Millisecond)
-			gone.Store(true)
-			return nil
-		}
-	})
-	<-runs
 }

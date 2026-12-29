@@ -29,7 +29,7 @@ public struct Start: View {
 			if let coming = now.coming {
 				VStack(alignment: .leading, spacing: 9) {
 					Text(coming.says).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
-					if coming.why == nil { ProgressView(value: Double(coming.got), total: Double(max(coming.of, coming.got, 1))).progressViewStyle(Bar()).accessibilityLabel("The small model") }
+					if coming.why == nil { ProgressView(value: Double(coming.got), total: Double(max(coming.of, coming.got, 1))).progressViewStyle(Bar()).accessibilityLabel("The small models") }
 				}
 			}
 		}
@@ -85,9 +85,29 @@ public struct Start: View {
 		}
 	}
 
-	private var say: some View {
+	@ViewBuilder private var say: some View {
+		if let voice = now.voice { hear(voice) } else { write }
+	}
+
+	private func hear(_ voice: Voice) -> some View {
+		Once(number: 3, done: voice.on, title: voice.on ? "It hears you" : "Let it hear you") {
+			if voice.on {
+				Small("Say what you want, in any app. A \(now.allowed ? "tap on the right ⌥ key" : "click on its microphone") mutes it, and the microphone is off then.")
+			} else {
+				Small("Only while it is not muted. What you say becomes words on this Mac." + (voice.comes ? " It can hear you once its small model is here." : ""))
+				HStack(spacing: 8) {
+					Button { model.mutes() } label: { Label("Allow the microphone", systemImage: "mic") }
+						.buttonStyle(WindowButton(main: now.linked != nil && now.allowed)).disabled(now.linked == nil || voice.comes)
+					Button { done(); model.type() } label: { Label("I will type", systemImage: "keyboard") }.buttonStyle(WindowButton()).disabled(now.linked == nil)
+				}
+				.padding(.top, 4)
+			}
+		}
+	}
+
+	private var write: some View {
 		Once(number: 3, done: false, title: "Say what you want") {
-			Small("Press ⌥ space in any app, and type. Your own voice comes with a later version.")
+			Small("Press ⌥ space in any app, and type.")
 			Button { done(); model.type() } label: { Label("Type something", systemImage: "keyboard") }
 				.buttonStyle(WindowButton(main: now.linked != nil && now.allowed)).disabled(now.linked == nil).padding(.top, 4)
 		}
@@ -105,10 +125,12 @@ public struct Start: View {
 }
 
 extension Coming {
+	private static func set(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) } // as all of this is in English
+
 	/// Nobody has to wait for it, and nothing breaks where it does not come.
 	var says: String {
-		if let why { return "The small model did not come: \(why). It is tried again in an hour. Everything works without it, but you are asked a little more often." }
-		return "A small model is on its way: \(got) of \(of) MB. " + (waits == true ? "It goes on by itself once the network is back." : "You can type meanwhile.")
+		if let why { return "A small model did not come: \(why). It is tried again in an hour." + (without.map { " " + $0 } ?? "") }
+		return (many > 1 ? "\(many == 2 ? "Two" : "\(many)") small models are on their way: " : "A small model is on its way: ") + "\(Self.set(got)) of \(Self.set(of)) MB. " + (waits == true ? "It goes on by itself once the network is back." : "You can type meanwhile.")
 	}
 }
 

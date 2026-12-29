@@ -1,0 +1,275 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
+)
+
+// voice changes what is on show of what they say aloud. The lock is held.
+func (s *Shell) voice(f func(v *Voice)) {
+	if s.now.Voice != nil {
+		now := *s.now.Voice // whoever shows the last one has it still
+		f(&now)
+		s.now.Voice = &now
+	}
+}
+
+// hear is that it is to hear them, or to be muted. It does not wait.
+func (s *Shell) hear(yes bool) {
+	select {
+	case s.toHear <- yes:
+	default: // nothing hears them here, or they pressed it many times
+	}
+}
+
+// listens hears them whenever they are not muted, until ctx ends.
+func (s *Shell) listens(ctx context.Context) {
+	if s.o.Microphone == nil || s.o.Ear == nil {
+		return
+	}
+	h := &speech.Hearing{Ear: s.o.Ear, Language: "en", Names: s.names} // it knows how they pause, also after they were muted
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case on := <-s.toHear:
+			for on {
+				on = s.unmuted(ctx, h)
+			}
+		}
+	}
+}
+
+// canHear is whether the ear is there.
+func (s *Shell) canHear() bool {
+	ear, comes := s.o.Ear.(speech.Comes)
+	return !comes || ear.There()
+}
+
+// unmuted hears them until it is muted again. anew is that they want it to hear them once
+// more, and said so after it was muted.
+func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (anew bool) {
+	if _, _, linked := s.session(); !linked { // nobody is there to be told
+		s.note(Entry{Text: "Link this computer to your team first."})
+		return false
+	}
+	if !s.canHear() {
+		s.note(Entry{Title: "It can’t hear you yet", Text: "What it hears with is not there yet. You can type meanwhile."})
+		return false
+	}
+	on, mute := context.WithCancel(ctx) // the microphone alone: what they said before that is heard to its end
+	s.mu.Lock()
+	s.mute = mute
+	s.mu.Unlock()
+	opened, ended := make(chan error, 1), make(chan struct{})
+	var over chan struct{} // the same, once it was opened
+	go func() {
+		defer close(ended)
+		sound, err := s.o.Microphone.Listen(on) // they may be asked, and take their time
+		if opened <- err; err != nil {
+			return
+		}
+		now := &talk{s: s}
+		h.Say = func(is speech.Heard) { now.hears(ctx, is) }
+		h.Hear(ctx, sound)
+	}()
+	defer func() {
+		mute()
+		s.change(func() { s.voice(func(v *Voice) { v.On = false }) })
+		<-ended
+	}()
+	for {
+		select {
+		case yes := <-s.toHear:
+			if !yes || on.Err() != nil { // it was muted meanwhile, as they signed this computer out
+				return yes
+			}
+		case err := <-opened:
+			if err != nil {
+				if on.Err() == nil {
+					s.note(deaf(err))
+				}
+				return false
+			}
+			s.change(func() { s.voice(func(v *Voice) { v.On = on.Err() == nil }) })
+			opened, over = nil, ended // from here on
+		case <-over:
+			if on.Err() == nil {
+				s.change(func() {
+					s.voice(func(v *Voice) { v.On = false })
+					s.notes(Entry{Title: "It can’t hear you any more", Text: "The microphone is gone."})
+				})
+			}
+			return false
+		}
+	}
+}
+
+// deaf is why the microphone cannot be used.
+func deaf(err error) Entry {
+	if errors.Is(err, speech.ErrDeaf) {
+		return Entry{Title: "It can’t hear you", Text: "The system does not let it use the microphone.", Do: DoMic}
+	}
+	return Entry{Title: "It can’t hear you", Text: Clean(err.Error())}
+}
+
+// namesMost is how many names of a window an ear is told.
+const namesMost = 50
+
+// names are what may come up now: those they can turn to, and what stands in the window in
+// front. While they are asked something that is left out: a button's name is a yes there.
+func (s *Shell) names(ctx context.Context) []string {
+	s.mu.Lock()
+	on, names, asked := s.s, slices.Clone(s.called), s.open != nil
+	s.mu.Unlock()
+	if on == nil || asked {
+		return names
+	}
+	return append(names, on.Names(ctx, namesMost)...)
+}
+
+// talk is what they say at the moment, from when they began until they are done.
+type talk struct {
+	s *Shell
+	d Does // what was on show as they began, as a line that they type has it
+
+	first string        // the words that went out already, if any did
+	on    *session.Talk // which are in there
+	rest  chan bool     // told whether more goes out, once they are done
+}
+
+// heardIn is how long they talk before it is known that they do.
+const heardIn = 100 * time.Millisecond
+
+func (t *talk) hears(ctx context.Context, h speech.Heard) {
+	switch {
+	case h.Done:
+		t.done(ctx, h)
+	case h.Words == "":
+		t.begins()
+	default:
+		t.s.change(func() { t.s.voice(func(v *Voice) { v.Words = h.Words }) })
+		if h.Pause {
+			t.pauses(h.Sure)
+		}
+	}
+}
+
+// begins is that they began to talk. They are asked nothing new from here on.
+func (t *talk) begins() {
+	s := t.s
+	*t = talk{s: s}
+	s.change(func() {
+		if s.open != nil {
+			last := s.open.shown[len(s.open.shown)-1]
+			t.d.Ask, t.d.MS = last.id, max(0, time.Since(last.at)-heardIn).Milliseconds()
+		}
+		s.talking = make(chan struct{})
+		s.voice(func(v *Voice) { v.Talks = true })
+	})
+}
+
+// goesOn stands where they say more: at the end of the first words, and before the rest.
+// An agent knows by that not to ask yet what they want.
+const goesOn = "…"
+
+// pauses has an agent begin on what they said so far, where that is enough to begin on.
+func (t *talk) pauses(said string) {
+	on, team, _ := t.s.session()
+	if t.on != nil || t.d.Ask != 0 || on == nil || !understand.Begins(said) {
+		return
+	}
+	var sends func(context.Context) error
+	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
+	t.on, sends = on.Begin(t.first)
+	t.s.change(func() { t.s.begins(t.first) })
+	go func(rest <-chan bool) {
+		err := sends(team)
+		if more := <-rest; more && errors.As(err, new(*session.UnsaidError)) {
+			return // all of it went out then
+		}
+		t.s.wentWrong(team, err)
+	}(t.rest)
+}
+
+// done is that they said all of it.
+func (t *talk) done(ctx context.Context, h speech.Heard) {
+	s, whole := t.s, strings.TrimSpace(h.Words)
+	s.change(func() {
+		if s.talking != nil {
+			close(s.talking)
+			s.talking = nil
+		}
+		s.voice(func(v *Voice) { v.Talks, v.Words = false, "" })
+	})
+	rest, before := whole, "I said: " // which takes back what was heard of it first
+	if t.on != nil {
+		if more, same := understand.Rest(t.first, whole); same {
+			rest, before = more, goesOn
+		}
+	}
+	quick := understand.Quickly(rest)
+	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute
+	if t.on != nil {
+		defer func() { t.rest <- goes }()
+	}
+	switch {
+	case h.Failed != nil && ctx.Err() == nil:
+		text := "Say it again."
+		if whole != "" {
+			text = "It heard “" + whole + "”, and then it lost you. " + text
+		}
+		s.note(Entry{Title: "Not all of that was heard", Text: text})
+	case t.on == nil:
+		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
+			return
+		}
+		s.Do(ctx, t.d)
+	case goes:
+		s.change(func() { s.saidOn(t.first, whole) })
+		on := t.on
+		if _, team, _ := s.session(); team != nil {
+			go func() { s.wentWrong(team, on.End(team, before+rest, whole)) }()
+		}
+	case quick == understand.Stop:
+		go s.stops(ctx)
+	case quick == understand.Mute:
+		s.hear(false)
+	}
+}
+
+// saidOn has what they said on show as a whole, where its first words were. The lock is held.
+func (s *Shell) saidOn(first, whole string) {
+	for i, e := range s.now.Talk {
+		if e.Kind == Said && e.Text == first {
+			s.now.Talk[i].Text = whole
+			return
+		}
+	}
+}
+
+// silent waits until they are done with what they say. Nobody asks them anything meanwhile,
+// and so nothing is sent or deleted either, or done in an app they were not asked about.
+func (s *Shell) silent(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		over := s.talking
+		s.mu.Unlock()
+		if over == nil {
+			return ctx.Err()
+		}
+		select {
+		case <-over:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}

@@ -1,14 +1,17 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Keys are the two things they can do from any app: ⌥ space opens the line they type in, and
-/// esc twice stops everything. macOS tells of the first alone, and never what else is typed.
-/// The second is looked for only while an agent is at work.
+/// Keys are what they can do from any app: ⌥ space opens the line they type in, a tap on the
+/// right ⌥ mutes it and has it hear them, and esc twice stops everything. macOS tells of the
+/// first alone. Of the second it tells which ⌥ or ⇧ goes down, and never what is typed. For
+/// the last the keys are looked at only while an agent is at work.
 @MainActor
 public final class Keys {
 	private let model: Model
 	private var hot: EventHotKeyRef?
 	private var watching: [Any] = []
+	private var held: [Any] = [], between: [Any] = []
+	private var tap = Tap()
 	private var last = Date.distantPast
 
 	private static var types: () -> Void = {}
@@ -27,7 +30,11 @@ public final class Keys {
 	}
 
 	private func follow() {
-		withObservationTracking { watch(model.core.shows.busy) } onChange: { [weak self] in
+		withObservationTracking {
+			watch(model.core.shows.busy)
+			let now = model.core.shows // macOS tells of keys in other apps only once it lets this one use them
+			listen(now.voice != nil && now.linked != nil && now.allowed)
+		} onChange: { [weak self] in
 			Task { @MainActor in self?.follow() }
 		}
 	}
@@ -49,8 +56,58 @@ public final class Keys {
 		}
 	}
 
+	/// Both in other apps and in this one.
+	private func monitor(_ what: NSEvent.EventTypeMask, _ does: @escaping (NSEvent) -> Void) -> [Any] {
+		[NSEvent.addGlobalMonitorForEvents(matching: what, handler: does), NSEvent.addLocalMonitorForEvents(matching: what) { does($0); return $0 }].compactMap(\.self)
+	}
+
+	private func listen(_ yes: Bool) {
+		if yes, held.isEmpty {
+			held = monitor(.flagsChanged) { [weak self] e in MainActor.assumeIsolated { self?.changed(e) } }
+		} else if !yes {
+			(held + between).forEach(NSEvent.removeMonitor)
+			held = []
+			between = []
+		}
+	}
+
+	private func changed(_ e: NSEvent) {
+		if tap.changed(key: Int(e.keyCode), held: e.modifierFlags, at: e.timestamp) { model.mutes() }
+		if tap.down, between.isEmpty { // for that moment alone: a key that is typed with it makes it no tap
+			between = monitor([.keyDown, .leftMouseDown]) { [weak self] _ in MainActor.assumeIsolated { self?.tap.other() } }
+		} else if !tap.down {
+			between.forEach(NSEvent.removeMonitor)
+			between = []
+		}
+	}
+
 	/// How close two of them have to be.
 	static let twice: TimeInterval = 0.5
+
+	/// Tap is the right ⌥ alone, down and up again soon after.
+	struct Tap {
+		static let within: TimeInterval = 0.4
+		private var since: TimeInterval?
+		private(set) var down = false
+
+		/// Whether that was one: a key that shifts others went down or up, and these are held now.
+		mutating func changed(key: Int, held: NSEvent.ModifierFlags, at: TimeInterval) -> Bool {
+			let all = held.intersection([.command, .control, .shift, .option, .function])
+			if key == kVK_RightOption, !down, all.contains(.option) {
+				down = true
+				since = at
+				return false
+			}
+			defer {
+				since = nil
+				if key == kVK_RightOption { down = false }
+			}
+			guard key == kVK_RightOption, down, all.isEmpty, let since else { return false }
+			return at - since < Self.within
+		}
+
+		mutating func other() { since = nil }
+	}
 
 	private func escaped() {
 		let now = Date.now

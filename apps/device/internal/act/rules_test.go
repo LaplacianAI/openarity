@@ -277,6 +277,53 @@ func TestAnAddressIsFreeWhenAllOfItIsTheirs(t *testing.T) {
 	}
 }
 
+// "Okay" and "yeah" are said all day to somebody else. A yes that is surely one has a word in
+// it that is not, or what the button says.
+func TestAYesThatIsMeant(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		button, said string
+		want         bool
+	}{
+		{"Send", "yes", true},
+		{"Send", "Yes, please.", true},
+		{"Send", "okay, yes", true},
+		{"Send", "go ahead", true},
+		{"Send", "yeah do it", true},
+		{"Send", "please do", true},
+		{"Send", "send", true},
+		{"Send", "Yeah. Send it.", true},
+		{"Send message to Lee", "ok send it", true},
+		{"📨 Send", "send it", true},
+		{"Allow Mail", "sure, allow it", true},
+		{"Pay $4.99", "pay", true},
+		{"Send", "okay", false},
+		{"Send", "OK.", false},
+		{"Send", "yeah", false},
+		{"Send", "yep, sure thing", false},
+		{"Send", "that's fine", false},
+		{"Send", "alright", false},
+		{"Send", "you can", false},
+		{"Send", "resend", false},
+		{"Allow Mail", "of course", false},
+		{"No", "okay", false},
+		{"", "okay", false},
+		{"OK", "okay", false},
+		{"OK", "OK", false},
+		{"OK", "okay, yes", true},
+		{"Press ⌘⌫", "press it", false},
+		{"Press ⌘⌫", "okay press", false},
+		{"Press ⌘⌫", "yes", true},
+		{"Press return", "press return", false},
+		{"Press", "press", false},
+		{"Pressure", "pressure", true},
+	} {
+		if got := Meant(c.said, c.button); got != c.want {
+			t.Errorf("a button called %q, they say %q: %v, want %v", c.button, c.said, got, c.want)
+		}
+	}
+}
+
 func TestAYesIsNothingButAYes(t *testing.T) {
 	t.Parallel()
 
@@ -298,6 +345,10 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"Allow", "that's fine", true},
 		{"Open", "yes open that", true},
 		{"Move to Trash", "move to trash", true},
+		{"📨 Send", "send it", true},
+		{"Allow Mail", "allow mail", true},
+		{"Allow Mail", "allow it", true},
+		{"Allow Mail", "allow the camera", false},
 		{"No", "yes", true},
 		{"Cancel", "yes, please", true},
 
