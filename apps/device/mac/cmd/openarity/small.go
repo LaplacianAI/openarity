@@ -80,7 +80,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	}
 	come := []hub.File{local.WhisperSmall, local.Qev, local.QevEyes} // with this app, and stay
 	if o.Microphone != nil {
-		o.Ear = who.Ear()
+		o.Ear, o.Tells = who.Ear(), speech.Voices
 		if whispers || decides {
 			usual, others := hears(memory(), decides, whispers)
 			come = append(come, usual.file)

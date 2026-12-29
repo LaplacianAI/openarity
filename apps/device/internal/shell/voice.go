@@ -46,7 +46,7 @@ func (s *Shell) listens(ctx context.Context) {
 	if s.o.Microphone == nil || s.o.Ear == nil {
 		return
 	}
-	h := &speech.Hearing{Ear: s.o.Ear, Names: s.names} // it knows how they pause, also after they were muted
+	h := &speech.Hearing{Ear: s.o.Ear, Names: s.names, Voices: s.o.Tells} // it knows how they pause, also after they were muted
 	for {
 		select {
 		case <-ctx.Done():
@@ -179,8 +179,9 @@ type talk struct {
 	rest   chan bool     // told whether more goes out, once they are done
 }
 
-// heardIn is how long they talk before it is known that they do.
-const heardIn = 100 * time.Millisecond
+// heardIn is how long they may have talked before it is known that they do (speech.Hearing.Voices).
+// A yes counts for what was on show before that, so it is rather too long than too short.
+const heardIn = 250 * time.Millisecond
 
 func (t *talk) hears(ctx context.Context, h speech.Heard) {
 	if h.Words == "" && !h.Done {

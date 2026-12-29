@@ -47,6 +47,8 @@ it off, or choose another voice.
 Muted means that the microphone is off. It is so each time the app starts, and from when you
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
+A small model in the app tells a voice from a fan, a key or a door, so those start nothing.
+Somebody else in the room, or a television, is a voice to it as well.
 
 Once it is linked, three small models come in the background, once, from Hugging Face into
 `~/Library/Application Support/Openarity/models`, and run on your Mac:
