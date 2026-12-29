@@ -53,8 +53,9 @@ func TestTheNamesThatTheyMaySay(t *testing.T) {
 		it(-1, Window, "Chats"), it(0, Button, "Back"), it(0, Page, "Chats"),
 		says(2, "Aruvi Lanigiro"), says(2, "5:38 PM"), says(2, "ok"), says(2, "see you there then"), says(2, "The train is late again today"),
 		says(2, "பிரியா"), it(2, Button, "Search"), says(2, "Aruvi Lanigiro"),
+		it(2, Row, ""), says(11, "Priya Nair"), says(11, "Friday"), // which goes by both
 	})
-	want := []string{"Aruvi Lanigiro", "பிரியா", "Search", "Back"}
+	want := []string{"Aruvi Lanigiro", "பிரியா", "Search", "Priya Nair, Friday", "Back"}
 	if got := v.Spoken(9); !slices.Equal(got, want) {
 		t.Errorf("they are %q, want %q", got, want)
 	}

@@ -225,7 +225,7 @@ func (v View) Spoken(most int) []string {
 			case (page >= 0 && v.Inside(i, page)) != inPage:
 			case t.Kind.Usable() || t.Kind == Heading:
 				name = bare(t.Label(), labelMost)
-			case t.Kind == Text && isName(t.Says()):
+			case t.Kind == Text && isName(t.Says()) && !v.partOfUsable(i): // a row says it already
 				name = bare(t.Says(), labelMost)
 			}
 			if name != "" && !slices.Contains(out, name) {
