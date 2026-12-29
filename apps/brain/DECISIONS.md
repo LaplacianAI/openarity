@@ -3253,6 +3253,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     two lines with a name that nobody who wrote on it knows, and an older one
     reads "an earlier look": an agent would press by its numbers. A compaction's
     summary is kept, so its request has none (`agent.IsSummaryCall`).
+  - *A picture of it is a second reference* (`picture:`) to the same row, where an
+    app tells no names or the agent asks for one (`look` with `picture`). It goes
+    the same way, and is the newest alone. It is bytes in the row and no object:
+    it is gone with the run, by the same trigger, and an object's delete may come
+    late. A model's provider may not take pictures. Then the request goes without
+    (`resolving`), and the agent is told to say so and to guess nothing.
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:
     written once more they would be done twice.
