@@ -344,8 +344,8 @@ func TestTheAgentIsNamedByName(t *testing.T) {
 
 // The fast model is sent alone, and what the channel has now is told; "" takes it away.
 func TestUpdateSetsTheFastModel(t *testing.T) {
-	for model, words := range map[string]string{" quick-one ": "fast model quick-one", "": "no fast model"} {
-		name := strings.TrimSpace(model)
+	for name, words := range map[string]string{"quick-one": "fast model quick-one", "": "no fast model"} {
+		model := name + " " // as it may be pasted
 		has := "null"
 		if name != "" {
 			has = `"` + name + `"`
