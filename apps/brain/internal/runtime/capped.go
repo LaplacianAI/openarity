@@ -12,7 +12,7 @@ import (
 const (
 	// maxAnswerBytes is the most of one answer an MCP server may send: a
 	// file kept at mcp.MaxKeptBytes, in base64, with room for its JSON and
-	// text. Decoding one costs about nine times its size, measured, so the
+	// text. Reading one costs nine to twelve times its size, measured, so the
 	// cap is what bounds a call's memory. An event stream is capped per
 	// event, not per answer: see capped.
 	maxAnswerBytes = 40 << 20
@@ -25,16 +25,17 @@ const (
 // maxAnswerBytes fails its read, and a POST's answer past largeAnswer waits
 // for large, the worker's one slot, so a worker reads one large answer at a
 // time. The cap bounds what is read to be decoded at once. An event stream is
-// decoded one event at a time, so each event is capped and the stream is not,
-// which lets a standing stream of notifications run for as long as the server
-// keeps it. Any other answer is one piece and is capped whole, an error's too
-// whatever type it says it is, as the client reads that to its end. What the
-// client keeps of the notifications it has decoded is not bounded here: it
-// queues them without limit. The slot is given back when the answer is read to
+// decoded one event at a time, so both are judged on each event and not on the
+// stream, which lets a standing stream run for as long as the server keeps it,
+// and keeps a call that says much in small pieces out of the slot. Any other
+// answer is one piece and is judged whole, an error's too whatever type it
+// says it is, as the client reads that to its end. What the client keeps of
+// what it has decoded is not bounded here but by mcp.Quiet. The slot is given
+// back when the event after a large one is asked for, or the answer is read to
 // its end or closed, so it bounds the read and the decode; the decoded files
 // live on while the keeper stores them, so a worker holds a little more than
-// one answer's worth. A GET's answer is a server's standing stream of
-// notifications, so it never takes the slot.
+// one answer's worth. A GET's answer is a server's standing stream, so it never
+// takes the slot.
 type capped struct {
 	next  http.RoundTripper
 	large chan struct{}
@@ -72,15 +73,15 @@ type cappedBody struct {
 	large chan struct{}
 	post  bool
 
-	// Only Read touches these. read is the bytes of the whole answer, which
-	// the slot is judged on. For an event stream, event is the bytes since
-	// the last blank line, which is what the cap is judged on, and inLine is
-	// whether the line a read ended in has anything on it, so a blank line
-	// split across two reads is still found.
+	// Only Read touches these. read is the bytes the cap and the slot are
+	// judged on: the whole answer's, or for an event stream those since the
+	// last blank line. inLine is whether the line a read ended in has anything
+	// on it, so a blank line split across two reads is still found, and ended
+	// is whether the last read ended an event.
 	read   int
 	sse    bool
-	event  int
 	inLine bool
+	ended  bool
 
 	// mu guards held: the client may close a body while it is being read.
 	mu     sync.Mutex
@@ -92,6 +93,11 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	if b.ended {
+		// Asked for more, so the client is done with the event that ended.
+		b.ended = false
+		b.release()
+	}
 	if b.post && !b.holding() {
 		if b.read < largeAnswer {
 			// Read up to the line, so an answer that ends before it never
@@ -102,7 +108,7 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 		}
 	}
 	// One byte past the cap is enough to know it was passed.
-	p = p[:min(len(p), maxAnswerBytes+1-b.counted())]
+	p = p[:min(len(p), maxAnswerBytes+1-b.read)]
 	n, err := b.body.Read(p)
 	if cerr := b.account(p[:n]); cerr != nil {
 		return n, cerr
@@ -115,22 +121,14 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// counted is what the cap is judged on: the whole answer, or for an event
-// stream the event being read.
-func (b *cappedBody) counted() int {
-	if b.sse {
-		return b.event
-	}
-	return b.read
-}
-
 // account counts p, which was read, and fails once it is past the cap.
 func (b *cappedBody) account(p []byte) error {
-	b.read += len(p)
 	if b.sse {
 		b.countEvent(p)
+	} else {
+		b.read += len(p)
 	}
-	if b.counted() > maxAnswerBytes {
+	if b.read > maxAnswerBytes {
 		return fmt.Errorf("the server's answer is over %d MiB", maxAnswerBytes>>20)
 	}
 	return nil
@@ -144,11 +142,12 @@ func (b *cappedBody) account(p []byte) error {
 func (b *cappedBody) countEvent(p []byte) {
 	for len(p) > 0 {
 		line, rest, ended := bytes.Cut(p, []byte{'\n'})
-		b.event += len(p) - len(rest)
+		b.read += len(p) - len(rest)
 		b.inLine = b.inLine || len(bytes.TrimLeft(line, "\r")) > 0
 		if ended {
 			if !b.inLine {
-				b.event = 0
+				b.read = 0
+				b.ended = true
 			}
 			b.inLine = false
 		}

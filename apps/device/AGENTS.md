@@ -112,6 +112,8 @@ apps/device/
       write.go        text in a field, as if typed but at once
       keys.go         keys, and the command of the menus they stand for
       apps.go         what is in front and what kind of app it is; opening apps and addresses
+      see.go, see.m   a picture of one window, and what they have to allow for it
+      mouse.c         the mouse at a place of that window, and since when nobody touched it
       ax.c, apps.m    the calls to macOS. Nothing is decided there
     sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens (sound.go, listen.m), without what this Mac says once that matters (call.m); the voices of macOS (voice.go, say.m), and the loudspeaker (speaker.go, loud.m)
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
@@ -120,7 +122,7 @@ apps/device/
       Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
       Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
       Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
-      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Choosing.swift, Getting.swift, Menu.swift   what is seen
+      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Sight.swift, Start.swift, Settings.swift, Choosing.swift, Getting.swift, Menu.swift   what is seen
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
@@ -429,8 +431,9 @@ compiler, and `depguard` refuses the import.
 - **An agent may go on here long after they spoke,** as when a yes it waited for
   comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
   about as ever, but its window comes up.
-- **The mouse and pictures cannot be used yet.** On a Mac what offers nothing by
-  its name is clicked, but only where its app is on top.
+- **What opens in a window of its own is in no picture of the one before,** as a menu or a palette,
+  and gets no click by sight. A private window that lies exactly on another one of its app is
+  not told apart from that: macOS has no open way to ask which one was read.
 - **What is added to a formatted text on a page in Chrome is typed,** as Chrome lets
   no other way in that keeps how the rest is set. So its line breaks become spaces,
   and Chrome has to be in front: behind another app it makes no text of keys. The

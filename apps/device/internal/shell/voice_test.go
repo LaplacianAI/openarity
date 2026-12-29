@@ -272,7 +272,7 @@ func TestAYesThatItMayHaveMisheard(t *testing.T) {
 	last := asks()
 	m.doubts.Store(true)
 	for range 2 { // nor the second time
-		time.Sleep(600 * time.Millisecond)
+		time.Sleep(longEnough)
 		m.says("yes |2000")
 		now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask
 		if now.Small != "It may have heard you wrong. Say it once more." {
@@ -281,7 +281,7 @@ func TestAYesThatItMayHaveMisheard(t *testing.T) {
 		last = now
 	}
 	m.doubts.Store(false)
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("yes |2000")
 	if is := <-got; !is.Yes {
 		t.Errorf("then it is taken as %+v", is)
@@ -289,7 +289,7 @@ func TestAYesThatItMayHaveMisheard(t *testing.T) {
 	a.until("it is not asked any more", func(now Shows) bool { return now.Ask == nil })
 	asks()
 	m.doubts.Store(true)
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("no |2000")
 	if is := <-got; is.Yes || is.Said != "" {
 		t.Errorf("a no is taken as %+v", is)
@@ -316,7 +316,7 @@ func TestAYesToSomebodyElse(t *testing.T) {
 	}
 	last := asks()
 	for _, said := range []string{"okay", "yeah sure"} {
-		time.Sleep(600 * time.Millisecond)
+		time.Sleep(longEnough)
 		m.says(said + " |2000")
 		now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask
 		if now.Small != "Was that for this? Say “yes” then, or what the button says." {
@@ -324,7 +324,7 @@ func TestAYesToSomebodyElse(t *testing.T) {
 		}
 		last = now
 	}
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("yeah send it |2000")
 	if is := <-got; !is.Yes {
 		t.Errorf("then it is taken as %+v", is)
@@ -340,12 +340,12 @@ func TestAYesToSomebodyElse(t *testing.T) {
 		got <- is
 	}()
 	last = a.asked("Press ⌘⌫ in Finder?")
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("okay |2000")
 	if now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask; now.Small != "Was that for this? Say “yes” then." {
 		t.Errorf("it says %q", now.Small)
 	}
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("yes |2000")
 	if is := <-got; !is.Yes {
 		t.Errorf("then it is taken as %+v", is)
@@ -543,7 +543,7 @@ func TestAnAnswerIsNotBegunOn(t *testing.T) {
 		got <- is
 	}()
 	a.asked("Send “Friday”?")
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(longEnough)
 	m.says("open the mail |300")
 	a.until("that much is heard", func(now Shows) bool { return now.Voice.Words == "open the mail" })
 	time.Sleep(100 * time.Millisecond)
@@ -725,4 +725,33 @@ func TestWhatTheySayToNobodyIsKept(t *testing.T) {
 	a.until("it hears them", func(now Shows) bool { return now.Voice != nil && now.Voice.On })
 	m.says("|400 reply to Priya |300 that Friday works |2000")
 	a.until("it is kept", func(now Shows) bool { return now.Kept == "reply to Priya that Friday works" })
+}
+
+// longEnough is after how long a yes that they say counts for a question.
+const longEnough = settles + heardIn + 100*time.Millisecond
+
+// It may be a quarter of a second before it is known that they talk. A yes that they began before
+// they can have read the question counts for nothing, also with that taken into account.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAYesThatIsJustTooSoon(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	got := make(chan act.Answer, 1)
+	go func() {
+		is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil)
+		got <- is
+	}()
+	last := a.asked("Send “Friday”?")
+	time.Sleep(settles + 50*time.Millisecond)
+	m.says("yes |2000")
+	now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask
+	if !strings.HasPrefix(now.Small, "That came before you can have read this.") || len(got) != 0 {
+		t.Errorf("it says %q, and %d answers are in", now.Small, len(got))
+	}
+	time.Sleep(longEnough)
+	m.says("yes |2000")
+	if is := <-got; !is.Yes {
+		t.Errorf("then it is taken as %+v", is)
+	}
 }

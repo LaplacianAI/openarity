@@ -50,6 +50,7 @@ type fakeStore struct {
 	attachedErr error
 	// screens are the windows that computers showed, by look and session.
 	screens   map[db.ScreenOfLookParams]string
+	pictures  map[db.PictureOfLookParams][]byte
 	looked    bool // whether there was a look after them, which had no window or is gone
 	screenErr error
 	// history is every session's conversation, newest first.
@@ -173,6 +174,19 @@ func (f *fakeStore) ScreenOfLook(_ context.Context, arg db.ScreenOfLookParams) (
 		return db.ScreenOfLookRow{Screen: &s, Newest: !f.looked}, nil
 	}
 	return db.ScreenOfLookRow{}, pgx.ErrNoRows
+}
+
+// PictureOfLook is how it looked, as ScreenOfLook has what it said.
+func (f *fakeStore) PictureOfLook(_ context.Context, arg db.PictureOfLookParams) (db.PictureOfLookRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.screenErr != nil {
+		return db.PictureOfLookRow{}, f.screenErr
+	}
+	if p, ok := f.pictures[arg]; ok {
+		return db.PictureOfLookRow{Picture: p, Newest: !f.looked}, nil
+	}
+	return db.PictureOfLookRow{}, pgx.ErrNoRows
 }
 
 func (f *fakeStore) GetAttachmentInSession(_ context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error) {

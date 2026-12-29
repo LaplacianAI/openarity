@@ -69,7 +69,8 @@ mac:
 ## mac-screen: the hands on another program's window, with real keys and clicks
 #
 # It shows windows and moves the pointer, so not beside someone's work. What
-# starts it, as the terminal, has to be allowed to use Accessibility.
+# starts it, as the terminal, has to be allowed to use Accessibility and to
+# record the screen.
 mac-screen:
 	DEVICE_TEST_SCREEN=1 $(GO) test -race -count=1 ./mac/hands
 
