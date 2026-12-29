@@ -1,6 +1,7 @@
 package act
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,13 @@ const (
 	// restless is how long a page that never holds still is waited for after
 	// its first change.
 	restless = 300 * time.Millisecond
+	// newIn is how long a second look waits for something new to see.
+	newIn = 2 * time.Second
+	// furtherMost is how far down something is looked for. Some pages have no end.
+	furtherMost = 5
+	// furtherIn is how long the window has to show that it went down. Whoever waits for what is
+	// nowhere has waited already.
+	furtherIn = 400 * time.Millisecond
 )
 
 // Next is why the steps stopped, and so what comes next.
@@ -72,6 +80,7 @@ type Worker struct {
 	asked []string        // the words they agreed to have looked up on the web
 	whose *whose
 	done  []string
+	seen  uint64    // what the window showed as its agent looked last (View.Mark), 0 before that
 	shown *pictured // the last picture its agent has, if any
 	opens Home      // that the step now told of opened
 }
@@ -349,7 +358,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 // find is the item a step is about, as it is now, and the window it is in. One
 // that is not there yet is waited for.
 func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, toType bool) (screen.View, screen.Item, error) {
-	name := on.Name
+	name, further := on.Name, true
 	var was screen.Item
 	if on.Item > 0 {
 		var err error
@@ -383,6 +392,13 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			if slices.ContainsFunc(v, func(t screen.Item) bool { return !t.Enabled && t.Kind.Usable() && strings.EqualFold(t.Label(), name) }) {
 				return nil, was, fmt.Errorf("%s is greyed out", quote(name))
 			}
+			if further {
+				further = false // once: what it may bring is looked for above, as any other
+				if err := w.further(ctx, v, name, toType); err != nil {
+					return nil, was, err
+				}
+				continue
+			}
 			if !toType && w.shown != nil && w.shown.app == w.app {
 				return nil, was, fmt.Errorf("%s goes by no such name: look again, and click it where you see it in the picture", quote(name))
 			}
@@ -392,6 +408,38 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			return nil, was, err
 		}
 	}
+}
+
+// further goes down the window until it shows what goes by a name, as a person does who
+// does not see it yet: many lists have only what is in sight. Where that comes nowhere, the
+// window is left as it was.
+func (w *Worker) further(ctx context.Context, v screen.View, name string, toType bool) error {
+	down := 0
+	for ; down < furtherMost; down++ {
+		got, err := w.act(ctx, v, wait{most: furtherIn}, func() error { return w.on.Scroll(ctx, w.app, false) })
+		if err != nil {
+			return err
+		}
+		if got.then != nil {
+			return got.then
+		}
+		if !got.changed || got.view == nil {
+			break
+		}
+		v = got.view
+		if _, ok, err := w.goesBy(v, name, toType); ok || err != nil {
+			w.did("Scrolled down to " + quote(name))
+			return nil //nolint:nilerr // whoever looks for it finds out the same
+		}
+	}
+	for range down {
+		if got, err := w.act(ctx, v, wait{most: scrollsIn}, func() error { return w.on.Scroll(ctx, w.app, true) }); err != nil || got.then != nil {
+			return cmp.Or(err, got.then)
+		} else if got.view != nil {
+			v = got.view
+		}
+	}
+	return nil
 }
 
 // behind says so when a box is in front of an item. The box may hold the
@@ -678,6 +726,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 	if err != nil {
 		return out, err
 	}
+	w.seen = v.Mark()
 	out.Picture, out.NoPicture = w.sees(ctx, v, sees)
 	if m, err := w.on.Menus(ctx, w.app); err == nil {
 		out.Menus = m.String()
@@ -689,6 +738,22 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 		}
 	}
 	return out, nil
+}
+
+// Changes waits until the window shows something else than when its agent looked last, and is
+// whether it does. Before a first look, all is new.
+func (w *Worker) Changes(ctx context.Context) bool {
+	if w.seen == 0 {
+		return true
+	}
+	for began := time.Now(); ; {
+		if v, err := w.look(ctx); err != nil || v.Mark() != w.seen {
+			return true // or the look tells what is wrong
+		}
+		if time.Since(began) > newIn || pause(ctx, 5*lookEvery) != nil {
+			return false
+		}
+	}
 }
 
 // String is the sight in an agent's words.

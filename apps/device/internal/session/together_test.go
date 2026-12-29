@@ -1277,7 +1277,7 @@ func TestALostAnswerIsToldWithTheNext(t *testing.T) {
 			if !strings.Contains(got.Problem, "there is no item 1 on the list") || len(got.Done) != 1 {
 				t.Errorf("the agent is told %+v, want its first step, and that the number is of nothing", got)
 			}
-			if got := r.told(t); got.Problem != "" || len(got.Done) != 0 {
+			if got := r.told(t); got.Problem != "" || !slices.Equal(got.Done, []string{nothingNew}) {
 				t.Errorf("then it is told %+v, want nothing twice", got)
 			}
 			r.does(`press 1`) // which is of the window it was shown now

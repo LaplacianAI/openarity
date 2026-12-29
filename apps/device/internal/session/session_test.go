@@ -352,3 +352,35 @@ func TestWhyIsSaidToThemInTheirWords(t *testing.T) {
 		}
 	}
 }
+
+// An agent that looks again and did nothing meanwhile is told so, once the computer waited for
+// something new. A look for a picture is of the same window, and waits for nothing.
+func TestASecondLookIsToldThatNothingIsNew(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _, _ := atWork(t, &person{}, func(r *run) {
+			for i, want := range [][]string{nil, {nothingNew}} {
+				began := time.Now()
+				got := r.told(t)
+				if !slices.Equal(got.Done, want) || got.Problem != "" || got.Screen == nil {
+					t.Errorf("look %d is told %+v, want %q and the window", i+1, got, want)
+				}
+				if took := time.Since(began); (took > time.Second) != (want != nil) {
+					t.Errorf("look %d took %s", i+1, took)
+				}
+			}
+			r.does(`press 2`)
+			if got := r.told(t); len(got.Done) != 1 || got.Done[0] == nothingNew {
+				t.Errorf("after a step it is told %q", got.Done)
+			}
+			r.does(`press 2`) // which changes nothing
+			began := time.Now()
+			if got := r.told(t); len(got.Done) != 1 || got.Done[0] == nothingNew || time.Since(began) > 1500*time.Millisecond {
+				t.Errorf("after a step that changed nothing it is told %q in %s", got.Done, time.Since(began))
+			}
+		})
+		if err := s.tells(t.Context(), "Open the second one", true); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

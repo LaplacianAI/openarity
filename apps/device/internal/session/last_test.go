@@ -472,8 +472,8 @@ func TestWhatIsGivenUpAtTheEndIsTold(t *testing.T) {
 	}{
 		"as its step waits":       {[]string{`press 1`}, 120 * time.Millisecond, time.Second, cutOff, nil},
 		"in the middle of it":     {[]string{`press "No such thing"`}, time.Minute, time.Second, cutOff, nil},
-		"as it is about to say":   {[]string{`press "No such thing"`}, 2 * time.Second, 4 * time.Second, missing, nil},
-		"with one more to do":     {[]string{`press "No such thing"`, `press 1`}, 2 * time.Second, 4 * time.Second, missing, nil},
+		"as it is about to say":   {[]string{`press "No such thing"`}, 2900 * time.Millisecond, 5 * time.Second, missing, nil},
+		"with one more to do":     {[]string{`press "No such thing"`, `press 1`}, 2900 * time.Millisecond, 5 * time.Second, missing, nil},
 		"after it was said":       {[]string{`press "No such thing"`}, time.Minute, 30 * time.Second, "", nil},
 		"as nothing is left over": {[]string{`press "Dana Kim"`}, 500 * time.Millisecond, 3 * time.Second, "", []string{"Dana Kim, Lunch?, 11:10"}},
 	} {
