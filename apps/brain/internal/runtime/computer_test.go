@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -218,6 +220,10 @@ func TestALookBringsBackWhatWasDoneAndNamesTheWindow(t *testing.T) {
 		want  string
 		shows bool
 	}{
+		"with a picture": {
+			[]db.TakeLooksRow{{ID: window, Look: "c2", At: late, Done: []string{"Clicked the red ball"}, Shows: true, Pictured: true}},
+			"Done on their computer:\n- Clicked the red ball\nThe window as it is now follows.", true,
+		},
 		"done": {
 			[]db.TakeLooksRow{{ID: window, Look: "c2", At: late, Done: []string{"Pressed “Reply”", "They said yes. Pressed “Send”"}, Shows: true}},
 			"Done on their computer:\n- Pressed “Reply”\n- They said yes. Pressed “Send”\nThe window as it is now follows.", true,
@@ -245,8 +251,18 @@ func TestALookBringsBackWhatWasDoneAndNamesTheWindow(t *testing.T) {
 			if err != nil || got.Output != c.want {
 				t.Errorf("%q (%v), want %q", got.Output, err, c.want)
 			}
-			if c.shows != (len(got.Attach) == 1) || c.shows && got.Attach[0].Blob.Ref != "screen:"+window.String() {
-				t.Errorf("attached %+v, want the newest window by its look: %v", got.Attach, c.shows)
+			var refs, want []string
+			for _, a := range got.Attach {
+				refs = append(refs, string(a.Type)+" "+a.Blob.Ref)
+			}
+			if c.shows {
+				want = []string{"file screen:" + window.String()}
+			}
+			if c.looks[0].Pictured {
+				want = append(want, "image picture:"+window.String())
+			}
+			if !slices.Equal(refs, want) {
+				t.Errorf("attached %q, want the newest window by its look: %q", refs, want)
 			}
 		})
 	}
@@ -359,6 +375,86 @@ func TestARequestHasTheNewestWindowAlone(t *testing.T) {
 	bad := agent.Content{Type: agent.ContentFile, Blob: &agent.Blob{MediaType: "text/plain", Ref: "screen:not-an-id"}}
 	if _, err := f.client.Complete(f.ctx(t), asking(bad)); err == nil || !strings.Contains(err.Error(), "names no look") {
 		t.Errorf("a reference to no look: %v", err)
+	}
+}
+
+// Of the pictures too a request has the newest alone, for as long as it is kept.
+// How to point in it goes with it, and with nothing else. A model that takes none is asked
+// again without, and told to guess nothing.
+func TestARequestHasTheNewestPictureAlone(t *testing.T) {
+	t.Parallel()
+
+	const older = "[an earlier picture of their window]"
+	first, second, session := uuid.New(), uuid.New(), uuid.New()
+	ask := func(f *resolveFixture, ctx context.Context) ([]string, error) {
+		f.session = session
+		_, err := f.client.Complete(withSession(ctx, session), asking(append(windowOf(first, true), windowOf(second, true)...)...))
+		if len(f.inner.sent) == 0 {
+			return nil, err
+		}
+		var got []string
+		for _, part := range f.inner.sent[len(f.inner.sent)-1].Messages[0].Content[1:] {
+			switch {
+			case part.Type == agent.ContentImage:
+				got = append(got, part.Blob.MediaType+" "+string(part.Blob.Data))
+			case !strings.Contains(part.Text, "their window") || strings.Contains(part.Text, "picture"):
+				got = append(got, part.Text)
+			}
+		}
+		return got, err
+	}
+	fixture := func(t *testing.T) *resolveFixture {
+		f := newResolveFixture(t)
+		f.store.pictures = map[db.PictureOfLookParams][]byte{{ID: first, SessionID: session}: []byte("one"), {ID: second, SessionID: session}: []byte("two")}
+		return f
+	}
+	for name, c := range map[string]struct {
+		change func(f *resolveFixture)
+		ctx    context.Context
+		want   []string
+	}{
+		"both kept": {func(*resolveFixture) {}, t.Context(), []string{older, "image/jpeg two", fmt.Sprintf(pointingRules, markOf(session))}},
+		"the newest gone": {func(f *resolveFixture) {
+			delete(f.store.pictures, db.PictureOfLookParams{ID: second, SessionID: session})
+		}, t.Context(), []string{older, "[a picture of their window, which is not kept after the work it was for]"}},
+		"one after them": {func(f *resolveFixture) { f.store.looked = true }, t.Context(), []string{older, "[an earlier picture of their window. It is not as it was: look again to see it.]"}},
+		"a summary's":    {func(*resolveFixture) {}, agent.WithSummaryCall(t.Context()), slices.Repeat([]string{"[a picture of their window, which is not kept: say what you did there, and not what it showed]"}, 2)},
+		"a model with none": {func(f *resolveFixture) {
+			if r, is := f.client.(*resolving); is {
+				r.filesOff.Store(true)
+			}
+		}, t.Context(), []string{older, "[a picture of their window, which the model's provider did not take. Say that you cannot see it, and guess nothing of what is in it.]"}},
+	} {
+		f := fixture(t)
+		c.change(f)
+		if got, err := ask(f, c.ctx); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: sent %q (%v), want %q", name, got, err, c.want)
+		}
+	}
+	f := fixture(t)
+	f.store.screenErr = errors.New("connection refused")
+	if _, err := ask(f, t.Context()); err == nil {
+		t.Error("a picture that cannot be read is said to be none")
+	}
+}
+
+// The agent asks for a picture with its look, and their computer hears of it.
+func TestALookMayAskForAPicture(t *testing.T) {
+	t.Parallel()
+
+	c := aComputer(&sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{}, pgx.ErrNoRows }})
+	var asked []bool
+	look := c.tool(func(_ context.Context, p devicePayload) error { asked = append(asked, p.Picture); return nil })
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	for _, args := range []string{`{"picture":true}`, `{"picture":false}`, `{}`, ``} {
+		_, _ = look.Result(ctx, json.RawMessage(args))
+	}
+	if !slices.Equal(asked, []bool{true, false, false, false}) {
+		t.Errorf("their computer was asked for pictures %v", asked)
+	}
+	if _, err := look.Result(ctx, json.RawMessage(`{"picture":"yes"}`)); err == nil || len(asked) != 4 {
+		t.Errorf("what is no yes or no is taken: %v", err)
 	}
 }
 
