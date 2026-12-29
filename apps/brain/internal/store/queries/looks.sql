@@ -1,8 +1,8 @@
 -- The window that came with the words a run answers. It is read with them, and
 -- is no answer to a look.
 -- name: ShowComputer :exec
-INSERT INTO looks (run_id, look, state, screen, read)
-VALUES (sqlc.arg('run_id')::uuid, '', 'answered', sqlc.arg('screen')::text, true);
+INSERT INTO looks (run_id, look, state, screen, picture, read)
+VALUES (sqlc.arg('run_id')::uuid, '', 'answered', sqlc.arg('screen')::text, sqlc.narg('picture')::bytea, true);
 
 -- The computer a run may work, NULL where it has none.
 -- name: RunComputer :one
@@ -14,16 +14,17 @@ SELECT device_id FROM runs WHERE id = sqlc.arg('id')::uuid;
 -- run's row is held, so that one that ends meanwhile leaves nothing behind
 -- (runs_forget_looks).
 -- name: AnswerLook :one
-INSERT INTO looks (run_id, look, state, done, problem, screen)
+INSERT INTO looks (run_id, look, state, done, problem, screen, picture)
 SELECT r.id, sqlc.arg('look')::text, sqlc.arg('state')::text, sqlc.arg('done')::text[],
-       sqlc.arg('problem')::text, sqlc.narg('screen')::text
+       sqlc.arg('problem')::text, sqlc.narg('screen')::text, sqlc.narg('picture')::bytea
 FROM runs r
 WHERE r.id = sqlc.arg('run_id')::uuid AND r.device_id = sqlc.arg('device_id')::uuid AND r.status = 'running'
   AND EXISTS (SELECT 1 FROM run_events e
               WHERE e.run_id = r.id AND e.kind = 'device' AND e.payload->>'look' = sqlc.arg('look')::text)
 FOR SHARE OF r
 ON CONFLICT (run_id, look) DO UPDATE
-    SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen
+    SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen,
+        picture = EXCLUDED.picture
     WHERE looks.state <> 'answered'
 RETURNING id;
 
@@ -46,7 +47,7 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND look = sqlc.arg('look')::text;
 -- name: TakeLooks :many
 UPDATE looks SET read = true
 WHERE run_id = sqlc.arg('run_id')::uuid AND state = 'answered' AND NOT read
-RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows;
+RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured;
 
 -- The answer to the look that a call made, read before or not, for a run taken
 -- up again in the middle of it. It is read with this. A provider may give two
@@ -59,9 +60,9 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND state = 'answered' AND look = (
     ORDER BY e.seq DESC LIMIT 1)
 RETURNING done, problem;
 
--- The window that came with a run's words, if one did.
+-- The window that came with a run's words, if one did, and whether a picture of it did.
 -- name: LookWithWords :one
-SELECT id FROM looks WHERE run_id = sqlc.arg('run_id')::uuid AND look = '';
+SELECT id, (picture IS NOT NULL)::bool AS pictured FROM looks WHERE run_id = sqlc.arg('run_id')::uuid AND look = '';
 
 -- What a window said, for a run of the same conversation, and whether it is the
 -- last the run was told of its computer: a later look may have left the
@@ -69,6 +70,14 @@ SELECT id FROM looks WHERE run_id = sqlc.arg('run_id')::uuid AND look = '';
 -- where there was none.
 -- name: ScreenOfLook :one
 SELECT l.screen, NOT EXISTS (
+    SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
+) AS newest
+FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uuid;
+
+-- The picture of a window, as ScreenOfLook has its words.
+-- name: PictureOfLook :one
+SELECT l.picture, NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
 ) AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id

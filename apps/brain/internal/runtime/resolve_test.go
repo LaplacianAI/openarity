@@ -601,6 +601,7 @@ func TestAfterARefusalTheRunsLaterRequestsSendNoFiles(t *testing.T) {
 		{http.StatusBadRequest, true},
 		{http.StatusUnprocessableEntity, true},
 		{http.StatusInternalServerError, true},
+		{http.StatusNotFound, true},
 		{http.StatusBadGateway, false},
 		{http.StatusServiceUnavailable, false},
 		{http.StatusGatewayTimeout, false},
