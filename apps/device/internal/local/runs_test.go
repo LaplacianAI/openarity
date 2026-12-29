@@ -35,6 +35,8 @@ func TestWhatRuns(t *testing.T) {
 		"another model":              {providers.Decides, hub.Repo{Files: holds("model.safetensors")}, nil, "gives chances"},
 		"one that decides is no ear": {providers.Hears, hub.Repo{Decides: "nimble", Files: holds("mmproj-qev.gguf", "qev-0.8b-Q8_0.gguf")}, nil, "none of them is the part for sound"},
 		"a GGUF file that hears":     {providers.Hears, hub.Repo{Files: holds("mmproj-ear-Q8_0.gguf", "ear-Q8_0.gguf", "ear-bf16.gguf", "mmproj-ear-bf16.gguf")}, []string{"ear-bf16.gguf + mmproj-ear-Q8_0.gguf", "ear-Q8_0.gguf + mmproj-ear-Q8_0.gguf"}, ""},
+		"two sizes in one":           {providers.Hears, hub.Repo{Files: holds("mmproj-ear-0.6B-Q8_0.gguf", "ear-0.6B-Q8_0.gguf", "mmproj-ear-1.7B-f16.gguf", "ear-1.7B-Q8_0.gguf")}, []string{"ear-1.7B-Q8_0.gguf + mmproj-ear-1.7B-f16.gguf", "ear-0.6B-Q8_0.gguf + mmproj-ear-0.6B-Q8_0.gguf"}, ""},
+		"a folder for each":          {providers.Hears, hub.Repo{Files: holds("a/mmproj.gguf", "a/ear.gguf", "b/mmproj.gguf", "b/ear.gguf")}, []string{"b/ear.gguf + b/mmproj.gguf", "a/ear.gguf + a/mmproj.gguf"}, ""},
 		"with no part for sound":     {providers.Hears, hub.Repo{Files: holds("ear-Q8_0.gguf")}, nil, "none of them is the part for sound"},
 	} {
 		files, why := Runs(c.job, c.is)
