@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -292,7 +293,7 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 func TestARunIsGivenTheComputerItsPersonLetsItWork(t *testing.T) {
 	t.Parallel()
 
-	mac := uuid.New()
+	mac, picture := uuid.New(), []byte("a picture")
 	for name, c := range map[string]struct {
 		computer *Computer
 		works    bool
@@ -300,7 +301,7 @@ func TestARunIsGivenTheComputerItsPersonLetsItWork(t *testing.T) {
 	}{
 		"not allowed":        {nil, false, 0},
 		"allowed":            {&Computer{}, true, 0},
-		"allowed, and shown": {&Computer{Screen: "App: Mail."}, true, 1},
+		"allowed, and shown": {&Computer{Screen: "App: Mail.", Picture: picture}, true, 1},
 	} {
 		a := newAnswering()
 		d := delivery("m-1", "answer Dana")
@@ -312,7 +313,7 @@ func TestARunIsGivenTheComputerItsPersonLetsItWork(t *testing.T) {
 		if works := run.DeviceID != nil && *run.DeviceID == mac; works != c.works || !works && run.DeviceID != nil {
 			t.Errorf("%s: the run may work %v", name, run.DeviceID)
 		}
-		if len(a.store.windows) != c.windows || c.windows == 1 && a.store.windows[0] != (db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail."}) {
+		if len(a.store.windows) != c.windows || c.windows == 1 && !reflect.DeepEqual(a.store.windows[0], db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail.", Picture: picture}) {
 			t.Errorf("%s: it was shown %+v, want %d windows", name, a.store.windows, c.windows)
 		}
 	}

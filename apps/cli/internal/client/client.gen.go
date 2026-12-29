@@ -2625,6 +2625,13 @@ type AgentSummary struct {
 
 // AllowedComputer The computer something is said on, which the agent may work for it. Left out, it may not.
 type AllowedComputer struct {
+	// Picture That window as a picture, where its app tells no names and the
+	// person lets agents see it: a JPEG of at most 512 KiB, 1280 dots on
+	// each side, and 1568 squares of 28 dots, so that no model's provider
+	// makes it smaller. It comes with `screen`, goes to the team's model, and
+	// is deleted as the run ends.
+	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
+
 	// Screen The window in front, as a list with a number for each item, at
 	// most 64 KiB. Left out where the words are not about it: the agent
 	// looks if they are. What it says is kept until the run ends, and is
@@ -4675,6 +4682,9 @@ type ListedSkillSource string
 type LookAnswerRequest struct {
 	// Done What was done since the last look, a line for each step, each at most 2 KiB
 	Done *[]string `json:"done,omitempty" yaml:"done,omitempty"`
+
+	// Picture A picture of it, as in `computer`, where the look asked for one or it has no names
+	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
 
 	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB
 	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
@@ -8454,11 +8464,16 @@ type ClientInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -8471,7 +8486,8 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8566,11 +8582,16 @@ type ClientInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -8583,7 +8604,8 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -12143,11 +12165,16 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -12160,7 +12187,8 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12265,11 +12293,16 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -12282,7 +12315,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -26248,11 +26282,16 @@ type ClientWithResponsesInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -26265,7 +26304,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26360,11 +26400,16 @@ type ClientWithResponsesInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -26377,7 +26422,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -37532,11 +37578,16 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -37549,7 +37600,8 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37650,11 +37702,16 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -37667,7 +37724,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes

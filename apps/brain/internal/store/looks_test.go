@@ -180,15 +180,19 @@ func TestAWindowIsReadInItsOwnChatAlone(t *testing.T) {
 	if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail."}); err != nil {
 		t.Fatalf("ShowComputer: %v", err)
 	}
-	id, err := a.s.LookWithWords(t.Context(), run.ID)
+	with, err := a.s.LookWithWords(t.Context(), run.ID)
 	if err != nil {
 		t.Fatalf("LookWithWords: %v", err)
 	}
-	if got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: run.SessionID}); err != nil || got.Screen == nil || *got.Screen != "App: Mail." || !got.Newest {
+	if got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: with.ID, SessionID: run.SessionID}); err != nil || got.Screen == nil || *got.Screen != "App: Mail." || !got.Newest {
 		t.Errorf("ScreenOfLook = %+v, %v; want the newest window there is", got, err)
 	}
-	_, err = a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: a.chat(t, a.member(t, "member")).ID})
+	_, err = a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: with.ID, SessionID: a.chat(t, a.member(t, "member")).ID})
 	wantNoRow(t, err, "a window read from another person's chat")
+
+	if got, err := a.s.PictureOfLook(t.Context(), db.PictureOfLookParams{ID: with.ID, SessionID: run.SessionID}); err != nil || got.Picture != nil || with.Pictured {
+		t.Errorf("a window with no picture has %+v, %v", got, err)
+	}
 
 	a.looks(t, run.ID, "c1")
 	if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "c1", State: db.LookAnswered, Done: []string{}}); err != nil {
@@ -213,13 +217,13 @@ func TestAWindowIsTheNewestUntilTheRunIsToldOfALaterOne(t *testing.T) {
 	if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail."}); err != nil {
 		t.Fatalf("ShowComputer: %v", err)
 	}
-	id, err := a.s.LookWithWords(t.Context(), run.ID)
+	with, err := a.s.LookWithWords(t.Context(), run.ID)
 	if err != nil {
 		t.Fatalf("LookWithWords: %v", err)
 	}
 	newest := func() bool {
 		t.Helper()
-		got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: run.SessionID})
+		got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: with.ID, SessionID: run.SessionID})
 		if err != nil {
 			t.Fatalf("ScreenOfLook: %v", err)
 		}
@@ -453,4 +457,48 @@ func TestTheComputerGoesWithTheWorkAndNoFurther(t *testing.T) {
 	if of(run.ID) != nil {
 		t.Error("a run names a computer that is gone")
 	}
+}
+
+// A picture of the window is kept beside its words, and read as they are: in its
+// own chat, and as the newest until the run is told of a later look.
+func TestAPictureOfAWindowIsReadAsItsWordsAre(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "picture")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	first, second := []byte{0xff, 0xd8, 0, 1}, []byte{0xff, 0xd8, 0, 2}
+	if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "App: Blender.", Picture: first}); err != nil {
+		t.Fatalf("ShowComputer: %v", err)
+	}
+	with, err := a.s.LookWithWords(t.Context(), run.ID)
+	if err != nil || !with.Pictured {
+		t.Fatalf("LookWithWords = %+v, %v", with, err)
+	}
+	reads := func(id uuid.UUID, want []byte, newest bool) {
+		t.Helper()
+		if got, err := a.s.PictureOfLook(t.Context(), db.PictureOfLookParams{ID: id, SessionID: run.SessionID}); err != nil || !slices.Equal(got.Picture, want) || got.Newest != newest {
+			t.Errorf("PictureOfLook = %+v, %v; want %v, the newest: %v", got, err, want, newest)
+		}
+	}
+	reads(with.ID, first, true)
+	_, err = a.s.PictureOfLook(t.Context(), db.PictureOfLookParams{ID: with.ID, SessionID: a.chat(t, a.member(t, "member")).ID})
+	wantNoRow(t, err, "a picture read from another person's chat")
+
+	a.looks(t, run.ID, "c1")
+	screen := "App: Blender."
+	arg := db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "c1", State: db.LookWorking, Done: []string{}}
+	for range 2 { // that it is at work, and then the answer in its place
+		if _, err := a.s.AnswerLook(t.Context(), arg); err != nil {
+			t.Fatalf("AnswerLook: %v", err)
+		}
+		arg.State, arg.Screen, arg.Picture = db.LookAnswered, &screen, second
+	}
+	reads(with.ID, first, true)
+	rows, err := a.s.TakeLooks(t.Context(), run.ID)
+	if err != nil || len(rows) != 1 || !rows[0].Pictured || !rows[0].Shows {
+		t.Fatalf("TakeLooks = %+v, %v", rows, err)
+	}
+	reads(rows[0].ID, second, true)
+	reads(with.ID, first, false)
 }
