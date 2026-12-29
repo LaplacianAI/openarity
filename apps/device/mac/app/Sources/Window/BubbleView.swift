@@ -22,6 +22,7 @@ public struct BubbleView: View {
 			case let .lost(kept):
 				Told(model: model, icon: "wifi.slash", title: "Your team can’t be reached",
 				     text: kept.isEmpty ? "It is tried again by itself." : "“\(kept)” is kept.", button: kept.isEmpty ? nil : "Try again") { model.core.does(Does(.again)) }
+			case let .waits(waits): Theirs(model: model, waits: waits)
 			case let .talk(talk, busy): Talk(model: model, talk: talk, busy: busy)
 			case let .ask(ask):
 				if let app = ask.app, !app.isEmpty {
@@ -48,6 +49,7 @@ public struct BubbleView: View {
 		case .lost: 3
 		case .talk: 4
 		case .ask: 5
+		case .waits: 6
 		}
 	}
 }
@@ -180,6 +182,7 @@ struct Talk: View {
 	let busy: Bool
 	@State private var over = false
 	@State private var copied = false
+	@State private var points = false // with their mouse, since this began
 
 	private var steps: [Entry] { talk.filter { $0.kind == .step || $0.kind == .now } }
 	private var answer: Entry? { talk.last { $0.kind == .agent } }
@@ -205,7 +208,7 @@ struct Talk: View {
 				}
 				Spacer(minLength: 0)
 				if busy {
-					Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).help("Stop everything (esc esc)")
+					StopButton(model: model)
 				} else {
 					Button { model.enough(of: last) } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away").accessibilityLabel("Put away")
 					if let answer { copy(answer.text) }
@@ -217,12 +220,15 @@ struct Talk: View {
 				VStack(alignment: .leading, spacing: 5) { ForEach(steps.suffix(4)) { StepRow(step: $0) } }
 			}
 			if let answer { Answer(text: answer.text, dim: showsSteps) }
+			if busy, points { Label("Uses your mouse. Move it to take over.", systemImage: "cursorarrow").font(.small12).foregroundStyle(Look.faint) }
 			if !notes.isEmpty { Bounded(most: 260) { VStack(alignment: .leading, spacing: 9) { ForEach(notes) { note(told: $0, titled: $0.id != head?.id) } } } }
 		}
 		.accessibilityAction(named: "Put away") { model.enough(of: last) }
 		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all, unless it is read out to them
 			if was, !now, let answer, answer.aloud != true { tell(String(Answer.set(answer.text).characters)) }
 		}
+		.onChange(of: model.core.shows.aim, initial: true) { _, aim in if aim != nil { points = true } }
+		.onChange(of: busy) { _, now in if !now { points = false } }
 		.onHover { over = $0 }
 		.task(id: Stay(last: last, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing || talks)) {
 			guard !busy, !over, !model.typing, !talks else { return }
@@ -268,7 +274,8 @@ struct Talk: View {
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
 		case .mic: ("Open System Settings", Does(.mic))
-		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .pictures, nil: nil
+		case .pictures: ("Open System Settings", Does(.pictures))
+		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, nil: nil
 		}
 	}
 }

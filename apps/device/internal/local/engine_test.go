@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 				fmt.Println("no such model", os.Args)
 				os.Exit(3)
 			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "broken.gguf") { // the part that sees
+				engine(os.Args[4], "broken")
+			}
 			engine(os.Args[4], "ready")
 		case "app":
 			e := start(context.Background(), "ready")

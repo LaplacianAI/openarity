@@ -16,6 +16,7 @@ func (mac) Microphone() speech.Microphone             { return nil }
 func (mac) Voice() (providers.Voices, speech.Speaker) { return nil, nil }
 func (mac) Allowed() bool                             { return false }
 func (mac) Allow(context.Context) error               { return errors.New("this is for a Mac") }
+func (mac) MaySee() bool                              { return false }
 func (mac) AllowPictures(context.Context) error       { return errors.New("this is for a Mac") }
 
 func memory() int64 { return 8 << 30 }

@@ -17,6 +17,7 @@ public final class Core {
 	@ObservationIgnored private var input: FileHandle?
 	@ObservationIgnored private var starts: [Date] = []
 	@ObservationIgnored private var over = false
+	@ObservationIgnored private var allows: Task<Void, Never>?
 
 	public init(program: URL, arguments: [String] = ["run"]) {
 		self.program = program
@@ -87,8 +88,45 @@ public final class Core {
 
 	/// Whether somebody was there to hear it.
 	@discardableResult public func does(_ d: Does) -> Bool {
+		if d.do == .pictures { awaits() }
 		guard let input, let line = try? JSONEncoder().encode(d) else { return false }
 		return (try? input.write(contentsOf: line + [10])) != nil
+	}
+
+	/// macOS lets a program take pictures from its next start on. So once they allowed it, it is
+	/// started again, as soon as nobody is at work or talks, and nothing they said is kept there.
+	private func awaits() {
+		allows?.cancel()
+		allows = Task { [program] in
+			for _ in 0 ..< Self.asksMost {
+				try? await Task.sleep(for: Self.asksEach)
+				guard !Task.isCancelled, !over else { return }
+				guard await Self.says(yes: program, to: "sees") else { continue }
+				while shows.busy || shows.ask != nil || !shows.kept.isEmpty || shows.voice?.talks == true {
+					try? await Task.sleep(for: Self.asksEach)
+					if Task.isCancelled || over { return }
+				}
+				try? input?.close()
+				return
+			}
+		}
+	}
+
+	static var asksEach = Duration.seconds(2)
+	private static let asksMost = 150
+
+	/// Whether a program says yes to a question, by how it ends.
+	private static func says(yes program: URL, to question: String) async -> Bool {
+		await withCheckedContinuation { over in
+			let p = Process()
+			p.executableURL = program
+			p.arguments = [question]
+			p.standardInput = FileHandle.nullDevice
+			p.standardOutput = FileHandle.nullDevice
+			p.standardError = FileHandle.nullDevice
+			p.terminationHandler = { over.resume(returning: $0.terminationStatus == 0) }
+			do { try p.run() } catch { over.resume(returning: false) }
+		}
 	}
 
 	/// What a program writes, a line at a time, until it ends.

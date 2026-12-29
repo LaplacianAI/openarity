@@ -127,6 +127,26 @@ import Testing
 		b.core.stop()
 	}
 
+	/// macOS lets a program take pictures from its next start on. So it is started again once it
+	/// may, and not while somebody is at work.
+	@Test func itStartsAgainOnceItMayTakePictures() async throws {
+		Core.asksEach = .milliseconds(20)
+		let b = try Beneath(#"[ "$1" = sees ] && { echo x >> asked; [ -f may ]; exit; }"# + "\necho x >> runs\n" +
+			#"[ -f done ] || echo '{"allowed":true,"may":true,"busy":true,"talk":[],"apps":[]}'; while read line; do [ -f done ] && echo '{"allowed":true,"may":true,"talk":[],"apps":[]}'; done"#)
+		b.core.start()
+		await b.until("it runs") { b.core.shows.busy }
+		b.core.does(Does(.pictures))
+		await b.until("it is asked again and again") { b.file("asked").count > 4 }
+		#expect(b.file("runs") == "x\n")
+		try "".write(to: b.folder.appending(path: "may"), atomically: true, encoding: .utf8)
+		try await Task.sleep(for: .milliseconds(300))
+		#expect(b.file("runs") == "x\n") // they are at work
+		try "".write(to: b.folder.appending(path: "done"), atomically: true, encoding: .utf8)
+		b.core.does(Does(.may, yes: true)) // at which it says that nobody is
+		await b.until("it runs anew") { b.file("runs") == "x\nx\n" }
+		b.core.stop()
+	}
+
 	@Test func oneThatKeepsDyingIsLeftAlone() async throws {
 		let b = try Beneath("exit 1")
 		for _ in 0 ... Core.startsMost { b.core.start() }
@@ -156,6 +176,10 @@ import Testing
 		#expect(Model(core: Core(program: URL(filePath: "/nowhere"))).card == .rest) // nobody has told anything yet
 		#expect(model { $0.talk = [said] }.card == .talk([said], busy: false))
 		#expect(model { $0.busy = true }.card == .talk([], busy: true))
+		let waits = Waits(who: "Max", app: "Blender")
+		#expect(model { $0.talk = [said]; $0.busy = true; $0.waits = waits }.card == .waits(waits))
+		#expect(model { $0.busy = true; $0.waits = waits; $0.ask = ask }.card == .ask(ask))
+		#expect(model { $0.talk = [said]; $0.waits = waits }.card == .talk([said], busy: false)) // nobody goes on
 		#expect(model { $0.talk = [said]; $0.lost = true }.card == .lost(kept: ""))
 		#expect(model { $0.talk = [said]; $0.lost = true; $0.kept = "Hello"; $0.ask = ask }.card == .ask(ask)) // a question before all else
 	}
@@ -284,6 +308,12 @@ import Testing
 		#expect(Ring.frame(Box(x: 100, y: 50, w: 80, h: 20), high: 900) == CGRect(x: 94, y: 824, width: 92, height: 32))
 	}
 
+	/// All of a drag is in it, whichever way it goes.
+	@Test func whereItClicksIsInTheRing() {
+		#expect(Spot.box(Aim(id: 1, x: 100, y: 50)) == Box(x: 74, y: 24, w: 52, h: 52))
+		#expect(Spot.box(Aim(id: 1, x: 300, y: 50, toX: 100, toY: 90)) == Box(x: 74, y: 24, w: 252, h: 92))
+	}
+
 	@Test func whatAgentsWriteIsSet() {
 		let set = Answer.set("## Plan\n- **two** left\n  * see [it](https://example.com)\n1 < 2 _a_b")
 		#expect(String(set.characters) == "Plan\n• two left\n  • see it\n1 < 2 _a_b")
@@ -335,7 +365,7 @@ import Testing
 
 	/// All that the core may offer in a note has a button.
 	@Test func eachOfferHasItsButton() {
-		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here", "mic": "Open System Settings"] {
+		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here", "mic": "Open System Settings", "pictures": "Open System Settings"] {
 			let offers = Talk.offers(Entry(id: 1, kind: .note, text: "", do: does, of: "Slack"))
 			#expect(offers?.says == says && offers?.does.do.rawValue == does)
 		}
@@ -583,6 +613,22 @@ import Testing
 			#expect(Apps.day("2026-12-24").contains("24"), "in \(zone)")
 		}
 		#expect(Apps.day("long ago") == "long ago")
+	}
+
+	/// The second switch, for the window's picture, is there once they may use the app.
+	@Test func whoseWindowIsSeenIsSaid() async throws {
+		var high: [CGFloat] = []
+		for may in [false, true] {
+			var now = Shows()
+			(now.allowed, now.may, now.apps) = (true, true, [App(name: "Mail", may: may, since: "2026-12-24")])
+			let u = Unseen(Apps(model: Model(core: Core(shows: now))).frame(width: 480), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+			defer { u.panel.orderOut(nil) }
+			try await Task.sleep(for: .milliseconds(200))
+			high.append(u.view.fittingSize.height)
+		}
+		#expect(high[1] > high[0] + 15)
+		#expect(Apps.sees(App(name: "Mail", may: true, since: "")) == "They may see its window. Not needed so far")
+		#expect(Apps.sees(App(name: "Mail", may: true, since: "", sees: false, seen: true)) == "They may see its window")
 	}
 
 	/// One click asks, and another does it.

@@ -24,6 +24,7 @@ void window_show(const window_item *items, int n);
 void window_menus(const window_item *items, int n);
 
 CGPoint window_pointer(void);
+void window_nudge(void); // the mouse, as the person does
 
 // window_held is how many pieces of memory this process holds that Go does not
 // know of.
