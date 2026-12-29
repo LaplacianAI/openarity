@@ -17,6 +17,12 @@ type Microphone interface {
 	// ends or it is gone, which closes that. The system asks people the first time whether
 	// this app may, and Listen waits for their answer: ErrDeaf is a no.
 	Listen(ctx context.Context) (<-chan []byte, error)
+	// LeaveOut has it leave out what this computer says itself, from when it can until nobody
+	// listens any more. It may hear nothing for half a second as that begins, so this is for a
+	// moment when nobody says anything.
+	LeaveOut()
+	// Alone is whether it does at the moment. Not every microphone can.
+	Alone() bool
 	// Allow shows them where to say that it may.
 	Allow(ctx context.Context) error
 }

@@ -23,7 +23,7 @@ func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 	job := providers.Job(d.For)
 	t := Try{For: d.For, By: d.By, Model: d.Text, Went: WentOn}
 	s.tried(ctx, t)
-	c.Hears, c.Decides = providers.Choice{}, providers.Choice{}
+	c.Hears, c.Decides, c.Says = providers.Choice{}, providers.Choice{}, providers.Choice{}
 	by, err := s.o.Who.Once(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
 	switch {
 	case err != nil:
@@ -31,6 +31,8 @@ func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 		s.tried(ctx, t)
 	case job == providers.Decides:
 		go s.asksOnce(ctx, by, t)
+	case job == providers.Says && s.reads != nil:
+		go s.speaksOnce(ctx, by, t, c.Speaks)
 	case job == providers.Hears && s.o.Microphone != nil:
 		select {
 		case s.toHear <- wish{once: func() { s.hearsOnce(ctx, by, t) }}:
@@ -82,6 +84,40 @@ func (s *Shell) asksOnce(ctx context.Context, by *providers.Set, t Try) {
 		t.not(err)
 	case late:
 		t.Went, t.Text = WentLate, "In "+secs(took)+". What you say does not wait that long, so this computer decides most of the time."
+	}
+	s.tried(ctx, t)
+}
+
+// samples are what is said at a try, by the first letters of its language.
+var samples = map[string]string{
+	"en": "This is how your agents sound.", "ta": "உங்கள் முகவர்கள் இப்படித்தான் பேசுவார்கள்.", "hi": "आपके एजेंट ऐसे बोलेंगे।", "te": "మీ ఏజెంట్లు ఇలా మాట్లాడతాయి.",
+	"kn": "ನಿಮ್ಮ ಏಜೆಂಟ್\u200cಗಳು ಹೀಗೆ ಮಾತನಾಡುತ್ತವೆ.", "ml": "നിങ്ങളുടെ ഏജന്റുമാർ ഇങ്ങനെയാണ് സംസാരിക്കുക.", "mr": "तुमचे एजंट असे बोलतील.", "bn": "আপনার এজেন্টরা এভাবে কথা বলবে।", "gu": "તમારા એજન્ટ આ રીતે બોલશે.", "pa": "ਤੁਹਾਡੇ ਏਜੰਟ ਇਸ ਤਰ੍ਹਾਂ ਬੋਲਣਗੇ।",
+	"es": "Así suenan tus agentes.", "fr": "Voici la voix de vos agents.", "de": "So klingen deine Agenten.", "it": "Ecco la voce dei tuoi agenti.", "pt": "É assim que os seus agentes falam.",
+}
+
+// speaksOnce has one say something in a language that they speak, and it has a voice for.
+func (s *Shell) speaksOnce(ctx context.Context, by *providers.Set, t Try, speaks []string) {
+	in := "en-US"
+	for _, l := range speaks {
+		if samples[speech.Base([]string{l})] != "" {
+			in = l
+			break
+		}
+	}
+	line := samples[speech.Base([]string{in})]
+	t.Went, t.Title = WentSpeaks, line
+	s.tried(ctx, t)
+	most, over := context.WithTimeout(ctx, tryMost)
+	defer over()
+	err := s.reads.Once(most, line, by.Voice().Say(most, line, in))
+	took := by.Took(providers.Says)
+	t.Went, t.Text = WentWell, "It began after "+secs(took)+"."
+	switch {
+	case err != nil:
+		t.Title = ""
+		t.not(err)
+	case took > tryLate:
+		t.Went, t.Text = WentLate, "It began after "+secs(took)+". Answers begin that much later."
 	}
 	s.tried(ctx, t)
 }

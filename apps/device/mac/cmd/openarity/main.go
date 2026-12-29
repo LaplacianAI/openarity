@@ -19,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/local"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
@@ -73,6 +74,8 @@ type system interface {
 	Hands() (on act.Computer, done func())
 	// Microphone is what it hears by, or none.
 	Microphone() speech.Microphone
+	// Voice is what it reads something out by, or none.
+	Voice() (providers.Voices, speech.Speaker)
 }
 
 type mac struct{}

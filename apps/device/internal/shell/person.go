@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -83,7 +84,7 @@ func (o *asked) at(id int) int {
 
 // answers is whether something they said is the answer to the question that was on show
 // as they began. What is quick is done as ever, and the question stands.
-func (s *Shell) answers(said string, d Does) bool {
+func (s *Shell) answers(said string, d Does, aloud bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := s.open.meant(d)
@@ -92,6 +93,7 @@ func (s *Shell) answers(said string, d Does) bool {
 	}
 	switch a, quick := understand.To(s.open.shown[i].q, said); quick {
 	case understand.None:
+		a.Aloud = aloud
 		s.open.got <- a
 		s.open = nil
 		return true
@@ -275,7 +277,7 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 	}
 	if a.Said != "" { // another wish, which is neither
 		if _, team, _ := p.session(); team != nil {
-			go p.says(team, a.Said)
+			go p.says(team, a.Said, a.Aloud)
 		}
 		return false, nil
 	}
@@ -342,6 +344,7 @@ func (s *Shell) goesOn(e agents.Event) {
 		r, known := s.runs[e.RunID]
 		if !known {
 			r = going{on: true, part: e.Whole != e.RunID}
+			s.joins(e.RunID)
 		}
 		r.waits = 0
 		s.runs[e.RunID] = r
@@ -355,16 +358,20 @@ func (s *Shell) hears(e agents.Event) {
 	case stream.TextMessageChunk:
 		if theirs {
 			s.writes(is.MessageID, who, is.Delta)
+			s.read(e.RunID, is.MessageID, is.Delta, false)
 		}
 	case stream.RunFinished:
 		s.over(func(l leave) bool { return l.run == e.RunID }) // nobody waits for it any more
 		if theirs {
-			s.finished(who, is)
+			s.read(e.RunID, "", "", true)
+			s.finished(e.RunID, who, is)
 		}
+		s.out(e.RunID).over = true
+		s.forgetsOut(e.RunID)
 	case stream.Said:
-		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Text))})
+		s.speaks(e.RunID, Clean(is.Agent), is.Text)
 	case stream.Asked:
-		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Question))})
+		s.speaks(e.RunID, Clean(is.Agent), is.Question)
 	case stream.FileSent:
 		s.notes(Entry{Who: who, Title: "Here is " + Clean(is.File.Filename), Text: strings.TrimSpace(Tame(is.Caption) + "\nOpen it on the dashboard.")})
 	case stream.ApprovalRequested:
@@ -399,8 +406,16 @@ func (s *Shell) writes(message, who, text string) {
 	}
 }
 
+// speaks is something that an agent says at once, on show and read out. The lock is held.
+func (s *Shell) speaks(run, who, text string) {
+	at := s.enter(Entry{Kind: Agent, Who: who, Text: strings.TrimSpace(Tame(text))})
+	message := strconv.Itoa(at)
+	s.begun[message] = at
+	s.read(run, message, text, true)
+}
+
 // finished says how a run ended, where what it wrote does not. The lock is held.
-func (s *Shell) finished(who string, is stream.RunFinished) {
+func (s *Shell) finished(run, who string, is stream.RunFinished) {
 	switch is.Status {
 	case stream.StatusCancelled:
 		s.notes(Entry{Who: who, Title: who + " stopped"})
@@ -411,6 +426,6 @@ func (s *Shell) finished(who string, is stream.RunFinished) {
 		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && strings.TrimSpace(e.Text) == out }) {
 			return
 		}
-		s.enter(Entry{Kind: Agent, Who: who, Text: out})
+		s.speaks(run, who, out)
 	}
 }

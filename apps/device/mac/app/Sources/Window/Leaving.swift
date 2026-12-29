@@ -1,8 +1,8 @@
 import AppKit
 
 /// Leaving mutes it as they leave their Mac: it goes to sleep, its screen is locked, or
-/// somebody else uses it. Whoever is in the room then is not heard. It stays muted until
-/// they want it to hear them again.
+/// somebody else uses it. Whoever is in the room then is not heard, and hears nothing that was
+/// for them. It stays muted until they want it to hear them again.
 @MainActor
 public final class Leaving: NSObject {
 	private let model: Model
@@ -23,5 +23,6 @@ public final class Leaving: NSObject {
 	/// They leave. It may be on its way to hear them just now, so this is said in any case.
 	@objc private func leaves() {
 		if model.core.shows.voice != nil { model.core.does(Does(.hear, yes: false)) }
+		model.core.does(Does(.hush))
 	}
 }

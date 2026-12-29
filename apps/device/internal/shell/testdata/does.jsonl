@@ -20,3 +20,6 @@
 {"do":"where","text":"https://gateway.example.com","by":"gateway"}
 {"do":"speak","text":"en-IN ta-IN"}
 {"do":"names","yes":true}
+{"do":"read","yes":true}
+{"do":"read","yes":false}
+{"do":"hush"}

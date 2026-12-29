@@ -4,7 +4,10 @@
 package openai
 
 import (
+	"cmp"
 	"context"
+	"iter"
+	"net/http"
 	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -24,14 +27,70 @@ var (
 		Ear: func(a offer.Access) speech.Ear {
 			return &ear{Access: a, who: "Groq", at: at(a, "https://api.groq.com/openai/v1")}
 		},
+	}, Says: &offer.Says{
+		Says: "Orpheus: English", Models: []string{"canopylabs/orpheus-v1-english"}, In: offer.Speaks("en", "canopylabs/orpheus-v1-english"),
+		Voice: func(a offer.Access) speech.Voice {
+			return &voice{Access: a, who: "Groq", at: at(a, "https://api.groq.com/openai/v1"), usual: func(string) string { return "hannah" }}
+		},
 	}}
-	Together = offer.Provider{ID: "together", Name: "Together", Hears: &offer.Hears{
+	Together = offer.Provider{ID: "together", Name: "Together", Has: voices, Hears: &offer.Hears{
 		Says: "Whisper large v3", Models: []string{"openai/whisper-large-v3", "nvidia/parakeet-tdt-0.6b-v3"},
 		Ear: func(a offer.Access) speech.Ear {
 			return &ear{Access: a, who: "Together", at: at(a, "https://api.together.ai/v1")}
 		},
+	}, Says: &offer.Says{
+		Says: "Kokoro: English, Hindi and six more", Models: []string{"hexgrad/Kokoro-82M"}, In: offer.Speaks("en hi es fr it ja pt zh", "hexgrad/Kokoro-82M"),
+		Voice: func(a offer.Access) speech.Voice {
+			return &voice{Access: a, who: "Together", at: at(a, "https://api.together.ai/v1"), usual: kokoro}
+		},
 	}}
 )
+
+// kokoro is the voice of Kokoro for a language: its first letter says of which it is.
+func kokoro(language string) string {
+	if language == "en-GB" {
+		return "bf_emma"
+	}
+	return map[string]string{"hi": "hf_alpha", "es": "ef_dora", "fr": "ff_siwis", "it": "if_sara", "ja": "jf_alpha", "pt": "pf_dora", "zh": "zf_xiaobei", "en": "af_heart"}[speech.Base([]string{language})]
+}
+
+// Voice is one at a person's gateway.
+func Voice(a offer.Access) speech.Voice {
+	return &voice{Access: a, who: "Your gateway", at: a.Address + "/v1", usual: func(string) string { return "alloy" }}
+}
+
+type voice struct {
+	offer.Access
+	who, at string
+	usual   func(language string) string // the voice where they chose none
+	plain   offer.Plain
+}
+
+// Say has it said. Another model has other voices, and may have one of its own that speaks
+// where none is named.
+func (v *voice) Say(ctx context.Context, words, language string) iter.Seq2[[]byte, error] {
+	return v.plain.Say(func(plain bool) iter.Seq2[[]byte, error] { return v.says(ctx, words, language, plain) })
+}
+
+func (v *voice) says(ctx context.Context, words, language string, plain bool) iter.Seq2[[]byte, error] {
+	body := map[string]string{"model": v.Model, "input": words, "response_format": "wav"}
+	if !plain {
+		body["voice"] = cmp.Or(v.Voice, v.usual(language))
+	}
+	req, err := offer.JSON(ctx, v.at+"/audio/speech", body)
+	if err != nil {
+		return offer.Fails(err)
+	}
+	opens(v.Access, req)
+	return v.Sound(v.who, req, 0)
+}
+
+// opens puts the key on a request, where there is one: some gateways want none.
+func opens(a offer.Access, req *http.Request) {
+	if a.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+string(a.Key))
+	}
+}
 
 // Ear is one at a person's gateway.
 func Ear(a offer.Access) speech.Ear {
@@ -47,6 +106,32 @@ func has(who, own string) func(context.Context, offer.Access) ([]offer.Model, er
 	return func(ctx context.Context, a offer.Access) ([]offer.Model, error) {
 		return a.Has(ctx, who, at(a, own)+"/models")
 	}
+}
+
+// voices is which models Together has that speak, each with its voices. Of the others it does
+// not tell.
+func voices(ctx context.Context, a offer.Access) (all []offer.Model, err error) {
+	var out struct {
+		Data []struct {
+			Model  string `json:"model"`
+			Voices []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"voices"`
+		} `json:"data"`
+	}
+	if err := a.Get(ctx, "Together", at(a, "https://api.together.ai/v1")+"/voices", "Authorization", "Bearer "+string(a.Key), &out); err != nil {
+		return nil, err
+	}
+	for _, m := range out.Data {
+		all = append(all, offer.Model{Name: m.Model, For: "says"})
+		for _, v := range m.Voices {
+			if name := cmp.Or(v.ID, v.Name); name != "" {
+				all = append(all, offer.Model{Name: name, Called: v.Name, For: offer.AVoice, Of: m.Model})
+			}
+		}
+	}
+	return offer.Some("Together", all)
 }
 
 // at is where one is. Only a test says otherwise.
@@ -109,9 +194,7 @@ func (e *ear) words(ctx context.Context, sound []byte, how speech.How, plain boo
 	if err != nil {
 		return "", err
 	}
-	if e.Key != "" { // some gateways want none
-		req.Header.Set("Authorization", "Bearer "+string(e.Key))
-	}
+	opens(e.Access, req)
 	var out struct {
 		Text *string `json:"text"`
 	}

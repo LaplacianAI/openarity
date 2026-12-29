@@ -23,10 +23,18 @@ var all = Shows{
 	Models: &Models{
 		Hears: &Work{By: "gateway", Model: "whisper-1", MS: 640, Why: "Your gateway does not answer", Who: []Who{
 			{ID: "here", Name: "Whisper small", Says: "264 MB", Here: true},
-			{ID: "sarvam", Name: "Sarvam AI", Says: "22 Indian languages", Models: []string{"saaras:v4"}, Others: []string{"bulbul:v4"}, Key: true, Last: "3f2a"},
+			{ID: "sarvam", Name: "Sarvam AI", Says: "22 Indian languages", Models: []string{"saaras:v4"}, Others: []string{"bulbul:v4"}, Voices: []AVoice{{ID: "a", Name: "b", Of: "c"}}, Voiced: true, Key: true, Last: "3f2a"},
 			{ID: "gateway", Name: "Your gateway", Says: "LiteLLM", Wants: "Address", Where: "https://gateway.example.com", At: true},
 		}},
-		Decides:   Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Models: []string{"small"}, Others: []string{"large"}, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
+		Decides: Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Models: []string{"small"}, Others: []string{"large"}, Voices: []AVoice{{ID: "a", Name: "b", Of: "c"}}, Voiced: true, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
+		Says: &Work{By: "elevenlabs", Model: "eleven_v4 x7", MS: 420, Why: "there is no credit left", Who: []Who{
+			{ID: "here", Name: "Voices of macOS", Says: "Rishi for English", Here: true},
+			{
+				ID: "elevenlabs", Name: "ElevenLabs", Says: "Multilingual v2", Models: []string{"eleven_v4"}, Others: []string{"scribe_v2"}, Key: true, Last: "77ab", Wants: "Account", Where: "a1", At: true,
+				Voices: []AVoice{{ID: "x7", Name: "Sam’s own", Of: "eleven_v4"}}, Voiced: true,
+			},
+		}},
+		Reads:     true,
 		Speaks:    []string{"en-IN", "ta-IN"},
 		Languages: []speech.Language{{Code: "en-IN", Name: "English (India)"}, {Code: "ta-IN", Name: "Tamil"}},
 		Names:     true,
@@ -35,7 +43,7 @@ var all = Shows{
 	Lost: true, Allowed: true, May: true, Busy: true,
 	Talk: []Entry{
 		{ID: 3, Kind: Said, Text: "Reply to Priya"},
-		{ID: 4, Kind: Agent, Who: "Max", Text: "On it."},
+		{ID: 4, Kind: Agent, Who: "Max", Text: "On it.", Aloud: true},
 		{ID: 5, Kind: Step, Who: "Max", In: "Mail", Text: "Pressed “Reply”", MS: 84},
 		{ID: 6, Kind: Now, Who: "Max", In: "Mail", Text: "Presses “Send”"},
 		{ID: 7, Kind: Note, Title: "Slack is off", Text: "Agents may not use it.", Do: DoApp, Of: "Slack"},
@@ -114,6 +122,9 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoWhere, By: "gateway", Text: "https://gateway.example.com"},
 		{Do: DoSpeak, Text: "en-IN ta-IN"},
 		{Do: DoNames, Yes: true},
+		{Do: DoRead, Yes: true},
+		{Do: DoRead},
+		{Do: DoHush},
 	}
 	var got []Does
 	for line := range strings.Lines(string(lines)) {

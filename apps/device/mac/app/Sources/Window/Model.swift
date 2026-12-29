@@ -94,8 +94,14 @@ public final class Model {
 
 	public func answers(_ ask: Ask, yes: Bool) { core.does(Does(.answer, yes: yes, ask: ask.id, ms: stood(ask.id))) }
 
-	/// They had time to read all of it, or put it away.
+	/// They had time to read all of it.
 	public func puts(away last: Int) { seen = max(seen, last) }
+
+	/// They put it away themselves: they have read enough of it, and heard enough.
+	func enough(of last: Int) {
+		puts(away: last)
+		if core.shows.models?.reads == true { core.does(Does(.hush)) }
+	}
 
 	/// How long an answer stays: long enough to be read twice, and no longer than a minute.
 	static func stays(_ entries: [Entry]) -> Duration {

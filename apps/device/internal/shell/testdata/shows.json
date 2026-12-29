@@ -45,6 +45,14 @@
           "others": [
             "bulbul:v4"
           ],
+          "voices": [
+            {
+              "id": "a",
+              "name": "b",
+              "of": "c"
+            }
+          ],
+          "voiced": true,
           "key": true,
           "last": "3f2a"
         },
@@ -75,6 +83,14 @@
           "others": [
             "large"
           ],
+          "voices": [
+            {
+              "id": "a",
+              "name": "b",
+              "of": "c"
+            }
+          ],
+          "voiced": true,
           "key": true,
           "last": "9c1e",
           "wants": "Account ID",
@@ -83,6 +99,45 @@
         }
       ]
     },
+    "says": {
+      "by": "elevenlabs",
+      "model": "eleven_v4 x7",
+      "ms": 420,
+      "why": "there is no credit left",
+      "who": [
+        {
+          "id": "here",
+          "name": "Voices of macOS",
+          "says": "Rishi for English",
+          "here": true
+        },
+        {
+          "id": "elevenlabs",
+          "name": "ElevenLabs",
+          "says": "Multilingual v2",
+          "models": [
+            "eleven_v4"
+          ],
+          "others": [
+            "scribe_v2"
+          ],
+          "voices": [
+            {
+              "id": "x7",
+              "name": "Sam’s own",
+              "of": "eleven_v4"
+            }
+          ],
+          "voiced": true,
+          "key": true,
+          "last": "77ab",
+          "wants": "Account",
+          "where": "a1",
+          "at": true
+        }
+      ]
+    },
+    "reads": true,
     "speaks": [
       "en-IN",
       "ta-IN"
@@ -122,7 +177,8 @@
       "id": 4,
       "kind": "agent",
       "who": "Max",
-      "text": "On it."
+      "text": "On it.",
+      "aloud": true
     },
     {
       "id": 5,

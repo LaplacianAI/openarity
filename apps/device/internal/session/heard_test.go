@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,7 +26,7 @@ func TestWhatIsQuickIsDoneHere(t *testing.T) {
 			"scroll down": understand.Down, "scroll up a bit": understand.Up, "go back": understand.Back, "mute": understand.Mute, "stop": understand.Stop,
 		} {
 			before := len(on.Did())
-			if got, err := s.Heard(t.Context(), text); got != want || err != nil {
+			if got, err := s.Heard(t.Context(), text, false); got != want || err != nil {
 				t.Errorf("%q gives %d, %v; want %d", text, got, err, want)
 			}
 			did := ""
@@ -39,7 +40,7 @@ func TestWhatIsQuickIsDoneHere(t *testing.T) {
 		if len(b.said) != 0 || on.Reads("Board") != 0 {
 			t.Errorf("an agent hears %+v, and the window was read %d times", b.said, on.Reads("Board"))
 		}
-		if got, err := s.Heard(t.Context(), "scroll down to the total"); got != understand.None || err != nil || len(b.said) != 1 || b.said[0].Text != "scroll down to the total" {
+		if got, err := s.Heard(t.Context(), "scroll down to the total", false); got != understand.None || err != nil || len(b.said) != 1 || b.said[0].Text != "scroll down to the total" {
 			t.Errorf("%d, %v, and an agent hears %+v; want the words", got, err, b.said)
 		}
 	})
@@ -52,7 +53,7 @@ func TestWhatIsQuickTouchesNoLockedApp(t *testing.T) {
 		on := pretend.New(&pretend.Program{App: app, Draw: board("", "one").Draw})
 		s := New(newBrain(nil), mac, on, &person{}, nil, nil)
 		for _, text := range []string{"scroll down", "go back"} {
-			if _, err := s.Heard(t.Context(), text); err == nil || len(on.Did()) != 0 {
+			if _, err := s.Heard(t.Context(), text, false); err == nil || len(on.Did()) != 0 {
 				t.Errorf("%q in %s: %v, and did %q", text, app.Name, err, on.Did())
 			}
 		}
@@ -105,7 +106,7 @@ func TestStopIsHeard(t *testing.T) {
 			time.Sleep(time.Minute)
 		})
 		wait := later(time.Second, func() {
-			if _, err := s.Heard(t.Context(), "never mind"); err != nil {
+			if _, err := s.Heard(t.Context(), "never mind", false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -244,4 +245,64 @@ func TestAnAppThatIsKeptOutIsNotRead(t *testing.T) {
 			t.Errorf("the brain gets %+v, want leave and no window", b.said[0].Computer)
 		}
 	})
+}
+
+// Whoever is with the person is told which runs have what they said, and how they said it: an
+// answer to what they typed is not for their ears. The rest of what they say aloud, and what they
+// say aloud in place of a yes, is said aloud too.
+func TestWhichRunHasWhatTheySaidAloud(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(*run) {})
+		p := &person{}
+		s := New(b, mac, pretend.New(board("Board", "one")), p, nil, nil)
+		s.Allow(true)
+		for text, aloud := range map[string]bool{"what is new": true, "and what else": false} {
+			if _, err := s.Heard(t.Context(), text, aloud); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			p.mu.Lock()
+			if want := map[bool]string{true: "run", false: "not run"}[aloud]; len(p.aloud) != 1 || !strings.HasPrefix(p.aloud[0], want) {
+				t.Errorf("%q, aloud %v: %q", text, aloud, p.aloud)
+			}
+			p.aloud = nil
+			p.mu.Unlock()
+		}
+		talk, sends := s.Begin("Open the calendar…")
+		if err := sends(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := talk.End(t.Context(), "…and close the mail", "Open the calendar and close the mail"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Say(t.Context(), "typed"); err != nil {
+			t.Fatal(err)
+		}
+		if len(p.aloud) != 3 || strings.HasPrefix(p.aloud[0], "not") || strings.HasPrefix(p.aloud[1], "not") || !strings.HasPrefix(p.aloud[2], "not") {
+			t.Errorf("said, said on and typed: %q", p.aloud)
+		}
+	})
+}
+
+func TestOtherWordsThanAYesAreAloudToo(t *testing.T) {
+	t.Parallel()
+	for _, aloud := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			sam := &person{answers: []func(context.Context, act.Question) act.Answer{func(_ context.Context, q act.Question) act.Answer {
+				return act.Answer{Said: "make it Saturday", Aloud: aloud, Of: q}
+			}}}
+			s, b, mail, _ := atWork(t, sam, func(r *run) {
+				r.does(answersPriya("Friday works.")...)
+				r.reads()
+			})
+			if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
+				t.Fatal(err)
+			}
+			unsent(t, mail)
+			if len(b.said) < 2 || len(sam.aloud) != 2 || strings.HasPrefix(sam.aloud[1], "not") == aloud {
+				t.Errorf("aloud %v: %q", aloud, sam.aloud)
+			}
+		})
+	}
 }
