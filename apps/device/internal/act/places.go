@@ -38,6 +38,16 @@ func (w *Worker) meant(ctx context.Context, called string) (string, error) {
 	return name, nil
 }
 
+// AppOf is the one of all apps that somebody calls so, where nothing else is meant by it, or none.
+// Nor is it one that nobody works in.
+func AppOf(all []string, called string) string {
+	name, _ := words.Meant(all, called)
+	if called == "" || name == "" || words.Calls(name, called) < words.Ending || untouchable(App{Name: name}) {
+		return ""
+	}
+	return name
+}
+
 const (
 	severalMost   = 8  // apps that are named where one of them may be meant
 	installedMost = 60 // and where none is, so that an agent can tell which is "the editor"

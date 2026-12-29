@@ -183,3 +183,39 @@ func TestASiteIsToldWithItsStep(t *testing.T) {
 		}
 	})
 }
+
+// They have an app opened, and nothing more. It is told as this computer's doing. While an agent
+// works here, or may not, it is not done, and an app that does not open is told as an error.
+func TestAnAppIsOpenedWithNoAgent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		app    string
+		before func(s *Session)
+		opens  bool
+	}{
+		"it opens":               {app: "Letters", opens: true},
+		"it is gone":             {app: "Gone"},
+		"an agent works here":    {app: "Letters", before: func(s *Session) { s.jobs["r0"] = &job{s: s, run: "r0"} }},
+		"agents may use nothing": {app: "Letters", before: func(s *Session) { s.Allow(false) }},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			on, who := pretend.New(board("Board", "one"), board("Letters", "from Priya")), &person{}
+			b := newBrain(func(*run) {})
+			s := New(b, mac, on, who, nil, nil)
+			s.Allow(true)
+			if c.before != nil {
+				c.before(s)
+			}
+			err := s.OpensApp(t.Context(), c.app, "open "+c.app)
+			if got := slices.Contains(on.Did(), "launch Letters"); got != c.opens || (err == nil) != c.opens {
+				t.Errorf("%s: it was opened: %v, with %v", name, got, err)
+			}
+			if c.opens && (len(who.steps) != 3 || who.steps[1].What != "Opened Letters" || !who.steps[1].Own) {
+				t.Errorf("%s: they are told %+v", name, who.steps)
+			}
+			if len(b.said) != 0 {
+				t.Errorf("%s: an agent hears %+v", name, b.said)
+			}
+		})
+	}
+}

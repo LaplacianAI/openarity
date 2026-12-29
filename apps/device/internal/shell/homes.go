@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
@@ -182,15 +183,45 @@ func (s *Shell) homesNow() (all []Home) {
 	return all
 }
 
+// looksAtApps sees which apps are installed, unless that was seen so lately.
+func (s *Shell) looksAtApps(ctx context.Context, lately time.Duration) {
+	s.mu.Lock()
+	known := s.looked.Add(lately).After(time.Now())
+	if !known {
+		s.looked = time.Now()
+	}
+	s.mu.Unlock()
+	if known {
+		return
+	}
+	if apps, err := s.on.Apps(ctx); err == nil {
+		s.change(func() { s.apps = apps; s.now.Homes = s.homesNow() })
+	}
+}
+
+// appIn is the app that they want opened, where they say nothing more than that, or none.
+func (s *Shell) appIn(said string) string {
+	called := understand.App(said)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if called == "" {
+		return ""
+	}
+	return act.AppOf(s.apps, called)
+}
+
+// opensApp opens one, with no agent, and is whether that was done.
+func (s *Shell) opensApp(ctx context.Context, on *session.Session, app, said string) bool {
+	s.change(func() { s.begins(said) })
+	return on.OpensApp(ctx, app, said) == nil
+}
+
 // settlesHome is that something of theirs is elsewhere, by the name that is shown as, or that
 // nobody is to know where. With no such thing they only look, and then it is seen what is
 // installed by now.
 func (s *Shell) settlesHome(ctx context.Context, of understand.Place, to string) {
 	if of == "" {
-		apps, err := s.on.Apps(ctx)
-		if err == nil {
-			s.change(func() { s.apps = apps; s.now.Homes = s.homesNow() })
-		}
+		s.looksAtApps(ctx, 0)
 		return
 	}
 	s.mu.Lock()

@@ -117,7 +117,8 @@ type Shell struct {
 	weighed chan struct{} // closed once it is known of all they said whether it goes out
 	talking chan struct{} // closed once they are done with what they say at the moment
 	called  []string      // whom they can turn to, by name
-	apps    []string      // the apps that are installed, as they looked last
+	apps    []string      // the apps that are installed, as was seen when it was looked
+	looked  time.Time
 
 	coming []coming // how each of o.Models comes
 	picks  picks
@@ -284,6 +285,7 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		}
 		s.lets()
 	})
+	go s.looksAtApps(ctx, 0)
 	return on.Listen(ctx)
 }
 
@@ -448,6 +450,9 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool) {
 	case on == nil && quick == understand.None:
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:
+		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
+			return
+		}
 		if quick == understand.None {
 			s.change(func() { s.begins(text) })
 		}

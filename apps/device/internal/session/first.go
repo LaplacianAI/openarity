@@ -60,6 +60,21 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 	w.app, w.opened = hands.App(), called
 }
 
+// OpensApp brings an app to the front, or opens it, as they said that and nothing more: no agent
+// has to hear of it. None is while an agent works here, whose app that may be.
+func (s *Session) OpensApp(ctx context.Context, name, said string) error {
+	s.mu.Lock()
+	idle := s.leave && len(s.jobs) == 0
+	s.mu.Unlock()
+	if !idle {
+		return act.Held(noLeave)
+	}
+	front, _ := s.on.Front(ctx)
+	s.who.Does(Step{Agent: ThisComputer, Own: true, App: name, What: "Opens " + name})
+	defer s.who.Does(Step{})
+	return act.New(s.on, &opener{Person: s.who, began: time.Now()}, nil, front, said).GoesHome(ctx, act.Home{App: name})
+}
+
 // atWork is whether they use their keys or their mouse, though they said this aloud, or an agent
 // has begun here meanwhile.
 func (s *Session) atWork(ctx context.Context, w *words) bool {

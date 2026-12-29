@@ -790,3 +790,18 @@ func TestAShortNameIsTheirsAsWell(t *testing.T) {
 		})
 	}
 }
+
+// An app is meant by its name, or by what people leave out of it. Another one of which it is only
+// a part is not, nor is one of two, nor one that nobody works in.
+func TestAppOf(t *testing.T) {
+	t.Parallel()
+	all := []string{"Google Chrome", "Adobe Photoshop 2026", "Blender", "Adobe Premiere Pro", "Keychain Access", "Figma", "Notes"}
+	for called, want := range map[string]string{
+		"chrome": "Google Chrome", "photoshop": "Adobe Photoshop 2026", "Blender": "Blender", "notes": "Notes",
+		"": "", "premiere": "", "keychain access": "", "adobe": "", "Slack": "",
+	} {
+		if got := act.AppOf(all, called); got != want {
+			t.Errorf("%q is %q, want %q", called, got, want)
+		}
+	}
+}
