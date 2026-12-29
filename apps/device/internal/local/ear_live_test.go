@@ -71,7 +71,7 @@ func TestTheEarItself(t *testing.T) {
 		began := time.Now()
 		var first, done time.Duration
 		var got string
-		h := speech.Hearing{Ear: w, Say: func(is speech.Heard) {
+		h := speech.Hearing{Ear: w, Voices: speech.Voices, Say: func(is speech.Heard) {
 			if is.Words != "" && first == 0 {
 				first = time.Since(began)
 			}
