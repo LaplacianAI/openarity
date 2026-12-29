@@ -46,7 +46,7 @@ func (s *Shell) listens(ctx context.Context) {
 	if s.o.Microphone == nil || s.o.Ear == nil {
 		return
 	}
-	h := &speech.Hearing{Ear: s.o.Ear, Names: s.names} // it knows how they pause, also after they were muted
+	h := &speech.Hearing{Ear: s.o.Ear, Names: s.names, Voices: s.o.Tells} // it knows how they pause, also after they were muted
 	for {
 		select {
 		case <-ctx.Done():

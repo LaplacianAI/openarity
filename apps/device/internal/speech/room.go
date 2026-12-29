@@ -39,6 +39,7 @@ const (
 	// many frames: a key that is pressed is over sooner. Some talk softly, or sit far from
 	// a laptop. A noise that is taken for a voice has no words, and nothing comes of it.
 	aboveRoom = 3
+	besides   = 1.3 // the same where a model tells voices (Hearing.Voices): then this only wakes it
 	voice     = .004
 	begins    = 4
 )
@@ -52,14 +53,14 @@ func spread(frames []float64) (low, high float64) {
 	return all[len(all)/20], all[len(all)-1-len(all)/20]
 }
 
-// hears is whether somebody began to talk with this frame.
-func (r *room) hears(f []byte) bool {
+// hears is whether somebody began to talk with this frame: that is so many times louder than the room.
+func (r *room) hears(f []byte, above float64) bool {
 	v := loudness(f)
 	if r.lately = append(r.lately, v); len(r.lately) > lately {
 		r.lately = r.lately[1:]
 	}
 	r.floor = quiet(r.lately)
-	if v > max(voice, aboveRoom*r.floor) {
+	if v > max(voice, above*r.floor) {
 		r.loud++
 	} else {
 		r.loud = max(0, r.loud-1)

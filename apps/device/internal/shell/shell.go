@@ -61,6 +61,8 @@ type Options struct {
 	// Microphone and Ear are how they are heard. With one of them missing they type.
 	Microphone speech.Microphone
 	Ear        speech.Ear
+	// Tells tells a voice from another sound (speech.Hearing.Voices), or is none.
+	Tells func() speech.Tells
 	// Voice and Speaker are how answers are read out. With one of them missing they are not.
 	// Voices is what people call the voices of the system: "Voices of macOS".
 	Voice   speech.Voice

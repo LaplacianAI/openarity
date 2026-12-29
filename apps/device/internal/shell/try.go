@@ -185,7 +185,7 @@ func (s *Shell) hearsOnce(ctx context.Context, by *providers.Set, t Try) {
 	defer time.AfterFunc(tryMost, off).Stop()
 	t.Went = WentListens
 	s.tried(ctx, t)
-	h := &speech.Hearing{Ear: by.Ear(), Say: func(h speech.Heard) {
+	h := &speech.Hearing{Ear: by.Ear(), Voices: s.o.Tells, Say: func(h speech.Heard) {
 		switch t.Title = h.Words; {
 		case !h.Done || h.Failed == nil && h.Words == "": // a noise
 		case h.Failed != nil:

@@ -79,7 +79,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 		o.Voice, o.Voices = who.Voice(), "Voices of macOS"
 	}
 	if o.Microphone != nil {
-		o.Ear = who.Ear()
+		o.Ear, o.Tells = who.Ear(), speech.Voices
 		if whispers || decides {
 			usual, others := hears(memory(), decides, whispers)
 			o.Models = append(o.Models, comes(who, providers.Hears, usual.name, usual.file, "It can’t hear you without it, but you can type.", hearing.Takes, hearing.Run))

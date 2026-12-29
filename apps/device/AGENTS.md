@@ -56,6 +56,7 @@ apps/device/
       judge.go     Judge: a button no rule knows, as the small model sees it
     speech/      how they are heard, and read to. port.go has Microphone and Ear, and speak.go Voice and Speaker, which each system and each provider implement
       room.go      whether somebody talks, beside whatever noise there is
+      voice.go     whether that is a voice, by the small model in silero/
       hear.go      Hearing: words while they still talk, at a pause, and once they are done; a second look with care where the ear is not sure. An ear that is somewhere else (Far) is asked at pauses alone
       languages.go what people speak, as they know it and as an ear is told
       phantom.go   what ears hear in a noise that nobody says: "thank you for watching"
@@ -280,6 +281,8 @@ compiler, and `depguard` refuses the import.
   the first bytes of its file tell (`local.Runs`, `local.Whispers`, `local.Sounds`), it stays at the version that was
   looked at, and has to have the sum that Hugging Face gave (`hub.Get`). An engine of its own
   opens it. It does its job only once it was tried, and all of it is there (`Shell.here`).
+- **Loudness only wakes it; that it is a voice Silero's small model says** (`speech.Voices`,
+  `internal/speech/silero`, worked out in Go). No ear is given a noise. A television is a voice to it.
 - **A speech model is told no language at first** (`local.Listener`). Told one it makes words of any
   noise. It is told one only where it found another than they speak, or doubted a word.
 - **An engine ends with the app, however that ends.** It is started with this
