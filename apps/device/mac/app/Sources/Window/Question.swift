@@ -17,7 +17,6 @@ struct Question: View {
 					Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
 				}
 			}
-			if picture != nil { Text("This Mac knows it by its picture alone. It may send, delete or pay.").font(.small12).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
 			if let body = ask.body, !body.isEmpty { Along(parts: body).id(ask.id) } // each from its top
 			if let small = ask.small { Text(small).font(.small12).foregroundStyle(Look.glow).fixedSize(horizontal: false, vertical: true) }
 			HStack(spacing: 9) {

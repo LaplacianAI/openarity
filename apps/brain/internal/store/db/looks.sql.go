@@ -13,16 +13,17 @@ import (
 )
 
 const answerLook = `-- name: AnswerLook :one
-INSERT INTO looks (run_id, look, state, done, problem, screen)
+INSERT INTO looks (run_id, look, state, done, problem, screen, picture)
 SELECT r.id, $1::text, $2::text, $3::text[],
-       $4::text, $5::text
+       $4::text, $5::text, $6::bytea
 FROM runs r
-WHERE r.id = $6::uuid AND r.device_id = $7::uuid AND r.status = 'running'
+WHERE r.id = $7::uuid AND r.device_id = $8::uuid AND r.status = 'running'
   AND EXISTS (SELECT 1 FROM run_events e
               WHERE e.run_id = r.id AND e.kind = 'device' AND e.payload->>'look' = $1::text)
 FOR SHARE OF r
 ON CONFLICT (run_id, look) DO UPDATE
-    SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen
+    SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen,
+        picture = EXCLUDED.picture
     WHERE looks.state <> 'answered'
 RETURNING id
 `
@@ -33,6 +34,7 @@ type AnswerLookParams struct {
 	Done     []string
 	Problem  string
 	Screen   *string
+	Picture  []byte
 	RunID    uuid.UUID
 	DeviceID uuid.UUID
 }
@@ -49,6 +51,7 @@ func (q *Queries) AnswerLook(ctx context.Context, arg AnswerLookParams) (uuid.UU
 		arg.Done,
 		arg.Problem,
 		arg.Screen,
+		arg.Picture,
 		arg.RunID,
 		arg.DeviceID,
 	)
@@ -133,15 +136,46 @@ func (q *Queries) LookState(ctx context.Context, arg LookStateParams) (LookState
 }
 
 const lookWithWords = `-- name: LookWithWords :one
-SELECT id FROM looks WHERE run_id = $1::uuid AND look = ''
+SELECT id, (picture IS NOT NULL)::bool AS pictured FROM looks WHERE run_id = $1::uuid AND look = ''
 `
 
-// The window that came with a run's words, if one did.
-func (q *Queries) LookWithWords(ctx context.Context, runID uuid.UUID) (uuid.UUID, error) {
+type LookWithWordsRow struct {
+	ID       uuid.UUID
+	Pictured bool
+}
+
+// The window that came with a run's words, if one did, and whether a picture of it did.
+func (q *Queries) LookWithWords(ctx context.Context, runID uuid.UUID) (LookWithWordsRow, error) {
 	row := q.db.QueryRow(ctx, lookWithWords, runID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i LookWithWordsRow
+	err := row.Scan(&i.ID, &i.Pictured)
+	return i, err
+}
+
+const pictureOfLook = `-- name: PictureOfLook :one
+SELECT l.picture, NOT EXISTS (
+    SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
+) AS newest
+FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE l.id = $1::uuid AND r.session_id = $2::uuid
+`
+
+type PictureOfLookParams struct {
+	ID        uuid.UUID
+	SessionID uuid.UUID
+}
+
+type PictureOfLookRow struct {
+	Picture []byte
+	Newest  bool
+}
+
+// The picture of a window, as ScreenOfLook has its words.
+func (q *Queries) PictureOfLook(ctx context.Context, arg PictureOfLookParams) (PictureOfLookRow, error) {
+	row := q.db.QueryRow(ctx, pictureOfLook, arg.ID, arg.SessionID)
+	var i PictureOfLookRow
+	err := row.Scan(&i.Picture, &i.Newest)
+	return i, err
 }
 
 const runComputer = `-- name: RunComputer :one
@@ -186,19 +220,20 @@ func (q *Queries) ScreenOfLook(ctx context.Context, arg ScreenOfLookParams) (Scr
 }
 
 const showComputer = `-- name: ShowComputer :exec
-INSERT INTO looks (run_id, look, state, screen, read)
-VALUES ($1::uuid, '', 'answered', $2::text, true)
+INSERT INTO looks (run_id, look, state, screen, picture, read)
+VALUES ($1::uuid, '', 'answered', $2::text, $3::bytea, true)
 `
 
 type ShowComputerParams struct {
-	RunID  uuid.UUID
-	Screen string
+	RunID   uuid.UUID
+	Screen  string
+	Picture []byte
 }
 
 // The window that came with the words a run answers. It is read with them, and
 // is no answer to a look.
 func (q *Queries) ShowComputer(ctx context.Context, arg ShowComputerParams) error {
-	_, err := q.db.Exec(ctx, showComputer, arg.RunID, arg.Screen)
+	_, err := q.db.Exec(ctx, showComputer, arg.RunID, arg.Screen, arg.Picture)
 	return err
 }
 
@@ -236,16 +271,17 @@ func (q *Queries) StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, e
 const takeLooks = `-- name: TakeLooks :many
 UPDATE looks SET read = true
 WHERE run_id = $1::uuid AND state = 'answered' AND NOT read
-RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows
+RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured
 `
 
 type TakeLooksRow struct {
-	ID      uuid.UUID
-	Look    string
-	At      time.Time
-	Done    []string
-	Problem string
-	Shows   bool
+	ID       uuid.UUID
+	Look     string
+	At       time.Time
+	Done     []string
+	Problem  string
+	Shows    bool
+	Pictured bool
 }
 
 // The answers a run has not read, once each: that of the look it waited for,
@@ -266,6 +302,7 @@ func (q *Queries) TakeLooks(ctx context.Context, runID uuid.UUID) ([]TakeLooksRo
 			&i.Done,
 			&i.Problem,
 			&i.Shows,
+			&i.Pictured,
 		); err != nil {
 			return nil, err
 		}

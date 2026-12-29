@@ -26,13 +26,11 @@ static CGWindowID front(int pid, CGRect *where) {
 }
 
 // What only shows something, as our own ring, lets the mouse through, and is passed over by macOS.
-int see_whose(CGPoint at) {
+uint32_t see_whose(CGPoint at) {
 	@autoreleasepool {
 		NSPoint from = NSMakePoint(at.x, CGDisplayBounds(CGMainDisplayID()).size.height - at.y); // that call counts from below
 		NSInteger number = [NSWindow windowNumberAtPoint:from belowWindowWithWindowNumber:0];
-		if (number <= 0) return 0;
-		NSArray *one = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)number));
-		return [[one.firstObject objectForKey:(id)kCGWindowOwnerPID] intValue];
+		return number > 0 ? (uint32_t)number : 0;
 	}
 }
 
@@ -89,6 +87,7 @@ see_picture see_window(int pid, double seconds) {
 			how.showsCursor = NO;
 			how.ignoreShadowsSingleWindow = YES;
 			how.scalesToFit = YES;
+			if (@available(macOS 14.2, *)) how.includeChildWindows = NO; // or a dot of it is somewhere else in the window
 			[SCScreenshotManager captureImageWithFilter:alone configuration:how completionHandler:^(CGImageRef image, NSError *e) {
 				if (!image) return fails(e);
 				seen->picture = dots(image);
