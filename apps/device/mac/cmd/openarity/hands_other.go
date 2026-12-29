@@ -17,4 +17,6 @@ func (mac) Voice() (providers.Voices, speech.Speaker) { return nil, nil }
 func (mac) Allowed() bool                             { return false }
 func (mac) Allow(context.Context) error               { return errors.New("this is for a Mac") }
 
+func memory() int64 { return 8 << 30 }
+
 func withHands(do func()) { do() }

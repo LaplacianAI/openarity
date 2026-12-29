@@ -81,6 +81,40 @@ func TestAPageIsReadOnlyWhereItGoesAlong(t *testing.T) {
 	}
 }
 
+// An agent that is given nothing says that it cannot see. So where a window should go along
+// and is not to be shown it is told to look, and not what is in front of them.
+func TestAWindowThatIsNotShownIsToBeLookedAt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		app    act.App
+		keep   []string
+		said   string
+		screen string
+	}{
+		"they were not asked about the app": {app: act.App{Name: "Board"}, keep: []string{"Board"}, said: "Can you see my screen?", screen: unshown},
+		"it is never shown":                 {app: act.App{Name: "1Password"}, said: "Can you see my screen?", screen: unshown},
+		"they say nothing about it":         {app: act.App{Name: "Board"}, keep: []string{"Board"}, said: "Remind me to call the bank at four"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newBrain(func(*run) {})
+				app := board(c.app.Name, "a secret")
+				app.App = c.app
+				on := pretend.New(app)
+				s := New(b, mac, on, &person{keepOut: c.keep}, nil, understand.Window{})
+				s.Allow(true)
+				if err := s.Say(t.Context(), c.said); err != nil {
+					t.Fatal(err)
+				}
+				if got := b.said[0].Computer; got == nil || got.Screen != c.screen {
+					t.Errorf("the brain gets %+v, want %q", got, c.screen)
+				}
+			})
+		})
+	}
+}
+
 // With no mind of its own the app sends no window, and an agent that needs it looks.
 func TestWithNoMindNoWindowGoesAlong(t *testing.T) {
 	t.Parallel()

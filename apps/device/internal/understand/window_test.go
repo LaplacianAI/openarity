@@ -219,3 +219,16 @@ func TestWhatPointsAtTheWindow(t *testing.T) {
 		}
 	}
 }
+
+// What was asked of a Mac, and got no window.
+func TestAskedWhetherItSeesTheirScreen(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"Can you see my screen?": true, "Can you see my browser?": true, "Drag the menu.": true, "What is on my desktop?": true,
+		"Can you see my mail from last week in memory?": false, "Can you see her on Friday?": false, "Yeah, hi.": false,
+	} {
+		if got := Points(said); got != want {
+			t.Errorf("%q points at the window: %v", said, got)
+		}
+	}
+}

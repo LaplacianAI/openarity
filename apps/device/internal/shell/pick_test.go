@@ -253,9 +253,13 @@ func TestHowAModelComesIsSeenThere(t *testing.T) {
 	tells, ends := make(chan func(at, of int64, waits error)), make(chan error)
 	a := starts(t, s, func(o *Options) {
 		mayChoose(&mic{}, "")(o)
-		o.Models[1].Run = func(_ context.Context, told func(at, of int64, waits error)) error {
-			tells <- told
-			return <-ends
+		o.Models[1].Run = func(ctx context.Context, told func(at, of int64, waits error)) error {
+			select {
+			case tells <- told:
+				return <-ends
+			case <-ctx.Done(): // they chose something, so it is tried again
+				return nil
+			}
 		}
 	})
 	tell := <-tells
@@ -731,7 +735,7 @@ func TestATryWithNothingSaid(t *testing.T) {
 		}
 		over, end := context.WithCancel(ctx)
 		end() // they wanted none any more before the microphone was free
-		by, _ := s.o.Who.Once(providers.Chosen{})
+		by, _ := s.o.Who.Once(providers.Chosen{}, s.o.Who.Own())
 		if s.hearsOnce(over, by, Try{}); m.ons.Load() != 1 {
 			t.Errorf("the microphone was on %d times", m.ons.Load())
 		}

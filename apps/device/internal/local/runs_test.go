@@ -1,0 +1,95 @@
+package local
+
+import (
+	"encoding/binary"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+)
+
+func holds(files ...string) (all []hub.File) {
+	for i, name := range files {
+		all = append(all, hub.File{Name: name, Size: int64(i + 1)})
+	}
+	return all
+}
+
+// Whether a model runs here its files tell, before one of them comes.
+func TestWhatRuns(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		job  providers.Job
+		is   hub.Repo
+		want []string
+		why  string
+	}{
+		"Whisper files":              {providers.Hears, hub.Repo{Files: holds("ggml-base-encoder.mlmodelc.zip", "ggml-small-q8_0.bin", "in/ggml-large.bin", "ggml-silero-v6.2.0.bin", "for-tests-ggml-base.bin")}, []string{"in/ggml-large.bin", "ggml-small-q8_0.bin"}, ""},
+		"PyTorch":                    {providers.Hears, hub.Repo{Files: holds("pytorch_model.bin")}, nil, "PyTorch"},
+		"nothing of it":              {providers.Hears, hub.Repo{Files: holds("model.onnx", "ggml-silero-v6.2.0.bin")}, nil, "no Whisper file"},
+		"one that decides":           {providers.Decides, hub.Repo{Decides: "nimble", Speaks: true, Files: holds("mmproj-qev-0.8b-Q8_0.gguf", "qev-0.8b-Q8_0.gguf", "qev-0.8b-bf16.gguf")}, []string{"qev-0.8b-bf16.gguf", "qev-0.8b-Q8_0.gguf"}, ""},
+		"one in parts":               {providers.Decides, hub.Repo{Decides: "kev", Files: holds("kev-00001-of-00002.gguf", "kev-00002-of-00002.gguf")}, nil, "one part"},
+		"a chat model":               {providers.Decides, hub.Repo{Speaks: true, Files: holds("Qwen3-0.6B-Q8_0.gguf")}, nil, "to chat with"},
+		"another model":              {providers.Decides, hub.Repo{Files: holds("model.safetensors")}, nil, "gives chances"},
+		"one that decides is no ear": {providers.Hears, hub.Repo{Decides: "nimble", Files: holds("qev-0.8b-Q8_0.gguf")}, nil, "no Whisper file"},
+	} {
+		files, why := Runs(c.job, c.is)
+		var got []string
+		for _, f := range files {
+			got = append(got, f.Name)
+		}
+		if !slices.Equal(got, c.want) || (why == "") != (len(got) > 0) || !strings.Contains(why, c.why) {
+			t.Errorf("%s: %q run, and %q", name, got, why)
+		}
+	}
+}
+
+// These are the first bytes of files there, of 28 December 2026. One that finds out when
+// somebody talks is called the same, and one may be called so and be anything.
+func TestWhatAWhisperFileIs(t *testing.T) {
+	t.Parallel()
+	begins := func(all ...uint32) []byte {
+		b := []byte("lmgg")
+		for _, n := range all {
+			b = binary.LittleEndian.AppendUint32(b, n)
+		}
+		return b
+	}
+	for name, c := range map[string]struct {
+		is          []byte
+		english, no bool
+	}{
+		"large v3 turbo": {begins(51866, 1500, 1280, 20, 32, 448, 1280, 20, 4, 128, 2007), false, false},
+		"tiny":           {begins(51865, 1500, 384, 6, 4, 448, 384, 6, 4, 80, 1), false, false},
+		"base.en":        {begins(51864, 1500, 512, 8, 6, 448, 512, 8, 6, 80, 1), true, false},
+		"silero":         {begins(10, 1701603699, 825061234, 355126, 65536, 131072, 33554432, 4194304, 262144, 8454144, 8388608), false, true},
+		"half of it":     {begins(51866, 1500, 1280, 20), false, true},
+		"another file":   {[]byte(strings.Repeat("GGUF", 12)), false, true},
+		"called another": {append([]byte("GGUF"), begins(51865, 1500, 384, 6, 4, 448, 384, 6, 4, 80, 1)[4:]...), false, true},
+		"odd layers":     {begins(51866, 1500, 1280, 20, 1<<30, 448, 1280, 20, 4, 128, 2007), false, true},
+		"odd tones":      {begins(51866, 1500, 1280, 20, 32, 448, 1280, 20, 4, 1<<30, 2007), false, true},
+		"nothing":        {nil, false, true},
+	} {
+		if english, err := Whispers(c.is); english != c.english || (err != nil) != c.no {
+			t.Errorf("%s: English alone %v, %v", name, english, err)
+		}
+	}
+}
+
+// Of many the biggest is taken that leaves them their memory.
+func TestWhichOfThemFits(t *testing.T) {
+	t.Parallel()
+	files := []hub.File{{Name: "large", Size: 3e9}, {Name: "large-q8", Size: 1.66e9}, {Name: "turbo", Size: 1.62e9}, {Name: "turbo-q8", Size: 874e6}, {Name: "medium-q5", Size: 539e6}, {Name: "small", Size: 264e6}}
+	for memory, want := range map[int64]string{32 << 30: "turbo", 16 << 30: "turbo", 8 << 30: "turbo-q8", 5 << 30: "medium-q5", 1 << 30: "small"} {
+		if got := Fits(files, memory); got.Name != want {
+			t.Errorf("with %d GB it is %s, want %s", memory>>30, got.Name, want)
+		}
+	}
+	for licence, home := range map[string]bool{"cc-by-nc-4.0": true, "CC-BY-NC-SA-4.0": true, "mit": false, "apache-2.0": false, "": false, "ncsa": false} {
+		if AtHome(licence) != home {
+			t.Errorf("%q is for home alone: %v", licence, !home)
+		}
+	}
+}
