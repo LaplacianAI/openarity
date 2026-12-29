@@ -292,6 +292,13 @@ func (s *Service) Add(ctx context.Context, team uuid.UUID, o Owner, d Draft, by 
 	return out, err
 }
 
+// CheckOwner refuses an owner the team does not have, as adding to it would.
+func (s *Service) CheckOwner(ctx context.Context, team uuid.UUID, o Owner) error {
+	return s.store.InTx(ctx, func(q *db.Queries) error {
+		return ownerIn(ctx, q, team, o)
+	})
+}
+
 // AddIn is Add in the caller's transaction, from whoever from says.
 func (s *Service) AddIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, d Draft, from Origin) (db.Memory, error) {
 	set, err := settings(ctx, q, team)

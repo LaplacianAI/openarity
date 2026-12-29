@@ -236,6 +236,22 @@ func TestAnOwnerIsNamedOnlyAsItsScopeTakes(t *testing.T) {
 	want(t, w.serve(t, w.person, "GET", "/memories?scope=user", nil), http.StatusBadRequest, "/me/memories")
 }
 
+func TestListingAnOwnerTheTeamDoesNotHaveIsRefused(t *testing.T) {
+	w := newWorld(t)
+	var elsewhere, theirs uuid.UUID
+	w.scan(t, &elsewhere, `INSERT INTO teams (name) VALUES ('dev') RETURNING id`)
+	w.scan(t, &theirs, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'stranger', 'test/model', 1024, 'react', 5) RETURNING id`, elsewhere)
+	w.holds[readConversations] = true
+
+	for _, agent := range []uuid.UUID{theirs, uuid.New()} {
+		want(t, w.serve(t, w.person, "GET", "/memories?agent="+agent.String(), nil), http.StatusNotFound, "agent not found")
+	}
+	want(t, w.serve(t, w.person, "GET", "/memories?session="+uuid.NewString(), nil), http.StatusNotFound, "conversation not found")
+	want(t, w.serve(t, w.person, "GET", "/memories?agent="+w.agent.String(), nil), http.StatusOK, "")
+	want(t, w.serve(t, w.person, "GET", "/memories?session="+w.group.String(), nil), http.StatusOK, "")
+}
+
 func TestAPersonsOwnMemoryIsNeverReadByAnyoneElse(t *testing.T) {
 	w := newWorld(t)
 	rec := w.serve(t, w.person, "POST", "/me/memories", map[string]any{"text": "Works in IST.", "always": true})

@@ -136,6 +136,10 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	if err := h.service.CheckOwner(r.Context(), team, o); err != nil {
+		h.answer(w, r, "failed to check whose memory is listed", err)
+		return
+	}
 	h.page(w, r, team, o)
 }
 
