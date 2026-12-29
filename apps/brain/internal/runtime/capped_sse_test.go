@@ -115,8 +115,8 @@ func TestABlankLineSplitAcrossReadsStillEndsTheEvent(t *testing.T) {
 			ev := eventsOf(1, 10, sep)
 			at := len(ev) - len(sep) + cut
 			for i := range 3 {
-				if err := errors.Join(b.account(ev[:at]), b.account(ev[at:])); err != nil || b.event != 0 {
-					t.Fatalf("%q cut %d: event %d left %d bytes counted, err %v; want 0", sep, cut, i, b.event, err)
+				if err := errors.Join(b.account(ev[:at]), b.account(ev[at:])); err != nil || b.read != 0 {
+					t.Fatalf("%q cut %d: event %d left %d bytes counted, err %v; want 0", sep, cut, i, b.read, err)
 				}
 			}
 		}
@@ -127,13 +127,13 @@ func TestABlankLineSplitAcrossReadsStillEndsTheEvent(t *testing.T) {
 func TestAnEventStreamReadAByteAtATimeIsCountedTheSame(t *testing.T) {
 	t.Parallel()
 	b := &cappedBody{sse: true}
-	for _, c := range bytes.Repeat([]byte("data: x\r\n\r\n"), 1000) {
+	for i, c := range bytes.Repeat([]byte("data: x\r\n\r\n"), 1000) {
 		if err := b.account([]byte{c}); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if b.event != 0 || b.read != 1000*len("data: x\r\n\r\n") {
-		t.Errorf("event %d, read %d", b.event, b.read)
+		if want := (i + 1) % len("data: x\r\n\r\n"); b.read != want {
+			t.Fatalf("after byte %d: %d counted, want %d", i+1, b.read, want)
+		}
 	}
 }
 
@@ -150,8 +150,8 @@ func TestWhatTheClientReadsPastEndsNoEvent(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if b.event != len(body) {
-				t.Errorf("%q, %d bytes a read: %d of %d counted, want all of them", sep, size, b.event, len(body))
+			if b.read != len(body) {
+				t.Errorf("%q, %d bytes a read: %d of %d counted, want all of them", sep, size, b.read, len(body))
 			}
 		}
 	}
@@ -245,4 +245,48 @@ func TestAStandingStreamPastTheCapKeepsItsSession(t *testing.T) {
 	if err := s.Ping(t.Context(), nil); err != nil || streams.Load() != 1 {
 		t.Errorf("the stream was asked for %d times, and a ping after it: %v; want once, and an answer", streams.Load(), err)
 	}
+}
+
+// A POST's stream takes the slot for an event past largeAnswer, not for what
+// its events add up to, so a call that says much in small pieces keeps no
+// other server's large answer waiting. The slot is held until the event after
+// is asked for, as the client is decoding this one until then.
+func TestAStreamTakesTheSlotForALargeEventAlone(t *testing.T) {
+	t.Parallel()
+	small := eventsOf(4*largeAnswer>>16, 1<<16, "\n\n")
+	big := eventsOf(1, 2*largeAnswer, "\n\n")
+	exact := eventsOf(1, largeAnswer-len("data: \n\n"), "\n\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, part := range [][]byte{small, exact, big, small} {
+			_, _ = w.Write(part)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	large := make(chan struct{}, 1)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := cappedClient(testhttp.IsolatedClient(t), large).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	read := func(what string, n, held int) {
+		t.Helper()
+		if _, err := io.ReadFull(resp.Body, make([]byte, n)); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if len(large) != held {
+			t.Errorf("%s: the slot is held %d times, want %d", what, len(large), held)
+		}
+	}
+	read("small events past the line together", len(small), 0)
+	read("an event of exactly the line", len(exact), 0)
+	read("a large event, short of its end", len(big)-1, 1)
+	read("its end", 1, 1)
+	read("the start of the event after it", 1, 0)
+	read("the small ones after it", len(small)-1, 0)
 }

@@ -164,7 +164,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
 	if works != nil && m.Computer.Screen != "" {
-		if err := q.ShowComputer(ctx, db.ShowComputerParams{RunID: id, Screen: m.Computer.Screen}); err != nil {
+		if err := q.ShowComputer(ctx, db.ShowComputerParams{RunID: id, Screen: m.Computer.Screen, Picture: m.Computer.Picture}); err != nil {
 			return outcome{}, fmt.Errorf("keep the window run %s was shown: %w", id, err)
 		}
 	}

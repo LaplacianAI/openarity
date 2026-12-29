@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,7 +250,7 @@ func TestNobodyHearsThem(t *testing.T) { //nolint:paralleltest // it changes whi
 	defer func() { WhisperSmall, misses = was, long }()
 	misses = 300 * time.Millisecond
 	WhisperSmall = hub.File{Repo: "a/w", Name: "w.bin", Sum: sum, Size: 1 << 60} // no disk has room for it
-	for part, size := range map[string]int64{"deaf.gguf": 3, "broken.gguf": 3, "part.gguf": 1 << 60} {
+	for part, size := range map[string]int64{"broken.gguf": 3, "part.gguf": 1 << 60} {
 		folder := t.TempDir()
 		kept := func() *Kept { return &Kept{Folder: folder, Engine: self, Guard: []string{self, "guard"}} }
 		of := hub.File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: size, Part: &hub.File{Repo: "a/b", Name: part, Sum: sum, Size: 3}}
@@ -329,5 +331,103 @@ func TestTheOneThatStandsInGoesAgain(t *testing.T) { //nolint:paralleltest // it
 	end()
 	if err := <-over; err != nil {
 		t.Error(err)
+	}
+}
+
+// Each of the two goes on whatever becomes of the other. A Whisper that does not come ends no
+// bigger one that takes long to be warm, and a bigger one that does not start ends no Whisper that
+// hears them by then. While neither does they are told why.
+func TestNeitherEndsTheOther(t *testing.T) { //nolint:paralleltest // it changes which model stands in
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	was, long := WhisperSmall, misses
+	defer func() { WhisperSmall, misses = was, long }()
+	for name, c := range map[string]struct {
+		part   string
+		room   int64 // that Whisper takes
+		misses time.Duration
+		want   string
+		waits  bool
+	}{
+		"Whisper has no room, and the bigger one is slow": {"late.gguf", 1 << 60, 100 * time.Millisecond, "By llama", true},
+		"the bigger one does not start":                   {"broken.gguf", 3, time.Nanosecond, "in en", false},
+	} {
+		misses = c.misses
+		WhisperSmall = hub.File{Repo: "a/w", Name: "w.bin", Sum: sum, Size: c.room}
+		folder := t.TempDir()
+		kept := func() *Kept { return &Kept{Folder: folder, Engine: self, Guard: []string{self, "guard"}} }
+		of := hub.File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: 3, Part: &hub.File{Repo: "a/b", Name: c.part, Sum: sum, Size: 3}}
+		files := []hub.File{of, *of.Part}
+		if c.room == 3 {
+			files = append(files, WhisperSmall)
+		}
+		for _, f := range files {
+			if err := os.WriteFile(f.In(folder), []byte("abc"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e := &Ears{Whisper: &Whisper{Kept: kept()}, Listener: &Listener{Kept: kept()}}
+		ctx, end := context.WithCancel(t.Context())
+		over := make(chan error, 1)
+		var waited atomic.Pointer[error]
+		go func() {
+			over <- e.Run(ctx, of, func(_ int64, waits error) {
+				if waits != nil {
+					waited.Store(&waits)
+				}
+			})
+		}()
+		time.Sleep(time.Second) // whichever of them fails has by then
+		for began := time.Now(); !e.There(); time.Sleep(20 * time.Millisecond) {
+			if time.Since(began) > 20*time.Second {
+				t.Fatalf("%s: nobody hears them", name)
+			}
+		}
+		time.Sleep(300 * time.Millisecond) // and it goes on
+		heard, _, err := e.Words(t.Context(), make([]byte, 2*speech.Rate), speech.How{Languages: []string{"en-IN"}})
+		if err != nil || !strings.HasPrefix(heard, c.want) {
+			t.Errorf("%s: %q hears them (%v), want %q", name, heard, err, c.want)
+		}
+		if why := waited.Load(); (why != nil) != c.waits || why != nil && !strings.Contains((*why).Error(), "not enough room") {
+			t.Errorf("%s: they are told that it waits: %v", name, why)
+		}
+		select {
+		case err := <-over:
+			t.Errorf("%s: it is over: %v", name, err)
+		default:
+		}
+		end()
+		if err := <-over; err != nil {
+			t.Errorf("%s: it ends with %v", name, err)
+		}
+	}
+}
+
+// One that fails again and again hears nobody, so that somebody else does. One time is none, and
+// nor is what nobody waited for.
+func TestAnEarThatFailsIsDeaf(t *testing.T) {
+	t.Parallel()
+	bad, gone := errors.New("500"), func() context.Context { ctx, end := context.WithCancel(context.Background()); end(); return ctx }()
+	for name, c := range map[string]struct {
+		went []error
+		ctx  context.Context
+		warm bool
+	}{
+		"three in a row":      {[]error{bad, bad, bad}, context.Background(), false},
+		"two":                 {[]error{bad, bad}, context.Background(), true},
+		"one well in between": {[]error{bad, bad, nil, bad, bad}, context.Background(), true},
+		"nobody waited":       {[]error{bad, bad, bad, bad}, gone, true},
+	} {
+		l := &Listener{Kept: &Kept{}}
+		l.warm.Store(true)
+		for _, err := range c.went {
+			l.went(c.ctx, err)
+		}
+		if l.warm.Load() != c.warm {
+			t.Errorf("%s: it hears them: %v", name, !c.warm)
+		}
 	}
 }

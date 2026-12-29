@@ -41,6 +41,8 @@ type Program struct {
 	// takes none. Mouse is what comes of the mouse there.
 	Look  func() act.Picture
 	Mouse func(m act.Mouse)
+	// Over is a window that lies on top of it, also one of its own: that gets each click.
+	Over uint64
 }
 
 // Computer is a computer with some programs, the first of them in front.
@@ -141,6 +143,13 @@ func (c *Computer) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 	}
 	if m.Do == steps.Scroll {
 		what += fmt.Sprintf(" up %v", m.Up)
+	}
+	c.mu.Lock()
+	p, err := c.program(ctx, app)
+	covered := err == nil && p.Over != 0 && p.Over != m.Window
+	c.mu.Unlock()
+	if covered {
+		return act.Held("another window lies on top of that place")
 	}
 	return c.work(ctx, app, what, func(p *Program) {
 		if p.Mouse != nil {
