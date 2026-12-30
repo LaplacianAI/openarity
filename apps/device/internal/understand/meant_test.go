@@ -54,6 +54,19 @@ func TestWhatIsMeantForAnAgent(t *testing.T) {
 	}
 }
 
+// Only another place turns round where something is. What else begins so is a wish of its own.
+func TestWhatIsElsewhere(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"Oh no! Open it from Google Chrome.": true, "No, in the browser": true, "no, no, in Notes.": true, "Actually, in Chrome": true, "sorry, wait, I meant my calendar": true, "No, the other one": true, "No, use that with the site": true, "No, on the site": true,
+		"Actually, show me the frobs": false, "No, in Mail, and tell Priya": false, "Wait, my report needs more work": false, "no": false, "No, not now": false, "in the browser": false, "": false, "Actually, open the board": false,
+	} {
+		if got := Elsewhere(said); got != want {
+			t.Errorf("%q: %v, want %v", said, got, want)
+		}
+	}
+}
+
 func TestWhatTurnsItRound(t *testing.T) {
 	t.Parallel()
 	for said, want := range map[string]bool{

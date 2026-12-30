@@ -209,6 +209,24 @@ func (v View) Names(most int) []string {
 	return out
 }
 
+// Texts are the first few things that a view only shows, each once: an error, a price. What is on a
+// page comes before what is around it.
+func (v View) Texts(most int) []string {
+	var out []string
+	page := v.First(Page)
+	for _, onPage := range []bool{true, false} {
+		for i, t := range v {
+			if len(out) == most || t.Kind != Text || (page >= 0 && v.Inside(i, page)) != onPage {
+				continue
+			}
+			if said := bare(t.Says(), labelMost); said != "" && !slices.Contains(out, said) {
+				out = append(out, said)
+			}
+		}
+	}
+	return out
+}
+
 // around goes from an item outwards, through all it is in. An item comes
 // after what it is in; one that says otherwise is in nothing.
 func (v View) around(i int) iter.Seq[int] {

@@ -3,6 +3,8 @@ package shell
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -28,6 +30,18 @@ func (c *choices) keeps() int {
 	return *c.Keeps
 }
 
+// tellsKeeps is whether they are still to be told that it is, which counts as done then.
+func (c *choices) tellsKeeps() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Keeps != nil {
+		return false
+	}
+	minutes := usually
+	c.Keeps = &minutes
+	return c.keep() == nil
+}
+
 func (c *choices) setKeeps(minutes int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -45,7 +59,7 @@ func (s *Shell) watches(ctx context.Context) {
 		s.notKept(err)
 	}
 	w := reel.Watch{
-		Reel: s.o.Reel, On: s.on, Failed: s.notKept,
+		Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour,
 		Sees: func(app act.App) bool { p := person{s, ctx}; return p.Uses(app) && p.Sees(app) },
 		While: func() bool {
 			s.mu.Lock()
@@ -58,6 +72,13 @@ func (s *Shell) watches(ctx context.Context) {
 	}
 	w.Run(ctx)
 	_ = s.o.Reel.Forget() // nobody could read it any more
+}
+
+// tellsOfHour tells them once that this is kept, as they did not ask for it.
+func (s *Shell) tellsOfHour() {
+	if s.choices.tellsKeeps() {
+		s.note(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It stays on this computer, so that you can ask about it. The settings have less, more, or none of it."})
+	}
 }
 
 func (s *Shell) notKept(err error) {
@@ -109,20 +130,26 @@ func (p past) Of(ctx context.Context, said string) (what string, picture []byte,
 	if !is || p.o.Reel == nil {
 		return "", nil, false
 	}
-	some := p.o.Reel.Around(said, at, pastMost)
+	who := person{p.Shell, ctx}
+	may := func(s reel.Shot) bool { app := act.App{Name: s.App}; return who.Uses(app) && who.Sees(app) }
+	some := slices.DeleteFunc(p.o.Reel.Around(understand.Seen(said), at, math.MaxInt), func(s reel.Shot) bool { return !may(s) })
+	some = some[:min(len(some), pastMost)]
+	if len(some) == 0 {
+		return "", nil, false
+	}
 	told := make([]string, len(some))
 	for i, s := range some {
-		told[i] = fmt.Sprintf("%s: %s, %s. In it: %s", Clean(s.App), Clean(s.Title), since(now.Sub(s.At)), cutTo(Clean(s.Says), 200))
+		told[i] = fmt.Sprintf("%s: %s, %s. In it: %s", Clean(s.App), Clean(s.Title), since(now.Sub(s.Until)), cutTo(Clean(s.Says), 200))
 	}
 	i, is := p.o.Which(ctx, said, told)
-	if !is {
+	if !is || !may(some[i]) { // or no more, by the time it was told
 		return "", nil, false
 	}
 	picture, err := p.o.Reel.Picture(some[i].ID)
 	if err != nil { // it is too old by now
 		return "", nil, false
 	}
-	return fmt.Sprintf("%s, in %s, as it was %s", Clean(some[i].Title), Clean(some[i].App), since(now.Sub(some[i].At))), picture, true
+	return fmt.Sprintf("%s, in %s, as it was %s", Clean(some[i].Title), Clean(some[i].App), since(now.Sub(some[i].Until))), picture, true
 }
 
 // since is how long ago something was, in words.

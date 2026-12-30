@@ -162,3 +162,35 @@ var titleParts = regexp.MustCompile(`\s+[-–—|·•]\s+`)
 
 // calledMost is how long the name of a site is, at most.
 const calledMost = 40
+
+var (
+	// plainPath is a part of an address that is a word or two, or a small number: "calendar", "my-files", "u", "0".
+	plainPath = regexp.MustCompile(`^(?:[A-Za-z]{1,20}(?:[-_][A-Za-z]{1,20}){0,3}|[0-9]{1,2})$`)
+	// doesPath is one that does something as it is opened, or is for one time alone.
+	doesPath = regexp.MustCompile(`(?i)(?:log|sign)[-_]?(?:in|out|off|up)|reset|token|auth|invit|join|verif|confirm|cancel|revoke|unsubscribe|delete|remove|activat|accept|approve|magic|callback|share`)
+)
+
+// Kept is what of an address is kept to open again: all of its path where that is only where
+// something is, and else the site alone. What stands in one may be a key to it.
+func Kept(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	kept := url.URL{Scheme: u.Scheme, Host: u.Host}
+	if path := strings.Trim(u.Path, "/"); path != "" && !slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
+		return !plainPath.MatchString(part) || doesPath.MatchString(part)
+	}) {
+		kept.Path = u.Path
+	}
+	return kept.String()
+}
+
+// Site is the name of the site that a place is on, or none.
+func (h Home) Site() string {
+	u, err := url.Parse(h.Address)
+	if err != nil {
+		return ""
+	}
+	return site(u.Hostname())
+}

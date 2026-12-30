@@ -66,13 +66,40 @@ func TestTheySpeakOfWhatTheySaw(t *testing.T) {
 	if len(told) != 1 || !strings.HasPrefix(told[0], "Blender: The red ball, ") {
 		t.Errorf("it is asked about %q", told)
 	}
+	if n, title := 0, "What is on your screen is kept"; true {
+		a.change(func() {
+			for _, e := range a.now.Talk {
+				if e.Title == title {
+					n++
+				}
+			}
+		})
+		if n > 1 || a.choices.tellsKeeps() {
+			t.Errorf("they are told %d times that it is kept, and once more after that", n)
+		}
+	}
+	for i, sees := range []bool{false, true} { // agents may not see that app any more, and then they may
+		a.does(Does{Do: DoSees, Text: "Blender", Yes: sees})
+		a.does(Does{Do: DoSay, Text: "what was that a moment ago"})
+		s.until(t, "it is said", func() bool { return len(s.said) == 2+i })
+		s.mu.Lock()
+		c := s.said[1+i].Computer
+		s.mu.Unlock()
+		if got := c != nil && strings.Contains(c.Screen, "as it was"); got != sees {
+			t.Errorf("agents may see it: %v, and are shown %+v", sees, c)
+		}
+	}
 	a.does(Does{Do: DoSay, Text: "what is this"})
-	s.until(t, "it is said", func() bool { return len(s.said) == 2 })
-	if c := s.said[1].Computer; c != nil && strings.Contains(c.Screen, "before") {
+	s.until(t, "it is said", func() bool { return len(s.said) == 4 })
+	if c := s.said[3].Computer; c != nil && strings.Contains(c.Screen, "before") {
 		t.Errorf("what is there now goes with %+v", c)
 	}
 	a.does(Does{Do: DoForgets})
 	kept("it is forgotten", func(n int) bool { return n == 0 })
+	kept("it goes on from there", func(n int) bool { return n == 1 })
+	a.does(Does{Do: DoUnlink})
+	a.until("it is signed out", func(now Shows) bool { return now.Linked == nil })
+	kept("the next team has none of it", func(n int) bool { return n == 0 })
 	a.does(Does{Do: DoKeeps, Text: "0"})
 	a.until("nothing is kept", func(now Shows) bool { return now.Hour.Minutes == 0 })
 	for _, wrong := range []string{"-1", "61", "all"} {

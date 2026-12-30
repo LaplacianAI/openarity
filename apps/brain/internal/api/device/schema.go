@@ -176,4 +176,7 @@ type decided struct {
 
 type stopRequest struct {
 	RunID uuid.UUID `json:"run_id"`
+	// Behind is the number of one piece of what goes on behind the run, which
+	// alone is to stop.
+	Behind *int32 `json:"behind"`
 }

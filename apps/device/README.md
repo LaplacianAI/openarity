@@ -44,16 +44,19 @@ such as “stop” or “mute”. What you type is answered on the screen alone,
 any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
 it off, or choose another voice.
 
-What is in the window in front of you goes along with what you say aloud, where agents may use that
-app: it is read on your Mac as you begin to talk, so that your agent does not have to ask for it. How
+What is in the window in front of you goes to your team’s agent with every request you speak, for
+apps that agents may use only: it is read on your Mac as you begin to talk, so that your agent does
+not have to ask for it. With what you type it goes where that is about it. How
 long each part of an answer takes is in `~/Library/Logs/Openarity/openarity.log`, in milliseconds,
 and nothing of what you said or saw.
 
 While it is not muted it remembers what was on your screen, for ten minutes, or for an hour if you
 choose that. So you can ask “what was that error a minute ago?”, and your agent gets the picture of
-that moment. It is of apps alone that you let agents see, never of a private window, and it stays
-on your Mac: locked, and gone once Openarity ends. “Forget it now” is in the settings and in the
-menu bar.
+that moment. It is of the window in front alone, of apps that you let agents see now, and never of
+one whose title says that it is private. Password fields are painted over. It stays on your Mac:
+locked, and gone once Openarity ends, or this Mac is linked to nobody any more. Which moment you mean
+is told by the small model on your Mac alone, whoever else you chose: where that is not there it finds
+none. You are told once that this is on. “Forget it now” is in the settings and in the menu bar.
 
 While an agent works your Mac looks out for it: when an error comes up, a question, or what it waits
 for is there, it tells the agent by itself, with a picture. That is so while it is not muted, and in
@@ -61,8 +64,11 @@ apps that you let agents see.
 
 Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
 opens by itself, before your agent does its first step, in any app and on any site. "No, in the
-browser" changes that, and the settings show all of it, to be changed or forgotten. "Open" and the
-name of an app opens that with no agent at all.
+browser" changes that. The settings show each place with what you said last for it, to be changed or
+forgotten, and another team's agents have none of them. Of an address only what says where something is
+is kept, and never what may be a key to it. Which place you mean is told by whoever decides small things:
+with a model that is not on your Mac, what you said for a few of these places goes there as well.
+"Open" and the name of an app opens that with no agent at all, also an app that agents may not use.
 
 When a tool of an agent takes long, such as a search of your mail, it goes on by itself and you
 can talk of something else. It stands under the answer with its time. The cross beside it ends that
@@ -82,7 +88,7 @@ Once it is linked, three small models come in the background, once, from Hugging
 - **Two that hear you:** Whisper small, 264 MB, is here soon and hears you until Qwen3-ASR 0.6B is,
   1 GB. On a Mac with less than 12 GB of memory it is Whisper small alone. Without one you type.
 - **One that decides small things,** 812 MB: whether what you say is for your agents, whether your
-  window goes along with what you say, and whether a button nobody knows does harm.
+  window goes along with what you type, and whether a button nobody knows does harm.
   Without it you are asked a little more often.
 
 Together they take about 2.5 GB of memory, or 1.5 GB with Whisper small, and none comes where less than 2 GB of the
