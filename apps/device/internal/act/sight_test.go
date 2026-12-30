@@ -206,15 +206,19 @@ func TestAPictureIsOfTheWindowThatWasRead(t *testing.T) {
 		"another is": {func(d *drawn) { lies(d, 30) }, "No picture: another window is in front than in the picture: look again."},
 		"its bars are windows of their own": {func(d *drawn) {
 			look := d.Look
-			d.Look = func() act.Picture { p := look(); p.Y, p.H = p.Y+88, p.H-88; return p }
+			d.Look = func() act.Picture { p := look(); p.Y, p.H, p.Bars = p.Y+88, p.H-88, true; return p }
 		}, ""},
+		"it is lower, and has no bars": {func(d *drawn) {
+			look := d.Look
+			d.Look = func() act.Picture { p := look(); p.Y, p.H = p.Y+88, p.H-88; return p }
+		}, "No picture: another window is in front than in the picture: look again."},
 		"more than bars is missing": {func(d *drawn) {
 			look := d.Look
-			d.Look = func() act.Picture { p := look(); p.Y, p.H = p.Y+160, p.H-160; return p }
+			d.Look = func() act.Picture { p := look(); p.Y, p.H, p.Bars = p.Y+160, p.H-160, true; return p }
 		}, "No picture: another window is in front than in the picture: look again."},
 		"its end is missing": {func(d *drawn) {
 			look := d.Look
-			d.Look = func() act.Picture { p := look(); p.H -= 88; return p }
+			d.Look = func() act.Picture { p := look(); p.H, p.Bars = p.H-88, true; return p }
 		}, "No picture: another window is in front than in the picture: look again."},
 		"it is a box on": {func(d *drawn) {
 			d.Items = []screen.Item{{Kind: screen.Dialog, X: 50, Y: 70, W: 400, H: 300}}
@@ -346,7 +350,7 @@ func TestWhatAClickBySightAsks(t *testing.T) {
 		"the system knows better":           {`click 200,200 "Zoom in"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Click “Delete all” in Blender?"}, 0},
 		"it is dragged where it is deleted": {`drag 200,200 600,400 "onto the trash"`, &judge{}, nil, []string{"Drag it “onto the trash” in Blender?"}, 0},
 		"it is dragged from what deletes":   {`drag 200,200 600,400 "onto the box"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 0},
-		"a button is at the end":            {`drag 500,300 400,300 200,200 "a line"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 0},
+		"a button is at the end":            {`drag 200,200 400,300 500,300 "a line"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 290, Y: 180, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 1}, // and its start is looked at too
 		"nobody knows what is on the way":   {`drag 200,200 210,200 220,220 "a line"`, nil, nil, []string{"Drag it “a line” in Blender?"}, 0},
 		"it is harmless along there":        {`drag 200,210 210,220 / 215,230 220,240 "two lines"`, &judge{}, nil, nil, 1}, // one look tells for all that is near
 		"a menu loses nothing":              {`right click 200,200 "Publish"`, &judge{risky: true}, nil, nil, 0},
@@ -565,6 +569,95 @@ func TestTheyAreAskedOnceForAWay(t *testing.T) {
 		d.does(t, `drag 400,100 420,120 440,140 "a third"`)
 		if len(d.sam.asked) != 2 {
 			t.Errorf("with another picture they are asked %q", d.sam.asked)
+		}
+	})
+}
+
+// Whoever goes by the picture that another worker took has what was looked at in that one, and with a
+// new picture nobody has looked at anything.
+func TestAWayInAnothersPicture(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		first, second := &judge{}, &judge{}
+		d := drawing(t, first, nil)
+		way := `drag 400,100 420,120 440,140 "a line"`
+		w := act.New(d.on, d.sam, second, d.App, "")
+		w.Saw(d.w)
+		if got := w.Run(t.Context(), screen.List{}, steps(way), nil); got.Next != act.More || len(d.Lines) != 1 || len(second.spots) != 1 {
+			t.Fatalf("it ended %d with %q; %d lines, and the model looked %d times", got.Next, got.Text, len(d.Lines), len(second.spots))
+		}
+		if _, err := d.w.Look(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		w.Saw(d.w)
+		if w.Run(t.Context(), screen.List{}, steps(way), nil); len(second.spots) != 2 {
+			t.Errorf("in a new picture the model looked %d times in all, want once more", len(second.spots))
+		}
+	})
+}
+
+// The model sees a part of the picture at a time. What lies outside of that was not looked at, however
+// near it is, and they are shown each place that they are asked about.
+func TestEachPlaceOfAWayIsLookedAt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		judge := &judge{}
+		d := drawing(t, judge, nil)
+		d.does(t, `drag 330,210 340,215 345,218 "near one corner"`)
+		looked := len(judge.spots)
+		if d.does(t, `drag 630,390 620,385 615,380 "near the other"`); len(judge.spots) == looked {
+			t.Error("a place far away is taken for one that was looked at")
+		}
+		looked = len(judge.spots)
+		if d.does(t, `drag 455,215 460,218 465,215 "at the edge of what it saw"`); len(judge.spots) == looked {
+			t.Error("what goes on outside of what it saw is taken for looked at")
+		}
+		looked = len(judge.spots)
+		if d.does(t, `drag 332,212 338,214 342,216 "there once more"`); len(judge.spots) != looked {
+			t.Error("the same place is looked at once more")
+		}
+		judge.risky = true
+		was := d.sam.spot
+		d.does(t, `drag 100,500 110,505 120,510 / 700,60 710,65 720,70 "two far apart"`)
+		if len(d.sam.asked) != 1 {
+			t.Fatalf("they are asked %q", d.sam.asked)
+		}
+		m, err := jpeg.Decode(bytes.NewReader(d.sam.spot))
+		if err != nil || bytes.Equal(was, d.sam.spot) || m.Bounds().Dx() < 700-100 || m.Bounds().Dy() < 500-60 {
+			t.Errorf("they are shown %v (%v), which has not both places", m.Bounds(), err)
+		}
+	})
+}
+
+// What comes up inside of a large way, and not on it, nobody has seen.
+func TestABoxInsideAWayIsNotTakenForSeen(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+		d.OnLines = func() { d.Shapes = append(d.Shapes, &pretend.Shape{X: 200, Y: 150, R: 20, Color: pretend.Red}) }
+		if got := d.does(t, `drag 100,60 700,60 700,540 100,540 100,60 "a frame"`); got.Next != act.More || len(d.Lines) != 1 {
+			t.Fatalf("it ended %d with %q", got.Next, got.Text)
+		}
+		if got := d.does(t, `click 400,300 "the middle"`); got.Next != act.Failed || !strings.Contains(got.Text, "does not look as it did") {
+			t.Errorf("a click on what came up ended %d with %q", got.Next, got.Text)
+		}
+	})
+}
+
+// A long way takes a while, and they may stop it on it.
+func TestAWayIsStoppedOnIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{}, nil)
+		d.on.Slow(5 * time.Second)
+		go func() {
+			time.Sleep(3 * time.Second)
+			d.sam.stop(errors.New("they stopped it"))
+		}()
+		began := time.Now()
+		got := d.does(t, `drag 400,100 420,120 440,140 "a line"`)
+		if got.Next != act.Failed || !strings.Contains(got.Text, "they stopped it") || !strings.Contains(got.Text, "Some of the way") || time.Since(began) > 5*time.Second {
+			t.Errorf("after %s it ended %d with %q", time.Since(began), got.Next, got.Text)
 		}
 	})
 }

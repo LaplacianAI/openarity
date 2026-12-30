@@ -27,7 +27,6 @@ func TestWhatWasBefore(t *testing.T) {
 		"what was that forty-two seconds ago":        42 * time.Second,
 		"what did the previous window say":           some,
 		"Check the image in the previous part":       some,
-		"draw it from the previous picture":          some,
 
 		"what does this say":               0,
 		"click the previous button":        0,

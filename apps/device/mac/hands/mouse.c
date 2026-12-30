@@ -71,34 +71,37 @@ static bool taken(CGPoint left) {
 	return true;
 }
 
-int mouse_along(uint32_t window, const CGPoint *way, int n, bool holds) {
-	for (int i = 0; i < n; i++)
-		if (!isfree(window, way[i])) return 1;
+int mouse_down(uint32_t window, CGPoint at, bool holds) {
+	if (!isfree(window, at)) return 1;
 	mouse_ours();
-	post(kCGEventMouseMoved, way[0], kCGMouseButtonLeft, 0);
+	post(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
 	usleep(16000);
-	post(kCGEventLeftMouseDown, way[0], kCGMouseButtonLeft, 1);
+	post(kCGEventLeftMouseDown, at, kCGMouseButtonLeft, 1);
 	usleep(holds ? 40000 : 16000);
-	CGPoint at = way[0];
-	bool gone = false;
-	for (int i = 1; i < n && !gone; i++) {
-		int parts = 1 + (int)(hypot(way[i].x - at.x, way[i].y - at.y) / 12); // so that a bend is one
-		if (parts > 80) parts = 80;
-		for (int k = 1; k <= parts; k++) {
-			double by = (double)k / parts;
-			post(kCGEventLeftMouseDragged, CGPointMake(at.x + (way[i].x - at.x) * by, at.y + (way[i].y - at.y) * by), kCGMouseButtonLeft, 1);
-			usleep(4000);
-		}
-		at = way[i];
-		if (i % 8) continue;
-		usleep(12000); // the pointer comes after the event
-		gone = taken(at); // a long one stops where they take over
+	return 0;
+}
+
+int mouse_on(uint32_t window, CGPoint from, CGPoint to) {
+	CGPoint is = pointer();
+	if (hypot(is.x - from.x, is.y - from.y) > 3) usleep(12000); // the pointer comes after the event
+	if (taken(from)) return 2;
+	if (!isfree(window, to)) return 1;
+	int parts = 1 + (int)(hypot(to.x - from.x, to.y - from.y) / 12); // so that a bend is one
+	if (parts > 80) parts = 80;
+	for (int k = 1; k <= parts; k++) {
+		double by = (double)k / parts;
+		post(kCGEventLeftMouseDragged, CGPointMake(from.x + (to.x - from.x) * by, from.y + (to.y - from.y) * by), kCGMouseButtonLeft, 1);
+		usleep(4000);
 	}
+	return 0;
+}
+
+// It lets go where it came to, and not where the person may have moved the pointer: nobody has looked
+// at what is there.
+void mouse_up(CGPoint at, bool holds) {
 	usleep(holds ? 40000 : 16000);
-	post(kCGEventLeftMouseUp, gone ? pointer() : at, kCGMouseButtonLeft, 1); // whatever happens it is let go
+	post(kCGEventLeftMouseUp, at, kCGMouseButtonLeft, 1);
 	usleep(16000);
-	if (gone) return theirs = now(), sent = 0, 2;
-	return taken(at) ? 2 : 0;
 }
 
 int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by) {

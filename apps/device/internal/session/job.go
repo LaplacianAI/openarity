@@ -397,7 +397,8 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		sight, err = j.worker(ctx).Look(ctx, sees)
 		j.s.took("a look", began)
 		if sees && sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
-			j.s.took(strings.ToLower(sight.NoPicture[:1])+strings.TrimSuffix(sight.NoPicture[1:], "."), began)
+			why := strings.ReplaceAll(strings.TrimSuffix(sight.NoPicture, "."), sight.App.Name, "the app")
+			j.s.took(strings.ToLower(why[:1])+why[1:], began)
 		}
 	}
 	switch window, picture := shown(sight); {

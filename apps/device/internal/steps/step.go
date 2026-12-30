@@ -322,6 +322,9 @@ func drags(rest string) (Step, error) {
 	if err != nil && point.MatchString(rest) {
 		return along(rest)
 	}
+	if err == nil && out.On.Point && out.On == out.To { // that would be a click
+		return Step{}, ErrUnclear
+	}
 	return out, err
 }
 
@@ -340,13 +343,15 @@ var (
 // along reads lines, a place after the other, and what they are.
 func along(rest string) (Step, error) {
 	out, n, open := Step{}, 0, true
+	var begins Target // of this line
+	moves := false    // it does: else it would be a click
 	var way []string
 	for {
 		if at := between.FindString(rest); at != "" {
-			if open { // a line with no place in it
+			if open || !moves { // a line with no place in it, or one alone
 				return Step{}, ErrUnclear
 			}
-			way, rest, open = append(way, "/"), rest[len(at):], true
+			way, rest, open, moves = append(way, "/"), rest[len(at):], true, false
 			continue
 		}
 		at := next.FindString(rest)
@@ -360,10 +365,14 @@ func along(rest string) (Step, error) {
 		if n == 1 {
 			out.On = on
 		}
+		if open {
+			begins = on
+		}
+		moves = moves || on != begins
 		way, out.To, rest, open = append(way, on.String()), on, strings.TrimSpace(rest[len(at):]), false
 	}
 	out.Text, rest, _ = quotedOr(rest)
-	if out.Way = strings.Join(way, " "); open || n < 2 || !period.MatchString(rest) {
+	if out.Way = strings.Join(way, " "); open || !moves || !period.MatchString(rest) {
 		return Step{}, ErrUnclear
 	}
 	return out, nil

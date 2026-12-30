@@ -12,6 +12,7 @@ typedef struct {
 	int wide, high;
 	double x, y, w, h; // where the window is, in points from the top left of the screen
 	uint32_t window;
+	bool bars; // it has bars at its top that are windows of their own
 	int error; // see_none and the like, or macOS's own
 } see_picture;
 
@@ -29,11 +30,16 @@ enum { mouse_click = 1, mouse_right, mouse_hover, mouse_drag, mouse_wheel };
 // mouse_does does one of these in a window, and puts the pointer back, unless they moved it. 0 is done,
 // and 1 that another window is on top there, also one of the same program, so that nothing was. times is of clicks, by how far a wheel turns.
 int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by);
-// mouse_along drags along some places, with the button held down from the first to the last. holds is that
-// it rests at both ends, as for something that is dropped there.
+// A drag along some places is made of parts, so that it can end between any two. mouse_down begins it, with
+// 1 where another window is on top at the place, so that nothing was done. mouse_on goes on to the next
+// place, with 1 for the same and 2 where they have the mouse by now, and has not gone there then.
+// mouse_up lets go where it came to, whatever happened. holds is that it rests at both ends, as for
+// something that is dropped there.
 // 0 is done, 1 that another window is on top somewhere on the way, so that nothing was, and 2 that they
 // have the mouse by now. The pointer stays where the line ends: mouse_goes puts it back.
-int mouse_along(uint32_t window, const CGPoint *way, int n, bool holds);
+int mouse_down(uint32_t window, CGPoint at, bool holds);
+int mouse_on(uint32_t window, CGPoint from, CGPoint to);
+void mouse_up(CGPoint at, bool holds);
 CGPoint mouse_at(void);
 void mouse_goes(CGPoint at);
 // mouse_rests is for how many seconds the person has touched neither mouse nor keys, and none while

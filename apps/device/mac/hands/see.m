@@ -14,7 +14,7 @@ enum { windowsMost = 64 };
 
 // front is the front window of a program: macOS lists them from the front, and tells that much with
 // no leave. Menus, tips and the like are in layers of their own.
-static CGWindowID front(int pid, CGRect *where) {
+static CGWindowID front(int pid, CGRect *where, bool *bars) {
 	CGRect rects[windowsMost];
 	CGWindowID ids[windowsMost];
 	int n = 0;
@@ -30,6 +30,7 @@ static CGWindowID front(int pid, CGRect *where) {
 	int at = seePick(rects, n);
 	if (at < 0) return 0;
 	*where = rects[at];
+	*bars = at > 0;
 	return ids[at];
 }
 
@@ -72,7 +73,8 @@ see_picture see_window(int pid, double seconds) {
 	@autoreleasepool {
 		see_picture none = {0};
 		CGRect where = CGRectZero;
-		CGWindowID id = front(pid, &where);
+		bool bars = false;
+		CGWindowID id = front(pid, &where, &bars);
 		if (!id) return none.error = see_no_window, none;
 		if (!CGPreflightScreenCaptureAccess()) return none.error = see_no_leave, none;
 		Seen *seen = [Seen new];
@@ -107,8 +109,9 @@ see_picture see_window(int pid, double seconds) {
 		seen->picture.dots = NULL; // whoever asked frees it
 		// It may have moved while it was taken: then the picture is of a place it is not at.
 		CGRect now = CGRectZero;
-		if (front(pid, &now) != id || !CGRectEqualToRect(now, where)) return free(p.dots), none.error = see_too_late, none;
+		if (front(pid, &now, &bars) != id || !CGRectEqualToRect(now, where)) return free(p.dots), none.error = see_too_late, none;
 		p.window = id;
+		p.bars = bars;
 		p.x = where.origin.x, p.y = where.origin.y, p.w = where.size.width, p.h = where.size.height;
 		return p;
 	}

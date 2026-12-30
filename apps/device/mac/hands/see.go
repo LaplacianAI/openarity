@@ -52,9 +52,6 @@ func seeFits(wide, high C.double, w, h *C.int) {
 	*w, *h = C.int(x), C.int(y)
 }
 
-// barMost is how high a bar is at most, in points.
-const barMost = 150
-
 //export seePick
 func seePick(all *C.CGRect, n C.int) C.int {
 	frames := make([]frame, n)
@@ -72,7 +69,7 @@ type frame struct{ x, y, w, h float64 }
 // one with the page.
 func pick(all []frame) int {
 	return slices.IndexFunc(all, func(bar frame) bool {
-		return bar.h >= barMost || !slices.ContainsFunc(all, bar.goesOn)
+		return bar.h >= act.BarsMost || !slices.ContainsFunc(all, bar.goesOn)
 	})
 }
 
@@ -109,7 +106,7 @@ func (*Hands) See(ctx context.Context, app act.App) (act.Picture, error) {
 	}
 	m := image.NewRGBA(image.Rect(0, 0, int(p.wide), int(p.high)))
 	copy(m.Pix, unsafe.Slice((*byte)(unsafe.Pointer(p.dots)), len(m.Pix)))
-	return act.Picture{Image: m, X: float64(p.x), Y: float64(p.y), W: float64(p.w), H: float64(p.h), Window: uint64(p.window)}, nil
+	return act.Picture{Image: m, X: float64(p.x), Y: float64(p.y), W: float64(p.w), H: float64(p.h), Window: uint64(p.window), Bars: bool(p.bars)}, nil
 }
 
 // Mouse does something with the mouse at a place that the window has to itself.
@@ -148,34 +145,70 @@ func (*Hands) Mouse(ctx context.Context, _ act.App, m act.Mouse) error {
 	return nil
 }
 
-// along drags line by line, so that they can stop it between two.
+// along drags from place to place, so that it ends between two of them where they stop it, take the
+// mouse, or another window comes up. The button is let go in any case.
 func along(ctx context.Context, m act.Mouse) error {
 	var back C.CGPoint
 	if err := first(ctx, func() { back = C.mouse_at() }); err != nil {
 		return err
 	}
+	holds := C.bool(len(m.Lines) == 1)
 	for i, line := range m.Lines {
-		way := make([]C.CGPoint, len(line))
-		for k, at := range line {
-			way[k] = C.CGPoint{x: C.CGFloat(at.X), y: C.CGFloat(at.Y)}
-		}
-		if len(way) == 0 {
-			continue
-		}
-		how := C.int(0)
-		if err := first(ctx, func() { how = C.mouse_along(C.uint32_t(m.Window), &way[0], C.int(len(way)), C.bool(len(m.Lines) == 1)) }); err != nil {
-			return err
-		}
+		how, err := one(ctx, C.uint32_t(m.Window), line, holds)
 		switch {
-		case how == 1 && i == 0:
-			return errCovered
-		case how == 1:
-			return errPartly
-		case how == 2:
+		case err != nil:
+			return err
+		case how == mouseTaken:
 			return errTheirs
+		case how == mouseCovered && i == 0:
+			return errCovered
+		case how != mouseDone:
+			return errPartly
 		}
 	}
 	return first(ctx, func() { C.mouse_goes(back) })
+}
+
+// How a line ended: it was gone along, another window lay over its first place, they took the mouse, or
+// another window came over a later one.
+const (
+	mouseDone = iota
+	mouseCovered
+	mouseTaken
+	mousePartly
+)
+
+func one(ctx context.Context, window C.uint32_t, line []act.Spot, holds C.bool) (how int, err error) {
+	place := func(at act.Spot) C.CGPoint { return C.CGPoint{x: C.CGFloat(at.X), y: C.CGFloat(at.Y)} }
+	at, down := place(line[0]), false
+	if err := first(ctx, func() { down = C.mouse_down(window, at, holds) == 0 }); err != nil {
+		return mouseDone, err
+	}
+	if !down {
+		return mouseCovered, nil
+	}
+	defer enterAndWait(func() { C.mouse_up(at, holds) }) // also once they stopped it
+	for _, next := range line[1:] {
+		to, went := place(next), C.int(0)
+		if err := first(ctx, func() { went = C.mouse_on(window, at, to) }); err != nil {
+			return mouseDone, err
+		}
+		switch went {
+		case 1:
+			return mousePartly, nil
+		case 2:
+			return mouseTaken, nil
+		}
+		at = to
+	}
+	return mouseDone, nil
+}
+
+// enterAndWait has the first thread do something, whatever they stopped meanwhile.
+func enterAndWait(do func()) {
+	over := make(chan struct{})
+	enter(func() { defer close(over); do() })
+	<-over
 }
 
 // Rests is how long nobody touched the mouse or the keys.

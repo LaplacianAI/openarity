@@ -33,6 +33,8 @@ type Drawing struct {
 	Items  []screen.Item // what it names all the same, if anything
 	Clicks []act.Mouse
 	Lines  [][]act.Spot // that were dragged along on it
+	// OnLines is what comes of that, if anything.
+	OnLines func()
 }
 
 // The colours of its shapes.
@@ -84,6 +86,9 @@ func (d *Drawing) mouse(m act.Mouse) {
 	}
 	if len(m.Lines) > 0 {
 		d.Lines = append(d.Lines, m.Lines...)
+		if d.OnLines != nil {
+			d.OnLines()
+		}
 		return
 	}
 	if m.Do == steps.Drag && s != nil {

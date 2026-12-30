@@ -55,6 +55,7 @@ type Computer struct {
 	read     map[string]int
 	seen     map[string]int
 	touched  time.Time
+	along    time.Duration // how long a drag along a way takes
 	unleft   bool
 }
 
@@ -106,6 +107,9 @@ func (c *Computer) Sees(name string) int {
 // Touch is that the person moves the mouse, or presses a key.
 func (c *Computer) Touch() { c.Change(func() { c.touched = time.Now() }) }
 
+// Slow has whatever is dragged along a way take so long.
+func (c *Computer) Slow(along time.Duration) { c.Change(func() { c.along = along }) }
+
 // Leave is whether the system lets this app take pictures. It does unless it was told not to.
 func (c *Computer) Leave(yes bool) { c.Change(func() { c.unleft = !yes }) }
 
@@ -149,10 +153,17 @@ func (c *Computer) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 	}
 	c.mu.Lock()
 	p, err := c.program(ctx, app)
-	covered := err == nil && p.Over != 0 && p.Over != m.Window
+	covered, along := err == nil && p.Over != 0 && p.Over != m.Window, c.along
 	c.mu.Unlock()
 	if covered {
 		return act.Held("another window lies on top of that place")
+	}
+	if len(m.Lines) > 0 && along > 0 { // as long as a hand takes for it
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(along):
+		}
 	}
 	return c.work(ctx, app, what, func(p *Program) {
 		if p.Mouse != nil {

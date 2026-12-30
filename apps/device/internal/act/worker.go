@@ -79,13 +79,12 @@ type Worker struct {
 	asked []string        // the words they agreed to have looked up on the web
 	whose *whose
 	done  []string
-	seen  uint64        // what the window showed that its agent has (Told), 0 before that
-	shown *pictured     // the last picture its agent has, if any
-	safe  map[cell]bool // where in it lines may begin and end
-	list  screen.List   // what its agent was last shown of a window
-	opens Home          // that the step now told of opened
-	names bool          // the step now done names no field, so what is told of it does
-	since since         // what was done since its agent last saw the window (Told)
+	seen  uint64      // what the window showed that its agent has (Told), 0 before that
+	shown *pictured   // the last picture its agent has, if any
+	list  screen.List // what its agent was last shown of a window
+	opens Home        // that the step now told of opened
+	names bool        // the step now done names no field, so what is told of it does
+	since since       // what was done since its agent last saw the window (Told)
 }
 
 // whose is whose mail or chat was opened last, and in which app.
