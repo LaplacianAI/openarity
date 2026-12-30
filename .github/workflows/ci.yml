@@ -706,9 +706,11 @@ jobs:
         with:
           path: |
             apps/device/mac/app/.build/llama-*.tar.gz
-            apps/device/mac/app/.build/whisper-*
-            apps/device/mac/app/.build/audio-*
-          key: device-engines-${{ runner.os }}-${{ hashFiles('apps/device/mac/scripts/build.sh') }}
+            apps/device/mac/app/.build/whisper-*/build/bin/whisper-server
+            apps/device/mac/app/.build/whisper-*/LICENSE
+            apps/device/mac/app/.build/audio-*/audiocpp-server
+            apps/device/mac/app/.build/audio-*/LICENSES
+          key: device-engines-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/device/mac/scripts/build.sh') }}
 
       - name: The app is put together
         run: |
