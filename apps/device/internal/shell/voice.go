@@ -156,12 +156,15 @@ func deaf(err error) Entry {
 // namesMost is how many names of a window an ear is told.
 const namesMost = 50
 
-// names are what may come up now: those they can turn to, and what stands in the window in
+// names are what may come up now: those they can turn to, their own, and what stands in the window in
 // front. While they are asked something that is left out: a button's name is a yes there.
 func (s *Shell) names(ctx context.Context) []string {
 	s.mu.Lock()
 	on, names, asked := s.s, slices.Clone(s.called), s.open != nil
 	s.mu.Unlock()
+	if me := Clean(s.o.Me); me != "" {
+		names = append(names, me)
+	}
 	if on == nil || asked {
 		return names
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -27,6 +28,7 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 	self, _ := os.Executable()
 	voices, speaker := on.Voice()
 	return shell.Serve(ctx, helped(shell.Options{
+		Me:     me(),
 		System: on, Hands: hands, Microphone: on.Microphone(), Speaker: speaker, Own: func(app act.App) bool { return app.PID == window },
 		Called: "Mac", Folder: folder(), Version: version(), Took: took,
 	}, voices, self), in, out)
@@ -36,4 +38,13 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 // nothing of what was said or seen.
 func took(what string, how time.Duration) {
 	fmt.Fprintf(os.Stderr, "%s  %5d ms  %s\n", time.Now().Format("2006-01-02 15:04:05"), how.Milliseconds(), what)
+}
+
+// me is the full name that their account on this computer has, or none.
+func me() string {
+	is, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return is.Name
 }
