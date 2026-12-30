@@ -78,7 +78,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Notice: req.Notice, Computer: req.Computer.shown(),
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Notice: req.Notice, OnlyAtWork: req.OnlyAtWork, Computer: req.Computer.shown(),
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -146,6 +146,8 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = pictureRule
 	case req.Notice && req.BotID == nil:
 		problem = "a notice is for one bot: bot_id must say which"
+	case req.OnlyAtWork && !req.Notice:
+		problem = "only_at_work is of a notice alone: what a person says is answered"
 	default:
 		return req, true
 	}

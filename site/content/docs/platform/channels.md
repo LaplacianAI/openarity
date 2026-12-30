@@ -301,11 +301,14 @@ agents have the words, each with its run. `answers` there is that they answer wh
 that run asked, so it has them. Any others it still has to read, and
 `message_consumed` says when it did.
 
-An app may say two more things with the words. `with` is the bot whose question on
+An app may say more with the words. `with` is the bot whose question on
 the computer they were said to: "make it Saturday" calls nobody, and two agents may
 be at work there. `notice` is that nobody says them: the app tells the bot in
 `bot_id` something it cannot know, such as that its last step was not done. The
 agent reads it, or begins with it, and it answers, stops and gives up nothing.
+`only_at_work`, beside `notice`, is that it is worth something to a run at work
+alone, such as that something is new on the screen: none begins for it. Without
+`notice` it is a 400.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.

@@ -70,6 +70,7 @@ type AgentSteer struct {
 	Session   string
 	Text      string
 	CreatedAt time.Time
+	Passing   bool
 }
 
 type AgentToolNote struct {
