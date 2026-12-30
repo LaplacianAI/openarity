@@ -272,7 +272,7 @@ func serveBots(
 	t.Helper()
 	mux := http.NewServeMux()
 	a := &fakeAuthz{allowed: true}
-	h := newHandler(discardLogger(), s, a, sec, allPlatforms(), "https://hooks.example.com", publicOnly, platform.client(), s, pairingOf(s))
+	h := newHandler(discardLogger(), s, a, sec, allPlatforms(), "https://hooks.example.com", publicOnly, platform.client(), s, pairingOf(s), nil)
 	if set != nil {
 		set(h)
 	}
@@ -610,7 +610,7 @@ func TestWhatABotsAppLacksIsToldToWhoCanFixIt(t *testing.T) {
 	s.bot(ch.ID)
 	for _, may := range []bool{true, false} {
 		mux, a := http.NewServeMux(), &fakeAuthz{allowed: may}
-		New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s)).
+		New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s), nil).
 			Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, botsPath(ch), http.NoBody)
 		rec := httptest.NewRecorder()
@@ -629,7 +629,7 @@ func TestAddingABotNeedsChannelWrite(t *testing.T) {
 	s := &fakeStore{channels: []db.Channel{ch}}
 	mux := http.NewServeMux()
 	a := &fakeAuthz{allowed: false}
-	New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s)).
+	New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s), nil).
 		Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 	do := func(method, body string) int {
 		req := httptest.NewRequestWithContext(t.Context(), method, botsPath(ch), strings.NewReader(body))

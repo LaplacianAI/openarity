@@ -147,6 +147,7 @@ apps/brain/
     servers.go         a run's MCP servers, each opened by the first call to one of its tools
     attachments.go     attachments() and read_attachment(id): a conversation's files, handed over by reference
     resolve.go         Resolving: the model client that fetches those files' bytes for each request
+    fast.go            FastFirst: the channel's fast model, asked before a run's agent at a person's computer, with the window alone; its steps stand in the transcript as the agent's, and what is no quick step is the agent's from there on
     keep.go            a tool's file kept as its conversation's attachment: reserved, sealed, its call recorded
     sendfile.go        send_file(id, caption): a conversation's file handed to its person, a file_sent event and, on a channel, a reply
     reply.go           reply(text): telling the person something mid-run, a said event and, on a channel, a step; a delegate's too, under its name

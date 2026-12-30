@@ -60,6 +60,13 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND state = 'answered' AND look = (
     ORDER BY e.seq DESC LIMIT 1)
 RETURNING done, problem;
 
+-- The model that does the quick steps for a run, before its agent is asked: its
+-- channel's, NULL for none.
+-- name: FastModelOfRun :one
+SELECT c.fast_model
+FROM runs r JOIN sessions s ON s.id = r.session_id JOIN channels c ON c.id = s.channel_id
+WHERE r.id = sqlc.arg('run_id')::uuid AND r.device_id IS NOT NULL;
+
 -- The window that came with a run's words, if one did, and whether a picture of it did.
 -- name: LookWithWords :one
 SELECT id, (picture IS NOT NULL)::bool AS pictured FROM looks WHERE run_id = sqlc.arg('run_id')::uuid AND look = '';

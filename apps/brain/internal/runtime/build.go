@@ -215,6 +215,8 @@ type Built struct {
 	takers takerSource
 	// works is the computer the run may work, nil where it has none.
 	works *computer
+	// fast is the model that is asked before the agent (fast.go), "" for none.
+	fast string
 	// behind is what goes on behind the run, nil for one that waits for each call.
 	behind *lanes
 	// memories is every memory the prompt carries.
@@ -475,6 +477,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// Not gated: it reads what its person let agents see, and what is done
 	// there waits for their yes on that computer.
 	if built.works = computerOf(b.looks, run); built.works != nil {
+		if built.fast, err = b.fastModel(ctx, run.ID); err != nil {
+			built.Close()
+			return Built{}, err
+		}
 		built.Spec.Tools = append(built.Spec.Tools, built.works.tool(func(ctx context.Context, p devicePayload) error {
 			return b.note(ctx, run.ID, l.Worker, kindDevice, p)
 		}))

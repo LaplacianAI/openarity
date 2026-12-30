@@ -102,6 +102,7 @@ func TestWhatIsLearned(t *testing.T) {
 		"a wish that begins as a no": {[]then{{"open my zibbles", []act.Home{blorp}}, {"Actually, show me the frobs", []act.Home{page}}}, "Blorp: open my zibbles"},
 		"a no after such a wish":     {[]then{{"open my zibbles", []act.Home{blorp}}, {"Actually, show me the frobs", []act.Home{{}}}, {"No, in Mail", []act.Home{{App: "Mail"}}}}, "Blorp: open my zibbles"},
 		"it names another place":     {[]then{{"open my zibbles", []act.Home{blorp}}, {"No, use Notes", []act.Home{page}}}, "Blorp: open my zibbles"},
+		"no browser was opened":      {[]then{{"open my zibbles", []act.Home{blorp}}, {"No, in the browser", []act.Home{{App: "Notes"}}}}, "Blorp: open my zibbles"},
 		"a no to nothing":            {[]then{{"no, in the browser", []act.Home{page}}}, ""},
 		"nobody knows for what":      {[]then{{"", []act.Home{page}}}, ""},
 		"nothing opened":             {[]then{{"how are you", []act.Home{{}}}}, ""},
@@ -166,7 +167,8 @@ func TestWhatOpenedByItselfIsTurnedRound(t *testing.T) {
 	homes{s}.Went(blorp, said("No, in Blorp"), 3) // which it knows, so that opens by itself
 	knows(s, "wrong again", "Blorp: open my notes, show me the zibbles")
 
-	s.leads(act.Home{App: "Notes"}, "open Notes", 0, true) // with no agent
+	s.leads(act.Home{App: "Notes"}, "open Notes", 0, true)                                          // with no agent
+	s.learnsHome(session.Step{Opened: act.Home{App: "Docs"}, Said: "show me the zibbles", Turn: 2}) // of an agent that is late
 	s.learnsHome(session.Step{Opened: page, Said: said("no, on the site"), Turn: 4})
 	knows(s, "an app was wrong", "Quux, in Chrome: open Notes | Blorp: open my notes, show me the zibbles")
 

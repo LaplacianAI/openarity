@@ -105,7 +105,7 @@ func TestOnlyAWordChangeOnASharedNumberIsChecked(t *testing.T) {
 func readPairing(t *testing.T, s *pairStore, a api.Authorizer, teamID, channel uuid.UUID) pairing {
 	t.Helper()
 	mux := http.NewServeMux()
-	New(discardLogger(), s, a, newFakeSecrets(), pairingProviders(), "", publicOnly, offline(t), nil, s).
+	New(discardLogger(), s, a, newFakeSecrets(), pairingProviders(), "", publicOnly, offline(t), nil, s, nil).
 		Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, pairingPath(teamID, channel), nil)
 	req = req.WithContext(auth.WithUser(req.Context(), memberOf(teamID, "admin")))
