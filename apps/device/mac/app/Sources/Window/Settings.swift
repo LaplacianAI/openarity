@@ -151,15 +151,21 @@ struct Ways: View {
 		Rows(title: "How much it asks you", small: "also in the menu bar") {
 			way(.ask, "Ask first", "Once for each app, and each time before something is sent, deleted or paid.")
 			Hair().padding(.leading, 44)
-			way(.auto, "Auto", "No question for an app, or to see one. It does what you told it to, sending too. It asks where you did not say so yourself, and before it pays or deletes for good.")
+			way(.auto, "Auto", "No question for an app, or to see one. It does what you told it to, sending too. It asks where you did not say so yourself, or it cannot tell who gets it, and where it sees that something pays or deletes for good. What was on your screen is then kept of every app but those you said no to.")
 			Hair().padding(.leading, 44)
 			way(.full, "Full access" + (now.way == .full ? now.ends.map { ", until \($0)" } ?? ", until you switch it off" : "…"), "It never asks, not even before it pays. A page or a mail can trick an agent, and nothing stops that then.")
 			if sure {
 				Hair()
-				Row(title: "Let agents do anything here, without a question?", text: "Passwords, Keychain and System Settings stay out of it. “Stop” ends what goes on at any time.") {
+				Row(title: "Let agents do anything here, without a question?", text: "Sending, deleting and paying too, and what they type in a terminal. Password managers, Keychain, System Settings, private windows and the apps you said no to stay out of it. “Stop” ends what goes on at any time.") {
 					Button("Cancel") { sure = false }.buttonStyle(WindowButton())
 					Button("Until I end it") { full(true) }.buttonStyle(WindowButton())
 					Button("For an hour") { full(false) }.buttonStyle(WindowButton(main: true))
+				}
+			} else if now.way == .full {
+				Hair()
+				Row(title: now.ends.map { "Agents do anything here until \($0)" } ?? "Agents do anything here until you end it", text: "They ask you nothing.") {
+					if now.until != nil { Button("Until I end it") { full(true) }.buttonStyle(WindowButton()) }
+					Button("End it now") { model.core.does(Does(.asks, text: "ask")) }.buttonStyle(WindowButton(main: true))
 				}
 			}
 		}

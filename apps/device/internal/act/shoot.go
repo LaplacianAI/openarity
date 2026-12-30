@@ -12,7 +12,8 @@ func Shoot(ctx context.Context, on Computer, app App, sees func(App) bool) (titl
 		return "", nil, p, err
 	}
 	p, err = w.picture(ctx)
-	return v.Title(), v.Names(saysMost), p, err
+	// What it shows comes first: the model is told the start of it alone.
+	return v.Title(), append(v.Texts(saysMost), v.Names(saysMost)...), p, err
 }
 
 // saysMost is how many names of a window are kept to find it by.

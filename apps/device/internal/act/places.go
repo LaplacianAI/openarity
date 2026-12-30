@@ -178,7 +178,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 	}
 	at, err := w.lands(ctx, host, before)
 	if at == host && u.RawQuery == "" { // a search is of that moment alone
-		w.opens = Home{App: w.app.Name, Address: u.String(), Called: w.pageCalled(ctx, host)}
+		w.opens = Home{App: w.app.Name, Address: Kept(u.String(), w.allSaid()), Called: w.pageCalled(ctx, host)}
 	}
 	switch {
 	case at == host:

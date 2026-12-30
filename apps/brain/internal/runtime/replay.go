@@ -37,6 +37,7 @@ type Recorded struct {
 // events are written, so the two cannot drift.
 func RecordedOf(events []db.RunEvent) ([]Recorded, error) {
 	results := map[string]toolResultPayload{}
+	behind := map[string]behindPayload{} // what came of those that went on behind the run
 	var calls []toolCallPayload
 	for _, e := range events {
 		switch e.Kind {
@@ -52,11 +53,25 @@ func RecordedOf(events []db.RunEvent) ([]Recorded, error) {
 				return nil, fmt.Errorf("reading result event %d: %w", e.Seq, err)
 			}
 			results[r.ID] = r
+		case kindBehind:
+			var b behindPayload
+			if err := json.Unmarshal(e.Payload, &b); err != nil {
+				return nil, fmt.Errorf("reading what went on behind in event %d: %w", e.Seq, err)
+			}
+			behind[b.CallID] = b
 		}
 	}
 	out := make([]Recorded, 0, len(calls))
 	for _, c := range calls {
-		if r, ok := results[c.ID]; ok {
+		r, ok := results[c.ID]
+		if b, went := behind[c.ID]; went { // it was answered with that it goes on, which is no result
+			if ok = b.State != "on" && !b.Cut; b.State == "done" {
+				r.Output, r.Error = b.Output, ""
+			} else {
+				r.Output, r.Error = "", b.Output
+			}
+		}
+		if ok {
 			out = append(out, Recorded{Name: c.Name, Arguments: c.Arguments, Output: r.Output, Error: r.Error})
 		}
 	}

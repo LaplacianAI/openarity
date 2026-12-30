@@ -164,6 +164,13 @@ because each continuation gets a fresh `MaxSteps`, so nothing else limits a run
 that is steered over and over. One `Result` comes back either way, with `Steps`
 and `Usage` summed across every turn.
 
+`Spec.Stays` keeps a run open for what is still to come. It is asked each time
+the run would end well, may wait, and says whether there is another turn, whose
+first request reads the steers and notes that came by then. Each such turn has
+`MaxSteps` of its own. `Spec.Around` is given each tool that the model calls
+itself and returns the one that runs instead. Together they let a slow call
+answer at once and its result come later, as a note.
+
 `Run` is unchanged and still the right call when you only want the answer — it
 is `Start(...).Wait()`.
 

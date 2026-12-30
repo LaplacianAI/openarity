@@ -28,6 +28,7 @@ import (
 type Shot struct {
 	ID    int
 	At    time.Time
+	Until time.Time // when it was last seen like this
 	App   string
 	Title string
 	// Says are the words in the window, as far as it has names.
@@ -58,6 +59,7 @@ type Reel struct {
 	next  int
 	shots []Shot // the oldest first
 	bytes int64
+	epoch uint64 // goes up where what is being read may not be kept any more
 }
 
 // New is an empty reel in a folder of its own. What another one left there is taken away.
@@ -95,6 +97,9 @@ func (r *Reel) Keeps(back time.Duration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keeps = back
+	if back <= 0 {
+		r.epoch++
+	}
 	return r.flush()
 }
 
@@ -107,33 +112,68 @@ func (r *Reel) On() bool {
 
 // Add keeps one more, as a JPEG.
 func (r *Reel) Add(s Shot, picture []byte) error {
+	_, err := r.add(s, picture, r.since())
+	return err
+}
+
+// since is taken before a window is read, for add. What is too old goes, also while nothing new comes.
+func (r *Reel) since() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = r.flush()
+	return r.epoch
+}
+
+// Stale has what is being read right now not kept.
+func (r *Reel) Stale() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.epoch++
+}
+
+// still is that a shot, the newest one, is how things look now. It is not where that one is gone.
+func (r *Reel) still(id int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = r.flush()
+	n := len(r.shots)
+	if n == 0 || r.shots[n-1].ID != id {
+		return false
+	}
+	r.shots[n-1].Until = r.now()
+	return true
+}
+
+// add is Add for what was read since an epoch: it gives its number, or 0 where it is not kept.
+func (r *Reel) add(s Shot, picture []byte, epoch uint64) (int, error) {
 	nonce := make([]byte, r.lock.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
-		return err
+		return 0, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.keeps <= 0 {
-		return nil
+	if r.keeps <= 0 || r.epoch != epoch {
+		return 0, nil
 	}
 	r.next++
 	s.ID, s.At = r.next, cmp.Or(s.At, r.now())
+	s.Until = s.At
 	locked := r.lock.Seal(nonce, nonce, picture, bound(s.ID))
 	if err := os.WriteFile(r.path(s.ID), locked, 0o600); err != nil {
 		_ = os.Remove(r.path(s.ID)) // half of it
-		return fmt.Errorf("keeping what was on the screen: %w", err)
+		return 0, fmt.Errorf("keeping what was on the screen: %w", err)
 	}
 	s.bytes = int64(len(locked))
 	r.bytes += s.bytes
 	r.shots = append(r.shots, s)
-	return r.flush()
+	return s.ID, r.flush()
 }
 
 // flush takes away what is too old or too much. The lock is held.
 func (r *Reel) flush() (err error) {
 	since := r.now().Add(-r.keeps)
 	for len(r.shots) > 0 {
-		if s := r.shots[0]; r.keeps > 0 && !s.At.Before(since) && len(r.shots) <= most && r.bytes <= bytesMost {
+		if s := r.shots[0]; r.keeps > 0 && !s.Until.Before(since) && len(r.shots) <= most && r.bytes <= bytesMost {
 			return err
 		}
 		err = errors.Join(err, r.drop())
@@ -155,6 +195,7 @@ func (r *Reel) drop() error {
 func (r *Reel) Forget() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.epoch++
 	for len(r.shots) > 0 {
 		err = errors.Join(err, r.drop())
 	}
@@ -189,6 +230,11 @@ func (r *Reel) Picture(id int) ([]byte, error) {
 	return picture, nil
 }
 
+// from is how far a time is from when a shot was on the screen.
+func (s Shot) from(at time.Time) time.Duration {
+	return max(s.At.Sub(at), at.Sub(s.Until), 0)
+}
+
 // Around are up to n shots that fit something somebody said: those with its words first, and then
 // those closest to a time, or the newest where that is none. No model can look at all of an hour.
 func (r *Reel) Around(said string, at time.Time, n int) []Shot {
@@ -196,7 +242,7 @@ func (r *Reel) Around(said string, at time.Time, n int) []Shot {
 	_ = r.flush()
 	all := slices.Clone(r.shots)
 	r.mu.Unlock()
-	want := words.Telling(said)
+	want := words.Telling(said) // which may be none, where all of it is when that was
 	at = cmp.Or(at, r.now())
 	fit := map[int]int{}
 	for _, s := range all {
@@ -208,7 +254,7 @@ func (r *Reel) Around(said string, at time.Time, n int) []Shot {
 		}
 	}
 	slices.SortStableFunc(all, func(a, b Shot) int {
-		return cmp.Or(fit[b.ID]-fit[a.ID], cmp.Compare(a.At.Sub(at).Abs(), b.At.Sub(at).Abs()))
+		return cmp.Or(fit[b.ID]-fit[a.ID], cmp.Compare(a.from(at), b.from(at)))
 	})
 	var out []Shot
 	for _, s := range all { // one of each window: the next second of it tells nothing more

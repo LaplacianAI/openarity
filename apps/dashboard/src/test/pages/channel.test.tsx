@@ -420,6 +420,135 @@ describe("telling senders nobody has let in", () => {
   });
 });
 
+describe("the fast model of the team's app", () => {
+  const app = { ...support, provider: "device", name: "Our app", takes_fast_model: true };
+  const agents = {
+    "GET /teams/{id}/agents": {
+      body: {
+        items: [
+          { id: "a1", name: "helper", model: { name: "big-one", max_tokens: 9 } },
+          { id: "a2", name: "other", model: { name: "big-one", max_tokens: 9 } },
+          { id: "a3", name: "small", model: { name: "quick-one", max_tokens: 9 } },
+        ],
+      },
+    },
+  };
+
+  it("starts as none, suggests what the agents use, and saves what is typed", async () => {
+    let has: string | null = null;
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...BOTS,
+      ...agents,
+      "GET /teams/{id}/channels": () => ({ body: { items: [{ ...app, fast_model: has }] } }),
+      "PATCH /teams/{id}/channels/{cid}": () => {
+        has = "quick-one";
+        return { body: { ...app, fast_model: has } };
+      },
+    });
+    at("c1", "settings");
+    expect(await screen.findByText(/your agents do every step/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Choose a fast model" }));
+    const box = await screen.findByRole("dialog", { name: "Fast model" });
+    expect(within(box).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(box).queryByRole("button", { name: "Use none" })).toBeNull();
+    await waitFor(() =>
+      expect([...box.querySelectorAll("option")].map((o) => o.value)).toEqual([
+        "big-one",
+        "quick-one",
+      ]),
+    );
+    expect(await axeProblems(box)).toEqual([]);
+    await userEvent.type(within(box).getByLabelText("Model"), " quick-one ");
+    await userEvent.click(within(box).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("quick-one")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent(seen, "PATCH")).toEqual({ fast_model: "quick-one" });
+  });
+
+  it("says why a name was not saved, and keeps what was typed", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...BOTS,
+      ...agents,
+      ...listed({ ...app, fast_model: "quick-one" }),
+      "PATCH /teams/{id}/channels/{cid}": {
+        status: 400,
+        body: '"quik" was not saved: the model endpoint answered 404 Not Found',
+      },
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Change the fast model" }));
+    const model = await screen.findByLabelText("Model");
+    await userEvent.clear(model);
+    await userEvent.type(model, "quik");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/answered 404/);
+    expect(model).toHaveValue("quik");
+  });
+
+  it("does one thing at a time while a model is asked", async () => {
+    let answers = () => {};
+    const asked = new Promise<void>((done) => {
+      answers = done;
+    });
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...BOTS,
+      ...agents,
+      ...listed({ ...app, fast_model: "quick-one" }),
+      "PATCH /teams/{id}/channels/{cid}": async () => {
+        await asked;
+        return { body: { ...app, fast_model: "big-one" } };
+      },
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Change the fast model" }));
+    const model = await screen.findByLabelText("Model");
+    await userEvent.clear(model);
+    await userEvent.type(model, "big-one{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Use none" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.type(model, "{Enter}{Escape}");
+    expect(screen.getByRole("dialog", { name: "Fast model" })).toBeInTheDocument();
+    answers();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(seen.filter((r) => r.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("is taken away with Use none", async () => {
+    let done = () => {};
+    const saved = new Promise<void>((is) => {
+      done = is;
+    });
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...BOTS,
+      ...agents,
+      ...listed({ ...app, fast_model: "quick-one" }),
+      "PATCH /teams/{id}/channels/{cid}": async () => {
+        await saved;
+        return { body: { ...app, fast_model: null } };
+      },
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Change the fast model" }));
+    await userEvent.type(await screen.findByLabelText("Model"), "-2");
+    await userEvent.click(screen.getByRole("button", { name: "Use none" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    done();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(seen, "PATCH")).toEqual({ fast_model: null });
+  });
+
+  it("is read by who may not change it, and is not there for other channels", async () => {
+    brain({ ...team([]), ...BOTS, ...listed({ ...app, fast_model: "quick-one" }) });
+    at("c1", "settings");
+    expect(await screen.findByText("quick-one")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /fast model/i })).toBeNull();
+  });
+});
+
 describe("what a conversation is sent while a run works", () => {
   const bot = { ...support, provider: "telegram", can_show_events: true, reply_mode: "final" };
 

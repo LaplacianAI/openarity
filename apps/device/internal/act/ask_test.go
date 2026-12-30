@@ -692,11 +692,15 @@ func TestWhatAQuestionTells(t *testing.T) {
 		`press "Delete my account"`:   {grave: true},
 		`press "Delete permanently"`:  {grave: true},
 		`press "Empty Trash"`:         {grave: true},
+		`press "Delete Immediately"`:  {grave: true},
+		`press "Send money"`:          {grave: true},
+		`press "Jetzt bezahlen"`:      {grave: true},
+		`press "购买"`:                  {grave: true},
 		`web "https://quux.example/"`: {opens: true},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			desk := window(act.App{Name: "Desk"}, "Desk", func() (all []screen.Item) {
-				for _, b := range []string{"Send", "Delete", "Pay now", "Buy", "Delete my account", "Delete permanently", "Empty Trash"} {
+				for _, b := range []string{"Send", "Delete", "Pay now", "Buy", "Delete my account", "Delete permanently", "Empty Trash", "Delete Immediately", "Send money", "Jetzt bezahlen", "购买"} {
 					all = append(all, item(0, screen.Button, b))
 				}
 				return all
@@ -711,6 +715,100 @@ func TestWhatAQuestionTells(t *testing.T) {
 			if len(got) != 1 || got[0].Said != "look at this" || got[0].Grave != c.grave || got[0].Opens != c.opens {
 				t.Errorf("%s: they are asked %+v", step, got)
 			}
+		})
+	}
+}
+
+// asking is a person who writes down each question they are asked, and says yes.
+func asking(all *[]act.Question) *person {
+	return &person{answers: slices.Repeat([]func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+		*all = append(*all, q)
+		return act.Answer{Yes: true, Of: q}
+	}}, 9)}
+}
+
+// Where a window takes money, or says that what comes does not come back, a plain button does that,
+// and so do keys.
+func TestWhatAWindowMakesOfAPlainButton(t *testing.T) {
+	t.Parallel()
+	files := act.App{Name: "Files", Kind: act.Files}
+	for name, c := range map[string]struct {
+		app   act.App
+		says  screen.Item
+		step  string
+		grave bool
+	}{
+		"a card is asked for":            {act.App{Name: "Desk"}, item(0, screen.Field, "Card number"), `press "Confirm"`, true},
+		"and by keys":                    {act.App{Name: "Desk"}, item(0, screen.Field, "Card number"), `key "return"`, true},
+		"in another language":            {act.App{Name: "Desk"}, item(0, screen.Field, "Kartennummer"), `press "Confirm"`, true},
+		"it does not come back":          {act.App{Name: "Desk"}, item(0, screen.Text, "This can’t be undone."), `press "Confirm"`, true},
+		"nothing of the like":            {act.App{Name: "Desk"}, item(0, screen.Text, "Friday at noon"), `press "Confirm"`, false},
+		"what somebody wrote":            {act.App{Name: "Desk"}, item(0, screen.Text, "I lost my card number "+strings.Repeat("and more ", 20)), `press "Confirm"`, false},
+		"files are deleted past the bin": {files, item(0, screen.Text, "Friday"), `key "option+cmd+delete"`, true},
+		"files go to the bin":            {files, item(0, screen.Text, "Friday"), `key "cmd+delete"`, false},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			desk := window(c.app, "Desk", func() []screen.Item { return []screen.Item{c.says, item(0, screen.Button, "Confirm")} })
+			desk.Go = func(string) {}
+			var got []act.Question
+			run(t, pretend.New(desk), asking(&got), nil, desk.App, "look at this", c.step)
+			if len(got) != 1 || got[0].Grave != c.grave {
+				t.Errorf("%s: they are asked %+v", name, got)
+			}
+		})
+	}
+}
+
+// Whoever decides without them goes by what they said since the last deed like it: one “send it” is
+// for one mail to somebody. A no takes back what was before it, and what an ear may have made up of
+// the window counts for nothing.
+func TestWhatTheySaidIsForOneDeed(t *testing.T) {
+	t.Parallel()
+	send := []string{`press "Priya Nair, Friday"`, `press "Reply"`, `type "Message" "Fine."`, `press "Send"`}
+	for name, c := range map[string]struct {
+		said []string // each before the mail is sent, one more time
+		echo string
+		want []string
+	}{
+		"once":                   {[]string{"tell Priya fine"}, "", []string{"tell Priya fine"}},
+		"twice for one word":     {[]string{"tell Priya fine", ""}, "", []string{"tell Priya fine", ""}},
+		"once more":              {[]string{"tell Priya fine", "and again"}, "", []string{"tell Priya fine", "and again"}},
+		"the whole of it by now": {[]string{"tell Priya fine", "Tell Priya fine and then open Files"}, "", []string{"tell Priya fine", "and then open files"}},
+		"a no":                   {[]string{"tell Priya fine", "one more|wait, not yet"}, "", []string{"tell Priya fine", "wait, not yet"}},
+		"and what is on show":    {[]string{"write to Priya|Send"}, "Send", []string{"write to Priya"}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			mail := inbox()
+			on := pretend.New(&mail.Program)
+			var got []act.Question
+			var w *act.Worker
+			for i, all := range c.said {
+				for n, said := range strings.Split(all, "|") {
+					switch {
+					case i == 0 && n == 0:
+						w = act.New(on, asking(&got), nil, mail.App, said)
+					case said != "":
+						w.Hears(said)
+					}
+					if said == c.echo {
+						w.Echoes(said)
+					}
+				}
+				if i == 1 { // it goes on in another run
+					next := act.New(on, asking(&got), nil, mail.App, "what this computer says")
+					next.GoesOn(w.Account())
+					w = next
+				}
+				w.Run(t.Context(), screen.List{}, steps(send...), nil)
+			}
+			var had []string
+			for _, q := range got {
+				had = append(had, q.Said)
+				if !q.Sends || !slices.Equal(q.Whom, []string{"Priya Nair"}) {
+					t.Errorf("%s: it goes to %q, and to someone: %v", name, q.Whom, q.Sends)
+				}
+			}
+			equal(t, name, had, c.want)
 		})
 	}
 }

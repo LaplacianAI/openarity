@@ -145,7 +145,7 @@ func TestItTakesNoMoreThanItMay(t *testing.T) {
 	}
 	r.shots = append(make([]Shot, most, most+1), r.shots...)
 	for i := range r.shots {
-		r.shots[i].At = r.now()
+		r.shots[i].At, r.shots[i].Until = r.now(), r.now()
 	}
 	if n, _ := r.Has(); n != most {
 		t.Errorf("%d are left, want %d", n, most)

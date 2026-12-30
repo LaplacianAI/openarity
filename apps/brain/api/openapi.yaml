@@ -584,7 +584,9 @@ paths:
       description: |
         Whichever of their devices began it. A queued or waiting run is over
         at once; one at work is asked to stop, and ends in about a second, or
-        within 15 where a schedule or a watcher began it.
+        within 15 where a schedule or a watcher began it. With `behind` only
+        that piece of what goes on behind it stops, and a 409 is that it is
+        over already.
       security:
         - deviceKey: []
       requestBody:
@@ -1130,10 +1132,10 @@ paths:
     patch:
       operationId: updateChannel
       tags: [channels]
-      summary: Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+      summary: Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
       description: |
         Requires `channel:write` in this team. Send any of `name`,
-        `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+        `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
         `answers_in` and `trigger_word`; what is not sent is left as it is.
 
         `name` renames the channel by the rules it was connected with:
@@ -1218,7 +1220,8 @@ paths:
             `events`, `answers_in` or `trigger_word` was sent on a channel
             whose provider has no bots (`custom`, `dashboard`), `agent_id`
             is not an agent of this team or was sent for the dashboard
-            channel, which names none, or `name` is empty, too long, or was
+            channel, which names none, `fast_model` was sent for a channel
+            without computers or names a model the gateway refuses, or `name` is empty, too long, or was
             sent for the dashboard channel.
           content:
             text/plain:
@@ -1237,6 +1240,15 @@ paths:
               schema:
                 type: string
                 examples: ["this channel's number is linked to shrijeeth-personal too, so it needs a trigger word: each channel answers only messages that hold its word"]
+        "502":
+          description: |
+            The model that `fast_model` names, or the gateway before it, did
+            not answer in time, so nothing was changed.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["\"claude-haiku-5-5\" was not saved: it did not answer within 10s"]
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -7589,7 +7601,7 @@ components:
 
     Channel:
       type: object
-      required: [id, team_id, provider, name, can_reply, takes_reply_url, can_notify, notify_strangers, can_show_events, reply_mode, can_pair, answers_in, can_trigger_word, trigger_word]
+      required: [id, team_id, provider, name, can_reply, takes_reply_url, can_notify, notify_strangers, can_show_events, reply_mode, can_pair, answers_in, can_trigger_word, trigger_word, takes_fast_model, fast_model]
       properties:
         id:
           type: string
@@ -7693,6 +7705,21 @@ components:
           type: string
           nullable: true
           description: The word a message must hold to ask the channel (see `TriggerWord`); null is none.
+        takes_fast_model:
+          type: boolean
+          description: |
+            Whether the channel has computers to work, as the team's app
+            (`device`) has. Offer `fast_model` only when this is true; it is
+            refused otherwise.
+        fast_model:
+          type: string
+          nullable: true
+          description: |
+            The model that does the quick steps on people's computers, as
+            the model gateway names it: it is asked before the agent, with
+            the window and what they said alone, and hands on what it is not
+            sure of. Null is none, and the agent does all of it.
+          examples: ["claude-haiku-5-5"]
         reply_url:
           type: string
           format: uri
@@ -7940,6 +7967,16 @@ components:
             `TriggerWord`); "" takes it away. On a number other channels link
             too, it cannot be taken away, nor be a word one message could hold
             with another channel's on that number: 409, naming that channel.
+        fast_model:
+          type: string
+          maxLength: 200
+          nullable: true
+          description: |
+            The model that does the quick steps on people's computers, as
+            the model gateway names it; null or an empty string takes it
+            away. The model is asked one small question first, and a name it
+            does not answer to is refused (400), as is any on a channel
+            whose `takes_fast_model` is false.
         agent_id:
           type: string
           format: uuid
@@ -8478,6 +8515,14 @@ components:
         run_id:
           type: string
           format: uuid
+        behind:
+          type: integer
+          format: int32
+          minimum: 1
+          description: |
+            Stop only this piece of what goes on behind the run, by the number
+            its `behind` event gives, and leave the run. What was done of it by
+            then stays done.
 
     PendingSender:
       type: object

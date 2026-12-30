@@ -35,6 +35,9 @@ func Traits(path string) (browses, silent bool) {
 // Kind is what an app is by the name macOS has for it, and by where it lies.
 func Kind(id, path string) act.AppKind { return New().kind(id, path) }
 
+// Front is what an app in front with this number and name for macOS is taken for.
+func Front(pid int, id string) act.AppKind { return New().kindOf(pid, id, "") }
+
 // CutShort is what is said of a reading that is not all of a window.
 func CutShort() error {
 	r := &reading{}

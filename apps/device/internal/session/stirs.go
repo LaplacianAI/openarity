@@ -10,58 +10,66 @@ import (
 // Stir is something new on the screen while agents work: a window that popped up, an error, or what
 // the person did in between.
 type Stir struct {
-	App, Title string
-	Screen     string // the window, as an agent reads it
-	Picture    []byte // and as it looks, a JPEG, or none
+	At   time.Time // when that was seen
+	Told func()    // that its agent has it, if set
 }
 
 const (
 	// settled is how long after a step of an agent's own what changes is still of that.
 	settled = 2 * time.Second
-	// stirsEach is how often agents are told at most: each time costs them a picture.
+	// stirsEach is how often agents are told at most: each time costs them a look.
 	stirsEach = 5 * time.Second
-	stirred   = "[From this computer] (Nobody says this. Something new is on their screen while you work, and it is shown here. Take it into account, and go on with what they asked. If it changes nothing, do not speak of it.)"
+	// isNew says nothing of what is there, which somebody else may have written: a look shows it, by
+	// all the rules of one.
+	isNew = "[From this computer] (Nobody says this. Something new is on their screen while you work. Look before you do the next step there, take it into account, and go on with what they asked. If it changes nothing, do not speak of it.)"
 )
 
 // Stirs tells the agent that is at work of something new on the screen, if it matters for what the
-// person asked, as matters has it. Nobody is told while no agent works here, of what an agent did
-// itself, or too often. It returns once that was said, and is whether it was.
-func (s *Session) Stirs(ctx context.Context, is Stir, matters func(ctx context.Context, asked string) bool) bool {
-	j, bot := s.atWorkHere()
-	if j == nil || !matters(ctx, j.from.theirs) {
-		return false
+// person asked, as matters has it. Nobody is told while no agent works here, of what was done here
+// itself, or too often. It returns once that run is done, or it was not said.
+func (s *Session) Stirs(ctx context.Context, is Stir, matters func(ctx context.Context, asked string) bool) {
+	j, _, asked := s.toTell(is.At, false)
+	if j == nil || !matters(ctx, asked) {
+		return
 	}
-	if again, _ := s.atWorkHere(); again != j { // it is done by now, or did something itself
-		return false
+	again, bot, _ := s.toTell(is.At, true)
+	if again != j { // it is done by now, or did something itself
+		return
 	}
-	s.mu.Lock()
-	s.stirred = time.Now()
-	s.mu.Unlock()
-	w := &words{key: agents.NewKey(), text: stirred, ours: true, bot: bot, new: &is}
-	if !s.lifts(w, j) {
-		return false
+	if w := (&words{key: agents.NewKey(), text: isNew, ours: true, bot: bot, stir: &is}); s.lifts(w, j) {
+		_ = s.sends(ctx, w) // it looks by itself sooner or later
 	}
-	return s.sends(ctx, w) == nil && !w.lost
 }
 
-// atWorkHere is the one agent that works here and is to be told, or none.
-func (s *Session) atWorkHere() (at *job, bot string) {
+// toTell is the one agent that works here and is to be told of something that was seen then, or none,
+// and what it was asked. takes has the next one wait, as this one is told now.
+func (s *Session) toTell(at time.Time, takes bool) (j *job, bot, asked string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.leave || time.Since(s.stirred) < stirsEach || time.Since(s.stepped) < settled || len(s.aloft) > 0 {
-		return nil, ""
+	if !s.leave || time.Since(s.stirred) < stirsEach || at.Before(s.stepped.Add(settled)) || len(s.aloft) > 0 {
+		return nil, "", ""
 	}
-	for _, j := range s.jobs {
+	for _, one := range s.jobs {
 		switch {
-		case j.ended || j.last || j.bot == "" || j.from.ours:
-		case j.busy || len(j.asks) > 0 || at != nil: // at it, or two of them: nobody knows whose it is
-			return nil, ""
+		case one.ended || one.last:
+		case one.busy || len(one.asks) > 0 || j != nil: // at it, or two of them: nobody knows whose it is
+			return nil, "", ""
 		default:
-			at = j
+			j = one
 		}
 	}
-	if at == nil {
-		return nil, ""
+	if j == nil || j.bot == "" || j.wish == "" {
+		return nil, "", ""
 	}
-	return at, at.bot
+	if takes {
+		s.stirred = time.Now()
+	}
+	return j, j.bot, j.wish
+}
+
+// steps notes that something was done here just now.
+func (s *Session) steps() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stepped = time.Now()
 }

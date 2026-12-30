@@ -29,7 +29,7 @@ func Link(ctx context.Context, on System, server, version string, opened func(pa
 // link waits until they say which server their team is on, and links this computer to it.
 // Another server, or the same again as when they closed the page, comes in place of it.
 func (s *Shell) link(ctx context.Context) {
-	s.change(func() {})
+	s.change(func() { s.early = false })
 	var address string
 	select {
 	case <-ctx.Done():

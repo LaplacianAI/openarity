@@ -3290,6 +3290,15 @@ type Channel struct {
 	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -3342,6 +3351,11 @@ type Channel struct {
 	//
 	// Examples: https://support.example.com/openarity/replies
 	ReplyURL *string `json:"reply_url,omitempty" yaml:"reply_url,omitempty"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -3726,6 +3740,15 @@ type CreatedChannel struct {
 	// `hook_url` with `signing_secret`.
 	Connected bool `json:"connected" yaml:"connected"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -3790,6 +3813,11 @@ type CreatedChannel struct {
 	//
 	// Examples: oawh_EXAMPLE-NOT-A-REAL-SECRET
 	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -4564,6 +4592,15 @@ type ListedChannel struct {
 	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -4622,6 +4659,11 @@ type ListedChannel struct {
 
 	// Sessions24H Its sessions with a message in the last 24 hours, on the brain's clock
 	Sessions24H int64 `json:"sessions_24h" yaml:"sessions_24h"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -6539,7 +6581,11 @@ type SkillUpload struct {
 
 // StopOnDeviceRequest defines model for StopOnDeviceRequest.
 type StopOnDeviceRequest struct {
-	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+	// Behind Stop only this piece of what goes on behind the run, by the number
+	// its `behind` event gives, and leave the run. What was done of it by
+	// then stays done.
+	Behind *int32             `json:"behind,omitempty" yaml:"behind,omitempty"`
+	RunID  openapi_types.UUID `json:"run_id" yaml:"run_id"`
 }
 
 // Team defines model for Team.
@@ -6951,6 +6997,13 @@ type UpdateChannelRequest struct {
 	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
+
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it; null or an empty string takes it
+	// away. The model is asked one small question first, and a name it
+	// does not answer to is refused (400), as is any on a channel
+	// whose `takes_fast_model` is false.
+	FastModel *string `json:"fast_model,omitempty" yaml:"fast_model,omitempty"`
 
 	// Name A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
@@ -8620,7 +8673,9 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8631,7 +8686,9 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9106,10 +9163,10 @@ type ClientInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -9178,10 +9235,10 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -12341,7 +12398,9 @@ func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, bod
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12362,7 +12421,9 @@ func (c *Client) StopRunOnDeviceWithBody(ctx context.Context, contentType string
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13207,10 +13268,10 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 	return c.Client.Do(req)
 }
 
-// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -13289,10 +13350,10 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 	return c.Client.Do(req)
 }
 
-// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -26438,7 +26499,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26449,7 +26512,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26960,10 +27025,10 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteChannelResponse, error)
 
-	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -27032,10 +27097,10 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
 
-	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -37746,7 +37811,9 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, param
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37763,7 +37830,9 @@ func (c *ClientWithResponses) StopRunOnDeviceWithBodyWithResponse(ctx context.Co
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -38496,10 +38565,10 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 	return ParseDeleteChannelResponse(rsp)
 }
 
-// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -38574,10 +38643,10 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 	return ParseUpdateChannelResponse(rsp)
 }
 
-// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:

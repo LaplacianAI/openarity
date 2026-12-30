@@ -21,8 +21,15 @@ func TestWhatWasBefore(t *testing.T) {
 		"Go back to the page with the prices":        some,
 		"I just saw a phone number":                  some,
 		"what did it say earlier":                    some,
+		"what was on there twenty five minutes ago":  25 * time.Minute,
+		"the error from six minutes ago":             6 * time.Minute,
+		"what was that 1.5 hours ago":                90 * time.Minute,
+		"what was that forty-two seconds ago":        42 * time.Second,
+		"what did the previous window say":           some,
 
 		"what does this say":               0,
+		"click the previous button":        0,
+		"play the previous song":           0,
 		"open my notes":                    0,
 		"remind me in ten minutes":         0,
 		"the meeting takes twenty minutes": 0,
@@ -37,6 +44,15 @@ func TestWhatWasBefore(t *testing.T) {
 			t.Errorf("%q: %v, %v", said, at, is)
 		case want > 0 && (!is || now.Sub(at) != want):
 			t.Errorf("%q was %s ago, want %s (%v)", said, now.Sub(at), want, is)
+		}
+	}
+}
+
+func TestWhatTheySpeakOfIsNotWhen(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]string{"the error from six minutes ago": "the error from", "five minutes ago": "", "what was that number earlier": "number"} {
+		if got := Seen(said); got != want {
+			t.Errorf("of %q it is %q, want %q", said, got, want)
 		}
 	}
 }

@@ -170,6 +170,7 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 	if err != nil {
 		return Result{}, err
 	}
+	spec = spec.around()
 
 	client, err := r.clientFor(endpoint)
 	if err != nil {
@@ -194,16 +195,16 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 		sending = &savingClient{inner: sending, session: spec.Session, splice: splice, calls: spec.SaveCalls}
 	}
 
-	steered := &steeringClient{
+	steering := &steeringClient{
 		inner:   sending,
 		box:     box,
 		session: spec.Session,
 		emit:    func(e Event) { emit(ctx, events, e) },
 	}
 
-	var beneath ModelClient = steered
+	var beneath ModelClient = steering
 	if spec.OutputSchema != nil && !spec.Parser {
-		beneath = &outputClient{inner: steered, schema: spec.OutputSchema}
+		beneath = &outputClient{inner: steering, schema: spec.OutputSchema}
 	}
 
 	counter = &countingClient{inner: beneath}
@@ -215,7 +216,7 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 	}
 
 	var result Result
-	for turn := 0; ; turn++ {
+	for steered := 0; ; {
 		this, err := pattern.Run(ctx, Input{
 			Spec:     spec,
 			Messages: msgs,
@@ -237,15 +238,29 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 		if err != nil {
 			return result, err
 		}
-		if turn >= spec.SteerContinuations {
+		var pending []string
+		if steered < spec.SteerContinuations {
+			pending = box.restart()
+		}
+		if len(pending) > 0 {
+			steered++
+			msgs = append(slices.Clone(held), steerMessages(pending)...)
+			continue
+		}
+		if spec.Stays == nil {
 			return r.finish(ctx, spec, counter, result)
 		}
-
-		pending := box.restart()
-		if len(pending) == 0 {
+		stays, err := spec.Stays(ctx, result)
+		if err != nil {
+			return result, err
+		}
+		if !stays {
 			return r.finish(ctx, spec, counter, result)
 		}
-		msgs = append(slices.Clone(held), steerMessages(pending)...)
+		// What was carried is in held by now; what came since is kept for the
+		// next turn's first request.
+		box.settled()
+		msgs = held
 	}
 }
 

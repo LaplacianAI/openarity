@@ -66,7 +66,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 		all.image = NSImage(systemSymbolName: now.way == .full ? "exclamationmark.shield" : "hand.raised", accessibilityDescription: nil)
 		let sub = NSMenu()
 		sub.autoenablesItems = false
-		for (title, does, on) in [("Ask first", #selector(asksFirst), now.way == .ask), ("Auto", #selector(asksAuto), now.way == .auto), ("Full access…", #selector(settings), now.way == .full)] {
+		for (title, does, on) in [("Ask first", #selector(asksFirst), now.way == .ask), ("Auto", #selector(asksAuto), now.way == .auto), ("Full access…", #selector(full), now.way == .full)] {
 			let e = NSMenuItem(title: title, action: does, keyEquivalent: "")
 			e.target = self
 			e.state = on ? .on : .off
@@ -89,6 +89,10 @@ public final class Menu: NSObject, NSMenuDelegate {
 	@objc private func mutes() { model.mutes() }
 	@objc private func starts() { model.opensStart() }
 	@objc private func settings() { model.opensSettings() }
+	@objc private func full() {
+		model.page = .apps
+		model.opensSettings()
+	}
 	@objc private func quits() { quit() }
 	@objc private func asksFirst() { model.core.does(Does(.asks, text: "ask")) }
 	@objc private func asksAuto() { model.core.does(Does(.asks, text: "auto")) }
