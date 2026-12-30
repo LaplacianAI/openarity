@@ -834,6 +834,19 @@ type Run struct {
 	DeviceID          *uuid.UUID
 }
 
+type RunBehind struct {
+	RunID   uuid.UUID
+	N       int32
+	CallID  string
+	Tool    string
+	BeganAt time.Time
+	StopAt  *time.Time
+	EndedAt *time.Time
+	State   *string
+	Output  string
+	ToldAt  *time.Time
+}
+
 type RunDigest struct {
 	RunID        uuid.UUID
 	AgentID      uuid.UUID

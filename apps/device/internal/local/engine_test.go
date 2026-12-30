@@ -80,7 +80,10 @@ func engine(socket, how string) {
 			_, _ = io.WriteString(w, `{"segments":[{"te`)
 		default:
 			text := fmt.Sprintf("in %s at %s and %s as %s over %s, told %s: %d bytes at %d", is("language"), is("temperature"), is("temperature_inc"),
-				is("response_format"), is("audio_ctx"), is("prompt"), head.Size, binary.LittleEndian.Uint32(sound[24:]))
+				is("response_format"), is("audio_ctx"), strings.NewReplacer(". ", " + ", ", ", " + ", ".", "").Replace(is("prompt")), head.Size, binary.LittleEndian.Uint32(sound[24:]))
+			if strings.Contains(is("prompt"), "Echo") { // it says what it was told, as where nobody talks
+				text = is("prompt")
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"segments": []map[string]any{{"text": text}}})
 		}
 	})
