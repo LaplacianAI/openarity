@@ -16,6 +16,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
+	spoken "github.com/LaplacianAI/openarity/apps/device/internal/words"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -113,6 +114,7 @@ type Session struct {
 	jobs  map[string]*job   // by the run each is of, until that is over
 	hands *job              // the one whose step is done now
 	knows *act.Worker       // the first there was, which all share what they know of the screen with
+	named []string          // what whoever listens was told last (Names)
 	finds bool              // whether a stream finds out where the chat is
 	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 	order *order            // what came after what
@@ -174,9 +176,12 @@ type words struct {
 	app    act.App
 	list   screen.List // that window's, if it went along
 	saw    *act.Worker // and who took its picture, if one did
-	ready  *Ready      // the window read as they began to say it, or none
-	opened string      // what of theirs this computer opened for it, as they call it
-	stir   *Stir       // that something is new on the screen, where this computer says that
+	echo   bool        // whether it only names what stands in the window (act.Worker.Echoes)
+	// after is the work that this goes on with, where this computer says that itself.
+	after  *act.Account
+	ready  *Ready // the window read as they began to say it, or none
+	opened string // what of theirs this computer opened for it, as they call it
+	stir   *Stir  // that something is new on the screen, where this computer says that
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
@@ -238,7 +243,7 @@ func (s *Session) Say(ctx context.Context, text string) error {
 
 // says is Say under a key, and in an app: the one in front, where it is none.
 func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool, with ...*Ready) error {
-	w := &words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in, ready: one(with)}
+	w := &words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in, ready: one(with), echo: aloud && s.echoes(text)}
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -271,7 +276,7 @@ type Talk struct {
 // does. What they say from now on comes after that, whenever it is called. with is what
 // Readies gave as they began.
 func (s *Session) Begin(first string, with ...*Ready) (*Talk, func(context.Context) error) {
-	w := &words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), ready: one(with)}
+	w := &words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), ready: one(with), echo: s.echoes(first)}
 	s.lifts(w, nil)
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
@@ -279,7 +284,7 @@ func (s *Session) Begin(first string, with ...*Ready) (*Talk, func(context.Conte
 // End says the rest of it, now that the whole is known, and returns as Say does. The first
 // words may have reached nobody. Then all of it goes out, as the rest alone makes no sense.
 func (t *Talk) End(ctx context.Context, rest, whole string) error {
-	w := &words{key: agents.NewKey(), text: rest, theirs: whole, said: time.Now(), here: understand.Here(rest), on: t.first}
+	w := &words{key: agents.NewKey(), text: rest, theirs: whole, said: time.Now(), here: understand.Here(rest), on: t.first, echo: t.s.echoes(whole)}
 	t.s.lifts(w, nil)
 	return t.s.goesOut(ctx, w)
 }
@@ -410,8 +415,30 @@ func (s *Session) Names(ctx context.Context, most int) []string {
 		return nil
 	}
 	names, _ := act.New(s.on, onlooker{s.who}, s.judge, app, "").Names(ctx, most)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.named = names
 	return names
 }
+
+// echoes is whether something they said is no more than names that whoever listens was told.
+func (s *Session) echoes(said string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	some := false
+	for part := range strings.FieldsFuncSeq(said, func(r rune) bool { return strings.ContainsRune(".,;?!\n", r) }) {
+		if part = spelled(part); part == "" {
+			continue
+		}
+		if some = slices.ContainsFunc(s.named, func(n string) bool { return spelled(n) == part }); !some {
+			return false
+		}
+	}
+	return some
+}
+
+// spelled is a text by its words alone.
+func spelled(s string) string { return strings.Join(spoken.Of(s), " ") }
 
 // shown is a window as an agent is told it, and its picture, if there is one.
 func shown(sight act.Sight) (window string, picture []byte) {
@@ -695,7 +722,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				// One that nobody here asked: it was handed the work.
 				from := words{}
 				if w != nil {
-					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn()}
+					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn(), echo: w.echo, after: w.after}
 				}
 				j = s.begin(e.RunID, e.Agent, from)
 				s.settles(ctx, did)

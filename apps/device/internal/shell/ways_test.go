@@ -2,7 +2,11 @@ package shell
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -12,11 +16,11 @@ import (
 // How much they are asked, by the way they chose. An app they said no to stays out in each of them.
 func TestTheWaysOfAsking(t *testing.T) {
 	t.Parallel()
-	send := act.Question{Text: "“Friday works.” Send it to Dana?", Yes: "Send", To: "Dana", Holds: "Friday works.", Files: []string{"plan.pdf"}, Said: "tell Dana Friday works"}
-	pay, seen := send, send
-	pay.Grave, seen.Spot = true, []byte("a picture")
+	send := act.Question{Text: "“Friday works.” Send it to Dana?", Yes: "Send", To: "Cc Dana", Whom: []string{"Dana"}, Sends: true, Holds: "Friday works.", Files: []string{"plan.pdf"}, Set: []string{"Everyone: on"}, Said: "tell Dana Friday works"}
+	pay, seen, nobody, button := send, send, send, send
+	pay.Grave, seen.Spot, nobody.Whom = true, []byte("a picture"), nil
+	button.Whom, button.Sends = nil, false
 	site := act.Question{Yes: "Open", Holds: "quux.example/board", Opens: true}
-	leaks := act.Question{Yes: "Open", Holds: "quux.example/?said=the+rent+is+due", Opens: true}
 	for name, c := range map[string]struct {
 		way  Way
 		told bool // they said so
@@ -28,8 +32,9 @@ func TestTheWaysOfAsking(t *testing.T) {
 		"auto, and they did not":                {WayAuto, false, send, false},
 		"auto, and it pays":                     {WayAuto, true, pay, false},
 		"auto, and it is known by its picture":  {WayAuto, true, seen, false},
-		"auto, and a site is opened":            {WayAuto, false, site, true},
-		"auto, and a site is told something":    {WayAuto, false, leaks, false},
+		"auto, and a site is opened":            {WayAuto, true, site, false},
+		"auto, and nobody sees who gets it":     {WayAuto, true, nobody, false},
+		"auto, and it goes to nobody":           {WayAuto, true, button, true},
 		"full, and nobody said so":              {WayFull, false, send, true},
 		"full, and it pays":                     {WayFull, false, pay, true},
 		"asked first, and a site is opened too": {WayAsk, true, site, false},
@@ -42,7 +47,7 @@ func TestTheWaysOfAsking(t *testing.T) {
 		if got := p.goesAhead(t.Context(), c.q); got != c.want {
 			t.Errorf("%s: it goes ahead: %v", name, got)
 		}
-		if said != "" && (said != send.Said || deed.Text != send.Text || deed.To != "Dana" || deed.Holds != send.Holds || len(deed.Files) != 1) {
+		if said != "" && (said != send.Said || deed.Text != send.Text || !slices.Equal(deed.To, c.q.Whom) || deed.Holds != send.Holds || len(deed.Files) != 1 || len(deed.Set) != 1) {
 			t.Errorf("%s: it is asked whether %q asks for %+v", name, said, deed)
 		}
 		new, no := act.App{Name: "Blorp"}, act.App{Name: "Diary"}
@@ -108,6 +113,53 @@ func TestFullAccessEnds(t *testing.T) {
 	is("for good", now.Add(1000*time.Hour), WayFull)
 	set(WayAsk, time.Time{})
 	is("asked again", now, WayAsk)
+	set(WayAuto, time.Time{})
+	set(WayFull, now.Add(time.Hour))
+	if err := c.asksAgain(); err != nil {
+		t.Fatal(err)
+	}
+	is("linked to nobody", now, WayAsk)
+	c.goFor("one")
+	set(WayFull, time.Time{})
+	if c.goFor("one"); true {
+		is("the same team", now, WayFull)
+	}
+	c.goFor("another")
+	if got, _ := c.way(now); got != WayAsk {
+		t.Errorf("another team's agents have %s", got)
+	}
+}
+
+// A computer that slept has a clock that stood still. It is the one on the wall that counts.
+func TestFullAccessEndsThoughItSlept(t *testing.T) {
+	t.Parallel()
+	c, now := loadChoices(""), time.Now()
+	if err := c.setWay(WayFull, now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if c.Until != c.Until.Round(0) {
+		t.Error("it is kept by the clock that stands still")
+	}
+}
+
+// Where it ends by itself that is on show, also if this app was started anew meanwhile.
+func TestItShowsThatFullAccessEnded(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		folder := t.TempDir()
+		s := New(Options{System: &dana{}, Hands: desk(), Folder: folder, Show: func(Shows) {}})
+		s.asksBy("full", false)
+		time.Sleep(30 * time.Minute)
+		next := New(Options{System: &dana{}, Hands: desk(), Folder: folder, Show: func(Shows) {}})
+		way := func(s *Shell) Way { s.mu.Lock(); defer s.mu.Unlock(); return s.now.Asks.Way }
+		if way(s) != WayFull || way(next) != WayFull {
+			t.Errorf("after half an hour it is %s, and %s", way(s), way(next))
+		}
+		time.Sleep(31 * time.Minute)
+		if way(s) != WayAsk || way(next) != WayAsk {
+			t.Errorf("after an hour it is %s, and %s", way(s), way(next))
+		}
+	})
 }
 
 // They choose it in the window. What is no way changes nothing.
@@ -133,4 +185,17 @@ func TestTheyChooseHowMuchTheyAreAsked(t *testing.T) {
 	if s.now.Asks != (Asks{Way: WayFull}) {
 		t.Errorf("for good it is %+v", s.now.Asks)
 	}
+}
+
+// That one team's agents ask nothing is nothing to another's: once this computer is linked to that,
+// they are asked as at first, and see so.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnotherTeamAsksAsAtFirst(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "choices.json"), []byte(`{"apps":{},"for":"https://other.example Other","way":"full"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := starts(t, newTeam(t, func(*run) {}), func(o *Options) { o.Folder = folder })
+	a.until("they are asked", func(now Shows) bool { return now.Linked != nil && now.Asks.Way == WayAsk })
 }

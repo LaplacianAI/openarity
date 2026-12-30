@@ -49,11 +49,15 @@ How much it asks you is yours to choose, in the settings or in the menu bar:
 - **Ask first:** once for each app, and each time before something is sent, deleted or paid. It
   begins so.
 - **Auto:** no question for an app, or to see one. What you told it to do is done, sending too. It asks
-  where you did not say so yourself, and before it pays or deletes for good.
+  where you did not say so yourself: you name who gets it in full, and what you said is good for one
+  message to them. It asks too where it sees that something pays or deletes for good, which it knows
+  by the words on the button and in the window, and before a web address that you did not name.
 - **Full access:** it never asks, for an hour or until you end it. The edge of the bubble is red all that
   time. A page or a mail can trick an agent, and nothing stops that then.
 
-Password managers, Keychain, System Settings and private windows stay out of all three.
+Password managers, Keychain, System Settings, private windows and Openarity itself stay out of all
+three, and so does an app that you said no to. Another team's agents begin with Ask first. With Auto
+and Full access what was on your screen is kept of every other app too.
 
 What is in the window in front of you goes to your team’s agent with every request you speak, for
 apps that agents may use only: it is read on your Mac as you begin to talk, so that your agent does

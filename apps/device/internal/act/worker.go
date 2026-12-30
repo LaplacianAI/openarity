@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -67,6 +68,8 @@ type Worker struct {
 	app   App
 	may   map[string]bool // by name, the apps the person was asked about for this request
 	said  []string        // everything the person said for it
+	echo  []string        // what of it only names what is on the screen (Echoes)
+	gave  map[string]int  // how much of it was said by the time a deed was done, by whom that is for
 	aloud bool            // whether they said what they answered last, and did not type it
 	typed []typed         // the fields typed in, a field once, the last one last
 	asked []string        // the words they agreed to have looked up on the web
@@ -105,6 +108,54 @@ func (w *Worker) Saw(with *Worker) {
 func (w *Worker) Hears(said string) { w.said = append(w.said, said) }
 
 func (w *Worker) allSaid() string { return strings.Join(w.said, " ") }
+
+// Echoes is that something they said is no more than what an ear was told is on the screen. Where
+// nobody talks it may hear just that, so no deed is done for it unasked.
+func (w *Worker) Echoes(said string) { w.echo = append(w.echo, said) }
+
+// Account is what they said for a request, and what was done for that already.
+type Account struct {
+	said, echo []string
+	gave       map[string]int
+}
+
+// Account is that as it is now.
+func (w *Worker) Account() *Account {
+	return &Account{slices.Clone(w.said), slices.Clone(w.echo), maps.Clone(w.gave)}
+}
+
+// GoesOn has it go on from there.
+func (w *Worker) GoesOn(from *Account) {
+	w.said, w.echo, w.gave = slices.Clone(from.said), slices.Clone(from.echo), maps.Clone(from.gave)
+}
+
+// saidFor is what they said for a deed since the last one like it was done. A no takes back what
+// they said before it.
+func (w *Worker) saidFor(q Question) string {
+	var out []string
+	had := w.gave[q.like()]
+	for i, s := range w.said[had:] {
+		if i > 0 && denying.MatchString(strings.TrimSpace(s)) {
+			out = nil
+		}
+		if slices.Contains(w.echo, s) {
+			continue
+		}
+		if i == 0 && had > 0 { // the whole of something whose first words it was done for
+			s = strings.TrimPrefix(words.Fold(s), words.Fold(words.Plain(w.said[had-1])))
+		}
+		out = append(out, s)
+	}
+	return strings.TrimSpace(strings.Join(out, " "))
+}
+
+// had is that a deed was done, so that what they said until now is not said for one like it.
+func (w *Worker) had(q Question) {
+	if w.gave == nil {
+		w.gave = map[string]int{}
+	}
+	w.gave[q.like()] = len(w.said)
+}
 
 // At is that the person speaks of what is in front of them in another app by now,
 // where the work goes on then.

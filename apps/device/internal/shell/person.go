@@ -257,8 +257,9 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 		}
 		return may, asked
 	}
-	if may, asked := known(); asked || p.choices.lets(may, asked, time.Now()) {
-		return may || !asked, nil
+	may, asked := known()
+	if may, settled := p.choices.lets(may, asked, time.Now()); settled {
+		return may, nil
 	}
 	over, err := p.turns(ctx)
 	if err != nil {
@@ -297,7 +298,8 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 
 func (p person) Uses(app act.App) bool {
 	may, asked := p.choices.of(Clean(app.Name))
-	return p.choices.lets(may, asked, time.Now())
+	may, _ = p.choices.lets(may, asked, time.Now())
+	return may
 }
 
 func (p person) Does(st session.Step) {

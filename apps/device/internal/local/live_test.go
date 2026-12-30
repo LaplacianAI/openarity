@@ -176,9 +176,9 @@ func TestTheModelOnWhatTheySaid(t *testing.T) {
 	goes, wrongly := 0, 0
 	for lines := bufio.NewScanner(f); lines.Scan(); {
 		var r struct {
-			Said, Text, To, Holds string
-			Files                 []string
-			Told                  bool
+			Said, Text, Holds string
+			To, Files         []string
+			Told              bool
 		}
 		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
 			t.Fatal(err)

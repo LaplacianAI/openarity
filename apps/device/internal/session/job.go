@@ -204,6 +204,12 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 			j.from.app, _ = j.s.on.Front(context.WithoutCancel(ctx)) // for what is done later as well
 		}
 		j.w = act.New(j.s.on, asker{j.s.who, j}, j.s.judge, j.from.app, j.from.theirs)
+		if j.from.echo {
+			j.w.Echoes(j.from.theirs)
+		}
+		if j.from.after != nil {
+			j.w.GoesOn(j.from.after)
+		}
 		j.s.mu.Lock()
 		if j.s.knows == nil {
 			j.s.knows = j.w
@@ -271,6 +277,9 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	j.carries(w)
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
+	if w.echo {
+		on.Echoes(w.theirs)
+	}
 	if w.saw != nil {
 		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
 	}
@@ -407,7 +416,7 @@ func (j *job) over(ctx context.Context) {
 		j.s.who.NotDone(j.agent, j.failed)
 	default:
 		j.say(&words{
-			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot,
+			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot, after: j.worker(ctx).Account(),
 			app: j.worker(ctx).App(), done: j.done, failed: j.failed,
 		})
 	}

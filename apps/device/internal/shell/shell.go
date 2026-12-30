@@ -181,6 +181,7 @@ func New(o Options) *Shell {
 		o.Who.Told = func(job providers.Job, _ string, err error) { s.instead(job, err) }
 		s.offers()
 	}
+	s.showsWay() // which may end by itself
 	return s
 }
 
@@ -270,7 +271,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	s.choices.goFor(l.Server + " " + l.Team)
 	s.change(func() {
 		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()
-		s.now.Homes, s.went = s.homesNow(), ledTo{}
+		s.now.Homes, s.went, s.now.Asks = s.homesNow(), ledTo{}, s.asksNow()
 	})
 	var err error
 	done := make(chan struct{})
@@ -356,13 +357,14 @@ func (s *Shell) forgets(why string) error {
 	}
 	s.quiet()
 	s.takesBack()
+	s.kept(s.choices.asksAgain())
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.now.Asks, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)

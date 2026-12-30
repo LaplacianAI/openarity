@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -518,8 +519,30 @@ var (
 	hiddenBare = regexp.MustCompile(`(?i)^(?:navigation privée|navigazione privata) [—–-] (?:google chrome|chromium|brave|microsoft edge|mozilla firefox)\s*$`)
 )
 
-// grave is in the names of what pays, or takes something away that does not come back.
-var grave = regexp.MustCompile(`(?i)\b(?:pay(?:ment)?|buy|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|invest|trade|sell|permanently|forever|for good|erase|wipe|destroy|format|factory|empty (?:the )?(?:trash|bin)|(?:delete|remove|close) (?:my |your |the |this )?(?:account|all|everything))\b`)
+var (
+	// grave is in the names of what pays, or takes something away that does not come back.
+	grave = regexp.MustCompile(`(?i)\b(?:pay(?:ment)?|buy|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|invest|trade|sell|(?:send|wire|request) money|book now|reserve|renew|upgrade|top ?up|recharge|permanently|immediately|forever|for good|erase|wipe|destroy|format|factory|empty (?:the )?(?:trash|bin)|(?:delete|remove|close) (?:my |your |the |this )?(?:account|all|everything))\b|` + graveToo)
+	// asksMoney is in a window that takes money, or says that what comes does not come back: there a
+	// plain OK does it, and so does Return.
+	asksMoney = regexp.MustCompile(`(?i)\b(?:card number|cvv|cvc|name on (?:the )?card|billing address|order total|total due|amount due|amount to pay|can(?:no|['’])?t be undone|cannot be undone|permanently delete\pL*|deleted (?:permanently|immediately|forever)|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta|número do cartão|numero (?:della )?carta|kaartnummer|numer karty)\b|номер карты|カード番号|卡号|卡號|카드 ?번호`)
+)
+
+// graveToo is that in other languages. One that is not here is left to whether they said so.
+const graveToo = `(?i)\b(?:bezahlen|kaufen|bestellen|kostenpflichtig|überweisen|endgültig|unwiderruflich|payer|acheter|passer (?:la )?commande|définitivement|pagar|comprar|definitivamente|permanentemente|paga|pagare|acquista|betalen|kopen|definitief|zapłać|kup teraz|trwale)\b|(?:оплатить|купить|навсегда|безвозвратно|支払|購入|注文を確定|完全に削除|付款|支付|购买|購買|永久删除|永久刪除|결제|구매|영구)`
+
+// labelMost is how long what a window says of itself is: a longer text in it is what somebody wrote.
+const labelMost = 120
+
+// forGood is whether a deed pays or deletes for good, whatever its button is called: by what its
+// window says, and by the keys that leave out the bin.
+func forGood(app App, v screen.View, d deed) bool {
+	if app.Kind == Files && d.keys.Key == "delete" && d.keys.Mods&^steps.Main != 0 {
+		return true
+	}
+	return slices.ContainsFunc(v, func(t screen.Item) bool {
+		return t.Kind != screen.Document && utf8.RuneCountInString(t.Label()) <= labelMost && asksMoney.MatchString(t.Label())
+	})
+}
 
 func untouchable(app App) bool { return app.Kind == Locked || never.MatchString(app.Name) }
 

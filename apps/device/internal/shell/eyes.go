@@ -74,7 +74,8 @@ func (p person) Sees(app act.App) bool {
 		return false // nor is one seen that they do not want used
 	}
 	yes, asked := p.choices.sees(Clean(app.Name))
-	return p.choices.lets(yes, asked, time.Now())
+	may, _ := p.choices.lets(yes, asked, time.Now())
+	return may
 }
 
 // showsIt is that agents may see an app's window, or may not.

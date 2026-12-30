@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 const (
@@ -115,6 +116,14 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 		q.Files = append(q.Files, screen.Seen(f))
 	}
 	q.Holds, q.To, q.about = screen.Seen(holds), screen.Seen(all), strings.Join(about, "\x00")
+	for _, r := range g.to {
+		for one := range strings.SplitSeq(r.who, ",") {
+			if one = strings.TrimSpace(screen.Seen(one)); one != "" {
+				q.Whom = append(q.Whom, one)
+			}
+		}
+	}
+	q.Sends, q.Grave = g.does.someone, forGood(w.app, v, d)
 	return q
 }
 
@@ -148,6 +157,15 @@ func (w *Worker) lookingUp(ctx context.Context, v screen.View, field screen.Item
 // along with it, whatever of that fitted in its text.
 func (q Question) is(o Question) bool { return q.about == o.about }
 
+// like is what a deed is one of: all that goes to the same people, whatever it says, or else the
+// same button.
+func (q Question) like() string {
+	if len(q.Whom) > 0 {
+		return words.Fold(strings.Join(q.Whom, "\x00"))
+	}
+	return q.Yes + "\x00" + q.Item.Label() + "\x00" + q.Item.Of
+}
+
 // askAgain is how often one question is put anew because what it is about
 // changed.
 const askAgain = 6
@@ -180,6 +198,7 @@ func (w *Worker) agree(ctx context.Context, d deed) error {
 		if isHeld(err) {
 			return err
 		}
+		w.had(a.Of)
 		w.did(d.what + g.went(got, d) + got.unseen())
 		switch {
 		case err != nil: // hands that fail do not say how far they came
@@ -270,7 +289,7 @@ func (q Question) isWhere(o Question) bool {
 
 // yes puts a question and gives the yes to it, or an error for anything else.
 func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (Answer, error) {
-	q.Said, q.Grave = w.allSaid(), grave.MatchString(q.Yes+" "+q.Item.Label())
+	q.Said, q.Grave = w.saidFor(q), q.Grave || grave.MatchString(q.Yes+" "+q.Item.Label())
 	a, err := w.who.Ask(ctx, q, changed)
 	switch {
 	case err != nil:

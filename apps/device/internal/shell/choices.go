@@ -75,6 +75,7 @@ func (c *choices) goFor(team string) {
 	defer c.mu.Unlock()
 	if c.For != "" && c.For != team {
 		c.Apps, c.Spots = map[string]choice{}, nil // whose agents would be told of them
+		c.Way, c.Until, c.Before = "", time.Time{}, ""
 	}
 	c.For = team // kept with the next choice
 }
