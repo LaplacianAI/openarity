@@ -53,7 +53,8 @@ lock your screen, your Mac goes to sleep, or somebody else uses it, until you un
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
 A small model in the app tells a voice from a fan, a key or a door, so those start nothing.
 What it hears and does not take for a request, such as a greeting or your talk with somebody else,
-goes to no agent. It stands there as “Not sent”, with a button to send it.
+goes to no agent. It stands there as “Not sent”, with a button to send it. While the small
+model is missing, or takes too long, all you say goes out.
 Somebody else in the room, or a television, is a voice to it as well.
 
 Once it is linked, three small models come in the background, once, from Hugging Face into
