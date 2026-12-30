@@ -152,7 +152,12 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, kee
 	w.typed = append(w.typed, typed{app: w.app, field: field, all: keep + s, theirs: theirs})
 	w.typed = w.typed[max(0, len(w.typed)-typedMost):]
 	did := "Typed " + screen.Quote(s, wordsMost)
+	if w.names {
+		did += " in " + quote(field.Label())
+	}
 	switch old := text(field); {
+	case keep != "" && w.names:
+		did = "Added " + screen.Quote(s, wordsMost) + " in " + quote(field.Label())
 	case keep != "":
 		did = "Added " + screen.Quote(s, wordsMost)
 	case field.Kind == screen.Document && strings.TrimSpace(old) != "": // or nobody could put it back

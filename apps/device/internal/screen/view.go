@@ -129,6 +129,12 @@ func (t Item) Says() string { return cmp.Or(t.Value, t.Name) }
 // the one it is in. The first is the window itself.
 type View []Item
 
+// Cursor is the place of the field the cursor is in, one that can be typed in, or -1. A field
+// that is greyed out, or too small to be seen, is none.
+func (v View) Cursor() int {
+	return slices.IndexFunc(v, func(t Item) bool { return t.Focused && t.Kind.TakesText() && t.Enabled && t.W >= 2 && t.H >= 2 })
+}
+
 // New makes a view of what hands read. What a program calls a thing is made
 // one line, each item is given what it is known by, and a row is named after
 // the words in it.

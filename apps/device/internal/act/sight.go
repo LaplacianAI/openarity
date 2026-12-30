@@ -283,9 +283,16 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 	}
 	// A yes and the judge both take time, in which they or the window may move.
 	if asks || judged {
-		if _, now, err = w.ready(ctx, was, s, since); err != nil {
+		if v, now, err = w.ready(ctx, was, s, since); err != nil {
 			return err
 		}
+	}
+	if s.Verb == steps.Click || s.Verb == steps.DoubleClick {
+		x, y := now.point(s.On.X, s.On.Y)
+		onto, _ := v.At(x, y) // none is no field
+		w.leaveFor(v, onto)
+	} else if s.Verb != steps.Hover && s.Verb != steps.Scroll { // these leave the cursor where it is
+		w.leave(v)
 	}
 	return w.clicks(ctx, now, s)
 }
