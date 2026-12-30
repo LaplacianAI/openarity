@@ -23,9 +23,16 @@ type ModelRef struct {
 }
 
 type Spec struct {
-	Model              ModelRef
-	Pattern            PatternName
-	System             []Content
+	Model   ModelRef
+	Pattern PatternName
+	System  []Content
+	// Tail is sent after the whole system prompt of every request a pattern
+	// makes: after System, the listings of skills and discovered tools, code
+	// mode's block and whatever the pattern adds. It is for what differs from
+	// run to run, so that the cached prefix before it stays the same. A
+	// pattern does not see it in Spec.System, and the parser's request does
+	// not carry it.
+	Tail               []Content
 	Tools              []Tool
 	Skills             []Skill
 	MaxSteps           int
