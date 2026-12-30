@@ -355,7 +355,9 @@ SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r WHERE r.i
 -- message is left for its agent's (ActiveAgentRun), which is that root in a
 -- dashboard conversation, as one agent answers it. Keep the two in step. A
 -- background delegate is never steered: the walk stops at its parent, which
--- reads the message now, as its own delegate reads only its brief.
+-- reads the message now, as its own delegate reads only its brief. passing is
+-- that it is for a run at work alone: no run is begun for one that is left
+-- unread.
 -- name: SteerTree :one
 WITH RECURSIVE path AS (
     SELECT sqlc.arg('root_id')::uuid AS id, 0 AS lvl
@@ -365,8 +367,8 @@ WITH RECURSIVE path AS (
     JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running' AND NOT c.background
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
-INSERT INTO agent_steers (session, text)
-SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r
+INSERT INTO agent_steers (session, text, passing)
+SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text'), sqlc.arg('passing')::bool FROM runs r
 WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session;
 
@@ -449,6 +451,7 @@ SELECT st.id, st.text,
 FROM agent_steers st
 WHERE st.session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
+  AND NOT st.passing -- for a run at work alone, so no side answer is owed
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id;
 
@@ -482,9 +485,9 @@ WHERE id = ANY(sqlc.arg('ids')::bigint[])
 WITH gone AS (
     DELETE FROM agent_steers
     WHERE session = (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
-    RETURNING id, text, created_at
+    RETURNING id, text, created_at, passing
 )
-SELECT text, created_at FROM gone ORDER BY id;
+SELECT text, created_at, passing FROM gone ORDER BY id;
 
 -- A run started for steers that arrived too late for the run before it: the
 -- same kind of run, the same agent and budget, in the same transcript,
