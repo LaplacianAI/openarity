@@ -16,6 +16,8 @@ func TestWhichNamesSoundAlike(t *testing.T) {
 		{"Philip", "Filip", true},
 		{"Lakshmi", "Laxmi", true},
 		{"Suresh", "Sure", false},
+		{"Andrea", "Andria", true},
+		{"Andrea", "Andri", false},
 		{"Harini", "Harish", false},
 	} {
 		if a, b := Sound(c.a), Sound(c.b); a == "" || (a == b) != c.alike {

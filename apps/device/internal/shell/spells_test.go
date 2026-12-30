@@ -3,11 +3,14 @@ package shell
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
@@ -63,7 +66,7 @@ func TestWhoseNamesAreWrittenSo(t *testing.T) {
 	s := New(Options{System: &dana{}, Show: func(Shows) {}, Folder: t.TempDir(), Me: "Harini Q. Prabhakaran"})
 	s.called = []string{"Reviewer", "Muute"}
 	s.learns("Meenakshi", false)
-	s.front = []string{"Dana Kym"}
+	s.apps = []string{"Minakshee"}
 	for heard, want := range map[string]string{
 		" ask Prabakaran ":          "ask Prabhakaran",
 		"Mute":                      "Mute",                      // which is done
@@ -72,12 +75,14 @@ func TestWhoseNamesAreWrittenSo(t *testing.T) {
 		"Scrol down":                "Scrol down",
 		"":                          "",
 	} {
-		if got, _ := s.spells(heard); got != want {
+		if got, _ := s.spells(heard, "12 row “Dana Kym”"); got != want {
 			t.Errorf("%q becomes %q, want %q", heard, got, want)
 		}
 	}
-	s.front = []string{"Minakshi Rao"}
-	if got, _ := s.spells("ask Minakshi"); got != "ask Minakshi" {
+	if got, _ := s.spells("open Minakshee", ""); got != "open Minakshee" {
+		t.Errorf("an app becomes %q", got)
+	}
+	if got, _ := s.spells("ask Minakshi", "Minakshi Rao, Lunch?"); got != "ask Minakshi" {
 		t.Errorf("one in the window becomes %q", got)
 	}
 }
@@ -141,10 +146,14 @@ func TestAMendedNameGivesNoLeave(t *testing.T) {
 	}{
 		"as it was heard":             {[]string{"tell Priya Nair that friday works |2000"}, false, ""},
 		"mended":                      {[]string{"tell Preeya Nair that friday works |2000"}, true, "tell Priya Nair that friday works"},
+		"mended in the rest":          {[]string{"open the mail |300", "and tell Preeya Nair that friday works |2000"}, true, "open the mail…"},
 		"mended in their first words": {[]string{"reply to Preeya Nair |300", "that friday works |2000"}, true, "reply to Priya Nair…"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, m := newTeam(t, func(r *run) {
+				if name == "mended in the rest" && !strings.Contains(r.asked, "tell") {
+					return
+				}
 				r.does(`press "Priya Nair"`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`)
 			}), &mic{}
 			a := starts(t, s, func(o *Options) { o.Microphone, o.Ear, o.Told = m, m, understand.Told{Model: sure{}}.Is })
@@ -180,5 +189,97 @@ func TestAMendedNameGivesNoLeave(t *testing.T) {
 				t.Errorf("as they are asked it hears %q", got)
 			}
 		})
+	}
+}
+
+// It is on show with what was heard, and to send it all the same, to have it said again, or to put
+// another word in it right is no word about whom they meant.
+func TestAMendedNameGivesNoLeaveLaterEither(t *testing.T) {
+	line := "tell Preeya Nair that friday works"
+	reads := "tell Priya Nair that friday works"
+	at := func(now Shows, is func(e Entry) bool) *Entry {
+		if i := slices.IndexFunc(now.Talk, is); i >= 0 {
+			return &now.Talk[i]
+		}
+		return nil
+	}
+	unsent := func(e Entry) bool { return e.Do == DoSay && len(e.Mends) == 1 }
+	for name, c := range map[string]struct {
+		meant bool // for an agent, as far as it can tell
+		lost  bool // the first time it goes out
+		does  func(a *app)
+		hears string
+	}{
+		"they send it all the same": {false, false, func(a *app) {
+			now := a.until("it is not sent, and says what was heard", func(now Shows) bool { return at(now, unsent) != nil })
+			a.does(Does{Do: DoSay, Text: at(now, unsent).Of})
+		}, reads},
+		"they write on it, and send it": {false, false, func(a *app) {
+			now := a.until("it is not sent", func(now Shows) bool { return at(now, unsent) != nil })
+			a.does(Does{Do: DoRight, By: strconv.Itoa(at(now, unsent).ID), Text: "please " + reads, Yes: true})
+		}, "please " + reads},
+		"it is said again": {true, true, func(a *app) {
+			a.until("it reached nobody", func(now Shows) bool { return now.Kept == reads })
+			a.does(Does{Do: DoAgain})
+		}, reads},
+		"they put another word right": {true, false, func(a *app) {
+			said := func(e Entry) bool { return e.Kind == Said && e.Text == reads }
+			now := a.until("it is on show", func(now Shows) bool { return at(now, said) != nil && !talks(now) })
+			a.does(Does{Do: DoRight, By: strconv.Itoa(at(now, said).ID), Text: "tell Priya Nair that Friday works", Yes: true})
+		}, "That was heard wrong: “" + reads + "”. I said: tell Priya Nair that Friday works"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, m := newTeam(t, func(r *run) {
+				if name == "they put another word right" && !strings.HasPrefix(r.asked, "That was") {
+					return
+				}
+				r.does(`press "Priya Nair"`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`)
+			}), &mic{}
+			if c.lost {
+				s.change(func() { s.refuses = reads })
+			}
+			a := starts(t, s, func(o *Options) {
+				o.Microphone, o.Ear, o.Told = m, m, understand.Told{Model: sure{}}.Is
+				o.Meant = func(context.Context, string, bool) bool { return c.meant }
+			})
+			a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+			a.does(Does{Do: DoAsks, Text: string(WayAuto)})
+			a.does(Does{Do: DoKnow, Text: "Priya Nair", Yes: true})
+			a.does(Does{Do: DoHear, Yes: true})
+			a.until("it hears them", func(now Shows) bool {
+				return now.Voice != nil && now.Voice.On && len(now.Apps) == 1 && now.Asks.Way == WayAuto
+			})
+			m.says("|400")
+			m.says(line + " |2000")
+			if c.lost {
+				a.until("it reached nobody", func(now Shows) bool { return now.Kept == reads })
+				s.change(func() { s.refuses = "" })
+			}
+			c.does(a)
+			a.asked("Friday works")
+			if all := s.heard(); !slices.Contains(all, c.hears) {
+				t.Errorf("its agent hears %q, want %q", all, c.hears)
+			}
+		})
+	}
+}
+
+// Where the window takes long to be read nobody knows whether the name stands there: it stays as heard,
+// and nobody waits for long. A line with no name in it does not wait at all.
+func TestANameStaysWhereTheWindowIsNotRead(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := hears(t, s, &mic{})
+	a.does(Does{Do: DoKnow, Text: "Meenakshi", Yes: true})
+	a.until("it is on the list", func(Shows) bool { return len(a.choices.names()) == 1 })
+	slow := &talk{s: a.Shell, d: Does{ready: &session.Ready{}}}
+	began := time.Now()
+	if got, mends := slow.spells("open the board", true); got != "open the board" || mends != nil || time.Since(began) > frontIn/2 {
+		t.Errorf("after %s it is %q", time.Since(began), got)
+	}
+	if got, mends := slow.spells("ask Minakshi", true); got != "ask Minakshi" || mends != nil || time.Since(began) < frontIn || time.Since(began) > 5*frontIn {
+		t.Errorf("after %s it is %q with %+v", time.Since(began), got, mends)
+	}
+	if got, _ := (&talk{s: a.Shell}).spells("ask Minakshi", true); got != "ask Meenakshi" {
+		t.Errorf("with no window it is %q", got)
 	}
 }

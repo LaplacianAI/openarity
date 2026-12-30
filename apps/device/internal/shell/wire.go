@@ -254,7 +254,8 @@ type Entry struct {
 	Of string `json:"of,omitempty"`
 	// Aloud is that it is read out to them, or, of what was Said, that it was heard.
 	Aloud bool `json:"aloud,omitempty"`
-	// Mends are the names in it that are written as they write them, and were heard otherwise.
+	// Mends are the names in it, or in Of where that is to be sent, that are written as they write them,
+	// and were heard otherwise.
 	Mends []understand.Mend `json:"mends,omitempty"`
 }
 

@@ -165,8 +165,7 @@ type talk struct {
 
 	itself itself
 	stops  bool              // a first look heard a stop as it was read to them
-	heard  string            // all of it so far, as it was heard
-	mends  []understand.Mend // and the names in it that are written otherwise
+	mends  []understand.Mend // the names in all of it so far that are written otherwise than they were heard
 	first  string            // the words that went out already, if any did
 	on     *session.Talk     // which are in there
 	rest   chan bool         // told whether more goes out, once they are done
@@ -199,11 +198,10 @@ func (t *talk) hears(ctx context.Context, h speech.Heard) {
 		h.Words, h.Unsure = "Stop.", false
 	}
 	var sure []understand.Mend
-	was := strings.TrimSpace(h.Sure)
-	t.heard, t.mends = strings.TrimSpace(h.Words), nil
+	t.mends = nil
 	if t.d.Ask == 0 { // else it is an answer, and that is what was heard
-		h.Words, t.mends = t.s.spells(h.Words)
-		h.Sure, sure = t.s.spells(h.Sure)
+		h.Words, t.mends = t.spells(h.Words, h.Done || h.Pause)
+		h.Sure, sure = t.spells(h.Sure, h.Done || h.Pause)
 	}
 	switch {
 	case h.Done:
@@ -211,9 +209,27 @@ func (t *talk) hears(ctx context.Context, h speech.Heard) {
 	case h.Words != "":
 		t.s.change(func() { t.s.voice(func(v *Voice) { v.Words = h.Words }) })
 		if h.Pause {
-			t.pauses(h.Sure, was, sure)
+			t.pauses(h.Sure, sure)
 		}
 	}
+}
+
+// spells is what they said with their names as they write them (Shell.spells). Whether one stands in the
+// window in front has to be known for that, so it is as heard until then. goes is that it may go out
+// now: only then, and only where there is a name to mend, is that waited for.
+func (t *talk) spells(said string, goes bool) (string, []understand.Mend) {
+	if _, some := t.s.spells(said, ""); len(some) == 0 {
+		return strings.TrimSpace(said), nil
+	}
+	within := time.Duration(0)
+	if goes {
+		within = frontIn
+	}
+	front, known := t.d.ready.Says(within)
+	if !known {
+		return strings.TrimSpace(said), nil
+	}
+	return t.s.spells(said, front)
 }
 
 // begins is that they began to talk, unless it is this computer that is heard.
@@ -247,6 +263,10 @@ func (t *talk) theirs() {
 	})
 }
 
+// frontIn is how long something they said waits for the window in front to be read, where a name in it
+// may be one that stands there.
+const frontIn = 300 * time.Millisecond
+
 // goesOn stands where they say more: at the end of the first words, and before the rest.
 // An agent knows by that not to ask yet what they want.
 const goesOn = "…"
@@ -254,9 +274,9 @@ const goesOn = "…"
 // appsLately is how long what was seen of the installed apps is good for, as they talk.
 const appsLately = time.Minute
 
-// pauses has an agent begin on what they said so far, where that is enough to begin on. heard is
-// that as it was heard, and mends the names in it that were not heard so.
-func (t *talk) pauses(said, heard string, mends []understand.Mend) {
+// pauses has an agent begin on what they said so far, where that is enough to begin on. mends
+// are the names in it that were heard otherwise.
+func (t *talk) pauses(said string, mends []understand.Mend) {
 	s := t.s // as the next talk may have begun by the time that this went out
 	on, team, _ := s.session()
 	if t.on != nil || t.d.Ask != 0 || on == nil || !understand.Begins(said) {
@@ -272,10 +292,8 @@ func (t *talk) pauses(said, heard string, mends []understand.Mend) {
 	}
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
-	if len(mends) > 0 {
-		on.Spelt(t.first, words.Plain(heard)+goesOn)
-	}
-	t.on, sends = on.Begin(t.first, t.d.ready)
+	mends = standing(t.first, mends)
+	t.on, sends = on.Begin(t.first, t.d.ready, heardAs(t.first, mends))
 	s.change(func() { s.begins(t.first, true, mends...); t.taken = s.taken })
 	go func(rest <-chan bool) {
 		err := sends(team)
@@ -294,9 +312,6 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 	}
 	if whole != "" {
 		s.kept(s.choices.cameUp(whole, t.mends...))
-	}
-	if on, _, _ := s.session(); on != nil && len(t.mends) > 0 {
-		on.Spelt(whole, t.heard)
 	}
 	s.change(func() {
 		if s.talking != nil {
@@ -325,7 +340,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 	case h.Failed != nil && ctx.Err() == nil:
 		text := "Say it again."
 		if whole != "" {
-			text = "It heard “" + whole + "”, and then it lost you. " + text
+			text = "It heard “" + understand.Heard(whole, t.mends) + "”, and then it lost you. " + text
 		}
 		s.note(Entry{Title: "Not all of that was heard", Text: text})
 	case t.on == nil && t.app != "" && act.AppOf([]string{t.app}, understand.App(whole)) != "":
@@ -343,7 +358,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		s.change(func() { s.saidOn(t.first, whole, t.mends) })
 		on := t.on
 		if _, team, _ := s.session(); team != nil {
-			go func() { s.wentWrong(team, on.End(team, before+rest, whole)) }()
+			go func() { s.wentWrong(team, on.End(team, before+rest, whole, heardAs(whole, t.mends))) }()
 		}
 	case quick == understand.Stop:
 		go s.stops(ctx)

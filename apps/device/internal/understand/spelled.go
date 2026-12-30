@@ -31,8 +31,8 @@ var word = regexp.MustCompile(`[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*`)
 // Spell is what they said with their names as they write them: an ear hears "Minakshi", and it is
 // Meenakshi whom they know. A name is mended where it is written large, and sounds like exactly one of
 // theirs. At the start of a sentence, where every word is large, it has to sound the same. What is a
-// name as it is stays, of theirs or of those known besides, as in the window in front.
-func Spell(said string, theirs, known []string) (string, []Mend) {
+// name as it is stays, of theirs or of those known besides, or where it stands in the window in front.
+func Spell(said string, theirs, known []string, front string) (string, []Mend) {
 	at := word.FindAllStringIndex(said, -1)
 	is := make([]spokenWord, len(at))
 	for i, w := range at {
@@ -40,16 +40,17 @@ func Spell(said string, theirs, known []string) (string, []Mend) {
 	}
 	names := make([]ofTheirs, 0, len(theirs))
 	for _, name := range theirs {
-		if n := (ofTheirs{name, words.Sound(name), len(words.Of(strings.ReplaceAll(name, "-", " ")))}); n.sound != "" && lettersIn(name) >= mendsFrom {
+		if n := (ofTheirs{name, words.Sound(name), len(words.Of(strings.ReplaceAll(name, "-", " ")))}); n.sound != "" { // also a short one: it may be who they mean
 			names = append(names, n)
 		}
 	}
+	front = plain(front)
 	known = slices.Concat(theirs, known)
 	var out strings.Builder
 	var mends []Mend
 	from := 0
 	for i := 0; i < len(is); {
-		name, wide := meantBy(said, is[i:], names, known)
+		name, wide := meantBy(said, is[i:], names, known, front)
 		if name != "" {
 			first, end := is[i].from, is[i+wide-1].bare
 			out.WriteString(said[from:first])
@@ -73,6 +74,31 @@ func goOn(said string, a, b spokenWord) bool {
 	return false
 }
 
+// Heard is a line as it was heard, by what was mended in it.
+func Heard(text string, mends []Mend) string {
+	letters := []rune(text)
+	for _, m := range slices.Backward(mends) {
+		letters = slices.Concat(letters[:m.At:m.At], []rune(m.Heard), letters[m.At+utf8.RuneCountInString(m.Name):])
+	}
+	return string(letters)
+}
+
+// Still is what is mended in a line that they wrote on: the names that still stand in it, one after the
+// other.
+func Still(text string, mends []Mend) (still []Mend) {
+	from := 0
+	for _, m := range mends {
+		at := strings.Index(text[from:], m.Name)
+		if at < 0 {
+			continue
+		}
+		at += from
+		still = append(still, Mend{utf8.RuneCountInString(text[:at]), m.Name, m.Heard})
+		from = at + len(m.Name)
+	}
+	return still
+}
+
 // ofTheirs is a name of theirs, how it sounds, and how many words it has.
 type ofTheirs struct {
 	name, sound string
@@ -85,7 +111,7 @@ type spokenWord struct {
 	from, bare, to int
 	begins         bool // a sentence, so that it is written large whatever it is
 	large          bool
-	never          bool // it is in no name: "I", a day, or all in large letters
+	never          bool // it is in no name: "I", a day, all in large letters, or a part of an address
 }
 
 func heardAt(said string, at []int, first bool) spokenWord {
@@ -97,9 +123,17 @@ func heardAt(said string, at []int, first bool) spokenWord {
 	w.begins = first || ends(said[:at[0]])
 	letters := []rune(is)
 	w.large = unicode.IsUpper(letters[0])
-	w.never = myself.MatchString(strings.ReplaceAll(said[at[0]:at[1]], "’", "'")) || days.MatchString(is) || len(letters) > 1 && !strings.ContainsFunc(is, unicode.IsLower)
+	last, _ := utf8.DecodeLastRuneInString(said[:at[0]])
+	next, _ := utf8.DecodeRuneInString(said[at[1]:])
+	after, _ := utf8.DecodeRuneInString(strings.TrimPrefix(said[at[1]:], "."))
+	w.never = ofAddress(last) || last == '.' && !strings.HasSuffix(said[:at[0]], ". ") && len(letters) > 1 || ofAddress(next) || next == '.' && unicode.IsLetter(after) && len(letters) > 1 ||
+		myself.MatchString(strings.ReplaceAll(said[at[0]:at[1]], "’", "'")) || days.MatchString(is) || len(letters) > 1 && !strings.ContainsFunc(is, unicode.IsLower)
 	return w
 }
+
+// ofAddress is whether a sign has the word beside it be a part of something longer, as in an address or
+// the name of a file.
+func ofAddress(r rune) bool { return strings.ContainsRune("@_/\\", r) || unicode.IsDigit(r) }
 
 // ends is whether a sentence, or a line, is over with this, and not only a "Dr.".
 func ends(before string) bool {
@@ -115,7 +149,7 @@ func ends(before string) bool {
 }
 
 // meantBy is the name of theirs that the next words are, or none, and of how many words.
-func meantBy(said string, next []spokenWord, names []ofTheirs, known []string) (name string, wide int) {
+func meantBy(said string, next []spokenWord, names []ofTheirs, known []string, front string) (name string, wide int) {
 	if !next[0].large {
 		return "", 1
 	}
@@ -131,7 +165,7 @@ func meantBy(said string, next []spokenWord, names []ofTheirs, known []string) (
 			break
 		}
 		is := said[next[0].from:next[n-1].bare]
-		if slices.ContainsFunc(known, func(k string) bool { return Has(k, is) || n == 1 && sameStem(k, is) }) {
+		if strings.Contains(front, plain(is)) || slices.ContainsFunc(known, func(k string) bool { return Has(k, is) || n == 1 && sameStem(k, is) }) {
 			stays = n
 			continue
 		}
@@ -177,14 +211,26 @@ func soundsLike(is string, wide int, exactly bool, names []ofTheirs) (name ofThe
 		}
 		off := words.Apart(sound, n.sound)
 		switch {
-		case off > most || best >= 0 && words.Fold(n.name) == words.Fold(name.name):
+		case off > most || off > 0 && endsOtherwise(sound, n.sound) || best >= 0 && words.Fold(n.name) == words.Fold(name.name):
 		case best < 0 || off == 0 && best > 0:
 			name, best, several = n, off, false
 		case off == 0 || best > 0:
 			several = true
 		}
 	}
-	return name, best, best >= 0 && !several
+	return name, best, best >= 0 && !several && lettersIn(name.name) >= mendsFrom
+}
+
+// endsOtherwise is whether two names end in another sound. Then they are of two people, however near
+// they are: Daniel and Daniela, Maria and Mario, Harin and Harini.
+func endsOtherwise(a, b string) bool {
+	end := func(s string) byte {
+		if last := s[len(s)-1]; last != 'e' {
+			return last
+		}
+		return 'i' // which an ear writes for it
+	}
+	return end(a) != end(b)
 }
 
 func lettersIn(s string) (n int) {

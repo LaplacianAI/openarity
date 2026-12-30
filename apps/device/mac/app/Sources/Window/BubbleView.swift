@@ -332,6 +332,7 @@ struct Talk: View {
 		VStack(alignment: .leading, spacing: 7) {
 			if titled, let title = e.title, !title.isEmpty { Text(title).font(.name13).fixedSize(horizontal: false, vertical: true) }
 			if !e.text.isEmpty { Text(e.text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
+			if let heard = Self.heard(e) { Text(heard).font(.small12).foregroundStyle(Look.faint).fixedSize(horizontal: false, vertical: true) }
 			if e.do == Does.Deed.pick.rawValue {
 				Button("Choose who does") { model.chooses(e.of.flatMap(Job.init)) }.buttonStyle(BubbleButton(yes: true))
 			} else if let offers = Self.offers(e) {

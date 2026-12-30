@@ -120,9 +120,9 @@ func TestAReadyWindowIsForItsOwnWords(t *testing.T) {
 			if c.before != nil {
 				c.before(t, s, ready)
 			}
-			var with []*Ready
+			var with []With
 			if c.own {
-				with = []*Ready{ready}
+				with = []With{ready}
 			}
 			if _, err := s.Heard(t.Context(), c.then, c.aloud, with...); err != nil {
 				t.Fatal(err)

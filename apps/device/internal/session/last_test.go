@@ -2289,19 +2289,17 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 		},
 		"a name in it was heard otherwise": {
 			func(t *testing.T, s *Session) {
-				s.Spelt("ask Meenakshi", "ask Minakshi")
-				_, _ = s.Heard(t.Context(), "ask Meenakshi", true)
+				_, _ = s.Heard(t.Context(), "ask Meenakshi", true, HeardAs("ask Minakshi"))
 			},
 			func(r *run) { r.does(press) },
 			[]string{"ask Minakshi"},
 		},
-		"a name in it was heard otherwise once, and now they type it": {
+		"it was, and they put another word right": {
 			func(t *testing.T, s *Session) {
-				s.Spelt("ask Meenakshi", "ask Minakshi")
-				_, _ = s.Heard(t.Context(), "ask Meenakshi", false)
+				_ = s.Meant(t.Context(), "ask Meenakshi today", "ask Meenakshi to die", HeardAs("ask Minakshi today"))
 			},
 			func(r *run) { r.does(press) },
-			[]string{"ask Meenakshi"},
+			[]string{"ask Minakshi today"},
 		},
 		"it was done, and this computer says what was not": {
 			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },

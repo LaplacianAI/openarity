@@ -48,7 +48,7 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 	}
 	ctx, done := context.WithTimeout(ctx, firstIn)
 	defer done()
-	home, called, is := homes.For(ctx, w.theirs)
+	home, called, is := homes.For(ctx, w.gave())
 	if !is || s.atWork(ctx, w) {
 		return
 	}
@@ -59,7 +59,7 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 		}
 		return ctx.Err()
 	}}
-	hands := act.New(s.on, by, nil, front, w.theirs)
+	hands := act.New(s.on, by, nil, front, w.gave())
 	s.who.Does(Step{Agent: ThisComputer, Own: true, App: home.App, What: "Opens " + called})
 	err := hands.GoesHome(ctx, home)
 	s.steps()
@@ -68,7 +68,7 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 		return // the agent does it, as if this had not been tried
 	}
 	w.app, w.opened = hands.App(), called
-	homes.Went(home, w.theirs, w.turn())
+	homes.Went(home, w.gave(), w.turn())
 }
 
 // ErrStopped is that they stopped something before it was done.

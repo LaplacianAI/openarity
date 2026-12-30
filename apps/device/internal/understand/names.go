@@ -61,16 +61,18 @@ func NewNames(heard, meant string) (names []string) {
 
 // Has is whether a name comes up in what they said.
 func Has(said, name string) bool {
-	plain := func(s string) string {
-		var all []string
-		for w := range strings.FieldsSeq(s) {
-			if w = words.Fold(bare(w)); w != "" {
-				all = append(all, w)
-			}
-		}
-		return " " + strings.Join(all, " ") + " "
-	}
 	return strings.TrimSpace(name) != "" && strings.Contains(plain(said), plain(name))
+}
+
+// plain is the words of a text alone, for one to be looked for in another.
+func plain(s string) string {
+	var all []string
+	for w := range strings.FieldsSeq(s) {
+		if w = words.Fold(bare(w)); w != "" {
+			all = append(all, w)
+		}
+	}
+	return " " + strings.Join(all, " ") + " "
 }
 
 // bare is a word without what stands around it, and without the s that says whose something is.

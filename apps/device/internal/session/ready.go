@@ -62,6 +62,23 @@ func (s *Session) Readies(ctx context.Context) *Ready {
 	return r
 }
 
+// Says is what the window says that was read, and whether that is known by now. It says nothing where
+// it was not to be read.
+func (r *Ready) Says(within time.Duration) (says string, known bool) {
+	if r == nil {
+		return "", true
+	}
+	select {
+	case <-r.over:
+	case <-time.After(within):
+		return "", false
+	}
+	if r.by == nil {
+		return "", true
+	}
+	return r.sight.String(), true
+}
+
 // takesReady is the window that was read as they began to say this: they said it in app. It waits
 // for one of that app until ctx ends, and not at all for one of another. There may be none.
 func (s *Session) takesReady(ctx context.Context, r *Ready, app act.App, said string) (act.Sight, *act.Worker) {

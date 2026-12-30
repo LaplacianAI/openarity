@@ -137,7 +137,6 @@ type Shell struct {
 	talking  chan struct{}     // closed once they are done with what they say at the moment
 	called   []string          // whom they can turn to, by name
 	outlives int               // the note that stays on show as they say the next thing, by its number
-	front    []string          // the names in the window in front, as they began to talk
 	apps     []string          // the apps that are installed, as was seen when it was looked
 	looked   time.Time
 	leading  sync.Mutex // held while it is learned where something led, before mu
@@ -427,6 +426,9 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	switch d.Do {
 	case DoSay:
 		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
+			if !aloud {
+				d.mends = s.mended(text)
+			}
 			go s.says(ctx, text, aloud, d.mends, d.ready)
 		}
 	case DoAnswer:
@@ -503,7 +505,7 @@ func sent[T any](ctx context.Context, to chan<- T, v T) {
 var errUnreached = errors.New("your team was not reached yet")
 
 // says is something they said, until all of it is done here.
-func (s *Shell) says(ctx context.Context, text string, aloud bool, mends []understand.Mend, with ...*session.Ready) {
+func (s *Shell) says(ctx context.Context, text string, aloud bool, mends []understand.Mend, with ...session.With) {
 	quick := understand.Quickly(text)
 	switch on, team, linked := s.session(); {
 	case !linked:
@@ -513,7 +515,7 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, mends []under
 	case quick == understand.Mute:
 		s.hear(false)
 	case on == nil && quick == understand.None:
-		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
+		s.wentWrong(ctx, session.Unsaid(text, heardAs(text, mends), errUnreached))
 	case on != nil:
 		if quick == understand.None {
 			s.change(func() { s.begins(text, aloud, mends...) })
@@ -521,7 +523,7 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, mends []under
 		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
 			return
 		}
-		_, err := on.Heard(team, text, aloud, with...)
+		_, err := on.Heard(team, text, aloud, append(with, heardAs(text, mends))...)
 		s.wentWrong(team, err)
 	}
 }

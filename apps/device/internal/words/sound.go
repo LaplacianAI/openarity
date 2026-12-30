@@ -50,6 +50,9 @@ func Sound(name string) string {
 		}
 	}
 	s := out.String()
+	if short, is := strings.CutSuffix(s, "ea"); is { // two sounds, at the end of a name: "Andrea"
+		s = short + "ia"
+	}
 	for _, a := range alike {
 		s = strings.ReplaceAll(s, a[0], a[1])
 	}
