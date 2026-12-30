@@ -95,6 +95,7 @@ type Session struct {
 	mind  Mind
 	homes Homes // or none
 	alone alone // what was opened last with no agent
+	past  Past  // or none
 	times func(what string, took time.Duration)
 
 	hearing sync.Mutex // one event is heard at a time
@@ -346,6 +347,7 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 	s.took("its window goes along", began)
 	if s.allowed() {
 		window = s.openedAlone(w) + window
+		window, picture = s.remembers(ctx, w, window, picture)
 		out.Computer = &agents.Computer{Screen: window, Picture: picture}
 	}
 	if w.on == nil {

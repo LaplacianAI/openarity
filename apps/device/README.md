@@ -50,6 +50,14 @@ not have to ask for it. With what you type it goes where that is about it. How
 long each part of an answer takes is in `~/Library/Logs/Openarity/openarity.log`, in milliseconds,
 and nothing of what you said or saw.
 
+While it is not muted it remembers what was on your screen, for ten minutes, or for an hour if you
+choose that. So you can ask “what was that error a minute ago?”, and your agent gets the picture of
+that moment. It is of the window in front alone, of apps that you let agents see now, and never of
+one whose title says that it is private. Password fields are painted over. It stays on your Mac:
+locked, and gone once Openarity ends, or this Mac is linked to nobody any more. Which moment you mean
+is told by the small model on your Mac alone, whoever else you chose: where that is not there it finds
+none. You are told once that this is on. “Forget it now” is in the settings and in the menu bar.
+
 Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
 opens by itself, before your agent does its first step, in any app and on any site. "No, in the
 browser" changes that. The settings show each place with what you said last for it, to be changed or

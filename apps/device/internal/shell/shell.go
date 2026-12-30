@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
+	"github.com/LaplacianAI/openarity/apps/device/internal/reel"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -83,6 +84,10 @@ type Options struct {
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
 	Folder, Version string
+	// Reel keeps the last while of the screen, or is none. Which is the one of some windows that
+	// they mean, by its number.
+	Reel  *reel.Reel
+	Which func(ctx context.Context, said string, all []string) (at int, is bool)
 	// Took is told how long the parts of an answer take, or is none (session.Session.Times).
 	Took func(what string, took time.Duration)
 	// Show is given all that is on show each time some of it changed, one at a time and
@@ -160,6 +165,7 @@ func New(o Options) *Shell {
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
 	s.now.May, s.now.Apps, s.now.Homes, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), s.homesNow(), o.Allowed(), []Entry{}
+	s.now.Hour = s.hourNow()
 	if o.Microphone != nil && o.Ear != nil {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
 	}
@@ -195,6 +201,7 @@ func (s *Shell) Run(ctx context.Context) error {
 	go s.on.follow(ctx)
 	go s.watch(ctx)
 	go s.listens(ctx)
+	beside.Go(func() { s.watches(ctx) })
 	beside.Go(func() { s.chooses(ctx) })
 	come := sync.OnceFunc(func() { beside.Go(func() { s.helps(ctx) }) })
 	for ctx.Err() == nil { // nothing is shown before it is known whether it is linked
@@ -296,6 +303,9 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		on.OpensFirst(homes{s})
 	}
 	on.Times(s.o.Took)
+	if s.o.Reel != nil && s.o.Which != nil {
+		on.Remembers(past{s})
+	}
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
 		s.now.Lost, s.s, s.team, s.called = false, on, ctx, nil
@@ -347,12 +357,17 @@ func (s *Shell) forgets(why string) error {
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)
 		clear(s.outs)
 	})
+	if s.o.Reel != nil { // it was seen for whom it was linked to
+		if err := s.o.Reel.Forget(); err != nil {
+			s.note(Entry{Title: "Not all of it is forgotten", Text: sentence(Clean(err.Error())) + "."})
+		}
+	}
 	return nil
 }
 
@@ -424,6 +439,12 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.showsIt(d.Text, d.Yes)
 	case DoHome:
 		go s.settlesHome(d.By, d.Text)
+	case DoKeeps:
+		go s.keepsFor(d.Text)
+	case DoTold:
+		go s.putsAway()
+	case DoForgets:
+		go s.forgetsHour()
 	case DoPictures:
 		s.change(func() {
 			s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoPictures })
@@ -483,9 +504,9 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 }
 
 // begins is that they said something new: what was on show before it is over, but for a
-// step that goes on. The lock is held.
+// step that goes on and what they have yet to put away. The lock is held.
 func (s *Shell) begins(text string) {
-	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick })
+	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) })
 	s.now.Kept, s.unsaid, s.said = "", nil, time.Now()
 	clear(s.begun)
 	clear(s.asks)
@@ -577,6 +598,9 @@ func (s *Shell) lends(app string, yes bool) {
 		return
 	}
 	err := s.choices.set(app, yes)
+	if !yes && s.o.Reel != nil {
+		s.o.Reel.Stale()
+	}
 	s.change(func() {
 		s.now.Apps = s.choices.apps()
 		s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoApp && e.Of == app && yes })
@@ -617,7 +641,11 @@ func (s *Shell) enter(e Entry) int {
 	e.ID = s.ids
 	s.now.Talk = append(s.now.Talk, e)
 	if n := len(s.now.Talk); n > talkMost {
-		s.now.Talk = s.now.Talk[n-talkMost:]
+		from := 0
+		if onceNote(s.now.Talk[0]) { // it stays until they put it away
+			from = 1
+		}
+		s.now.Talk = slices.Delete(s.now.Talk, from, from+n-talkMost)
 	}
 	return e.ID
 }
