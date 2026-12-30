@@ -68,7 +68,9 @@ func TestAVoiceEndsAtOnce(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	over := make(chan int, 12)
+	// Two are, as the next sentence is made while one is read out. macOS makes them one after the
+	// other, so many more at once wait longer than anybody waits for a voice.
+	over := make(chan int, 3)
 	for range cap(over) {
 		go func() {
 			bytes := 0

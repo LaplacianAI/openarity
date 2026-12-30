@@ -365,7 +365,7 @@ import Testing
 
 	/// All that the core may offer in a note has a button.
 	@Test func eachOfferHasItsButton() {
-		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here", "mic": "Open System Settings", "pictures": "Open System Settings"] {
+		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here", "mic": "Open System Settings", "pictures": "Open System Settings", "say": "Send it"] {
 			let offers = Talk.offers(Entry(id: 1, kind: .note, text: "", do: does, of: "Slack"))
 			#expect(offers?.says == says && offers?.does.do.rawValue == does)
 		}
