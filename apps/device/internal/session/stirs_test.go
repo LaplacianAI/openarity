@@ -168,3 +168,27 @@ func TestOneOfSeveralIsTold(t *testing.T) {
 func steers(w agents.Words) []agents.Taken {
 	return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: w.Notice}}
 }
+
+// The run may end before it is told. Then nobody is, and that is nothing for the person to hear.
+func TestNobodyIsAtWorkAnyMore(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b, who := newBrain(func(*run) {}), &person{}
+		b.to = func(w agents.Words) []agents.Taken {
+			return []agents.Taken{{Agent: "Max", Unanswered: "it has nothing at work that this is for"}}
+		}
+		s := New(b, mac, pretend.New(board("Board", "one")), who, nil, nil)
+		s.Allow(true)
+		s.jobs["run1"] = &job{s: s, run: "run1", agent: "Max", bot: "b", wish: "export it"}
+		s.Stirs(t.Context(), Stir{At: time.Now(), Told: func() { t.Error("it is told") }}, func(context.Context, string) bool { return true })
+		if len(b.said) != 1 || who.reached != 0 {
+			t.Errorf("%d are sent, and they hear of %d", len(b.said), who.reached)
+		}
+		if err := s.Say(t.Context(), "hello"); err != nil {
+			t.Fatal(err)
+		}
+		if who.reached != 1 {
+			t.Errorf("of what they said they hear %d times whom it reached", who.reached)
+		}
+	})
+}

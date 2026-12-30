@@ -652,8 +652,13 @@ func (s *Session) hear(ctx context.Context, e agents.Event, w *words, did *doing
 	s.hearing.Lock()
 	defer s.hearing.Unlock()
 	if s.takes(ctx, e, w, did) {
-		if is, custom := e.Event.(stream.Custom); custom && e.Own && is.Name == agents.Delivered && w != nil && !w.ours {
-			s.who.Reaches(w.runs, w.said)
+		if is, custom := e.Event.(stream.Custom); custom && e.Own && is.Name == agents.Delivered && w != nil {
+			if w.stir != nil {
+				return // that nobody was at work any more by then is no news for them
+			}
+			if !w.ours {
+				s.who.Reaches(w.runs, w.said)
+			}
 		}
 		s.who.Hears(e)
 	}
