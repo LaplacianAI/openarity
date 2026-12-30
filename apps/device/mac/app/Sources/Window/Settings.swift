@@ -85,6 +85,7 @@ struct Apps: View {
 			}
 		}
 		Group {
+			if !now.homes.isEmpty { Homes(model: model) }
 			Rows(title: "Allowed", small: "asked once for each app") {
 				if now.apps.isEmpty { Text("None yet. You are asked as an agent wants to work in one.").foregroundStyle(Look.dim).padding(13).frame(maxWidth: .infinity, alignment: .leading) }
 				ForEach(now.apps) { app in
@@ -134,6 +135,37 @@ struct Apps: View {
 	static func name(of app: URL) -> String {
 		let shown = FileManager.default.displayName(atPath: app.path)
 		return shown.lowercased().hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+	}
+}
+
+/// Homes are the places that open by themselves, by what they said as each was opened.
+struct Homes: View {
+	let model: Model
+
+	var body: some View {
+		Rows(title: "Where your things are", small: "as you called them. It fills by itself") {
+			ForEach(model.core.shows.homes) { home in
+				if home.id != model.core.shows.homes.first?.id { Hair().padding(.leading, 54) }
+				let said = home.said.last ?? home.is
+				Row(icon: "bookmark", title: "“\(said)”", text: home.is) {
+					Picks(says: "Change") {
+						Button("Choose an app…") { chooses(home) }
+						Button("Forget it") { model.core.does(Does(.home, by: home.id)) }
+					}
+					.accessibilityLabel("Change what opens for “\(said)”")
+				}
+			}
+		}
+	}
+
+	private func chooses(_ home: Home) {
+		let open = NSOpenPanel()
+		open.directoryURL = URL(filePath: "/Applications")
+		open.allowedContentTypes = [.application]
+		open.prompt = "Choose"
+		open.message = "What opens as you say “\(home.said.last ?? home.is)”?"
+		guard open.runModal() == .OK, let url = open.url else { return }
+		model.core.does(Does(.home, text: Apps.name(of: url), by: home.id))
 	}
 }
 

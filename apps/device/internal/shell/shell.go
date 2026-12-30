@@ -56,6 +56,10 @@ type Options struct {
 	// Meant is whether what was heard is for an agent, one of which may be busy; none has all of
 	// it go out.
 	Meant func(ctx context.Context, said string, busy bool) bool
+	// Begins is at which of all places that they were at something begins that they say, by its
+	// number, which is then opened at once, if at one. agents are whom they can turn to. With none of
+	// it an agent opens it.
+	Begins func(ctx context.Context, said string, all []understand.Place, agents []string) (at int, is bool)
 	// Models are those that all of this asks on this computer. There may be none.
 	Models []Model
 	// Who is who hears them and makes the small decisions, where they may choose that. Ear,
@@ -118,6 +122,10 @@ type Shell struct {
 	taken   int               // how often what was still being weighed was taken back
 	talking chan struct{}     // closed once they are done with what they say at the moment
 	called  []string          // whom they can turn to, by name
+	apps    []string          // the apps that are installed, as was seen when it was looked
+	looked  time.Time
+	leading sync.Mutex // held while it is learned where something led, before mu
+	went    ledTo
 
 	coming []coming // how each of o.Models comes
 	picks  picks
@@ -148,7 +156,7 @@ func New(o Options) *Shell {
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
-	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
+	s.now.May, s.now.Apps, s.now.Homes, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), s.homesNow(), o.Allowed(), []Entry{}
 	if o.Microphone != nil && o.Ear != nil {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
 	}
@@ -247,6 +255,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	s.choices.goFor(l.Server + " " + l.Team)
 	s.change(func() {
 		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()
+		s.now.Homes, s.went = s.homesNow(), ledTo{}
 	})
 	var err error
 	done := make(chan struct{})
@@ -280,6 +289,9 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		return err
 	}
 	on := session.New(c, self.ID, s.on, person{s, ctx}, s.o.Judge, s.o.Mind)
+	if s.o.Begins != nil {
+		on.OpensFirst(homes{s})
+	}
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
 		s.now.Lost, s.s, s.team, s.called = false, on, ctx, nil
@@ -288,6 +300,7 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		}
 		s.lets()
 	})
+	go s.looksAtApps(ctx, 0)
 	return on.Listen(ctx)
 }
 
@@ -330,7 +343,7 @@ func (s *Shell) forgets(why string) error {
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)
@@ -405,6 +418,8 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.lends(d.Text, d.Yes)
 	case DoSees:
 		s.showsIt(d.Text, d.Yes)
+	case DoHome:
+		go s.settlesHome(d.By, d.Text)
 	case DoPictures:
 		s.change(func() {
 			s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoPictures })
@@ -455,6 +470,9 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool) {
 		if quick == understand.None {
 			s.change(func() { s.begins(text) })
 		}
+		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
+			return
+		}
 		_, err := on.Heard(team, text, aloud)
 		s.wentWrong(team, err)
 	}
@@ -467,6 +485,7 @@ func (s *Shell) begins(text string) {
 	s.now.Kept, s.unsaid, s.said = "", nil, time.Now()
 	clear(s.begun)
 	clear(s.asks)
+	s.went.after++
 	s.enter(Entry{Kind: Said, Text: text})
 	if !s.off && (!s.now.May || !s.now.Allowed) {
 		s.off = true

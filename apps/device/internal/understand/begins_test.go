@@ -92,3 +92,33 @@ func TestItBeginsOnTheRightOnes(t *testing.T) {
 		t.Errorf("it begins early on %d of 240, and it was 14: look at them, and say so here: %q", len(got), got)
 	}
 }
+
+// "Open Slack" takes no agent. What names a page, a mail or another thing does, and so does
+// whatever has more in it.
+func TestWhichAppIsToOpen(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]string{
+		"Open Chrome":                    "Chrome",
+		"open Chrome please.":            "Chrome",
+		"okay, can you open up Blender?": "Blender",
+		"launch Visual Studio Code now":  "Visual Studio Code",
+		"open the Slack app":             "Slack",
+		"open the mail app":              "mail",
+		"switch to Figma":                "Figma",
+		"start Blender for me":           "Blender",
+
+		"open the pricing page":   "",
+		"open my mail":            "",
+		"open calendar":           "calendar",
+		"open a ticket":           "",
+		"open":                    "",
+		"do not open Chrome":      "",
+		"reopen Chrome":           "",
+		"tell Max to open Chrome": "",
+		"Chrome":                  "",
+	} {
+		if got := App(said); got != want {
+			t.Errorf("%q opens %q, want %q", said, got, want)
+		}
+	}
+}

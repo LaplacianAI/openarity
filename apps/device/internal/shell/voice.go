@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
@@ -178,6 +179,8 @@ type talk struct {
 	on     *session.Talk // which are in there
 	rest   chan bool     // told whether more goes out, once they are done
 	taken  int           // and how often all was taken back by then (Shell.taken)
+	app    string        // the app that they had opened by their first words, if they did
+	opened chan bool     // and whether it was
 }
 
 // heardIn is how long they may have talked before it is known that they do (speech.Hearing.Voices).
@@ -235,6 +238,9 @@ func (t *talk) theirs() {
 	s := t.s
 	t.itself.maybe = false
 	s.holds(true)
+	if _, team, linked := s.session(); linked && team != nil {
+		go s.looksAtApps(team, appsLately)
+	}
 	s.change(func() {
 		s.talking = make(chan struct{})
 		s.voice(func(v *Voice) { v.Talks = true })
@@ -245,11 +251,22 @@ func (t *talk) theirs() {
 // An agent knows by that not to ask yet what they want.
 const goesOn = "…"
 
+// appsLately is how long what was seen of the installed apps is good for, as they talk.
+const appsLately = time.Minute
+
 // pauses has an agent begin on what they said so far, where that is enough to begin on.
 func (t *talk) pauses(said string) {
 	s := t.s // as the next talk may have begun by the time that this went out
 	on, team, _ := s.session()
 	if t.on != nil || t.d.Ask != 0 || on == nil || !understand.Begins(said) {
+		return
+	}
+	if app := s.appIn(said); app != "" { // which takes no agent, unless they say more
+		if t.app == "" {
+			t.app, t.opened = app, make(chan bool, 1)
+			s.change(func() { s.begins(said) })
+			go func(opened chan<- bool) { opened <- s.opensApp(team, on, app, said) }(t.opened)
+		}
 		return
 	}
 	var sends func(context.Context) error
@@ -301,6 +318,12 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 			text = "It heard “" + whole + "”, and then it lost you. " + text
 		}
 		s.note(Entry{Title: "Not all of that was heard", Text: text})
+	case t.on == nil && t.app != "" && act.AppOf([]string{t.app}, understand.App(whole)) != "":
+		go func(opened <-chan bool) {
+			if !<-opened { // an agent may know another way
+				s.does(ctx, Does{Do: DoSay, Text: whole}, true)
+			}
+		}(t.opened)
 	case t.on == nil:
 		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
 			return

@@ -9,6 +9,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 const (
@@ -63,6 +64,8 @@ type job struct {
 	agent string // whose run it is, by name
 	bot   string // and by its bot, if that is known; under the session's lock
 	from  words  // what it began with
+	said  string // what of theirs its steps are for by now, or none
+	turn  int    // and which of all they said that is
 
 	// These are under the session's lock.
 	app     act.App                 // where it works
@@ -270,6 +273,13 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
 	}
 	j.from.theirs += " " + w.theirs
+	switch {
+	case w.ours:
+	case w.turn() == j.turn || understand.Corrects(w.theirs):
+		j.said, j.turn = w.theirs, w.turn()
+	default: // it may go on with what they said before
+		j.said = ""
+	}
 	if w.here && w.app.Name != "" {
 		on.At(w.app)
 	}
@@ -288,6 +298,9 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
 	j.from, j.list = *w, w.list
+	if j.said, j.turn = w.theirs, w.turn(); w.ours {
+		j.said = ""
+	}
 	if j.w != nil && w.saw != nil {
 		j.w.Saw(w.saw)
 	}
@@ -422,7 +435,7 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 // Did is of the step that goes on. One may do several things, one after the other.
 func (a asker) Did(what string) {
 	now := time.Now()
-	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since)})
+	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since), Opened: a.j.w.Opened(), Said: a.j.said, Turn: a.j.turn})
 	a.j.since = now
 }
 

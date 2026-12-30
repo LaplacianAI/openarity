@@ -60,7 +60,8 @@ var all = Shows{
 		Small: "Asked each time.", Yes: "Send", No: "No", App: "Mail", Again: true, Ring: &Box{X: 1.5, Y: 2, W: 90, H: 28}, Spot: []byte("a picture"),
 	},
 	Kept: "Hello", Apps: []App{{Name: "Mail", May: true, Since: "2026-12-24", Sees: true, Seen: true}},
-	Aim: &Aim{ID: 9, X: 412, Y: 300, ToX: 690, ToY: 360}, Waits: &Waits{Who: "Max", App: "Blender"},
+	Homes: []Home{{ID: "2", Is: "Acme, in Chrome", Said: []string{"open my tasks", "what is due today"}}},
+	Aim:   &Aim{ID: 9, X: 412, Y: 300, ToX: 690, ToY: 360}, Waits: &Waits{Who: "Max", App: "Blender"},
 }
 
 func TestWhatIsShownIsToldAsAWindowReadsIt(t *testing.T) {
@@ -121,6 +122,8 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoMay, Yes: true},
 		{Do: DoApp, Text: "Slack", Yes: true},
 		{Do: DoSees, Text: "Blender", Yes: true},
+		{Do: DoHome, By: "2", Text: "Notes"},
+		{Do: DoHome, By: "2"},
 		{Do: DoPictures},
 		{Do: DoHear, Yes: true},
 		{Do: DoHear},

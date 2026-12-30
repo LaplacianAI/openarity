@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // choices are what they chose, kept in a file of this app's folder.
@@ -27,6 +29,9 @@ type choices struct {
 	Off  bool              `json:"off"`  // agents may not use this computer
 
 	Models providers.Chosen `json:"models"` // who does the smaller jobs
+
+	// Spots are the places they were at, those they were at last first.
+	Spots []spot `json:"spots,omitempty"`
 }
 
 type choice struct {
@@ -53,6 +58,7 @@ func loadChoices(folder string) *choices {
 	if err != nil || c.Apps == nil {
 		c.Apps, c.Off, c.Models, c.lost = map[string]choice{}, true, providers.Chosen{}, true
 	}
+	c.Spots = slices.DeleteFunc(c.Spots, func(s spot) bool { return len(s.Said) == 0 || s.App == "" && s.Address == "" })
 	return c
 }
 
@@ -62,7 +68,7 @@ func (c *choices) goFor(team string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.For != "" && c.For != team {
-		c.Apps = map[string]choice{}
+		c.Apps, c.Spots = map[string]choice{}, nil // whose agents would be told of them
 	}
 	c.For = team // kept with the next choice
 }
@@ -108,6 +114,84 @@ func (c *choices) setOff(off bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Off = off
+	return c.keep()
+}
+
+// spots are the places they were at, those they were at last first.
+func (c *choices) spots() []spot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.Spots)
+}
+
+// used is that they are at a place that is kept, and which it is, or none.
+func (c *choices) used(h act.Home) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := slices.IndexFunc(c.Spots, func(s spot) bool { return s.App == h.App && s.Address == h.Address })
+	if at < 0 {
+		return 0, nil
+	}
+	is := c.Spots[at]
+	c.Spots = slices.Insert(slices.Delete(slices.Clone(c.Spots), at, at+1), 0, is)
+	return is.ID, c.keep()
+}
+
+// goesTo keeps that something they said is about a place, and not about the wrong one, if there was
+// one. It is which place that is.
+func (c *choices) goesTo(h act.Home, said string, wrong int) (id int, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	all := []spot{}
+	is := spot{Home: h}
+	for _, s := range c.Spots {
+		id = max(id, s.ID)
+		if s.App == h.App && s.Address == h.Address {
+			is = s
+			is.Called = h.Called
+			continue
+		}
+		if s.ID == wrong {
+			if s.Said = slices.DeleteFunc(slices.Clone(s.Said), func(before string) bool { return words.Same(before, said) }); len(s.Said) == 0 {
+				continue
+			}
+		}
+		all = append(all, s)
+	}
+	if is.ID == 0 {
+		is.ID = id + 1
+	}
+	is.Said = append(slices.DeleteFunc(slices.Clone(is.Said), func(before string) bool { return words.Same(before, said) }), said)
+	is.Said = is.Said[max(0, len(is.Said)-saidMost):]
+	all = append([]spot{is}, all...)
+	c.Spots = all[:min(len(all), spotsMost)]
+	return is.ID, c.keep()
+}
+
+// settles is that a place is an app, or, with none, that it is forgotten.
+func (c *choices) settles(id int, app string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Spots = slices.Clone(c.Spots)
+	at := slices.IndexFunc(c.Spots, func(s spot) bool { return s.ID == id })
+	switch {
+	case at < 0:
+		return nil
+	case app == "":
+		c.Spots = slices.Delete(c.Spots, at, at+1)
+	default:
+		is := &c.Spots[at]
+		is.Home, is.Said = act.Home{App: app}, slices.Clone(is.Said)
+		if same := slices.IndexFunc(c.Spots, func(s spot) bool { return s.ID != id && s.Home == is.Home }); same >= 0 {
+			for _, said := range c.Spots[same].Said { // one place, and all that is about it
+				if !slices.ContainsFunc(is.Said, func(s string) bool { return words.Same(s, said) }) {
+					is.Said = append([]string{said}, is.Said...)
+				}
+			}
+			is.Said = is.Said[max(0, len(is.Said)-saidMost):]
+			c.Spots = slices.Delete(c.Spots, same, same+1)
+		}
+	}
 	return c.keep()
 }
 

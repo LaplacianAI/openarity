@@ -296,6 +296,16 @@
       "seen": true
     }
   ],
+  "homes": [
+    {
+      "id": "2",
+      "is": "Acme, in Chrome",
+      "said": [
+        "open my tasks",
+        "what is due today"
+      ]
+    }
+  ],
   "aim": {
     "id": 9,
     "x": 412,

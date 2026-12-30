@@ -21,6 +21,27 @@ var (
 	hang  = []string{"the", "a", "an", "my", "our", "your", "his", "her", "their", "this", "these", "those", "to", "of", "from", "in", "on", "at", "for", "by", "me", "uh", "um", "er", "new", "last", "next", "first", "second", "latest"}
 )
 
+// launching is how people have an app opened and nothing more, with what they call it.
+var launching = regexp.MustCompile(`(?i)^` + lead + `(?:open(?: up)?|launch|start(?: up)?|switch to) (?:(the|my|a|an) )?(.+?)( app)?(?: (?:for me|now|please|again))*$`)
+
+// App is what they call an app that they want opened, where they say nothing more than that, or
+// none. "Open the pricing page" names no app, and "open the Slack app" does.
+func App(said string) string {
+	is := launching.FindStringSubmatch(words.Plain(said))
+	if is == nil || is[3] == "" && is[1] != "" {
+		return ""
+	}
+	return is[2]
+}
+
+// Opened is what they call something that they had opened, whatever that is, or none.
+func Opened(said string) string {
+	if is := launching.FindStringSubmatch(words.Plain(said)); is != nil {
+		return is[2]
+	}
+	return ""
+}
+
 // Rest is what the whole has after its first words, and whether it begins with them. An
 // ear may hear them otherwise once it has heard more.
 func Rest(first, whole string) (rest string, same bool) {

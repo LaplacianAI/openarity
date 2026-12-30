@@ -44,6 +44,14 @@ such as “stop” or “mute”. What you type is answered on the screen alone,
 any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
 it off, or choose another voice.
 
+Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
+opens by itself, before your agent does its first step, in any app and on any site. "No, in the
+browser" changes that. The settings show each place with what you said last for it, to be changed or
+forgotten, and another team's agents have none of them. Of an address the site is kept, and what comes
+after it only where that is your own words. Which place you mean is told by whoever decides small things:
+with a model that is not on your Mac, what you said for a few of these places goes there as well.
+"Open" and the name of an app opens that with no agent at all, also an app that agents may not use.
+
 When a tool of an agent takes long, such as a search of your mail, it goes on by itself and you
 can talk of something else. It stands under the answer with its time. The cross beside it ends that
 alone, and “Stop” ends everything.
