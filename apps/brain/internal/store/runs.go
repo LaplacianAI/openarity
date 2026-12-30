@@ -139,7 +139,10 @@ func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) 
 // a copy of run, the same agent in the same transcript, answering where it
 // answered and through the same bot. One that was for a run at work alone is
 // answered by none: with nothing else left, no run starts, and the messages
-// behind these end as run's own, so nobody waits for an answer to them.
+// behind these end as run's own, so nobody waits for an answer to them. That
+// is said after run has finished, as it did not read them. Beside something
+// that is answered, their messages end with the run that answers that, which
+// is not told of them.
 func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow) (uuid.UUID, error) {
 	left = slices.DeleteFunc(slices.Clone(left), func(l db.TakeLeftoverSteersRow) bool { return l.Passing })
 	if len(left) == 0 {

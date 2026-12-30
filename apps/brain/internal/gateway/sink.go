@@ -74,7 +74,8 @@ type Delivery struct {
 	// Notice is that nobody wrote it: the app on Device tells an agent something.
 	// It answers nothing, stops nothing, and gives up nothing that a run waits for.
 	Notice bool
-	// OnlyAtWork is that it is for a run at work alone: none begins for it.
+	// OnlyAtWork is that it is for a run at work alone: none begins for it. Only a Notice is (the
+	// device API refuses it otherwise).
 	OnlyAtWork bool
 	// Computer is that the run it starts may work Device, as its person allows;
 	// nil where they do not, and on any other way in.

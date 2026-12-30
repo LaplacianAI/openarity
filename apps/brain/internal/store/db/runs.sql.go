@@ -2441,7 +2441,7 @@ SELECT st.id, st.text,
 FROM agent_steers st
 WHERE st.session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = $1::uuid)
   AND st.id > $2::bigint
-  AND NOT st.passing -- which nobody said, so nobody waits for an answer
+  AND NOT st.passing -- for a run at work alone, so no side answer is owed
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = $1::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id
 `
