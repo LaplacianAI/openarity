@@ -195,6 +195,12 @@ import Testing
 		#expect(m.card == .rest)
 	}
 
+	@Test func whatIsToldOnceStaysUntilPutAway() {
+		let m = model { $0.talk = [Entry(id: 4, kind: .note, text: "Kept.", do: "told")] }
+		m.puts(away: 4) // its time is up
+		#expect(m.card != .rest)
+	}
+
 	/// Return says what stands there. With nothing there it says nothing, and least of all yes.
 	@Test func returnAloneSaysNothing() async throws {
 		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"ask":{"id":7,"title":"Send it?","yes":"Send","no":"No"}}'; cat > told"#)

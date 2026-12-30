@@ -81,6 +81,7 @@ func (w *Watch) once(ctx context.Context) error {
 	}
 	p, err := w.On.See(ctx, app)
 	if errors.Is(err, act.ErrNoLeave) {
+		w.id = 0
 		return err // they take it that this is kept
 	}
 	if err != nil {

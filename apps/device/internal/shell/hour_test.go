@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,10 +76,13 @@ func TestTheySpeakOfWhatTheySaw(t *testing.T) {
 				}
 			}
 		})
-		if n > 1 || a.choices.tellsKeeps() {
-			t.Errorf("they are told %d times that it is kept, and once more after that", n)
+		if n != 1 || !a.choices.tellsKeeps() {
+			t.Errorf("it is said %d times after they spoke again, and before they put it away", n)
 		}
 	}
+	a.does(Does{Do: DoTold})
+	a.until("it is put away", func(now Shows) bool { return !slices.ContainsFunc(now.Talk, onceNote) })
+	kept("that is kept", func(int) bool { return !loadChoices(folder).tellsKeeps() })
 	for i, sees := range []bool{false, true} { // agents may not see that app any more, and then they may
 		a.does(Does{Do: DoSees, Text: "Blender", Yes: sees})
 		a.does(Does{Do: DoSay, Text: "what was that a moment ago"})
@@ -108,6 +112,44 @@ func TestTheySpeakOfWhatTheySaw(t *testing.T) {
 	}
 	if hour.On() || loadChoices(folder).keeps() != 0 {
 		t.Errorf("it is on: %v, and the next time %d minutes are kept", hour.On(), loadChoices(folder).keeps())
+	}
+}
+
+// What they are told once stays, though it cannot be kept that they were, and then they hear why.
+func TestTheyAreToldThoughItCannotBeKept(t *testing.T) {
+	t.Parallel()
+	block := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(block, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		path   string
+		failed bool
+	}{
+		"it is kept":   {filepath.Join(t.TempDir(), "choices.json"), false},
+		"it cannot be": {filepath.Join(block, "choices.json"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &Shell{early: true, off: true, choices: &choices{path: c.path}} // early: there is no window to show it in
+			s.tellsOfHour()
+			s.tellsOfHour()
+			s.begins("hello")
+			if n := len(s.now.Talk); n != 2 || !onceNote(s.now.Talk[0]) {
+				t.Fatalf("there is %+v", s.now.Talk)
+			}
+			for range talkMost {
+				s.enter(Entry{Kind: Step})
+			}
+			if len(s.now.Talk) != talkMost || !onceNote(s.now.Talk[0]) {
+				t.Fatalf("after much was done there is %+v", s.now.Talk[0])
+			}
+			s.putsAway()
+			failed := slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return strings.HasPrefix(e.Text, "That holds only until") })
+			if failed != c.failed || slices.ContainsFunc(s.now.Talk, onceNote) {
+				t.Errorf("there is %+v", s.now.Talk)
+			}
+		})
 	}
 }
 

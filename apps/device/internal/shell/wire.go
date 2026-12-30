@@ -332,6 +332,7 @@ const (
 	DoLink   = "link"   // this computer, to the server Text
 	DoUnlink = "unlink"
 	DoForget = "forget" // the link, though the server cannot be told
+	DoTold   = "told"   // they put away what they are told once, which stays until then
 	DoAllow  = "allow"  // they are shown where the system lets this app work others
 	DoMay    = "may"    // agents may use this computer, or not
 	DoApp    = "app"    // agents may use the app Text, or not
