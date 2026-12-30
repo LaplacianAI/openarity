@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Names are those they want to be written right: whoever hears them is told these.
+/// Names are those they want to be written right: whoever hears them is told these, and what sounds
+/// like one of them is written so.
 struct Names: View {
 	let model: Model
 	@State private var text = ""
@@ -32,11 +33,16 @@ struct Names: View {
 		.onChange(of: known) { _, now in
 			if Self.has(now, added) { (text, added) = ("", nil) } // so the line is for the next one
 		}
+		Rows {
+			Row(title: "Write them as they stand here", text: "Also where it heard something that sounds the same") {
+				Switch(on: model.core.shows.models?.spells == true, label: "Write them as they stand here") { model.core.does(Does(.spell, yes: $0)) }
+			}
+		}
 		if !known.isEmpty {
 			Rows {
 				ForEach(known) { name in
 					if name != known.first { Hair().padding(.leading, 13) }
-					Row(title: name.name, text: name.fixed.map { "you corrected this on \(Apps.day($0))" } ?? "") {
+					Row(title: name.name, text: Self.says(name)) {
 						Button { model.core.does(Does(.know, text: name.name, yes: false)) } label: {
 							Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Look.dim).frame(width: 28, height: 28).contentShape(.rect)
 						}
@@ -60,6 +66,13 @@ struct Names: View {
 		func letters(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
 		guard let added, let first = known.first else { return false }
 		return letters(first.name) == letters(added)
+	}
+
+	/// What there is to say of one.
+	static func says(_ name: Known) -> String {
+		let times = name.times ?? 0
+		let put = times == 0 ? nil : times == 1 ? "put right once" : "put right \(times) times"
+		return [name.fixed.map { "you corrected this on \(Apps.day($0))" }, put].compactMap(\.self).joined(separator: ", ")
 	}
 
 	/// The list in one line: the first two, and how many more.

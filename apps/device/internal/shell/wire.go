@@ -6,6 +6,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // Shows is all that is on show, each time whole: whoever draws it needs nothing that was
@@ -74,10 +75,12 @@ type Voice struct {
 	Words string `json:"words,omitempty"`
 }
 
-// Known is a name they want to be written right, and the day they put it right, if they did.
+// Known is a name they want to be written right, the day they put it right, if they did, and how
+// often it was written so where something that sounds the same was heard.
 type Known struct {
 	Name  string `json:"name"`
 	Fixed string `json:"fixed,omitempty"`
+	Times int    `json:"times,omitempty"`
 }
 
 // Right is that they put right what was heard, the entry Of, and the Names that are new in it so far.
@@ -101,7 +104,9 @@ type Models struct {
 	// is why the last one they added is not among them.
 	Known   []Known `json:"known,omitempty"`
 	Unknown string  `json:"unknown,omitempty"`
-	Try     *Try    `json:"try,omitempty"`
+	// Spells is that names are written as they stand there also where they were heard otherwise.
+	Spells bool `json:"spells"`
+	Try    *Try `json:"try,omitempty"`
 	// Shelf is whether they can get models from Hugging Face, and Look what they look for there.
 	Shelf bool  `json:"shelf,omitempty"`
 	Look  *Look `json:"look,omitempty"`
@@ -249,6 +254,8 @@ type Entry struct {
 	Of string `json:"of,omitempty"`
 	// Aloud is that it is read out to them, or, of what was Said, that it was heard.
 	Aloud bool `json:"aloud,omitempty"`
+	// Mends are the names in it that are written as they write them, and were heard otherwise.
+	Mends []understand.Mend `json:"mends,omitempty"`
 }
 
 // Behind is a tool of an agent Who hears them while it is at work, in words. It goes by its id,
@@ -347,7 +354,8 @@ type Does struct {
 	// Names are those in Text that whoever listens is to know from now on.
 	Names []string `json:"names,omitempty"`
 
-	ready *session.Ready // the window read as they began to say it aloud, or none
+	ready *session.Ready    // the window read as they began to say it aloud, or none
+	mends []understand.Mend // the names in Text that were heard otherwise
 }
 
 // What they can do.
@@ -386,6 +394,7 @@ const (
 	DoNames = "names" // names go to one that hears them elsewhere: their own, their agents', those in the window, or do not
 	DoRead  = "read"  // answers are read out, or are not
 	DoKnow  = "know"  // whoever listens is to know the name Text, or not any more
+	DoSpell = "spell" // names are written as they write them, where they were heard otherwise, or are not
 	// DoRight is that the entry By was heard wrong, and they meant Text. With no Yes they still
 	// write that.
 	DoRight = "right"

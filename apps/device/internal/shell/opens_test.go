@@ -110,7 +110,7 @@ func TestAnAppThatIsStoppedGoesToNoAgent(t *testing.T) {
 	a := starts(t, s, func(o *Options) { o.Hands = on })
 	a.until("it knows the apps", func(Shows) bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.apps) == 2 })
 	on.does = func() { a.stops(context.Background()) }
-	a.says(t.Context(), "open Blender", false)
+	a.says(t.Context(), "open Blender", false, nil)
 	if heard := s.heard(); len(heard) != 0 || len(apps.Did()) != 0 {
 		t.Errorf("agents hear %q, and it did %q", heard, apps.Did())
 	}

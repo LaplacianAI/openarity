@@ -58,7 +58,7 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 	}
 	if a.Said != "" { // another wish, which is neither
 		if _, team, _ := p.session(); team != nil {
-			go p.says(team, a.Said, a.Aloud)
+			go p.says(team, a.Said, a.Aloud, nil)
 		}
 		return false, nil
 	}

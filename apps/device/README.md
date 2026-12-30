@@ -100,7 +100,16 @@ What it heard stays on show while that is worked at. If it is wrong, press “No
 you said: your agent is told that it was heard wrong, and nothing is sent or deleted for the wrong
 one unasked. A name that is new in it is remembered, unless you switch that off there. All of these
 names are at Models, Hearing, “Names it should know”, where you add others and take them away. They
-stay on your Mac, whichever team it is linked to. Whoever hears you is told up to 50 names: your own,
+stay on your Mac, whichever team it is linked to.
+
+A name that was heard otherwise is written as you write it: “Ask Minakshi” becomes “Ask Meenakshi”
+where she is on your list, or is you or one of your agents. That is done on your Mac, with no model,
+and for a name of five letters or more that sounds like exactly one of these. Dots stand under it, and
+below the line what was heard. An answer to a question stays as it was heard, and so does a name that is
+in the window in front of you. It gives no more leave than what was heard: where agents
+go ahead by themselves because you said so, you are asked before anything goes to that name. The switch for it stands above the list.
+
+Whoever hears you is told up to 50 names: your own,
 your agents', then those of the list that came up last, 40 at most, and then those in the window,
 for which 20 of the 50 are held.
 Somebody who is not on your Mac is told them only where you let names go.

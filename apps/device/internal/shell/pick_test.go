@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -419,7 +420,7 @@ func TestThisComputerStepsIn(t *testing.T) {
 	s.until(t, "that is said", func() bool { return len(s.said) == 2 })
 	equal(t, "they hear", s.heard(), []string{"what is new", "and now"})
 	now = a.until("they are done", func(now Shows) bool { return !talks(now) && !now.Busy })
-	if notes := slices.DeleteFunc(slices.Clone(now.Talk), func(e Entry) bool { return e.Kind != Note }); len(notes) != 1 || notes[0] != told {
+	if notes := slices.DeleteFunc(slices.Clone(now.Talk), func(e Entry) bool { return e.Kind != Note }); len(notes) != 1 || !reflect.DeepEqual(notes[0], told) {
 		t.Errorf("they are told %+v, want what they were told, once", notes)
 	}
 	g.key.Store("another one")

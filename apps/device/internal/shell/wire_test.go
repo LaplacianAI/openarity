@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // The window is another program, and on a Mac in another language. What goes between the
@@ -39,7 +40,8 @@ var all = Shows{
 		Speaks:    []string{"en-IN", "ta-IN"},
 		Languages: []speech.Language{{Code: "en-IN", Name: "English (India)"}, {Code: "ta-IN", Name: "Tamil"}},
 		Names:     true,
-		Known:     []Known{{Name: "Meenakshi", Fixed: "2026-12-30"}, {Name: "Aruvi"}},
+		Known:     []Known{{Name: "Meenakshi", Fixed: "2026-12-30", Times: 12}, {Name: "Aruvi"}},
+		Spells:    true,
 		Unknown:   "“Yes” is an answer or a number.",
 		Try:       &Try{For: "hears", By: "sarvam", Model: "saaras:v4", Went: WentLate, Title: "Open Slack", Text: "Heard in 1.4 s.", Do: DoMic},
 		Shelf:     true,
@@ -50,7 +52,7 @@ var all = Shows{
 	},
 	Lost: true, Allowed: true, May: true, Busy: true,
 	Talk: []Entry{
-		{ID: 3, Kind: Said, Text: "Reply to Priya", Aloud: true},
+		{ID: 3, Kind: Said, Text: "Reply to Priya", Aloud: true, Mends: []understand.Mend{{At: 9, Name: "Priya", Heard: "Prea"}}},
 		{ID: 4, Kind: Agent, Who: "Max", Text: "On it.", Aloud: true},
 		{ID: 5, Kind: Step, Who: "Max", In: "Mail", Text: "Pressed “Reply”", MS: 84},
 		{ID: 6, Kind: Now, Who: "Max", In: "Mail", Text: "Presses “Send”"},
@@ -150,6 +152,8 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoHush},
 		{Do: DoKnow, Text: "Meenakshi", Yes: true},
 		{Do: DoKnow, Text: "Meenakshi"},
+		{Do: DoSpell, Yes: true},
+		{Do: DoSpell},
 		{Do: DoRight, By: "3", Text: "Ask Meenakshi"},
 		{Do: DoRight, By: "3", Text: "Ask Meenakshi", Yes: true, Names: []string{"Meenakshi"}},
 		{Do: DoLook, For: "hears", Text: "whisper tamil"},

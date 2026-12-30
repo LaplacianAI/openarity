@@ -137,6 +137,7 @@ type Shell struct {
 	talking  chan struct{}     // closed once they are done with what they say at the moment
 	called   []string          // whom they can turn to, by name
 	outlives int               // the note that stays on show as they say the next thing, by its number
+	front    []string          // the names in the window in front, as they began to talk
 	apps     []string          // the apps that are installed, as was seen when it was looked
 	looked   time.Time
 	leading  sync.Mutex // held while it is learned where something led, before mu
@@ -426,7 +427,7 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	switch d.Do {
 	case DoSay:
 		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
-			go s.says(ctx, text, aloud, d.ready)
+			go s.says(ctx, text, aloud, d.mends, d.ready)
 		}
 	case DoAnswer:
 		s.presses(d)
@@ -471,6 +472,9 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.picked(ctx, d)
 	case DoKnow:
 		s.know(d)
+	case DoSpell:
+		s.kept(s.choices.setAsHeard(!d.Yes))
+		s.change(s.offers)
 	case DoRight:
 		s.rights(ctx, d)
 	case DoHush:
@@ -499,7 +503,7 @@ func sent[T any](ctx context.Context, to chan<- T, v T) {
 var errUnreached = errors.New("your team was not reached yet")
 
 // says is something they said, until all of it is done here.
-func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*session.Ready) {
+func (s *Shell) says(ctx context.Context, text string, aloud bool, mends []understand.Mend, with ...*session.Ready) {
 	quick := understand.Quickly(text)
 	switch on, team, linked := s.session(); {
 	case !linked:
@@ -512,7 +516,7 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:
 		if quick == understand.None {
-			s.change(func() { s.begins(text, aloud) })
+			s.change(func() { s.begins(text, aloud, mends...) })
 		}
 		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
 			return
@@ -524,15 +528,15 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 
 // begins is that they said something new: what was on show before it is over, but for a
 // step that goes on and what they have yet to put away. aloud is that it was heard, and so may be
-// wrong. The lock is held.
-func (s *Shell) begins(text string, aloud bool) {
+// wrong, and mends are the names in it that were heard otherwise. The lock is held.
+func (s *Shell) begins(text string, aloud bool, mends ...understand.Mend) {
 	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) && e.ID != s.outlives })
 	s.outlives = 0
 	s.now.Kept, s.unsaid, s.said, s.now.Right = "", nil, time.Now(), nil
 	clear(s.begun)
 	clear(s.asks)
 	s.went.after++
-	s.enter(Entry{Kind: Said, Text: text, Aloud: aloud})
+	s.enter(Entry{Kind: Said, Text: text, Aloud: aloud, Mends: standing(text, mends)})
 	s.spoke = time.Now()
 	if !s.off && (!s.now.May || !s.now.Allowed) {
 		s.off = true

@@ -117,6 +117,7 @@ type Session struct {
 	hands *job              // the one whose step is done now
 	knows *act.Worker       // the first there was, which all share what they know of the screen with
 	named []string          // what whoever listens was told last (Names)
+	spelt []spelt           // lines with a name in them that was heard otherwise, the last linesMost
 	finds bool              // whether a stream finds out where the chat is
 	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 	order *order            // what came after what
@@ -259,6 +260,29 @@ const heardWrong = "That was heard wrong: %s. I said: %s"
 // linesMost is how far back a line can still be taken back.
 const linesMost = 32
 
+// spelt is a line as it reads, and as it was heard.
+type spelt struct{ text, heard string }
+
+// Spelt is that a line they said aloud reads as text, as a name of theirs in it was heard otherwise.
+// An agent is told it as it reads. What they gave leave for is what was heard, and no more: it may
+// have been somebody else whose name sounds alike.
+func (s *Session) Spelt(text, heard string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.spelt = append(s.spelt, spelt{text, heard})
+	s.spelt = s.spelt[max(0, len(s.spelt)-linesMost):]
+}
+
+// asHeard is a line as it was heard. The lock is held.
+func (s *Session) asHeard(text string) string {
+	for _, is := range slices.Backward(s.spelt) {
+		if is.text == text {
+			return is.heard
+		}
+	}
+	return text
+}
+
 // line is something they said, and what stands for it.
 type line struct {
 	theirs  string
@@ -390,7 +414,11 @@ func (s *Session) lifts(w *words, j *job) bool {
 		if w.on != nil && len(w.on.uttered) > 0 {
 			first = w.on.uttered[0]
 		}
-		w.uttered = []*act.Said{act.NewSaid(w.theirs, w.echo, first)}
+		gave := w.theirs
+		if !w.said.IsZero() {
+			gave = s.asHeard(gave)
+		}
+		w.uttered = []*act.Said{act.NewSaid(gave, w.echo, first)}
 	}
 	if !w.ours {
 		s.lines = append(s.lines, line{w.theirs, w.uttered})

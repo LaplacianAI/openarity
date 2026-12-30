@@ -52,12 +52,18 @@ func (c *choices) forgets(name string) error {
 	return c.keep()
 }
 
-// cameUp is that they said something: the names in it are those that came up last.
-func (c *choices) cameUp(said string) error {
+// cameUp is that they said something: the names in it are those that came up last. mends are those
+// that were heard otherwise.
+func (c *choices) cameUp(said string, mends ...understand.Mend) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var in, not []Known
 	for _, k := range c.Names {
+		for _, m := range mends {
+			if sameName(m.Name, k.Name) {
+				k.Times++
+			}
+		}
 		if understand.Has(said, k.Name) {
 			in = append(in, k)
 		} else {
@@ -71,6 +77,46 @@ func (c *choices) cameUp(said string) error {
 	return nil
 }
 
+func (c *choices) asHeard() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.AsHeard
+}
+
+func (c *choices) setAsHeard(yes bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.AsHeard = yes
+	return c.keep()
+}
+
+// spells is what they said with their names as they write them (understand.Spell), and which of these
+// were heard otherwise: their own and each word of it, those they can turn to, and those on their
+// list. What stands in the window in front is a name as it is, and what is quick to do is none.
+func (s *Shell) spells(said string) (string, []understand.Mend) {
+	said = strings.TrimSpace(said)
+	if said == "" || s.choices.asHeard() || understand.Quickly(said) != understand.None {
+		return said, nil
+	}
+	me := oneName(s.o.Me)
+	s.mu.Lock()
+	theirs := slices.Concat([]string{me}, strings.Fields(me), s.called)
+	front := s.front
+	s.mu.Unlock()
+	for _, k := range s.choices.names() {
+		theirs = append(theirs, k.Name)
+	}
+	return understand.Spell(said, slices.DeleteFunc(theirs, noName), front)
+}
+
+// standing are the mends that are at their place in a text, which may be a part of what was said.
+func standing(text string, mends []understand.Mend) []understand.Mend {
+	letters := []rune(text)
+	return slices.DeleteFunc(slices.Clone(mends), func(m understand.Mend) bool {
+		return m.At > len(letters) || !strings.HasPrefix(string(letters[m.At:]), m.Name)
+	})
+}
+
 // names are what may come up now: their own, those they can turn to, those they want to be written
 // right, and what stands in the window in front, which has some places held for it. While they are asked something the window is left
 // out, and what is a yes to that: a button's name is one.
@@ -82,7 +128,7 @@ func (s *Shell) names(ctx context.Context) []string {
 		yes = s.open.shown[len(s.open.shown)-1].q.Yes
 	}
 	s.mu.Unlock()
-	var names []string
+	var names, front []string
 	add := func(name string) {
 		if name != "" && !slices.ContainsFunc(names, func(n string) bool { return sameName(n, name) }) {
 			names = append(names, name)
@@ -102,7 +148,8 @@ func (s *Shell) names(ctx context.Context) []string {
 		first := min(len(names), namesMost-windowKept)
 		rest := slices.Clone(names[first:])
 		names = names[:first]
-		for _, name := range on.Names(ctx, namesMost-first) {
+		front = on.Names(ctx, namesMost-first)
+		for _, name := range front {
 			add(name)
 		}
 		for _, name := range rest {
@@ -110,6 +157,9 @@ func (s *Shell) names(ctx context.Context) []string {
 		}
 	}
 	names = names[:min(len(names), namesMost)]
+	s.mu.Lock()
+	s.front = front
+	s.mu.Unlock()
 	if on != nil {
 		on.Tells(names)
 	}
@@ -138,7 +188,7 @@ func (s *Shell) learns(name string, fixed bool) (why string) {
 		return "The list is full. Take a name away that you don’t need."
 	}
 	if at >= 0 {
-		k.Fixed = all[at].Fixed
+		k.Fixed, k.Times = all[at].Fixed, all[at].Times
 	}
 	if fixed {
 		k.Fixed = time.Now().Format(time.DateOnly)
@@ -213,7 +263,7 @@ func (s *Shell) rights(ctx context.Context, d Does) {
 		s.change(func() { s.begins(text, false) })
 		go func() { s.wentWrong(team, on.Meant(team, text, is.heard)) }()
 	default:
-		go s.says(ctx, text, false)
+		go s.says(ctx, text, false, nil)
 	}
 }
 

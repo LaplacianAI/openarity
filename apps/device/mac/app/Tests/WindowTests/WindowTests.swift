@@ -19,7 +19,7 @@ import Testing
 		#expect(now.linked == Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers."))
 		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.voice == Voice(on: true, comes: true, talks: true, words: "Reply to") && now.coming == Coming(many: 2, got: 412, of: 1076, waits: true, why: "no room", without: "You can type.") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
 		#expect(now.talk == [
-			Entry(id: 3, kind: .said, text: "Reply to Priya", aloud: true), Entry(id: 4, kind: .agent, who: "Max", text: "On it.", aloud: true),
+			Entry(id: 3, kind: .said, text: "Reply to Priya", aloud: true, mends: [Mend(at: 9, name: "Priya", heard: "Prea")]), Entry(id: 4, kind: .agent, who: "Max", text: "On it.", aloud: true),
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
 			Entry(id: 7, kind: .note, title: "Slack is off", text: "Agents may not use it.", do: "app", of: "Slack"),
 		])
@@ -45,7 +45,7 @@ import Testing
 				Who(id: "here", name: "Voices of macOS", says: "Rishi for English", here: true),
 				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", licence: "mit", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
 			]), reads: true,
-			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true, known: [Known(name: "Meenakshi", fixed: "2026-12-30"), Known(name: "Aruvi")], unknown: "“Yes” is an answer or a number.",
+			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true, known: [Known(name: "Meenakshi", fixed: "2026-12-30", times: 12), Known(name: "Aruvi")], spells: true, unknown: "“Yes” is an answer or a number.",
 			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic"), shelf: true,
 			look: Search(for: .hears, text: "a/b", went: .well, why: "It has PyTorch files.", unknown: true, names: ["a/b"], with: "whisper", of: "a/b/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/a/b", files: [.init(id: "a/b/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB")])
 		))
@@ -67,7 +67,7 @@ import Testing
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
 			Does(.read, yes: true), Does(.read, yes: false), Does(.hush),
-			Does(.know, text: "Meenakshi", yes: true), Does(.know, text: "Meenakshi", yes: false), Does(.right, text: "Ask Meenakshi", yes: false, by: "3"), Does(.right, text: "Ask Meenakshi", yes: true, by: "3", names: ["Meenakshi"]),
+			Does(.know, text: "Meenakshi", yes: true), Does(.know, text: "Meenakshi", yes: false), Does(.spell, yes: true), Does(.spell, yes: false), Does(.right, text: "Ask Meenakshi", yes: false, by: "3"), Does(.right, text: "Ask Meenakshi", yes: true, by: "3", names: ["Meenakshi"]),
 			Does(.look, text: "whisper tamil", for: .hears), Does(.get, text: "a/b/ggml-model.bin", for: .hears), Does(.drop, text: "a/b/ggml-model.bin", for: .hears),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
@@ -719,6 +719,12 @@ import Testing
 	@Test func theListInOneLine() {
 		let all = ["Aruvi", "Meenakshi", "Tailscale", "Acme"].map { Known(name: $0) }
 		#expect([0, 1, 2, 4].map { Names.says(Array(all.prefix($0))) } == ["None yet", "Aruvi", "Aruvi, Meenakshi", "Aruvi, Meenakshi and 2 more"])
+	}
+
+	@Test func howOftenANameWasWrittenRight() {
+		#expect(Names.says(Known(name: "Aruvi")).isEmpty && Names.says(Known(name: "Aruvi", times: 0)).isEmpty)
+		#expect(Names.says(Known(name: "Aruvi", times: 1)) == "put right once" && Names.says(Known(name: "Aruvi", times: 12)) == "put right 12 times")
+		#expect(Names.says(Known(name: "Aruvi", fixed: "2026-12-30", times: 2)).hasSuffix(", put right 2 times") && Names.says(Known(name: "Aruvi", fixed: "2026-12-30")).hasPrefix("you corrected this on"))
 	}
 
 	@Test func whenANameWasAdded() {

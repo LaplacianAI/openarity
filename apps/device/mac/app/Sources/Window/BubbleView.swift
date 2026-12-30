@@ -247,9 +247,13 @@ struct Talk: View {
 				EndButton(model: model)
 			}
 			if let said, model.rights != said.id {
+				let alone = answer == nil && steps.isEmpty
 				if said.aloud == true { // it may be wrong, so it stays for as long as they may see that
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
-						Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(answer == nil && steps.isEmpty ? 3 : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: true).help(said.text)
+						VStack(alignment: .leading, spacing: 2) {
+							Text("“\(Self.marked(said))”").foregroundStyle(Look.soft).lineLimit(alone ? 3 : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: true).help(said.text)
+							if let heard = Self.heard(said) { Text(heard).font(.small12).foregroundStyle(Look.faint).lineLimit(alone ? 3 : 1).fixedSize(horizontal: false, vertical: true).help(heard) }
+						}
 						Spacer(minLength: 0)
 						if !talks, free { notRight(said) }
 					}
@@ -296,6 +300,24 @@ struct Talk: View {
 			.help("Copy")
 	}
 
+	/// What they said, with dots under each name that was heard otherwise.
+	static func marked(_ said: Entry) -> AttributedString {
+		var text = AttributedString(said.text)
+		for mend in said.mends ?? [] {
+			let letters = text.unicodeScalars
+			guard mend.at >= 0, let from = letters.index(letters.startIndex, offsetBy: mend.at, limitedBy: letters.endIndex),
+			      let to = letters.index(from, offsetBy: mend.name.unicodeScalars.count, limitedBy: letters.endIndex), String(text[from..<to].characters) == mend.name else { continue }
+			text[from..<to].underlineStyle = Text.LineStyle(pattern: .dot, color: Look.glow)
+		}
+		return text
+	}
+
+	/// What was heard instead, in one line.
+	static func heard(_ said: Entry) -> String? {
+		let heard = (said.mends ?? []).map { "“\($0.heard)”" }
+		return heard.isEmpty ? nil : "It heard \(heard.formatted(.list(type: .and).locale(Locale(identifier: "en_GB"))))"
+	}
+
 	/// Whether there is no line that they began to write, which would be lost.
 	private var free: Bool { !model.typing || model.draft.isEmpty }
 
@@ -333,7 +355,7 @@ struct Talk: View {
 		case .mic: ("Open System Settings", Does(.mic))
 		case .pictures: ("Open System Settings", Does(.pictures))
 		case .say: e.of.map { ("Send it", Does(.say, text: $0)) }
-		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .home, .asks, .keeps, .forgets, .know, .right, nil: nil
+		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .home, .asks, .keeps, .forgets, .know, .spell, .right, nil: nil
 		}
 	}
 }
