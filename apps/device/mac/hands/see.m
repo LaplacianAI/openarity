@@ -5,24 +5,32 @@
 #include "see.h"
 
 extern void seeFits(double wide, double high, int *w, int *h); // act.Fits
+extern int seePick(CGRect *all, int n);
 
 int see_allowed(void) { return CGPreflightScreenCaptureAccess(); }
 void see_ask(void) { CGRequestScreenCaptureAccess(); }
 
+enum { windowsMost = 64 };
+
 // front is the front window of a program: macOS lists them from the front, and tells that much with
 // no leave. Menus, tips and the like are in layers of their own.
 static CGWindowID front(int pid, CGRect *where) {
-	CGWindowID found = 0;
+	CGRect rects[windowsMost];
+	CGWindowID ids[windowsMost];
+	int n = 0;
 	NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
 	for (NSDictionary *w in all) {
 		if ([w[(id)kCGWindowOwnerPID] intValue] != pid || [w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] == 0) continue;
 		CGRect r;
 		if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r) || r.size.width < 40 || r.size.height < 40) continue;
-		*where = r;
-		found = [w[(id)kCGWindowNumber] unsignedIntValue];
-		break;
+		rects[n] = r;
+		ids[n] = [w[(id)kCGWindowNumber] unsignedIntValue];
+		if (++n == windowsMost) break;
 	}
-	return found;
+	int at = seePick(rects, n);
+	if (at < 0) return 0;
+	*where = rects[at];
+	return ids[at];
 }
 
 // What only shows something, as our own ring, lets the mouse through, and is passed over by macOS.

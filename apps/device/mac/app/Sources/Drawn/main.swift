@@ -102,7 +102,7 @@ let blender = [
 	("At work", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.aim = Aim(id: 9, x: 1, y: 1) }),
 	("They touch it", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.waits = Waits(who: "Max", app: "Blender") }),
 	("It asks", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Click “Publish” in Figma?", yes: "Click it", no: "No", spot: publish()) }),
-	("To see an app", with { $0.ask = Ask(id: 8, title: "Let agents see Safari?", body: [.init(text: "Max needs more than the names in its window. With a picture of it they also work with your mouse there.")], small: "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it when they are done. Deleting, sending and paying ask you each time.", yes: "Let them see it", no: "Not now", app: "Safari") }),
+	("To see an app", with { $0.ask = Ask(id: 8, title: "Let agents see Safari?", body: [.init(text: "Max needs more than the names in its window. With a picture of it they also work with your mouse there.")], small: "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it some minutes after they are done. Deleting, sending and paying ask you each time.", yes: "Let them see it", no: "Not now", app: "Safari") }),
 	("Not sent", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 5, kind: .note, title: "Not sent", text: "“Yeah. Hi.” did not sound like it was for your agents.", do: "say", of: "Yeah. Hi.")] }),
 	("macOS too", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 5, kind: .note, title: "The system has to allow pictures too", text: "Switch Openarity on in the list that opens. It records no sound.", do: "pictures")] }),
 ] }

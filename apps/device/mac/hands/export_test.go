@@ -17,6 +17,15 @@ func Places(dirs, others []string) (undo func()) {
 	return func() { places, elsewhere = was, others0 }
 }
 
+// Pick is which of some windows, from the front, is the one of an app. Each is x, y, wide and high.
+func Pick(all ...[4]float64) int {
+	frames := make([]frame, len(all))
+	for i, r := range all {
+		frames[i] = frame{r[0], r[1], r[2], r[3]}
+	}
+	return pick(frames)
+}
+
 // Every is all of an app's menus, as they are read to find what keys stand for.
 func (h *Hands) Every(ctx context.Context, app act.App) (screen.Menus, error) {
 	return menus(ctx, app, true)

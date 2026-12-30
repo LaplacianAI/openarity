@@ -204,6 +204,18 @@ func TestAPictureIsOfTheWindowThatWasRead(t *testing.T) {
 	}{
 		"it is":      {func(d *drawn) { lies(d, 1.5) }, ""},
 		"another is": {func(d *drawn) { lies(d, 30) }, "No picture: another window is in front than in the picture: look again."},
+		"its bars are windows of their own": {func(d *drawn) {
+			look := d.Look
+			d.Look = func() act.Picture { p := look(); p.Y, p.H = p.Y+88, p.H-88; return p }
+		}, ""},
+		"more than bars is missing": {func(d *drawn) {
+			look := d.Look
+			d.Look = func() act.Picture { p := look(); p.Y, p.H = p.Y+160, p.H-160; return p }
+		}, "No picture: another window is in front than in the picture: look again."},
+		"its end is missing": {func(d *drawn) {
+			look := d.Look
+			d.Look = func() act.Picture { p := look(); p.H -= 88; return p }
+		}, "No picture: another window is in front than in the picture: look again."},
 		"it is a box on": {func(d *drawn) {
 			d.Items = []screen.Item{{Kind: screen.Dialog, X: 50, Y: 70, W: 400, H: 300}}
 			lies(d, 30)
@@ -334,6 +346,9 @@ func TestWhatAClickBySightAsks(t *testing.T) {
 		"the system knows better":           {`click 200,200 "Zoom in"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Click “Delete all” in Blender?"}, 0},
 		"it is dragged where it is deleted": {`drag 200,200 600,400 "onto the trash"`, &judge{}, nil, []string{"Drag it “onto the trash” in Blender?"}, 0},
 		"it is dragged from what deletes":   {`drag 200,200 600,400 "onto the box"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 0},
+		"a button is at the end":            {`drag 500,300 400,300 200,200 "a line"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 140, Y: 130, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 0},
+		"nobody knows what is on the way":   {`drag 200,200 210,200 220,220 "a line"`, nil, nil, []string{"Drag it “a line” in Blender?"}, 0},
+		"it is harmless along there":        {`drag 200,210 210,220 / 215,230 220,240 "two lines"`, &judge{}, nil, nil, 1}, // one look tells for all that is near
 		"a menu loses nothing":              {`right click 200,200 "Publish"`, &judge{risky: true}, nil, nil, 0},
 	} {
 		synctest.Test(t, func(t *testing.T) {
@@ -442,7 +457,7 @@ func TestAPlaceOfNoPicture(t *testing.T) {
 		t.Errorf("with none it ended %d with %q", got.Next, got.Text)
 	}
 	d = drawing(t, nil, nil)
-	for line, says := range map[string]string{`click 800,10 "x"`: "800 by 600", `drag 10,10 10,600 "x"`: "800 by 600", `click 10,10`: "say what is there", `click 3 "x"`: "a place of the picture"} {
+	for line, says := range map[string]string{`click 800,10 "x"`: "800 by 600", `drag 10,10 10,600 "x"`: "800 by 600", `click 10,10`: "say what is there", `drag 10,10 900,20 "x"`: "800 by 600", `drag 10,10 900,20 40,20 "x"`: "800 by 600", `drag 10,10 20,20 30,30`: "say what is there", `click 3 "x"`: "a place of the picture"} {
 		if got := d.does(t, line); got.Next != act.Failed || !strings.Contains(got.Text, says) || len(d.on.Did()) != 0 {
 			t.Errorf("%s: it ended %d with %q, and did %q", line, got.Next, got.Text, d.on.Did())
 		}
@@ -492,4 +507,64 @@ func TestAPictureThatIsLarge(t *testing.T) {
 	if b, err := (act.Picture{Image: m}).JPEG(); err == nil && len(b) > 512<<10 {
 		t.Errorf("it is %d bytes", len(b))
 	}
+}
+
+// It drags as a hand does, line by line, and what it leaves there itself is no reason to stop. What comes over the
+// place meanwhile is one, and so is the person at the mouse.
+func TestItDragsAlong(t *testing.T) {
+	t.Parallel()
+	first, second := `drag 400,100 440,140 480,100 / 420,180 460,180 "a face"`, `drag 440,140 440,155 440,170 "a nose"` // which begins on a line
+	for name, c := range map[string]struct {
+		between func(d *drawn)
+		next    act.Next
+		says    string
+		lines   int
+	}{
+		"one after the other": {func(*drawn) {}, act.More, "", 3},
+		"a box comes up there": {func(d *drawn) {
+			d.Shapes = append(d.Shapes, &pretend.Shape{X: 220, Y: 70, R: 12, Color: pretend.Red})
+		}, act.Failed, "does not look as it did", 2},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			judge := &judge{}
+			d := drawing(t, judge, nil)
+			if got := d.does(t, first); got.Next != act.More || !slices.Equal(got.Done, []string{"Dragged “a face”"}) {
+				t.Fatalf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, got.Done)
+			}
+			if want := []act.Spot{{X: 250, Y: 90}, {X: 270, Y: 110}, {X: 290, Y: 90}}; !slices.EqualFunc(d.Lines[0], want, func(a, b act.Spot) bool { return math.Abs(a.X-b.X) < 1 && math.Abs(a.Y-b.Y) < 1 }) {
+				t.Errorf("%s: it drew %v, want %v", name, d.Lines[0], want)
+			}
+			judged := len(judge.spots)
+			d.on.Change(func() { c.between(d) })
+			got := d.does(t, second)
+			if got.Next != c.next || !strings.Contains(got.Text, c.says) || len(d.Lines) != c.lines {
+				t.Errorf("%s: it ended %d with %q; there are %d lines", name, got.Next, got.Text, len(d.Lines))
+			}
+			if len(judge.spots) != judged {
+				t.Errorf("%s: the model is asked about the same place once more", name)
+			}
+			if len(d.sam.asked) != 0 {
+				t.Errorf("%s: they are asked %q", name, d.sam.asked)
+			}
+		})
+	}
+}
+
+// One yes is for all that it drags along there, and not one for each line.
+func TestTheyAreAskedOnceForAWay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{risky: true}, nil)
+		if got := d.does(t, `drag 400,100 420,120 440,140 "a line"`, `drag 410,150 430,150 450,150 "another"`); got.Next != act.More || len(d.Lines) != 2 {
+			t.Errorf("it ended %d with %q, and there are %d lines", got.Next, got.Text, len(d.Lines))
+		}
+		equal(t, "they are asked", d.sam.asked, []string{"Drag it “a line” in Blender?"})
+		if _, err := d.w.Look(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		d.does(t, `drag 400,100 420,120 440,140 "a third"`)
+		if len(d.sam.asked) != 2 {
+			t.Errorf("with another picture they are asked %q", d.sam.asked)
+		}
+	})
 }

@@ -140,6 +140,9 @@ func (c *Computer) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 	what := fmt.Sprintf("%s %.0f,%.0f", m.Do, m.X, m.Y)
 	if m.Do == steps.Drag {
 		what += fmt.Sprintf(" to %.0f,%.0f", m.ToX, m.ToY)
+		if len(m.Lines) > 0 {
+			what += fmt.Sprintf(" along %d", len(m.Lines))
+		}
 	}
 	if m.Do == steps.Scroll {
 		what += fmt.Sprintf(" up %v", m.Up)

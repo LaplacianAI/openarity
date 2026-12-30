@@ -55,6 +55,52 @@ static CGPoint pointer(void) {
 	return at;
 }
 
+CGPoint mouse_at(void) { return pointer(); }
+
+void mouse_goes(CGPoint at) {
+	CGWarpMouseCursorPosition(at);
+	CGAssociateMouseAndMouseCursorPosition(1); // or macOS holds their own mouse still for a moment
+	sent = now();
+}
+
+// taken is whether they moved the mouse from where it was left.
+static bool taken(CGPoint left) {
+	CGPoint is = pointer();
+	if (fabs(is.x - left.x) <= 3 && fabs(is.y - left.y) <= 3) return false;
+	theirs = now(), sent = 0; // they have it
+	return true;
+}
+
+int mouse_along(uint32_t window, const CGPoint *way, int n, bool holds) {
+	for (int i = 0; i < n; i++)
+		if (!isfree(window, way[i])) return 1;
+	mouse_ours();
+	post(kCGEventMouseMoved, way[0], kCGMouseButtonLeft, 0);
+	usleep(16000);
+	post(kCGEventLeftMouseDown, way[0], kCGMouseButtonLeft, 1);
+	usleep(holds ? 40000 : 16000);
+	CGPoint at = way[0];
+	bool gone = false;
+	for (int i = 1; i < n && !gone; i++) {
+		int parts = 1 + (int)(hypot(way[i].x - at.x, way[i].y - at.y) / 12); // so that a bend is one
+		if (parts > 80) parts = 80;
+		for (int k = 1; k <= parts; k++) {
+			double by = (double)k / parts;
+			post(kCGEventLeftMouseDragged, CGPointMake(at.x + (way[i].x - at.x) * by, at.y + (way[i].y - at.y) * by), kCGMouseButtonLeft, 1);
+			usleep(4000);
+		}
+		at = way[i];
+		if (i % 8) continue;
+		usleep(12000); // the pointer comes after the event
+		gone = taken(at); // a long one stops where they take over
+	}
+	usleep(holds ? 40000 : 16000);
+	post(kCGEventLeftMouseUp, gone ? pointer() : at, kCGMouseButtonLeft, 1); // whatever happens it is let go
+	usleep(16000);
+	if (gone) return theirs = now(), sent = 0, 2;
+	return taken(at) ? 2 : 0;
+}
+
 int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by) {
 	if (!isfree(window, at) || (what == mouse_drag && !isfree(window, to))) return 1;
 	CGPoint back = pointer();
@@ -102,13 +148,6 @@ int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int
 		return 0; // what comes up under the pointer goes with it, so it stays
 	}
 	usleep(16000);
-	CGPoint left = what == mouse_drag ? to : at, is = pointer();
-	if (fabs(is.x - left.x) > 3 || fabs(is.y - left.y) > 3) { // they moved it meanwhile, and have it
-		theirs = now(), sent = 0;
-		return 0;
-	}
-	CGWarpMouseCursorPosition(back);
-	CGAssociateMouseAndMouseCursorPosition(1); // or macOS holds their own mouse still for a moment
-	sent = now();
+	if (!taken(what == mouse_drag ? to : at)) mouse_goes(back);
 	return 0;
 }

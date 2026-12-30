@@ -396,6 +396,9 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		began := time.Now()
 		sight, err = j.worker(ctx).Look(ctx, sees)
 		j.s.took("a look", began)
+		if sees && sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
+			j.s.took(strings.ToLower(sight.NoPicture[:1])+strings.TrimSuffix(sight.NoPicture[1:], "."), began)
+		}
 	}
 	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read

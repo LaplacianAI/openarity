@@ -5,6 +5,7 @@
 #define HANDS_SEE_H
 
 #include <ApplicationServices/ApplicationServices.h>
+#include <stdbool.h>
 
 typedef struct {
 	uint8_t *dots; // four bytes a dot, red first, a line after the other. NULL is none
@@ -28,6 +29,13 @@ enum { mouse_click = 1, mouse_right, mouse_hover, mouse_drag, mouse_wheel };
 // mouse_does does one of these in a window, and puts the pointer back, unless they moved it. 0 is done,
 // and 1 that another window is on top there, also one of the same program, so that nothing was. times is of clicks, by how far a wheel turns.
 int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by);
+// mouse_along drags along some places, with the button held down from the first to the last. holds is that
+// it rests at both ends, as for something that is dropped there.
+// 0 is done, 1 that another window is on top somewhere on the way, so that nothing was, and 2 that they
+// have the mouse by now. The pointer stays where the line ends: mouse_goes puts it back.
+int mouse_along(uint32_t window, const CGPoint *way, int n, bool holds);
+CGPoint mouse_at(void);
+void mouse_goes(CGPoint at);
 // mouse_rests is for how many seconds the person has touched neither mouse nor keys, and none while
 // they hold a button. This and mouse_does are for the first thread alone. What was done by
 // mouse_does or with keys of ours does not count.
