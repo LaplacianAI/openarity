@@ -93,16 +93,18 @@ func (s *Shell) learnsHome(st session.Step) {
 // an agent, which it learns from. After "no, in the other one" it is that one for what they said
 // before, and the wrong one is not, whoever opened that.
 func (s *Shell) leads(to act.Home, said string, turn int, own bool) {
+	s.leading.Lock() // one after the other, as each goes by the one before it
+	defer s.leading.Unlock()
 	s.mu.Lock()
 	last := s.went
 	s.mu.Unlock()
-	if turn != 0 && last.turn == turn {
-		return // where it begins is known
+	if turn != 0 && turn <= last.turn {
+		return // where that begins is known, or they said something else since
 	}
 	said = words.Plain(said)
 	wrong, turned := 0, understand.Corrects(said)
 	if turned {
-		if time.Since(last.at) > turnsIn || !understand.Elsewhere(said) {
+		if last.after != 1 || time.Since(last.at) > turnsIn || !understand.Elsewhere(said, to.Address != "", to.App, to.Called, to.Site()) {
 			return
 		}
 		said, wrong = last.said, last.spot
@@ -117,7 +119,9 @@ func (s *Shell) leads(to act.Home, said string, turn int, own bool) {
 	case said != "":
 		at, err = s.choices.goesTo(to, said, wrong)
 	}
-	s.change(func() { s.went, s.now.Homes = ledTo{said: said, turn: turn, spot: at, at: time.Now()}, s.homesNow() })
+	s.change(func() {
+		s.went, s.now.Homes = ledTo{said: said, turn: max(turn, last.turn), spot: at, at: time.Now()}, s.homesNow()
+	})
 	s.kept(err)
 }
 
@@ -127,6 +131,8 @@ type ledTo struct {
 	turn int    // which of all they said that was, or none where no agent heard of it
 	spot int    // the place, where it is kept
 	at   time.Time
+	// after is how many things they said since: only the next one is about that.
+	after int
 }
 
 // turnsIn is how long after that they may.
@@ -174,9 +180,9 @@ func (s *Shell) looksAtApps(ctx context.Context, lately time.Duration) {
 func (s *Shell) appIn(said string) string {
 	called := understand.App(said)
 	s.mu.Lock()
-	app := act.AppOf(s.apps, called)
+	app, may := act.AppOf(s.apps, called), s.now.May && s.now.Allowed
 	s.mu.Unlock()
-	if app == "" {
+	if app == "" || !may { // an agent hears that then, and they are told why nothing opens
 		return ""
 	}
 	for _, h := range s.choices.spots() {

@@ -121,6 +121,7 @@ type Shell struct {
 	called  []string      // whom they can turn to, by name
 	apps    []string      // the apps that are installed, as was seen when it was looked
 	looked  time.Time
+	leading sync.Mutex // held while it is learned where something led, before mu
 	went    ledTo
 
 	coming []coming // how each of o.Models comes
@@ -476,6 +477,7 @@ func (s *Shell) begins(text string) {
 	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick })
 	s.now.Kept, s.unsaid = "", nil
 	clear(s.begun)
+	s.went.after++
 	s.enter(Entry{Kind: Said, Text: text})
 	if !s.off && (!s.now.May || !s.now.Allowed) {
 		s.off = true

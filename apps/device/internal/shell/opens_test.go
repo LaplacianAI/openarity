@@ -74,8 +74,9 @@ func TestWhatDoesNotOpenGoesToAnAgent(t *testing.T) {
 	want = append(want, "open Gone")
 	s.until(t, "what does not open", func() bool { return len(s.said) == len(want) })
 	a.does(Does{Do: DoMay})
-	a.does(Does{Do: DoSay, Text: "open Blender"})
-	want = append(want, "open Blender")
+	m.says("open Blender |300")
+	m.says("|2000")
+	want = append(want, "open Blender…")
 	s.until(t, "what may not", func() bool { return len(s.said) == len(want) })
 	a.until("why it is not opened is on show once", func(now Shows) bool {
 		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Do == DoMay })
