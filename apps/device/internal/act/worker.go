@@ -83,6 +83,8 @@ type Worker struct {
 	shown *pictured   // the last picture its agent has, if any
 	list  screen.List // what its agent was last shown of a window
 	opens Home        // that the step now told of opened
+	names bool        // the step now done names no field, so what is told of it does
+	since since       // what was done since its agent last saw the window (Told)
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -277,6 +279,10 @@ func means(ctx context.Context, err error) (Next, string) {
 // do does one step. moved is whether the work went to another app or page.
 func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved bool, err error) {
 	was := w.app
+	defer func() { w.since.acted = true }()
+	if s.Verb != steps.Type && s.Verb != steps.Add && s.Verb != steps.Hover && s.Verb != steps.Scroll {
+		w.since.meant = screen.Item{} // the cursor may be anywhere from here on
+	}
 	switch s.Verb {
 	case steps.Web:
 		return true, w.browse(ctx, s.Text)
@@ -298,6 +304,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		if err != nil {
 			return false, err
 		}
+		w.since.meant = it
 		err = w.open(ctx, v, it)
 		return w.app != was, err
 	case steps.Menu:
@@ -315,6 +322,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		if err != nil {
 			return false, err
 		}
+		w.since.meant = it
 		err = w.press(ctx, v, it)
 		return w.app != was, err
 	case steps.Type, steps.Add, steps.Enter:
@@ -322,6 +330,10 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		if err != nil {
 			return false, err
 		}
+		if s.Verb != steps.Enter { // which may go on from there
+			w.since.meant = it
+		}
+		w.names = s.On.Here
 		err = w.put(ctx, v, it, s)
 		return w.app != was, err
 	case steps.Click, steps.DoubleClick, steps.RightClick, steps.Hover, steps.Drag:
@@ -351,6 +363,9 @@ func (w *Worker) look(ctx context.Context) (screen.View, error) {
 	v, err := w.read(ctx)
 	if err != nil && !errors.Is(err, errPrivate) {
 		err = fmt.Errorf("%s: %w", w.app.Name, err)
+	}
+	if err == nil && w.since.was == nil {
+		w.since.app, w.since.was = w.app, v
 	}
 	return v, err
 }
@@ -409,6 +424,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 // that is not there yet is waited for.
 func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, toType bool) (screen.View, screen.Item, error) {
 	name, further := on.Name, true
+	stayed := -1 // where the cursor is, though nobody knows that it is meant to be there (mayBeHere)
 	var was screen.Item
 	if on.Item > 0 {
 		var err error
@@ -421,6 +437,17 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 	// step scrolled to by itself has to be surer than what was in sight: a number
 	// is only the very item it was given to, and a field with no name is none.
 	match := func(v screen.View) (screen.Item, bool, error) {
+		if on.Here {
+			stayed = -1
+			switch at := v.Cursor(); {
+			case at < 0:
+			case !w.mayBeHere(v, v[at]):
+				stayed = at
+			default:
+				return v[at], true, nil
+			}
+			return screen.Item{}, false, nil
+		}
 		if on.Item > 0 {
 			if further {
 				now, ok := w.now(v, was)
@@ -473,6 +500,9 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			return v, now, err
 		}
 		if time.Since(began) > appearsIn {
+			if on.Here {
+				return nil, was, noCursor(v, stayed)
+			}
 			if box := v.First(screen.Dialog); box >= 0 {
 				return nil, was, fmt.Errorf("%s is not there; a box is in front: %s", quote(name), quote(v[box].Label()))
 			}
@@ -495,6 +525,17 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			return nil, was, err
 		}
 	}
+}
+
+// noCursor is why nothing is done where the cursor is.
+func noCursor(v screen.View, stayed int) error {
+	if box := v.First(screen.Dialog); box >= 0 && (stayed < 0 || !v.Inside(stayed, box)) {
+		return fmt.Errorf("the cursor is in no field of the box in front: %s. Nothing was done", quote(v[box].Label()))
+	}
+	if stayed >= 0 {
+		return fmt.Errorf("the cursor is in %s, which may be the old one, so nothing was done there: look, and name the field you mean", quote(v[stayed].Label()))
+	}
+	return errors.New("the cursor is in no field: look, and name the field you mean")
 }
 
 // further goes down the window until it shows what match takes, as a person does who does not see it
@@ -944,7 +985,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 }
 
 // Told is that its agent has a sight: what it asks for next is what is new since.
-func (w *Worker) Told(s Sight) { w.seen = s.mark }
+func (w *Worker) Told(s Sight) { w.seen, w.since = s.mark, since{} }
 
 // Changes waits until the window shows something else than what its agent has, and is whether it is
 // to be looked at. It is once enough says that there is no more time to wait. Before a first look,
