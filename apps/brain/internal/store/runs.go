@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -136,8 +137,17 @@ func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) 
 
 // startFollowUp starts the run that answers left, the steers run never read:
 // a copy of run, the same agent in the same transcript, answering where it
-// answered and through the same bot.
+// answered and through the same bot. One that was for a run at work alone is
+// answered by none: with nothing else left, no run starts, and the messages
+// behind these end as run's own, so nobody waits for an answer to them.
 func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow) (uuid.UUID, error) {
+	left = slices.DeleteFunc(slices.Clone(left), func(l db.TakeLeftoverSteersRow) bool { return l.Passing })
+	if len(left) == 0 {
+		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: run.ID}); err != nil {
+			return uuid.Nil, fmt.Errorf("end the messages that were for run %s alone: %w", run.ID, err)
+		}
+		return uuid.Nil, nil
+	}
 	texts, written := make([]string, len(left)), make([]time.Time, len(left))
 	for i, l := range left {
 		texts[i], written[i] = l.Text, l.CreatedAt
