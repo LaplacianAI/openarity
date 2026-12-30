@@ -140,6 +140,14 @@ func (b *steerBox) restart() []string {
 	return out
 }
 
+// settled forgets what was carried, once the messages have it. What waits for
+// the next request waits on.
+func (b *steerBox) settled() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.carried = nil
+}
+
 func (b *steerBox) close() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

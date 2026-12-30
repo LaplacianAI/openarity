@@ -103,6 +103,7 @@ type Shell struct {
 
 	mu     sync.Mutex
 	now    Shows
+	early  bool // it is not known yet whether this computer is linked, so nothing is shown
 	ids    int
 	begun  map[string]int   // the entry of each message that agents write, by its id
 	runs   map[string]going // how each run stands that was heard of
@@ -144,7 +145,8 @@ func New(o Options) *Shell {
 		o.Own = func(act.App) bool { return false }
 	}
 	s := &Shell{
-		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
+		early: true, // else one that is linked is taken for one that is not, and they are asked to link it
+		o:     o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, runs: map[string]going{}, outs: map[string]*readOut{},
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
@@ -171,7 +173,9 @@ func (s *Shell) change(f func()) {
 	f()
 	now := s.now
 	now.Talk = slices.Clone(now.Talk) // the rest is made anew each time
-	s.o.Show(now)
+	if !s.early {
+		s.o.Show(now)
+	}
 }
 
 // Run is the app until ctx ends. It links this computer once they want that, and lets
@@ -245,7 +249,9 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	c := agents.New(l.Server, l.Key)
 	c.Lost = func(error) { s.change(func() { s.now.Lost = true }) }
 	s.choices.goFor(l.Server + " " + l.Team)
-	s.change(func() { s.now.Linked, s.now.Apps = &Linked{Server: l.Server, Team: l.Team}, s.choices.apps() })
+	s.change(func() {
+		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()
+	})
 	var err error
 	done := make(chan struct{})
 	go func() { defer close(done); err = s.hearsAll(ctx, c, l) }()
