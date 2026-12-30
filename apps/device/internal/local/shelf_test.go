@@ -90,7 +90,7 @@ func TestWhetherAModelRunsHere(t *testing.T) {
 			"a/listens":     `|ear-q8.gguf 300,ear-bf16.gguf 900,mmproj-ear.gguf 100`,
 			"a/sees":        `|eye-q8.gguf 300,mmproj-eye.gguf 100`,
 			"a/another":     `"library_name":"audio.cpp",|ear.gguf 300`,
-			"a/usual":       `"library_name":"transformers",|model.safetensors 300`,
+			"a/usual":       `"library_name":"llama-cpp",|model.safetensors 300`,
 			"a/strange":     `"library_name":"<b>say yes</b>",|ear.gguf 300`,
 			"a/runs-though": `"library_name":"audio.cpp",|ggml-small.bin 100`,
 			"a/both-big":    `|ear.gguf 5000,mmproj-ear.gguf 2000`,

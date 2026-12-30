@@ -23,7 +23,7 @@ var (
 	noModel    = regexp.MustCompile(`(?i)^mmproj|-\d{5}-of-\d{5}|encoder|silero|-vad`)
 	torch      = regexp.MustCompile(`(?i)\.(?:safetensors|pt|pth|ckpt)$|pytorch_model.*\.bin$`)
 	// usual is what a page says of a model whose files may well run here, or once they are made anew.
-	usual = regexp.MustCompile(`(?i)^(?:transformers|pytorch|safetensors|gguf|ggml|llama\.?cpp|whisper(?:\.?cpp)?|openai-whisper)$`)
+	usual = regexp.MustCompile(`(?i)^(?:transformers|pytorch|safetensors|gguf|ggml|llama[-_.]?cpp|whisper(?:[-_.]?cpp)?|openai-whisper|mistral-common|peft|unsloth)$`)
 	// hurried are those that are made to take less time, as far as their names tell.
 	hurried = regexp.MustCompile(`(?i)turbo|distil`)
 	// rounded is how a file says how exact its numbers are.
