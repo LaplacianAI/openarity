@@ -4,6 +4,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
@@ -311,6 +312,8 @@ type Does struct {
 	By  string      `json:"by,omitempty"`
 	For string      `json:"for,omitempty"`
 	Key keys.Secret `json:"key,omitempty"`
+
+	ready *session.Ready // the window read as they began to say it aloud, or none
 }
 
 // What they can do.

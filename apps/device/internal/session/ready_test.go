@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // The window is read as they begin to talk, so it is there once they are done, and goes along with
@@ -41,13 +43,13 @@ func TestTheWindowIsReadyOnceTheySpoke(t *testing.T) {
 			var mu sync.Mutex
 			var told []string
 			s.Times(func(what string, _ time.Duration) { mu.Lock(); defer mu.Unlock(); told = append(told, what) })
-			s.Readies(t.Context())
+			ready := s.Readies(t.Context())
 			time.Sleep(c.talks)
 			if c.before != nil {
 				c.before(s, on, other)
 			}
 			before, began := on.Reads("Board"), time.Now()
-			if _, err := s.Heard(t.Context(), "what is on there", true); err != nil {
+			if _, err := s.Heard(t.Context(), "what is on there", true, ready); err != nil {
 				t.Fatal(err)
 			}
 			last := b.said[len(b.said)-1].Computer
@@ -84,25 +86,142 @@ func (nothing) About(context.Context, string, func(context.Context) (act.Sight, 
 	return false
 }
 
-// It is for the words that they began then, and not for those after.
-func TestAReadyWindowIsForOneWish(t *testing.T) {
+// It is for the words that they began then, and for no others: not where those were never sent,
+// not for what they type, and not once they have taken their leave back.
+func TestAReadyWindowIsForItsOwnWords(t *testing.T) {
+	t.Parallel()
+	heard := func(text string, aloud bool) func(*testing.T, *Session, *Ready) {
+		return func(t *testing.T, s *Session, r *Ready) {
+			if _, err := s.Heard(t.Context(), text, aloud, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		before func(*testing.T, *Session, *Ready) // what became of the words it was read for
+		then   string
+		aloud  bool
+		own    bool // the words are those it was read for
+		along  bool
+	}{
+		"its own words":           {then: "what is on there", aloud: true, own: true, along: true},
+		"after stop":              {before: heard("stop", true), then: "what is on there"},
+		"after mute":              {before: heard("mute", true), then: "what is on there"},
+		"they were never sent":    {then: "what is on there"},
+		"other words aloud":       {then: "what is on there", aloud: true},
+		"leave was taken between": {before: func(_ *testing.T, s *Session, _ *Ready) { s.Allow(false); s.Allow(true) }, then: "what is on there", aloud: true, own: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			b := newBrain(func(*run) {})
+			s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, nothing{})
+			s.Allow(true)
+			ready := s.Readies(t.Context())
+			time.Sleep(time.Second)
+			if c.before != nil {
+				c.before(t, s, ready)
+			}
+			var with []*Ready
+			if c.own {
+				with = []*Ready{ready}
+			}
+			if _, err := s.Heard(t.Context(), c.then, c.aloud, with...); err != nil {
+				t.Fatal(err)
+			}
+			last := b.said[len(b.said)-1].Computer
+			if got := last != nil && strings.Contains(last.Screen, "one"); got != c.along {
+				t.Errorf("%s: the window went along: %v, want %v", name, got, c.along)
+			}
+		})
+	}
+}
+
+// Whoever talks again before the first words went out has a window for each.
+func TestASecondTalkTakesNothingFromTheFirst(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newBrain(func(*run) {})
 		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, nothing{})
 		s.Allow(true)
-		s.Readies(t.Context())
+		first, second := s.Readies(t.Context()), s.Readies(t.Context())
 		time.Sleep(time.Second)
-		for i, want := range []bool{true, false} {
-			if _, err := s.Heard(t.Context(), "what is on there", true); err != nil {
+		for i, ready := range []*Ready{first, second} {
+			if _, err := s.Heard(t.Context(), "what is on there", true, ready); err != nil {
 				t.Fatal(err)
 			}
-			last := b.said[i].Computer
-			if got := last != nil && strings.Contains(last.Screen, "one"); got != want {
-				t.Errorf("wish %d has the window: %v", i, got)
+			last := b.said[len(b.said)-1].Computer
+			if last == nil || !strings.Contains(last.Screen, "one") {
+				t.Errorf("talk %d: the window did not go along", i+1)
 			}
 		}
 	})
+}
+
+// A window that is slow to read holds up no words said in another app, and leaves those said
+// in its own the time to read it again.
+func TestASlowReadyWindow(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		switches bool
+		mind     Mind
+		want     string // of the window that goes along, or none
+		waits    time.Duration
+	}{
+		"they went to another app":        {switches: true, mind: everything{}, want: "from Priya", waits: 500 * time.Millisecond},
+		"and say nothing about it":        {switches: true, mind: nothing{}, waits: 500 * time.Millisecond},
+		"they stayed, so it is read anew": {mind: everything{}, want: "one", waits: 1500 * time.Millisecond},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			other := board("Letters", "from Priya")
+			on := pretend.New(board("Board", "one"), other)
+			b := newBrain(func(*run) {})
+			s := New(b, mac, &slowOnce{Computer: on}, &person{}, nil, c.mind)
+			s.Allow(true)
+			ready := s.Readies(t.Context())
+			time.Sleep(100 * time.Millisecond)
+			if c.switches {
+				on.Switch(other)
+			}
+			began := time.Now()
+			if _, err := s.Heard(t.Context(), "reply to this", true, ready); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(began); took > c.waits {
+				t.Errorf("%s: they waited %s", name, took)
+			}
+			var got string
+			if last := b.said[len(b.said)-1].Computer; last != nil {
+				got = last.Screen
+			}
+			if c.want == "" && got != "" || !strings.Contains(got, c.want) || strings.Contains(got, "not sent along") {
+				t.Errorf("%s: it went out with %q", name, got)
+			}
+			<-ready.over // the read that nobody waits for was called off
+			if time.Since(began) > c.waits {
+				t.Errorf("%s: the read went on", name)
+			}
+		})
+	}
+}
+
+// slowOnce is a computer whose first read of a window hangs until it is called off.
+type slowOnce struct {
+	act.Computer
+	read atomic.Bool
+}
+
+func (s *slowOnce) Read(ctx context.Context, app act.App) (screen.View, error) {
+	if s.read.CompareAndSwap(false, true) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.Computer.Read(ctx, app)
+}
+
+// everything is a mind to which all is about the window in front.
+type everything struct{}
+
+func (everything) About(context.Context, string, func(context.Context) (act.Sight, error)) bool {
+	return true
 }
 
 // Where agents may use nothing no window is read either. And an agent works by the numbers of the
@@ -129,13 +248,72 @@ func TestWhatAReadyWindowIsFor(t *testing.T) {
 				number = strings.Trim(strings.Fields(line)[0], ".:[]")
 			}
 		}
-		s.Readies(t.Context())
+		ready := s.Readies(t.Context())
 		time.Sleep(time.Second)
-		if _, err := s.Heard(t.Context(), "the second of these", true); err != nil {
+		if _, err := s.Heard(t.Context(), "the second of these", true, ready); err != nil {
 			t.Fatal(err)
 		}
 		if got := on.Did(); !slices.Contains(got, `Board: press "two"`) {
 			t.Errorf("by the number %q it did %q", number, got)
 		}
 	})
+}
+
+// What they say while an agent works in one app is not taken to be about the window of another, as
+// that agent would go by its numbers. Unless they point at it.
+func TestAReadyWindowIsNotForWorkElsewhere(t *testing.T) {
+	t.Parallel()
+	for said, along := range map[string]bool{"also add Bob": false, "add this one too": true} {
+		synctest.Test(t, func(t *testing.T) {
+			b := newBrain(func(*run) {})
+			s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, nothing{})
+			s.Allow(true)
+			s.jobs["r0"] = &job{s: s, run: "r0", app: act.App{Name: "Letters"}}
+			ready := s.Readies(t.Context())
+			time.Sleep(time.Second)
+			window, _ := s.shows(t.Context(), &words{key: "k", theirs: said, first: true, here: understand.Here(said), ready: ready})
+			if got := strings.Contains(window, "one"); got != along {
+				t.Errorf("%q has the window: %v", said, got)
+			}
+		})
+	}
+}
+
+// The first words may reach nobody. Then all of it goes out with the window that was read for these.
+func TestTheRestHasTheWindowOfTheFirstWords(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(*run) {})
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, nothing{})
+		s.Allow(true)
+		ready := s.Readies(t.Context())
+		time.Sleep(time.Second)
+		first := &words{key: "a", theirs: "open", ready: ready, lost: true}
+		if err := s.sends(t.Context(), &words{key: "b", text: "that", theirs: "open that", on: first}); err != nil {
+			t.Fatal(err)
+		}
+		if last := b.said[0]; last.Text != "open that" || last.Computer == nil || !strings.Contains(last.Computer.Screen, "one") {
+			t.Errorf("it goes out as %+v", last)
+		}
+	})
+}
+
+// A picture that was taken as they began does not go along once agents may not see that app.
+func TestAReadyPictureIsTakenBack(t *testing.T) {
+	t.Parallel()
+	app := act.App{Name: "Blender"}
+	over := make(chan struct{})
+	close(over)
+	for sees := range map[bool]bool{true: true, false: true} {
+		who := &person{}
+		if sees {
+			who.sees = []string{"Blender"}
+		}
+		s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board")), who, nil, nothing{})
+		r := &Ready{at: time.Now(), front: over, over: over, stop: func() {}, app: app, by: act.New(pretend.New(board("Board")), onlooker{who}, nil, app, "")}
+		r.sight.Picture = &act.Picture{}
+		if sight, by := s.takesReady(t.Context(), r, app, "what is that"); by == nil || (sight.Picture != nil) != sees {
+			t.Errorf("they see it: %v, and there is %+v", sees, sight.Picture)
+		}
+	}
 }

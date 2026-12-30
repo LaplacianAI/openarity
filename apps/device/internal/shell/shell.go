@@ -390,7 +390,7 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	switch d.Do {
 	case DoSay:
 		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
-			go s.says(ctx, text, aloud)
+			go s.says(ctx, text, aloud, d.ready)
 		}
 	case DoAnswer:
 		s.presses(d)
@@ -451,7 +451,7 @@ func sent[T any](ctx context.Context, to chan<- T, v T) {
 var errUnreached = errors.New("your team was not reached yet")
 
 // says is something they said, until all of it is done here.
-func (s *Shell) says(ctx context.Context, text string, aloud bool) {
+func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*session.Ready) {
 	quick := understand.Quickly(text)
 	switch on, team, linked := s.session(); {
 	case !linked:
@@ -469,7 +469,7 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool) {
 		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
 			return
 		}
-		_, err := on.Heard(team, text, aloud)
+		_, err := on.Heard(team, text, aloud, with...)
 		s.wentWrong(team, err)
 	}
 }

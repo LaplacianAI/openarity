@@ -239,7 +239,7 @@ func (t *talk) theirs() {
 	s.holds(true)
 	if on, team, _ := s.session(); on != nil {
 		go s.looksAtApps(team, appsLately)
-		on.Readies(team)
+		t.d.ready = on.Readies(team)
 	}
 	s.change(func() {
 		s.talking = make(chan struct{})
@@ -271,7 +271,7 @@ func (t *talk) pauses(said string) {
 	}
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
-	t.on, sends = on.Begin(t.first)
+	t.on, sends = on.Begin(t.first, t.d.ready)
 	s.change(func() { s.begins(t.first) })
 	go func(rest <-chan bool) {
 		err := sends(team)
@@ -319,11 +319,11 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		}
 		s.note(Entry{Title: "Not all of that was heard", Text: text})
 	case t.on == nil && t.app != "" && act.AppOf([]string{t.app}, understand.App(whole)) != "":
-		go func(opened <-chan bool) {
+		go func(opened <-chan bool, d Does) {
 			if !<-opened { // an agent may know another way
-				s.does(ctx, Does{Do: DoSay, Text: whole}, true)
+				s.does(ctx, d, true)
 			}
-		}(t.opened)
+		}(t.opened, Does{Do: DoSay, Text: whole, ready: t.d.ready})
 	case t.on == nil:
 		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
 			return
