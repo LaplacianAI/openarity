@@ -87,5 +87,11 @@ func TestARunIsAskedToStop(t *testing.T) {
 		if seen := b.seen(); len(seen) != 1 || seen[0].what != "POST /device/stop" || fmt.Sprint(seen[0].body) != "map[run_id:r]" {
 			t.Errorf("asked with %+v", seen)
 		}
+		if err := b.client().StopBehind(t.Context(), "r", 2); (err != nil) != fails {
+			t.Errorf("%d: of one thing behind it: %v", status, err)
+		}
+		if seen := b.seen(); len(seen) != 2 || seen[1].what != "POST /device/stop" || fmt.Sprint(seen[1].body) != "map[behind:2 run_id:r]" {
+			t.Errorf("of one thing behind it: asked with %+v", seen)
+		}
 	}
 }

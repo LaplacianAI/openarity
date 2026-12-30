@@ -23,6 +23,7 @@ import Testing
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
 			Entry(id: 7, kind: .note, title: "Slack is off", text: "Agents may not use it.", do: "app", of: "Slack"),
 		])
+		#expect(now.behind == [Behind(id: "r8 1", who: "Max", text: "Gmail search messages", since: 1_798_532_400_000)])
 		#expect(now.ask == Ask(
 			id: 8, title: "“Friday works.” Send it to Priya?", body: [.init(text: "Friday works."), .init(what: "to", text: "priya@example.com")], small: "Asked each time.",
 			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28), spot: Data("a picture".utf8)
@@ -58,7 +59,7 @@ import Testing
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {
 		let does = [
 			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900),
-			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.pictures),
+			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.pictures),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
@@ -891,6 +892,24 @@ import Testing
 		await b.until("it is told") { b.file("told").contains("try") }
 		#expect(!b.file("told").contains("yes"))
 		b.core.stop()
+	}
+
+	/// What goes on behind an agent is on show with its time while one works, also under an answer.
+	/// The cross ends it alone.
+	@Test func whatGoesOnBehindIsEndedAlone() async throws {
+		let now = #"{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"apps":[],"busy":true,"talk":[{"id":1,"kind":"step","who":"Max","text":"Looked"},{"id":2,"kind":"agent","who":"Max","text":"Yes."}],"behind":[{"id":"r8 1","who":"Max","text":"Gmail search messages","since":1798532400000}]}"#
+		let b = try Beneath("echo '\(now)'; cat > told")
+		b.core.start()
+		await b.until("it goes on") { !b.core.shows.behind.isEmpty }
+		let u = Unseen(BubbleView(model: Model(core: b.core)).fixedSize(), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		u.fits()
+		await u.click(322 - 12 - 4 - 12, 12 + 15)
+		await b.until("it is told") { b.file("told").contains("r8 1") }
+		#expect(b.file("told").trimmingCharacters(in: .newlines) == #"{"do":"stop","text":"r8 1"}"# || b.file("told").trimmingCharacters(in: .newlines) == #"{"text":"r8 1","do":"stop"}"#)
+		b.core.stop()
+		#expect([-3, 0, 9.9, 59.9, 60, 125].map(BehindRow.took) == ["0 s", "0 s", "9 s", "59 s", "1:00", "2:05"])
 	}
 
 	/// What is wrong with one that does a job leads to where they may choose another.

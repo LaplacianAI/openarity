@@ -54,6 +54,7 @@ var all = Shows{
 		{ID: 6, Kind: Now, Who: "Max", In: "Mail", Text: "Presses “Send”"},
 		{ID: 7, Kind: Note, Title: "Slack is off", Text: "Agents may not use it.", Do: DoApp, Of: "Slack"},
 	},
+	Behind: []Behind{{ID: "r8 1", Who: "Max", Text: "Gmail search messages", Since: 1798532400000}},
 	Ask: &Ask{
 		ID: 8, Title: "“Friday works.” Send it to Priya?", Body: []Part{{Text: "Friday works."}, {What: "to", Text: "priya@example.com"}},
 		Small: "Asked each time.", Yes: "Send", No: "No", App: "Mail", Again: true, Ring: &Box{X: 1.5, Y: 2, W: 90, H: 28}, Spot: []byte("a picture"),
@@ -112,6 +113,7 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoAnswer, Ask: 8, MS: 900},
 		{Do: DoAgain},
 		{Do: DoStop},
+		{Do: DoStop, Text: "r8 1"},
 		{Do: DoLink, Text: "openarity.example.com"},
 		{Do: DoUnlink},
 		{Do: DoForget},

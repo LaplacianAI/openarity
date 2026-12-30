@@ -140,9 +140,13 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 	})
 	mux.HandleFunc("POST /device/stop", func(_ http.ResponseWriter, r *http.Request) {
 		var a struct {
-			RunID string `json:"run_id"`
+			RunID  string `json:"run_id"`
+			Behind int32  `json:"behind"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&a)
+		if a.Behind != 0 {
+			a.RunID += fmt.Sprint(" ", a.Behind)
+		}
 		s.change(func() { s.stopped = append(s.stopped, a.RunID) })
 	})
 	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, "", nil) })

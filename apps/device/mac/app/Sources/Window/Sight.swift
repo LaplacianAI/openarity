@@ -89,7 +89,7 @@ struct StopButton: View {
 	let model: Model
 
 	var body: some View {
-		Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).help("Stop everything (esc esc)")
+		Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).fixedSize().help("Stop everything (esc esc)")
 	}
 }
 

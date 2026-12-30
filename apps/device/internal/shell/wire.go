@@ -34,6 +34,8 @@ type Shows struct {
 
 	// Talk is what was said and done since they spoke last, the oldest first.
 	Talk []Entry `json:"talk"`
+	// Behind is what goes on behind their agents meanwhile.
+	Behind []Behind `json:"behind,omitempty"`
 	// Ask is what they are asked, and Kept what they said that reached nobody.
 	Ask  *Ask   `json:"ask,omitempty"`
 	Kept string `json:"kept,omitempty"`
@@ -226,6 +228,15 @@ type Entry struct {
 	Aloud bool `json:"aloud,omitempty"`
 }
 
+// Behind is a tool of an agent Who hears them while it is at work, in words. It goes by its id,
+// and is at work Since then, in milliseconds as computers count them.
+type Behind struct {
+	ID    string `json:"id"`
+	Who   string `json:"who,omitempty"`
+	Text  string `json:"text"`
+	Since int64  `json:"since"`
+}
+
 // Ask is a question. Its number is another one each time that something in it changes.
 type Ask struct {
 	ID    int    `json:"id"`
@@ -297,7 +308,7 @@ const (
 	DoSay    = "say"    // Text, which may be the answer to Ask
 	DoAnswer = "answer" // Yes or no to Ask, by a button
 	DoAgain  = "again"  // what is Kept is said again
-	DoStop   = "stop"   // all that agents do here is over
+	DoStop   = "stop"   // what goes on behind an agent by the id Text (Behind.ID) is over, or with none all that agents do here
 	DoLink   = "link"   // this computer, to the server Text
 	DoUnlink = "unlink"
 	DoForget = "forget" // the link, though the server cannot be told

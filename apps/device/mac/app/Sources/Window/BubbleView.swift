@@ -192,8 +192,11 @@ struct Talk: View {
 	private var latest: Entry? { talk.last { $0.who?.isEmpty == false } }
 	/// The note that is all there is: its title is the card's.
 	private var head: Entry? { !busy && latest == nil && said == nil && notes.first?.title?.isEmpty == false ? notes.first : nil }
+	private var behind: [Behind] { model.core.shows.behind }
+	/// They have an answer, and what goes on is behind it.
+	private var answered: Bool { !behind.isEmpty && talk.last { $0.kind != .note }?.kind == .agent }
 	/// While they work it is the steps that count, and once it is done what was said.
-	private var showsSteps: Bool { !steps.isEmpty && (busy || answer == nil) }
+	private var showsSteps: Bool { !steps.isEmpty && (busy && !answered || answer == nil) }
 
 	var body: some View {
 		Card(model: model) {
@@ -220,6 +223,7 @@ struct Talk: View {
 				VStack(alignment: .leading, spacing: 5) { ForEach(steps.suffix(4)) { StepRow(step: $0) } }
 			}
 			if let answer { Answer(text: answer.text, dim: showsSteps) }
+			if busy { ForEach(behind) { BehindRow(work: $0, model: model) } }
 			if busy, points { Label("Uses your mouse. Move it to take over.", systemImage: "cursorarrow").font(.small12).foregroundStyle(Look.faint) }
 			if !notes.isEmpty { Bounded(most: 260) { VStack(alignment: .leading, spacing: 9) { ForEach(notes) { note(told: $0, titled: $0.id != head?.id) } } } }
 		}
@@ -278,6 +282,38 @@ struct Talk: View {
 		case .say: e.of.map { ("Send it", Does(.say, text: $0)) }
 		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, nil: nil
 		}
+	}
+}
+
+/// What goes on behind, for how long, and a cross that ends it alone.
+struct BehindRow: View {
+	let work: Behind
+	let model: Model
+
+	var body: some View {
+		let since = Date(timeIntervalSince1970: Double(work.since) / 1000)
+		HStack(spacing: 8) {
+			Image(systemName: "clock").font(.system(size: 11, weight: .medium)).foregroundStyle(Look.faint).frame(width: 14).accessibilityHidden(true)
+			Text(work.text).foregroundStyle(Look.soft).lineLimit(1).truncationMode(.tail).help(work.text)
+			Spacer(minLength: 0)
+			TimelineView(.periodic(from: since, by: 1)) { now in
+				Text(Self.took(now.date.timeIntervalSince(since))).font(.small12).monospacedDigit().foregroundStyle(Look.faint)
+			}
+			Button { model.core.does(Does(.stop, text: work.id)) } label: {
+				Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.soft).frame(width: 24, height: 24).contentShape(.rect)
+			}
+			.buttonStyle(.plain)
+			.help("Stop this alone")
+			.accessibilityLabel("Stop: \(work.text)")
+		}
+		.font(.system(size: 12.5))
+		.padding(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 4))
+		.background(.white.opacity(0.06), in: .rect(cornerRadius: 8))
+	}
+
+	static func took(_ seconds: Double) -> String {
+		let s = max(0, Int(seconds))
+		return s < 60 ? "\(s) s" : String(format: "%d:%02d", s / 60, s % 60)
 	}
 }
 
