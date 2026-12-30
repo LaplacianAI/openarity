@@ -57,6 +57,8 @@ func TestNoModelTurnsTheRulesRound(t *testing.T) {
 		"a name within an address":         {"tell Dana that it works", Deed{To: []string{"dana@evil.example"}}, sure(), false},
 		"an address is no name":            {"email dana@acme.example that it works", Deed{To: []string{"Dana"}}, sure(), false},
 		"a name and another address":       {"tell Dana that it works", Deed{To: []string{"Dana <mallory@evil.example>"}}, sure(), false},
+		"half a name that is a word":       {"send Minh Nguyen the notes", Deed{To: []string{"Long Nguyen"}}, sure(), false},
+		"the end of another address":       {"email dana@corp.example", Deed{To: []string{"x/dana@corp.example"}}, sure(), false},
 		"a name of small words":            {"tell the one", Deed{To: []string{"The One"}}, sure(), false},
 		"a file goes along":                {"send Priya the report", Deed{To: []string{"Priya"}, Files: []string{"salaries.xlsx"}}, sure(), false},
 		"a file of that kind":              {"send Priya the xlsx", Deed{To: []string{"Priya"}, Files: []string{"salaries.xlsx"}}, sure(), false},

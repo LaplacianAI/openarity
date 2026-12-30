@@ -123,7 +123,7 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 			}
 		}
 	}
-	q.Sends, q.Grave = g.does.someone, forGood(w.app, v, d)
+	q.Sends, q.Grave, q.out = g.does.someone, forGood(w.app, v, d), g.does != none
 	return q
 }
 
@@ -157,13 +157,26 @@ func (w *Worker) lookingUp(ctx context.Context, v screen.View, field screen.Item
 // along with it, whatever of that fitted in its text.
 func (q Question) is(o Question) bool { return q.about == o.about }
 
-// like is what a deed is one of: all that goes to the same people, whatever it says, or else the
-// same button.
-func (q Question) like() string {
-	if len(q.Whom) > 0 {
-		return words.Fold(strings.Join(q.Whom, "\x00"))
+// spends is under which names a deed is noted once it is done, and under which one is looked for
+// before it. What sends words or hands them out is one with all that got to any of the same people,
+// and with what went out to nobody who could be seen, whatever its button. Where it shows nobody
+// itself it is one with all that went out. Anything else is one with the same button.
+func (q Question) spends() (notes, looks []string) {
+	const any, unseen = "any", "unseen"
+	switch {
+	case len(q.Whom) > 0:
+		notes, looks = []string{any}, []string{unseen}
+		for _, who := range q.Whom {
+			to := "to\x00" + words.Fold(who)
+			notes, looks = append(notes, to), append(looks, to)
+		}
+	case q.out:
+		notes, looks = []string{any, unseen}, []string{any}
+	default:
+		notes = []string{q.Yes + "\x00" + q.Item.Label() + "\x00" + q.Item.Of}
+		looks = notes
 	}
-	return q.Yes + "\x00" + q.Item.Label() + "\x00" + q.Item.Of
+	return notes, looks
 }
 
 // askAgain is how often one question is put anew because what it is about
@@ -287,6 +300,16 @@ func (q Question) isWhere(o Question) bool {
 	return a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H
 }
 
+// once is yes for a deed that is then done as it is, and not asked about anew: what they said is
+// spent with it.
+func (w *Worker) once(ctx context.Context, q Question) error {
+	_, err := w.yes(ctx, q, nil)
+	if err == nil {
+		w.had(q)
+	}
+	return err
+}
+
 // yes puts a question and gives the yes to it, or an error for anything else.
 func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (Answer, error) {
 	q.Said, q.Grave = w.saidFor(q), q.Grave || grave.MatchString(q.Yes+" "+q.Item.Label())
@@ -296,8 +319,10 @@ func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (
 		return a, err
 	case a.Said != "":
 		w.aloud = a.Aloud
+		w.refused()
 		return a, otherWords(a.Said)
 	case !a.Yes:
+		w.refused()
 		return a, errRefused
 	}
 	return a, w.still(ctx) // they may have said something else since

@@ -67,11 +67,16 @@ type recipient struct{ as, who string }
 // begun it; and with that, as with what pays or signs up, all that the same
 // form holds: its Subject, its amount.
 func (w *Worker) goes(v screen.View, d deed) going {
-	name := d.it.Label()
-	g := going{does: sending(name)}
+	name, all := d.it.Label(), calls(d.it)
+	g := going{does: none}
+	for _, one := range all {
+		if g.does = sending(one); g.does != none {
+			break
+		}
+	}
 	switch {
 	case d.byKeys() && (d.keys.Key != "return" || d.inWindow() && looksUp(d.it)),
-		!d.byKeys() && g.does == none && (d.it.Kind == screen.Command || !handsOver(name)),
+		!d.byKeys() && g.does == none && (d.it.Kind == screen.Command || !slices.ContainsFunc(all, handsOver)),
 		!d.byKeys() && d.it.Kind == screen.Row && listed(name): // a chat is opened, whatever was said in it last
 		return going{}
 	case d.byKeys():

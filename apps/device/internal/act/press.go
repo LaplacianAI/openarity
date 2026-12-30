@@ -59,16 +59,7 @@ func (w *Worker) asksAbout(ctx context.Context, it screen.Item) bool {
 	if !it.Kind.Shows() {
 		return w.asks(ctx, r, it.Label())
 	}
-	names := []string{it.Label(), it.Says(), it.Name, it.Hint}
-	for _, p := range it.With {
-		names = append(names, p.Says(), p.Name, p.Hint)
-	}
-	for i, name := range names {
-		if name != "" && !slices.Contains(names[:i], name) && w.asks(ctx, r, name) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(it.Words(), func(name string) bool { return w.asks(ctx, r, name) })
 }
 
 // asks is whether to ask about pressing something. The rules decide first.
@@ -115,7 +106,7 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		if running(it.Label(), w.app.Kind == Files) {
 			q.Text = name + " runs or installs something. Open it?"
 		}
-		if _, err := w.yes(ctx, q, nil); err != nil {
+		if err := w.once(ctx, q); err != nil {
 			return err
 		}
 		var err error

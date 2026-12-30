@@ -154,7 +154,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	if browsing(u, w.allSaid()) != free {
-		if _, err := w.yes(ctx, toSite(u), nil); err != nil {
+		if err := w.once(ctx, toSite(u)); err != nil {
 			return err
 		}
 	}
