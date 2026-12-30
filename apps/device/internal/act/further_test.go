@@ -200,20 +200,41 @@ func TestWhatIsFoundFurtherDownIsWhatWasMeant(t *testing.T) {
 			[][]screen.Item{{button("a"), button("b"), button("c")}, {button("d"), button("e"), button("f")}, {button("g"), button("h"), button("i")}},
 			1, 1, `press "Play"`, "", "not on the screen", 0, nil, false,
 		},
+		"two on a page": {
+			[][]screen.Item{{button("a"), button("b")}, {button("c"), button("d")}, {button("Play"), button("e")}},
+			0, 2, `press "Play"`, "Play", "", 0, nil, false,
+		},
+		"two on a page, and nowhere": {
+			[][]screen.Item{{button("a"), button("b")}, {button("c"), button("d")}, {button("e"), button("f")}},
+			1, 1, `press "Play"`, "", "not on the screen", 0, nil, false,
+		},
 		"a field with no name": {
 			[][]screen.Item{{button("a"), button("b"), button("c")}, {field(screen.Field, "", ""), button("d"), button("e")}},
 			0, 0, `type "Email" "sam@example.com"`, "", "not on the screen", 0, nil, false,
 		},
 		"a box comes": {
-			[][]screen.Item{{button("a"), button("b"), button("c")}, {item(0, screen.Dialog, "Sure?"), button("d"), button("e")}, {button("Play")}},
-			0, 1, `press "Play"`, "", "a box is in front", 0, nil, false,
+			[][]screen.Item{{button("a"), button("b"), button("c")}, {item(0, screen.Dialog, "Sure?"), button("Play"), button("e")}, {button("Play")}},
+			0, 1, `press "Play"`, "", "a box came in front: “Sure?”", 0, nil, false,
 		},
 		"another window comes": {
-			[][]screen.Item{{button("a"), button("b"), button("c")}, {button("d"), button("e"), button("f")}, {button("Play")}},
-			0, 1, `press "Play"`, "", "not on the screen", 0, func(app *pretend.Program, at int) {
+			[][]screen.Item{{button("a"), button("b"), button("c")}, {button("Play"), button("e"), button("f")}, {button("Play")}},
+			0, 1, `press "Play"`, "", "another window came", 0, func(app *pretend.Program, at int) {
 				if at == 1 {
 					draw := app.Draw
 					app.Draw = func() []screen.Item { all := draw(); all[0].Name = "Another"; return all }
+				}
+			}, false,
+		},
+		"another window comes as it was found": {
+			[][]screen.Item{{button("a"), button("b"), button("c")}, {button("Play"), button("e"), button("f")}},
+			0, 1, `press "Play"`, "", "another window came", 0, func(app *pretend.Program, at int) {
+				draw, read := app.Draw, 0
+				app.Draw = func() []screen.Item {
+					all := draw()
+					if read++; read > 2 {
+						all[0].Name = "Another"
+					}
+					return all
 				}
 			}, false,
 		},
@@ -228,8 +249,10 @@ func TestWhatIsFoundFurtherDownIsWhatWasMeant(t *testing.T) {
 				at, pressed, wrote := c.start, "", ""
 				began := time.Now()
 				app := window(act.App{Name: "Songs"}, "Songs", func() []screen.Item {
-					clock := text(0, fmt.Sprint(time.Since(began).Milliseconds()/300)) // which is no scroll
-					return append(slices.Clone(c.pages[at]), clock)
+					n := time.Since(began).Milliseconds() / 300 // which is no scroll
+					again := item(0, screen.Button, fmt.Sprint("Resend in ", 900-n))
+					again.Y = 700
+					return append(slices.Clone(c.pages[at]), text(0, fmt.Sprint(n)), again)
 				})
 				on := pretend.New(app)
 				app.Press = func(it screen.Item) { pressed = it.Label() }
@@ -294,6 +317,24 @@ func TestANumberIsOfNothingElseFurtherDown(t *testing.T) {
 		gone = true
 		if got := w.Run(t.Context(), sight.List, steps(`press 1`), nil); pressed != "" || at != 0 || got.Next != act.Failed {
 			t.Errorf("pressed %q at %d, and it says %+v", pressed, at, got)
+		}
+	})
+}
+
+// One that does not go back again is left further down, and that is told.
+func TestAWindowThatDoesNotGoBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, _, at := long(9)
+		app.Scroll = func(up bool) {
+			if !up {
+				*at = min(6, *at+3)
+			}
+		}
+		who := &person{}
+		got := run(t, pretend.New(app), who, nil, app.App, "play it", `press "Tune"`)
+		if *at != 6 || got.Next != act.Failed || !slices.Equal(who.did, []string{"Scrolled down"}) {
+			t.Errorf("it is at %d, told %q, and it says %+v", *at, who.did, got)
 		}
 	})
 }

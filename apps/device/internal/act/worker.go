@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -450,10 +451,19 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 		}
 		return nil
 	}
+	var first, through screen.View // as it was at first, and what was gone through further down
 	for began := time.Now(); ; {
 		v, err := w.look(ctx)
 		if err != nil {
 			return nil, was, err
+		}
+		if first == nil {
+			first = v
+		}
+		if through != nil {
+			if err := elsewhere(through, v, name); err != nil {
+				return nil, was, err
+			}
 		}
 		now, ok, err := match(v)
 		if ok {
@@ -470,8 +480,8 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 				return nil, was, err
 			}
 			if further {
-				further = false // once: what it may bring is looked for above, as any other
-				if err := w.further(ctx, v, name, match, below); err != nil {
+				further, through = false, v // once: what it may bring is looked for above, as any other
+				if err := w.further(ctx, v, ticking(first, v), name, match, below); err != nil {
 					return nil, was, err
 				}
 				continue
@@ -489,43 +499,44 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 
 // further goes down the window until it shows what match takes, as a person does who does not see it
 // yet: many lists have only what is in sight. Where that comes nowhere, or it is there and greyed
-// out, the window is left as it was, as near as its pages come to that. It ends where the window
-// shows something else by then, or a box: they may have gone there, and it is no longer what was
-// looked through.
+// out, the window is left as it was, as near as its pages come to that. It fails where the window
+// shows something else by then, or a box: they may have gone there, and nothing is pressed in what
+// was not looked through. live is what changes there by itself.
 func (w *Worker) further(
-	ctx context.Context, start screen.View, name string,
+	ctx context.Context, start screen.View, live []screen.Item, name string,
 	match func(screen.View) (screen.Item, bool, error), greyed func(screen.View) error,
 ) error {
-	page := func(v screen.View, up bool) (screen.View, error) {
-		until := wait{most: scrollsIn, enough: func(now screen.View) bool { return moved(v, now) }} // a clock is no scroll
-		got, err := w.act(ctx, v, until, func() error { return w.on.Scroll(ctx, w.app, up) })
-		if err = cmp.Or(err, got.then); err != nil {
-			return nil, err
-		}
-		return got.view, nil
-	}
 	if is, err := w.on.Scrolls(ctx, w.app); err != nil || !is {
 		return err
+	}
+	went, left := false, func() { w.did("Scrolled down") }
+	page := func(v screen.View, up bool) (screen.View, error) {
+		until := wait{most: scrollsIn, enough: func(now screen.View) bool { return moved(v, now, live) }}
+		got, err := w.act(ctx, v, until, func() error {
+			err := w.on.Scroll(ctx, w.app, up)
+			went = went || err == nil
+			return err
+		})
+		if err = cmp.Or(err, got.then); err == nil {
+			err = elsewhere(start, got.view, name)
+		}
+		if err != nil && went {
+			left()
+		}
+		return got.view, err
 	}
 	v, down := start, 0
 	var no error
 	for range furtherMost {
 		now, err := page(v, false)
 		if err != nil {
-			if down > 0 {
-				w.did("Scrolled down")
-			}
 			return err
 		}
-		if now == nil || now.Title() != start.Title() || now.First(screen.Dialog) >= 0 {
-			return nil
-		}
-		_, ok, err := match(now)
-		if ok || err != nil {
+		if _, ok, err := match(now); ok || err != nil {
 			w.did("Scrolled down to " + quote(name))
 			return nil //nolint:nilerr // whoever looks for it finds out the same
 		}
-		if !moved(v, now) { // it goes no further
+		if !moved(v, now, live) { // it goes no further
 			break
 		}
 		down, v = down+1, now
@@ -536,10 +547,10 @@ func (w *Worker) further(
 	for range down {
 		now, err := page(v, true)
 		if err != nil {
-			w.did("Scrolled down")
 			return err
 		}
-		if now == nil {
+		if !moved(v, now, live) { // it does not go back
+			left()
 			break
 		}
 		v = now
@@ -547,27 +558,74 @@ func (w *Worker) further(
 	return no
 }
 
-// moved is whether a window was scrolled between two looks: something in it is at another height, or
-// more of it is gone than a clock and a sign that something loads.
-func moved(was, now screen.View) bool {
+// elsewhere says so where a window shows something else than what was looked through, or a box.
+func elsewhere(start, now screen.View, name string) error {
+	if now == nil || now.Title() != start.Title() {
+		return fmt.Errorf("%s was looked for further down, and another window came: look again", quote(name))
+	}
+	if box := now.First(screen.Dialog); box >= 0 {
+		return fmt.Errorf("%s was looked for further down, and a box came in front: %s", quote(name), quote(now[box].Label()))
+	}
+	return nil
+}
+
+// moved is whether a window was scrolled between two looks: something in it is at another height,
+// something to use gave way to another, or more of it is gone than a sign that something loads. What
+// was changing by itself before (live) tells nothing.
+func moved(was, now screen.View, live []screen.Item) bool {
+	ticks := func(t screen.Item) bool {
+		return slices.ContainsFunc(live, func(l screen.Item) bool { return counted(l, t) })
+	}
 	heights := map[string][]float64{}
 	of := func(t screen.Item) string { return string(t.Kind) + "\x00" + t.Label() }
+	had := map[string]bool{}
+	for _, t := range was {
+		had[of(t)] = true
+	}
+	came := false
 	for _, t := range now {
 		heights[of(t)] = append(heights[of(t)], t.Y)
+		came = came || t.Label() != "" && t.Kind.Usable() && !had[of(t)]
 	}
-	gone := 0
+	gone, left := 0, false
 	for _, t := range was {
-		if t.Label() == "" || t.Kind == screen.Window || t.Kind == screen.Page {
+		if t.Label() == "" || t.Kind == screen.Window || t.Kind == screen.Page || ticks(t) {
 			continue
 		}
 		switch at := heights[of(t)]; {
 		case len(at) == 0:
 			gone++
+			left = left || t.Kind.Usable()
 		case !slices.ContainsFunc(at, func(y float64) bool { return math.Abs(y-t.Y) <= 1 }):
 			return true
 		}
 	}
-	return gone > 2
+	return gone > 2 || left && came
+}
+
+// ticking is what in a window counts by itself, as a clock or "Resend in 9": it is at the same place
+// with other digits than at first, though nobody did anything.
+func ticking(first, now screen.View) (live []screen.Item) {
+	for _, t := range now {
+		as := func(o screen.Item) bool { return counted(o, t) }
+		if slices.ContainsFunc(first, as) && !slices.ContainsFunc(first, func(o screen.Item) bool { return as(o) && o.Label() == t.Label() }) {
+			live = append(live, t)
+		}
+	}
+	return live
+}
+
+// counted is whether two items are one but for the digits in what they say.
+func counted(a, b screen.Item) bool {
+	bare := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsDigit(r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	return a.Kind == b.Kind && math.Abs(a.X-b.X) <= 1 && math.Abs(a.Y-b.Y) <= 1 && bare(a.Label()) == bare(b.Label())
 }
 
 // behind says so when a box is in front of an item. The box may hold the
