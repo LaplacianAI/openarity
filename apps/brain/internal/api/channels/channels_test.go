@@ -187,6 +187,9 @@ func (f *fakeStore) UpdateChannelAndBot(_ context.Context, arg db.UpdateChannelP
 			if arg.ReplyMode != nil {
 				f.channels[i].ReplyMode = *arg.ReplyMode
 			}
+			if arg.SetFastModel {
+				f.channels[i].FastModel = arg.FastModel
+			}
 			if arg.DefaultAgentID != nil {
 				f.channels[i].DefaultAgentID = arg.DefaultAgentID
 			}
@@ -460,7 +463,7 @@ func callWith(
 
 	mux := http.NewServeMux()
 	k, _ := s.(Kicker)
-	New(discardLogger(), s, a, sec, p, hookBase, publicOnly, offline(t), k, pairingOf(s)).
+	New(discardLogger(), s, a, sec, p, hookBase, publicOnly, offline(t), k, pairingOf(s), nil).
 		Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 
 	var reader io.Reader

@@ -178,6 +178,7 @@ type talk struct {
 	first  string        // the words that went out already, if any did
 	on     *session.Talk // which are in there
 	rest   chan bool     // told whether more goes out, once they are done
+	taken  int           // and how often all was taken back by then (Shell.taken)
 	app    string        // the app that they had opened by their first words, if they did
 	opened chan bool     // and whether it was
 }
@@ -272,7 +273,7 @@ func (t *talk) pauses(said string) {
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
 	t.on, sends = on.Begin(t.first, t.d.ready)
-	s.change(func() { s.begins(t.first) })
+	s.change(func() { s.begins(t.first); t.taken = s.taken })
 	go func(rest <-chan bool) {
 		err := sends(team)
 		if more := <-rest; more && errors.As(err, new(*session.UnsaidError)) {
@@ -307,7 +308,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 	}
 	s.holds(false)
 	quick := understand.Quickly(rest)
-	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute
+	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute && !s.took(t.taken)
 	if t.on != nil {
 		defer func() { t.rest <- goes }()
 	}

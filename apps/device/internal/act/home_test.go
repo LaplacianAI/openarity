@@ -140,6 +140,7 @@ func TestWhichPlaceAStepOpened(t *testing.T) {
 		"a site":                       {`web "` + at + `"`, "Board (3) | Quux - Chrome - Sam", act.Home{App: "Chrome", Address: at, Called: "Quux"}},
 		"one with a dash in a word":    {`web "` + at + `"`, "My to-do list", act.Home{App: "Chrome", Address: at, Called: "quux.example"}},
 		"one whose title has a person": {`web "` + at + `"`, "Board – sam@example.com", act.Home{App: "Chrome", Address: at, Called: "quux.example"}},
+		"one with more in its address": {`web "` + at + `/x7Kq"`, "Board | Quux", act.Home{App: "Chrome", Address: "https://quux.example", Called: "Quux"}},
 		"a search":                     {`web "` + at + `?q=shoes"`, "Shoes - Quux", act.Home{}},
 	} {
 		synctest.Test(t, func(t *testing.T) {
@@ -163,15 +164,19 @@ func TestWhichPlaceAStepOpened(t *testing.T) {
 	}
 }
 
-// What stands in an address may let somebody in, or do something. That is not kept.
+// What stands in an address may let somebody in, or do something. Only what they said themselves is
+// kept of it.
 func TestWhatIsKeptOfAnAddress(t *testing.T) {
 	t.Parallel()
+	const said = "Show me the board, my files and the password at quux.example/reset/qwerty, please"
 	for address, want := range map[string]string{
-		"https://quux.example/board": "https://quux.example/board", "https://mail.quux.example/mail/u/0/#inbox": "https://mail.quux.example/mail/u/0/", "http://quux.example:8080/my-files": "http://quux.example:8080/my-files",
-		"https://quux.example": "https://quux.example", "https://quux.example/reset/aGk3Jx9": "https://quux.example", "https://quux.example/cb#access_token=abc": "https://quux.example/cb",
-		"https://quux.example/logout": "https://quux.example", "https://quux.example/d/1aB9xkQ/edit": "https://quux.example", "https://quux.example/invite/abc": "https://quux.example", "https://quux.example/a?key=1": "https://quux.example/a", "nonsense": "", "%": "",
+		"https://quux.example/board": "https://quux.example/board", "https://quux.example/Board/": "https://quux.example/Board/", "http://quux.example:8080/my-files": "http://quux.example:8080/my-files",
+		"https://quux.example/board#access_token=abc": "https://quux.example/board", "https://quux.example/board?key=1": "https://quux.example/board",
+		"https://quux.example": "https://quux.example", "https://quux.example/": "https://quux.example", "https://mail.quux.example/mail/u/0/#inbox": "https://mail.quux.example",
+		"https://quux.example/s/qWeRtYuIoP": "https://quux.example", "https://quux.example/abc-defg-hij": "https://quux.example", "https://quux.example/board/AbCdEf": "https://quux.example",
+		"https://quux.example/reset/qwerty": "https://quux.example", "https://quux.example/qwerty": "https://quux.example", "https://quux.example/password": "https://quux.example", "nonsense": "", "%": "",
 	} {
-		if got := act.Kept(address); got != want {
+		if got := act.Kept(address, said); got != want {
 			t.Errorf("of %q is kept %q, want %q", address, got, want)
 		}
 	}

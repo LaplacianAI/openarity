@@ -89,6 +89,21 @@ func (q *Queries) AnswerOfLook(ctx context.Context, arg AnswerOfLookParams) (Ans
 	return i, err
 }
 
+const fastModelOfRun = `-- name: FastModelOfRun :one
+SELECT c.fast_model
+FROM runs r JOIN sessions s ON s.id = r.session_id JOIN channels c ON c.id = s.channel_id
+WHERE r.id = $1::uuid AND r.device_id IS NOT NULL
+`
+
+// The model that does the quick steps for a run, before its agent is asked: its
+// channel's, NULL for none.
+func (q *Queries) FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string, error) {
+	row := q.db.QueryRow(ctx, fastModelOfRun, runID)
+	var fast_model *string
+	err := row.Scan(&fast_model)
+	return fast_model, err
+}
+
 const lookAnswered = `-- name: LookAnswered :one
 SELECT EXISTS (
     SELECT 1 FROM looks l JOIN runs r ON r.id = l.run_id
