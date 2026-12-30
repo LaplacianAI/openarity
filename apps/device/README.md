@@ -100,8 +100,9 @@ What it heard stays on show while that is worked at. If it is wrong, press “No
 you said: your agent is told that it was heard wrong, and nothing is sent or deleted for the wrong
 one unasked. A name that is new in it is remembered, unless you switch that off there. All of these
 names are at Models, Hearing, “Names it should know”, where you add others and take them away. They
-stay on your Mac, whichever team it is linked to. Whoever hears you is told up to 80 names: your own,
-your agents', then those of the list that came up last, 40 at most, and then those in the window.
+stay on your Mac, whichever team it is linked to. Whoever hears you is told up to 50 names: your own,
+your agents', then those of the list that came up last, 40 at most, and then those in the window,
+for which 20 of the 50 are held.
 Somebody who is not on your Mac is told them only where you let names go.
 
 A small model in the app tells a voice from a fan, a key or a door, so those start nothing.

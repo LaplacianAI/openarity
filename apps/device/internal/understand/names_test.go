@@ -26,6 +26,8 @@ func TestWhichNamesWereHeardOtherwise(t *testing.T) {
 		{"ask whether he can", "Ask whether I can, and I'll go", nil},   // myself
 		{"open the news", "open The Very Long Title Of Something", nil}, // a title
 		{"a", "ask Aruvi, Bala, Chitra, Devi", []string{"Aruvi", "Bala", "Chitra", "Devi"}},
+		{"a", "ask Bala on Monday in March", []string{"Bala"}},
+		{"a", "write “it is done.” Then ask Aruvi", []string{"Aruvi"}},
 		{"a", "ask Aruvi and Aruvi", []string{"Aruvi"}},
 		{"a", "ask Pat O’Brien Kim", []string{"Pat O'Brien Kim"}},
 		{"", "", nil},

@@ -26,10 +26,10 @@ struct Names: View {
 					.overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(focused ? Look.mint : Look.edge))
 				Button("Add", action: add).buttonStyle(WindowButton(main: true)).disabled(adds.isEmpty)
 			}
-			if let why = model.core.shows.models?.unknown { Text(why).font(.small12).foregroundStyle(Look.late).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
+			if !text.isEmpty, let why = model.core.shows.models?.unknown { Text(why).font(.small12).foregroundStyle(Look.late).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
 		}
 		.onChange(of: known) { was, now in // it is there, so the line is for the next one
-			if now.count > was.count { text = "" }
+			if now.count >= was.count { text = "" }
 		}
 		if !known.isEmpty {
 			Rows {

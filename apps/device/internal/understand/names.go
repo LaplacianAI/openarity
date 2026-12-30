@@ -15,6 +15,8 @@ const wordsName = 4
 var (
 	// titled comes before a name, and its point ends no sentence.
 	titled = regexp.MustCompile(`(?i)^(?:mr|mrs|ms|mx|dr|prof|st)\.$`)
+	// days are written large in any text, and an ear knows them.
+	days = regexp.MustCompile(`(?i)^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|july|august|september|october|november|december)$`)
 	// myself is written large, and no name.
 	myself = regexp.MustCompile(`^I(?:'\p{L}+)?$`)
 )
@@ -40,7 +42,7 @@ func NewNames(heard, meant string) (names []string) {
 	for w := range strings.FieldsSeq(strings.ReplaceAll(meant, "’", "'")) {
 		is := bare(w)
 		large := strings.IndexFunc(is, unicode.IsUpper)
-		if large < 0 || begins && large == 0 && strings.IndexFunc(is[1:], unicode.IsUpper) < 0 || myself.MatchString(is) {
+		if large < 0 || begins && large == 0 && strings.IndexFunc(is[1:], unicode.IsUpper) < 0 || myself.MatchString(is) || days.MatchString(is) {
 			ends()
 		} else {
 			run, isNew = append(run, is), isNew || !had[words.Fold(is)]
@@ -49,7 +51,7 @@ func NewNames(heard, meant string) (names []string) {
 			begins = false
 			continue
 		}
-		if begins = strings.ContainsAny(w[len(w)-1:], ".!?"); !strings.HasSuffix(w, is) { // a comma, or whose it is
+		if begins = strings.HasSuffix(strings.TrimRight(w, `"'”’)`), ".") || strings.ContainsAny(strings.TrimRight(w, `"'”’)`), "!?"); !strings.HasSuffix(w, is) { // a comma, or whose it is
 			ends()
 		}
 	}

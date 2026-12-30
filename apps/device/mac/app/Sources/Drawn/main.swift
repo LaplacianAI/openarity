@@ -237,7 +237,7 @@ try MainActor.assumeIsolated {
 		try draw(VStack(spacing: 20) {
 			Settings(model: with(.job(.hears)) { $0.models = models(); $0.models?.known = names }).frame(width: 690, height: 260)
 			Settings(model: with(.names) { $0.models = models(); $0.models?.known = names }).frame(width: 690, height: 400)
-			Settings(model: with(.names) { $0.models = models(); $0.models?.unknown = "“yes” is an answer or a number, so it can’t be a name here: it would be heard where nobody said it." }).frame(width: 690, height: 260)
+			Settings(model: with(.names) { $0.models = models(); $0.models?.known = names }).frame(width: 690, height: 260)
 		}.padding(20), "names", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: sights()), "sight", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: lanes()), "behind", dark: dark, to: folder)

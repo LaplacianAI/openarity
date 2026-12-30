@@ -1,11 +1,13 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -19,10 +21,10 @@ const (
 	newMost    = 3   // names that are offered of one line
 	letterMost = 60  // letters of one: some who listen take no more
 
-	// namesMost is how many names whoever listens is told, and windowMost how many of the window
-	// in front. Told too many, a model hears some that nobody said.
-	namesMost  = 80
-	windowMost = 50
+	// namesMost is how many names whoever listens is told: no provider takes more. windowKept of
+	// these are held for the window in front. Told too many, a model hears some that nobody said.
+	namesMost  = 50
+	windowKept = 20
 )
 
 // sameName is whether two are one name, however they are written.
@@ -70,7 +72,7 @@ func (c *choices) cameUp(said string) error {
 }
 
 // names are what may come up now: their own, those they can turn to, those they want to be written
-// right, and what stands in the window in front. While they are asked something the window is left
+// right, and what stands in the window in front, which has some places held for it. While they are asked something the window is left
 // out, and what is a yes to that: a button's name is one.
 func (s *Shell) names(ctx context.Context) []string {
 	s.mu.Lock()
@@ -80,9 +82,9 @@ func (s *Shell) names(ctx context.Context) []string {
 		yes = s.open.shown[len(s.open.shown)-1].q.Yes
 	}
 	s.mu.Unlock()
-	names := make([]string, 0, namesMost)
+	var names []string
 	add := func(name string) {
-		if name != "" && len(names) < namesMost && !slices.ContainsFunc(names, func(n string) bool { return sameName(n, name) }) {
+		if name != "" && !slices.ContainsFunc(names, func(n string) bool { return sameName(n, name) }) {
 			names = append(names, name)
 		}
 	}
@@ -96,12 +98,28 @@ func (s *Shell) names(ctx context.Context) []string {
 			add(k.Name)
 		}
 	}
-	if on != nil && !asked {
-		for _, name := range on.Names(ctx, min(windowMost, namesMost-len(names))) {
+	if on != nil && !asked { // the window has its places, and the rest what it leaves
+		first := min(len(names), namesMost-windowKept)
+		rest := slices.Clone(names[first:])
+		names = names[:first]
+		for _, name := range on.Names(ctx, namesMost-first) {
+			add(name)
+		}
+		for _, name := range rest {
 			add(name)
 		}
 	}
+	names = names[:min(len(names), namesMost)]
+	if on != nil {
+		on.Tells(names)
+	}
 	return names
+}
+
+// noName is whether whoever listens must not be told that: it is an answer, or something quick to do,
+// or has no letter.
+func noName(name string) bool {
+	return act.Untold(name) || understand.Quickly(name) != understand.None || strings.IndexFunc(name, unicode.IsLetter) < 0
 }
 
 // learns keeps a name, or tells why it cannot be one here. fixed is that it was heard otherwise.
@@ -112,7 +130,7 @@ func (s *Shell) learns(name string, fixed bool) (why string) {
 	switch {
 	case k.Name == "":
 		return ""
-	case act.Untold(k.Name) || understand.Quickly(k.Name) != understand.None:
+	case noName(k.Name):
 		return "“" + k.Name + "” is an answer or a number, so it can’t be a name here: it would be heard where nobody said it."
 	case utf8.RuneCountInString(k.Name) > letterMost:
 		return "That is too long for a name."
@@ -171,14 +189,22 @@ func (s *Shell) rights(ctx context.Context, d Does) {
 		s.change(func() { s.now.Right = &Right{Of: d.By, Names: names} })
 		return
 	}
+	why := ""
 	for _, name := range d.Names {
 		if slices.Contains(names, name) { // which they saw
-			s.learns(name, true)
+			why = cmp.Or(why, s.learns(name, true))
 		}
+	}
+	if why != "" {
+		defer s.note(Entry{Title: "Not remembered", Text: why})
 	}
 	s.change(func() { s.now.Right, s.righting = nil, righting{}; s.offers() })
 	s.quiet()
-	switch on, team, _ := s.session(); {
+	on, team, _ := s.session()
+	if on != nil && is.went && text != "" && text != is.heard {
+		on.TakeBack(is.heard) // also where the correction is quick ("wait", "go back")
+	}
+	switch {
 	case text == "" || is.went && text == is.heard:
 	case is.went && on != nil && understand.Quickly(text) == understand.None:
 		s.change(func() { s.begins(text, false) })
@@ -197,7 +223,7 @@ func (s *Shell) newNames(heard, meant string) []string {
 		all = append(all, k.Name)
 	}
 	names := slices.DeleteFunc(understand.NewNames(heard, meant), func(name string) bool {
-		return act.Untold(name) || slices.ContainsFunc(all, func(k string) bool { return sameName(k, name) })
+		return noName(name) || slices.ContainsFunc(all, func(k string) bool { return sameName(k, name) })
 	})
 	return names[:min(len(names), newMost)]
 }

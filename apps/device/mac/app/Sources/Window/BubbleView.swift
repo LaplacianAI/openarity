@@ -251,7 +251,7 @@ struct Talk: View {
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
 						Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(answer == nil && steps.isEmpty ? 3 : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: true).help(said.text)
 						Spacer(minLength: 0)
-						if !talks { notRight(said) }
+						if !talks, free { notRight(said) }
 					}
 				} else if answer == nil, steps.isEmpty {
 					Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -296,6 +296,9 @@ struct Talk: View {
 			.help("Copy")
 	}
 
+	/// Whether there is no line that they began to write, which would be lost.
+	private var free: Bool { !model.typing || model.draft.isEmpty }
+
 	/// What was heard is wrong, and they write what they said.
 	private func notRight(_ e: Entry) -> some View {
 		Button { model.puts(right: e) } label: { Text("Not right?").font(.small12).underline().foregroundStyle(Look.soft).frame(minHeight: 24).contentShape(.rect) }
@@ -312,11 +315,11 @@ struct Talk: View {
 			} else if let offers = Self.offers(e) {
 				HStack(spacing: 11) {
 					Button(offers.says) { model.core.does(offers.does) }.buttonStyle(BubbleButton(yes: true))
-					if e.do == Does.Deed.say.rawValue, model.rights != e.id { notRight(e) }
+					if e.do == Does.Deed.say.rawValue, model.rights != e.id, free { notRight(e) }
 				}
 			}
 		}
-		.accessibilityElement(children: .combine)
+		.accessibilityElement(children: .contain)
 	}
 
 	/// What a note offers to do, as a button says it.

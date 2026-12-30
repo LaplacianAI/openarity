@@ -188,3 +188,36 @@ func (e *ending) MayUse(context.Context, act.App, bool) (bool, error) {
 	e.uses = e.uses || e.says
 	return e.uses, nil
 }
+
+// A misheard line opens no app and no address unasked.
+func TestWhatWasHeardWrongOpensNothing(t *testing.T) {
+	t.Parallel()
+	for name, wrong := range map[string]bool{"said": false, "taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				notes := window(act.App{Name: "Notes"}, "Notes", func() []screen.Item { return nil })
+				browser := window(act.App{Name: "Chrome", Kind: act.Browser}, "Tab", func() []screen.Item { return nil })
+				mail := inbox()
+				for line, step := range map[string]string{"open Notes": `open "Notes"`, "open notion.so": `web "notion.so"`} {
+					var got []act.Question
+					on, who := pretend.New(&mail.Program, notes, browser), asking(&got)
+					who.keepOut = []string{"Notes"}
+					said := act.NewSaid(line, false, nil)
+					if wrong {
+						said.TakeBack()
+					}
+					w := act.New(on, who, nil, browser.App, "")
+					w.For([]*act.Said{said})
+					w.Run(t.Context(), screen.List{}, steps(step), nil)
+					if line == "open Notes" && slices.Contains(on.Did(), "launch Notes") == wrong {
+						t.Errorf("%q: did %q", line, on.Did())
+					}
+					if line == "open notion.so" && (len(got) > 0) != wrong {
+						t.Errorf("%q: asked %+v", line, got)
+					}
+				}
+			})
+		})
+	}
+}

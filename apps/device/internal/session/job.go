@@ -33,6 +33,8 @@ const (
 	saidOther = "They did not say yes, but spoke to someone else."
 	theySpoke = "They said something before that was done, which you get as their next words."
 	noLeave   = "They do not let agents use this computer."
+	// heardOtherwise is why a question from a misheard line is withdrawn.
+	heardOtherwise = "What they said was heard wrong, so that was not done."
 	// nothingNew stands among what was done: looking a third time shows no more.
 	nothingNew = "Waited for something new, and nothing changed since your last look. Do a step, or tell the person what you see"
 	noAnswer   = "They did not answer, so that was not done."
@@ -46,6 +48,7 @@ var forThem = strings.NewReplacer(
 	saidNo, "You said no.", saidElse, "You said something else instead.", saidOther, "You spoke to someone else instead.",
 	theySpoke, "You said something before that was done.", noLeave, "Agents may not use this computer.", noAnswer, "You did not answer.",
 	asleep, "This computer was asleep or offline.", cutOff, "It was interrupted.", halted, "You stopped it.",
+	heardOtherwise, "It was heard wrong.",
 )
 
 // ForThem is why something was not done, as Person.NotDone has it, in words for the
@@ -82,6 +85,7 @@ type job struct {
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said is in news
 	retract context.CancelCauseFunc // takes back what the person is asked for it, while they are
+	asksFor []*act.Said             // and what of theirs it had as it asked
 
 	// And these are its own, as it works.
 	say   func(*words) // says something, and follows what comes of it
@@ -279,10 +283,14 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	if w.saw != nil {
 		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
 	}
-	j.from.theirs += " " + w.theirs
+	if j.from.theirs += " " + w.theirs; w.instead { // what was said before that may be the wrong one
+		j.from.theirs = w.theirs
+	}
 	j.s.mu.Lock()
 	if j.wish != "" && !w.ours {
-		j.wish += " " + w.theirs
+		if j.wish += " " + w.theirs; w.instead {
+			j.wish = w.theirs
+		}
 	}
 	j.s.mu.Unlock()
 	switch {

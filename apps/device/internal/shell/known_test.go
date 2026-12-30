@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 )
@@ -69,7 +70,7 @@ func TestWhatIsNoNameHere(t *testing.T) {
 	t.Parallel()
 	s := New(Options{System: &dana{}, Show: func(Shows) {}, Folder: t.TempDir()})
 	for name, why := range map[string]string{
-		"yes": "answer", "scroll down": "answer", "Send": "answer", "stop": "answer", "go ahead": "answer", "4821 9377": "answer",
+		"yes": "answer", "scroll down": "answer", "Send": "answer", "stop": "answer", "go ahead": "answer", "4821 9377": "answer", "999": "answer", "12:30": "answer",
 		strings.Repeat("a", letterMost+1): "too long", " .": "", "": "",
 	} {
 		if got := s.learns(name, false); !strings.Contains(got, why) || why == "" && got != "" {
@@ -166,7 +167,7 @@ func TestWhatWasHeardWrongIsPutRight(t *testing.T) {
 		t.Errorf("it knows %+v, want %+v", now.Models.Known, want)
 	}
 	s.until(t, "its agent is told", func() bool { return len(s.said) == 2 })
-	if got, want := s.heard()[1], "That was heard wrong. I said: "+meant; got != want {
+	if got, want := s.heard()[1], "That was heard wrong: “ask me naxi whether the build is green”. I said: "+meant; got != want {
 		t.Errorf("it is told %q, want %q", got, want)
 	}
 }
@@ -206,4 +207,78 @@ func TestPuttingALineRightOtherwise(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A correction that is quick takes the line back all the same, and goes to no agent.
+func TestAQuickCorrectionSendsNoCorrection(t *testing.T) {
+	for _, text := range []string{"mute", "go back"} {
+		t.Run(text, func(t *testing.T) {
+			s := newTeam(t, func(*run) {})
+			a := hears(t, s, &mic{})
+			id := 0
+			a.change(func() { id = a.enter(Entry{Kind: Said, Text: "open the bored", Aloud: true}) })
+			a.does(Does{Do: DoRight, By: strconv.Itoa(id), Text: text, Yes: true})
+			time.Sleep(150 * time.Millisecond)
+			if got := s.heard(); len(got) != 0 {
+				t.Errorf("%q goes out", got)
+			}
+		})
+	}
+}
+
+// It takes back all the same what was heard: a question that came of it goes.
+func TestAQuickCorrectionTakesBackTheQuestion(t *testing.T) {
+	s, m := newTeam(t, func(r *run) {
+		r.does(`press "Priya Nair"`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`)
+	}), &mic{}
+	a := hears(t, s, m)
+	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+	a.until("agents may use Mail", func(now Shows) bool { return len(now.Apps) == 1 && now.Apps[0].May })
+	m.says("tell priya that friday works |2000")
+	a.asked("Friday works")
+	now := a.until("nobody talks", func(now Shows) bool { return !talks(now) && now.Ask != nil })
+	at := slices.IndexFunc(now.Talk, func(e Entry) bool { return e.Kind == Said })
+	a.does(Does{Do: DoRight, By: strconv.Itoa(now.Talk[at].ID), Text: "go back", Yes: true})
+	a.until("they are asked no more", func(now Shows) bool { return now.Ask == nil })
+	if len(a.mail.Sent) != 0 {
+		t.Errorf("it sent %+v", a.mail.Sent)
+	}
+}
+
+// The window has its places, however many names they keep.
+func TestTheWindowHasItsPlaces(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := hears(t, s, &mic{})
+	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+	a.until("agents may use Mail", func(now Shows) bool { return len(now.Apps) == 1 && now.Apps[0].May })
+	for i := range knownTold {
+		a.learns(fmt.Sprint("Name ", i), false)
+	}
+	got := a.names(t.Context())
+	window := slices.IndexFunc(got, func(n string) bool { return strings.HasPrefix(n, "Priya Nair, ") })
+	if window != namesMost-windowKept || len(got) != 1+knownTold+1 { // Max, the list, and the one name of the window: it leaves the rest their places
+		t.Errorf("%d are told, and the window's is number %d: %q", len(got), window, got)
+	}
+	for i := range 40 {
+		a.mail.Inbox = append(a.mail.Inbox, pretend.Letter{From: fmt.Sprint("From ", i), Subject: "Hello", At: "9:00"})
+	}
+	if got = a.names(t.Context()); len(got) != namesMost || strings.HasPrefix(got[namesMost-1], "Name ") {
+		t.Errorf("with a full window %d are told: %q", len(got), got)
+	}
+}
+
+// A name that they want remembered and that is not is told of, as the switch said it would be.
+func TestANameThatIsNotRememberedIsSaid(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := hears(t, s, &mic{})
+	for i := range knownMost {
+		a.choices.Names = append(a.choices.Names, Known{Name: fmt.Sprint("Name ", i)})
+	}
+	id := 0
+	a.change(func() { id = a.enter(Entry{Kind: Said, Text: "ask me naxi", Aloud: true}) })
+	a.does(Does{Do: DoRight, By: strconv.Itoa(id), Text: "ask Meenakshi", Yes: true, Names: []string{"Meenakshi"}})
+	a.until("they are told", func(now Shows) bool {
+		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Title == "Not remembered" && strings.Contains(e.Text, "full") })
+	})
+	s.until(t, "it goes out all the same", func() bool { return len(s.said) == 1 })
 }

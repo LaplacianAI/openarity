@@ -128,9 +128,11 @@ func (w *Worker) Said() []*Said { return slices.Clone(w.said) }
 func (w *Worker) For(said []*Said) { w.said = slices.Clone(said) }
 
 func (w *Worker) allSaid() string {
-	all := make([]string, len(w.said))
-	for i, one := range w.said {
-		all[i] = one.text
+	all := make([]string, 0, len(w.said))
+	for _, one := range w.said {
+		if !one.TakenBack() {
+			all = append(all, one.text)
+		}
 	}
 	return strings.Join(all, " ")
 }

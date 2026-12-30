@@ -56,6 +56,7 @@ apps/device/
       place.go     at which of the places they were at something begins that they ask for, or at none. It knows no app by name
       told.go      whether they said themselves that something is to be sent or done
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
+      names.go     the names in what they meant that were heard otherwise
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       meant.go     Meant: is what was heard for an agent at all? Rules, then the small model

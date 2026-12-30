@@ -6,6 +6,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -104,22 +105,22 @@ type Session struct {
 
 	hearing sync.Mutex // one event is heard at a time
 
-	mu     sync.Mutex
-	turn   *sync.Cond        // something changed that a job may wait for
-	leave  bool              // whether agents may use this computer
-	taken  int               // how often that was taken back
-	last   int64             // the last event that was heard, by its number
-	aloft  map[string]*words // what was said and has not reached anyone yet, by its key
-	many   int               // how much was said so far
-	newest *words            // what they said last
-	jobs   map[string]*job   // by the run each is of, until that is over
-	hands  *job              // the one whose step is done now
-	knows  *act.Worker       // the first there was, which all share what they know of the screen with
-	named  []string          // what whoever listens was told last (Names)
-	finds  bool              // whether a stream finds out where the chat is
-	early  map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
-	order  *order            // what came after what
-	why    string            // what an agent is told of the last words that got lost
+	mu    sync.Mutex
+	turn  *sync.Cond        // something changed that a job may wait for
+	leave bool              // whether agents may use this computer
+	taken int               // how often that was taken back
+	last  int64             // the last event that was heard, by its number
+	aloft map[string]*words // what was said and has not reached anyone yet, by its key
+	many  int               // how much was said so far
+	lines []line            // what they said, the last linesMost, for any of it to be taken back
+	jobs  map[string]*job   // by the run each is of, until that is over
+	hands *job              // the one whose step is done now
+	knows *act.Worker       // the first there was, which all share what they know of the screen with
+	named []string          // what whoever listens was told last (Names)
+	finds bool              // whether a stream finds out where the chat is
+	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
+	order *order            // what came after what
+	why   string            // what an agent is told of the last words that got lost
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -172,6 +173,7 @@ type words struct {
 	ours    bool
 	bot     string // whom this computer tells, or whose question they said it to
 	instead bool   // whether it stands for what was heard otherwise (Meant)
+	wrong   string // and what that was
 	first   bool   // whether they said it by themselves, and not in place of a yes
 	about   bool   // whether the window in front goes along, as it seems to be about that
 	here    bool   // whether they point at it themselves: the work goes on there
@@ -251,19 +253,49 @@ func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud 
 	return s.goesOut(ctx, w)
 }
 
-// heardWrong tells an agent that what it was told before was never said.
-const heardWrong = "That was heard wrong. I said: "
+// heardWrong tells an agent which line it was told was never said.
+const heardWrong = "That was heard wrong: %s. I said: %s"
 
-// Meant is that they said something, and not what it was heard as, which counts for nothing any more.
-func (s *Session) Meant(ctx context.Context, text, heard string) error {
+// linesMost is how far back a line can still be taken back.
+const linesMost = 32
+
+// line is something they said, and what stands for it.
+type line struct {
+	theirs  string
+	uttered []*act.Said
+}
+
+// TakeBack is that they never said what was heard: it counts for nothing any more, and what they
+// are asked for a run that heard it is withdrawn.
+func (s *Session) TakeBack(heard string) {
 	s.mu.Lock()
-	if s.newest != nil && s.newest.theirs == heard {
-		for _, one := range s.newest.uttered {
-			one.TakeBack()
+	defer s.mu.Unlock()
+	had := map[*job][]*act.Said{} // of what each asked with, that which still stood
+	for _, j := range s.jobs {
+		had[j] = slices.DeleteFunc(slices.Clone(j.asksFor), (*act.Said).TakenBack)
+	}
+	for _, l := range s.lines { // each that reads so: one too many only asks them more
+		if l.theirs == heard {
+			for _, one := range l.uttered {
+				one.TakeBack()
+			}
 		}
 	}
-	s.mu.Unlock()
-	w := &words{key: agents.NewKey(), text: heardWrong + text, theirs: text, first: true, here: understand.Here(text), instead: true}
+	for _, j := range s.jobs {
+		if slices.ContainsFunc(had[j], (*act.Said).TakenBack) {
+			j.takeBack(heardOtherwise)
+		}
+	}
+}
+
+// Meant is that they said something, and not what it was heard as, which is taken back.
+func (s *Session) Meant(ctx context.Context, text, heard string) error {
+	s.TakeBack(heard)
+	return s.instead(ctx, text, heard, agents.NewKey(), act.App{})
+}
+
+func (s *Session) instead(ctx context.Context, text, heard, key string, in act.App) error {
+	w := &words{key: key, text: fmt.Sprintf(heardWrong, screen.Quote(heard, lineMost), text), theirs: text, app: in, first: true, here: understand.Here(text), instead: true, wrong: heard}
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -273,7 +305,7 @@ func (s *Session) goesOut(ctx context.Context, w *words) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil && w.lost {
-		return &UnsaidError{Text: w.theirs, key: w.key, in: w.app, err: err}
+		return &UnsaidError{Text: w.theirs, key: w.key, in: w.app, wrong: w.wrong, err: err}
 	}
 	return err
 }
@@ -314,7 +346,9 @@ type UnsaidError struct {
 	Text string
 	key  string
 	in   act.App // where they were as they said it
-	err  error
+	// wrong is the misheard line that it puts right, if it does.
+	wrong string
+	err   error
 }
 
 // Unsaid is that for something that was said to no session, as there was none yet.
@@ -328,6 +362,9 @@ func (e *UnsaidError) Unwrap() error { return e.err }
 // Again says what reached nobody once more, of the app they said it in. Where it did
 // reach someone after all, it is not said twice.
 func (s *Session) Again(ctx context.Context, e *UnsaidError) error {
+	if e.wrong != "" {
+		return s.instead(ctx, e.Text, e.wrong, e.key, e.in)
+	}
 	return s.says(ctx, e.Text, e.key, e.in, false)
 }
 
@@ -356,7 +393,8 @@ func (s *Session) lifts(w *words, j *job) bool {
 		w.uttered = []*act.Said{act.NewSaid(w.theirs, w.echo, first)}
 	}
 	if !w.ours {
-		s.newest = w
+		s.lines = append(s.lines, line{w.theirs, w.uttered})
+		s.lines = s.lines[max(0, len(s.lines)-linesMost):]
 	}
 	s.aloft[w.key] = w
 	return true
@@ -449,6 +487,13 @@ func (s *Session) Names(ctx context.Context, most int) []string {
 	defer s.mu.Unlock()
 	s.named = names
 	return names
+}
+
+// Tells is all the names that whoever listens is told: the window's, and those of others.
+func (s *Session) Tells(names []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.named = slices.Clone(names)
 }
 
 // echoes is whether something they said is no more than names that whoever listens was told.
@@ -1014,6 +1059,10 @@ func (s *Session) stir() {
 func (s *Session) asks(j *job, retract context.CancelCauseFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	j.asksFor = nil
+	if retract != nil && j.w != nil { // the job's own goroutine asks
+		j.asksFor = j.w.Said()
+	}
 	switch j.retract = retract; {
 	case j.spoke:
 		j.takeBack(theySpoke)
