@@ -83,66 +83,8 @@ type Worker struct {
 	shown *pictured   // the last picture its agent has, if any
 	list  screen.List // what its agent was last shown of a window
 	opens Home        // that the step now told of opened
-	left  []left      // where the cursor was before what may move it, in this answer
 	names bool        // the step now done names no field, so what is told of it does
-}
-
-// left is a field the cursor was in before a step that may move it.
-type left struct {
-	app    App
-	window string
-	field  screen.Item
-}
-
-// leave notes where the cursor is, ahead of a step that may move it. An empty field that an
-// earlier step of the answer moved it to is not noted: it is where the cursor is to be.
-func (w *Worker) leave(v screen.View) {
-	at := v.Cursor()
-	if at < 0 || len(w.left) > 0 && strings.TrimSpace(text(v[at])) == "" && !w.stayed(v, at) {
-		return
-	}
-	w.left = append(w.left, left{app: w.app, window: v[0].Name, field: v[at]})
-}
-
-// leaveFor is leave ahead of a press or a click on an item. One on a field says where the
-// cursor is to be: what was noted before counts no more, and if the cursor is in that field
-// already, it is not noted either.
-func (w *Worker) leaveFor(v screen.View, onto screen.Item) {
-	if onto.Kind.TakesText() {
-		w.left = nil
-	}
-	if at := v.Cursor(); !onto.Kind.TakesText() || at >= 0 && at != v.Place(onto) {
-		w.leave(v)
-	}
-}
-
-// leaving is leave for a step that opens something and does not look at this window first, where
-// that may come up in the same app.
-func (w *Worker) leaving(ctx context.Context) {
-	if !w.may[w.app.Name] || !w.who.Uses(w.app) {
-		return
-	}
-	if v, err := w.read(ctx); err == nil { // where nothing can be read, the step says why
-		w.leave(v)
-	}
-}
-
-// stayed is whether the cursor, in the field at a place, has not surely left one it was in.
-// A window drawn anew may look the same, so what cannot be told apart counts as the same.
-// An empty field where there were words, or in a window of another name, is another: and
-// nothing is lost by typing there.
-func (w *Worker) stayed(v screen.View, at int) bool {
-	now := v[at]
-	empty := strings.TrimSpace(text(now)) == ""
-	return slices.ContainsFunc(w.left, func(l left) bool {
-		if l.app != w.app || l.field.Kind != now.Kind || l.field.Label() != now.Label() {
-			return false
-		}
-		if was := v.Place(l.field, w.wrote()...); was >= 0 && was != at {
-			return false // it is still there, and the cursor is in another
-		}
-		return !empty || strings.TrimSpace(text(l.field)) == "" && l.window == v[0].Name
-	})
+	since since       // what was done since its agent last saw the window (Told)
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -241,7 +183,7 @@ func (w *Worker) App() App { return w.app }
 // which comes before the next step. When a step ends the run, the lines after
 // it are left unread: whoever writes them stops then.
 func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan string) Report {
-	w.done, w.left, w.list = nil, nil, list
+	w.done, w.list = nil, list
 	var talk []string
 	end := func(n Next, text string) Report {
 		return Report{Next: n, Text: text, Aloud: w.aloud, Done: w.done, Words: strings.Join(talk, "\n"), List: list}
@@ -337,11 +279,12 @@ func means(ctx context.Context, err error) (Next, string) {
 // do does one step. moved is whether the work went to another app or page.
 func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved bool, err error) {
 	was := w.app
+	defer func() { w.since.acted = true }()
+	if s.Verb != steps.Type && s.Verb != steps.Add && s.Verb != steps.Hover && s.Verb != steps.Scroll {
+		w.since.meant = screen.Item{} // the cursor may be anywhere from here on
+	}
 	switch s.Verb {
 	case steps.Web:
-		if w.app.Kind == Browser {
-			w.leaving(ctx)
-		}
 		return true, w.browse(ctx, s.Text)
 	case steps.Open:
 		if s.On.Item == 0 {
@@ -351,9 +294,6 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 				return false, err
 			}
 			if name != "" {
-				if name == w.app.Name {
-					w.leaving(ctx)
-				}
 				return true, w.launch(ctx, name)
 			}
 		}
@@ -364,7 +304,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		if err != nil {
 			return false, err
 		}
-		w.leaveFor(v, it)
+		w.since.meant = it
 		err = w.open(ctx, v, it)
 		return w.app != was, err
 	case steps.Menu:
@@ -382,7 +322,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		if err != nil {
 			return false, err
 		}
-		w.leaveFor(v, it)
+		w.since.meant = it
 		err = w.press(ctx, v, it)
 		return w.app != was, err
 	case steps.Type, steps.Add, steps.Enter:
@@ -390,9 +330,8 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		if err != nil {
 			return false, err
 		}
-		w.left = nil               // the cursor is where this step is
-		if s.Verb == steps.Enter { // which may go on from there
-			w.left = []left{{app: w.app, window: v[0].Name, field: it}}
+		if s.Verb != steps.Enter { // which may go on from there
+			w.since.meant = it
 		}
 		w.names = s.On.Here
 		err = w.put(ctx, v, it, s)
@@ -424,6 +363,9 @@ func (w *Worker) look(ctx context.Context) (screen.View, error) {
 	v, err := w.read(ctx)
 	if err != nil && !errors.Is(err, errPrivate) {
 		err = fmt.Errorf("%s: %w", w.app.Name, err)
+	}
+	if err == nil && w.since.was == nil {
+		w.since.app, w.since.was = w.app, v
 	}
 	return v, err
 }
@@ -482,7 +424,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 // that is not there yet is waited for.
 func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, toType bool) (screen.View, screen.Item, error) {
 	name, further := on.Name, true
-	stayed := -1 // where the cursor still is, which is not where it is to be typed
+	stayed := -1 // where the cursor is, though nobody knows that it is meant to be there (mayBeHere)
 	var was screen.Item
 	if on.Item > 0 {
 		var err error
@@ -499,7 +441,7 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			stayed = -1
 			switch at := v.Cursor(); {
 			case at < 0:
-			case w.stayed(v, at):
+			case !w.mayBeHere(v, v[at]):
 				stayed = at
 			default:
 				return v[at], true, nil
@@ -591,7 +533,7 @@ func noCursor(v screen.View, stayed int) error {
 		return fmt.Errorf("the cursor is in no field of the box in front: %s. Nothing was done", quote(v[box].Label()))
 	}
 	if stayed >= 0 {
-		return fmt.Errorf("the cursor did not leave %s, where it was before, so nothing was done there: look, and name the field you mean", quote(v[stayed].Label()))
+		return fmt.Errorf("the cursor is in %s, which may be the old one, so nothing was done there: look, and name the field you mean", quote(v[stayed].Label()))
 	}
 	return errors.New("the cursor is in no field: look, and name the field you mean")
 }
@@ -1043,7 +985,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 }
 
 // Told is that its agent has a sight: what it asks for next is what is new since.
-func (w *Worker) Told(s Sight) { w.seen = s.mark }
+func (w *Worker) Told(s Sight) { w.seen, w.since = s.mark, since{} }
 
 // Changes waits until the window shows something else than what its agent has, and is whether it is
 // to be looked at. It is once enough says that there is no more time to wait. Before a first look,

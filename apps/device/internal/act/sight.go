@@ -289,10 +289,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 	}
 	if s.Verb == steps.Click || s.Verb == steps.DoubleClick {
 		x, y := now.point(s.On.X, s.On.Y)
-		onto, _ := v.At(x, y) // none is no field
-		w.leaveFor(v, onto)
-	} else if s.Verb != steps.Hover && s.Verb != steps.Scroll { // these leave the cursor where it is
-		w.leave(v)
+		w.since.meant, _ = v.At(x, y) // none is no field
 	}
 	return w.clicks(ctx, now, s)
 }

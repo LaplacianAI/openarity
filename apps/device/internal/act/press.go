@@ -156,7 +156,6 @@ func (w *Worker) menu(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	w.leave(v)
 	m, err := w.on.Menus(ctx, w.app)
 	if err != nil {
 		return err
@@ -190,7 +189,6 @@ func (w *Worker) keys(ctx context.Context, s, why string) error {
 	if err != nil {
 		return err
 	}
-	w.leave(v)
 	command, ok, err := w.on.Shortcut(ctx, w.app, k)
 	switch {
 	case err != nil && !k.Moves():
