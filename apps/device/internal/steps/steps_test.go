@@ -46,6 +46,10 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`type 13 "item 5  #1"`:                         {Verb: Type, On: item(13), Text: "item 5  #1"},
 		`type 13 “item 5  #1”`:                         {Verb: Type, On: item(13), Text: "item 5  #1"},
 		`add 14 "\nmilk"`:                              {Verb: Add, On: item(14), Text: "\nmilk"},
+		`type here "Buy milk"`:                         {Verb: Type, On: Target{Here: true}, Text: "Buy milk"},
+		`Add here “more”.`:                             {Verb: Add, On: Target{Here: true}, Text: "more"},
+		`enter here`:                                   {Verb: Enter, On: Target{Here: true}},
+		`type "here" "x"`:                              {Verb: Type, On: name("here"), Text: "x"},
 
 		`open 12`:              {Verb: Open, On: item(12)},
 		`open 12 "report.pdf"`: {Verb: Open, On: Target{Item: 12, Name: "report.pdf"}},
@@ -116,7 +120,7 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			`Got it, open the settings and look around`, `Thanks, see you on Friday`, `Got it.`, `Dear Dana,`,
 		},
 		ErrUnclear: {
-			`press`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
+			`press`, `press here`, `type here`, `type here 3 "x"`, `enter here now`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
 			`press 3 or 4?`, `press 3 - do not`, `press 3 - only if I agree`, `press 3 Reply`, `press "Send" - cancel that`, `press "Send`, `Press 3 when you are ready`,
 			`enter 3 twice`, `type 14`, `type 14 Friday works`, `type "Message"`, `type 3 "Yes" no wait`, `type 3 "Yes`,
 			`open`, `open questions remain`, `Open questions remain about this`, `open 3 or 4`, `open "Safari" or not`, `open the mail`,

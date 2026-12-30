@@ -374,9 +374,14 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 		}
 		var now screen.Item
 		var ok bool
-		if on.Item > 0 {
+		switch {
+		case on.Here:
+			if at := slices.IndexFunc(v, func(t screen.Item) bool { return t.Focused && t.Kind.TakesText() }); at >= 0 {
+				now, ok = v[at], true
+			}
+		case on.Item > 0:
 			now, ok = w.now(v, was)
-		} else {
+		default:
 			now, ok, err = w.goesBy(v, name, toType)
 		}
 		if ok {
@@ -386,6 +391,9 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			return v, now, err
 		}
 		if time.Since(began) > appearsIn {
+			if on.Here {
+				return nil, was, errors.New("the cursor is in no field: look, and name the field you mean")
+			}
 			if box := v.First(screen.Dialog); box >= 0 {
 				return nil, was, fmt.Errorf("%s is not there; a box is in front: %s", quote(name), quote(v[box].Label()))
 			}

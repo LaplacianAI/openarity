@@ -37,12 +37,13 @@ const (
 )
 
 // Target is what a step is about: an item of the list by its number, one by
-// its name, or a point of the picture. With both a number and a name, the name
+// its name, the field that the cursor is in, or a point of the picture. With both a number and a name, the name
 // is what the agent takes that number for, and it has to be checked: List.Pick
 // does.
 type Target struct {
 	Item  int
 	Name  string
+	Here  bool // the field that the cursor is in
 	Point bool
 	X, Y  float64
 }
@@ -168,7 +169,7 @@ func read(s string) (Step, error) {
 // shapes is how what follows each verb is read. None of them passes over what
 // it does not know: "press 3 - do not" is not a press of 3.
 var shapes = map[Verb]func(rest string) (Step, error){
-	Press: onItem, Enter: onItem,
+	Press: onItem, Enter: inField,
 	Type: intoItem, Add: intoItem,
 	Click: atPlace, DoubleClick: atPlace, RightClick: atPlace, Hover: atPlace,
 	Drag: fromTo, Open: opens, Scroll: scrolls, Menu: menu, Key: key, Web: address,
@@ -208,15 +209,32 @@ func onItem(rest string) (Step, error) {
 	return Step{On: on}, nil
 }
 
+// here is a field that no name is known of, as in a window that is yet to open: the one
+// that the cursor is in.
+var here = regexp.MustCompile(`(?i)^here(?:\s+|[.;]?$)`)
+
+// inField reads a field.
+func inField(rest string) (Step, error) {
+	if at := here.FindString(rest); at != "" && period.MatchString(rest[len(at):]) {
+		return Step{On: Target{Here: true}}, nil
+	}
+	return onItem(rest)
+}
+
 // intoItem reads a field and a text. Some models write what is there now
 // before what is to be, so of several texts it is the last. One that starts
 // where another ends is none: a model that doubles the quotes in a text, as in
 // "He said ""yes""", means one text, and nobody can tell which. Nor is an
 // empty one after another, which would clear the field.
 func intoItem(rest string) (Step, error) {
-	on, rest, err := target(rest)
-	if err != nil {
-		return Step{}, err
+	on := Target{}
+	if at := here.FindString(rest); at != "" {
+		on.Here, rest = true, rest[len(at):]
+	} else {
+		var err error
+		if on, rest, err = target(rest); err != nil {
+			return Step{}, err
+		}
 	}
 	text, rest, ok := quoted(rest)
 	if !ok {
@@ -456,6 +474,8 @@ func (t Target) String() string {
 	switch {
 	case t.Point:
 		return fmt.Sprintf("%.0f,%.0f", t.X, t.Y)
+	case t.Here:
+		return "here"
 	case t.Item > 0 && t.Name != "":
 		return strconv.Itoa(t.Item) + " " + quote(t.Name)
 	case t.Item > 0:
