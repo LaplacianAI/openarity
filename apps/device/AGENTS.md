@@ -53,6 +53,7 @@ apps/device/
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
+      meant.go     Meant: is what was heard for an agent at all? Rules, then the small model
       judge.go     Judge: a button no rule knows, as the small model sees it
     speech/      how they are heard, and read to. port.go has Microphone and Ear, and speak.go Voice and Speaker, which each system and each provider implement
       room.go      whether somebody talks, beside whatever noise there is
