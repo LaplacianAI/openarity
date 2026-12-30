@@ -220,6 +220,28 @@ func TestWhatAFastModelReads(t *testing.T) {
 	}
 }
 
+// Once it looked and nothing is left to do, the run is over, and says so. It is no
+// reason to wake the agent. To wait then is: something was not said to its end.
+func TestAFastModelComesToAnEndByItself(t *testing.T) {
+	t.Parallel()
+	for word, c := range map[string]struct {
+		text   string
+		agents int
+	}{"nothing": {fastDone, 0}, "wait": {"the agent", 1}} {
+		p := &pieces{writes: []string{"press 1\nlook"}, finish: "stop"}
+		l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, spend: func(context.Context, agent.UsageEvent) error { return nil }}
+		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+		req := agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: []agent.Message{said("Press it")}}
+		ctx := withFast(t.Context(), l)
+		reads(t, client, ctx, req)
+		p.writes = []string{word}
+		text, final := reads(t, client, ctx, req)
+		if text != c.text || final.Message.Text() != c.text || len(final.Message.ToolCalls) != 0 || len(p.agents) != c.agents {
+			t.Errorf("%s: it says %q, keeps %+v, and its agent was asked %d times", word, text, final, len(p.agents))
+		}
+	}
+}
+
 // Who has nothing to see it by, or was at it often enough, does not hold up the agent,
 // and a summary is never its work.
 func TestWhenNoFastModelIsAsked(t *testing.T) {
