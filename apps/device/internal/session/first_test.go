@@ -56,6 +56,8 @@ func TestWhatTheyAskForOpensFirst(t *testing.T) {
 		"they say it":               {said: "Check my mail", home: mail, opens: true, screen: isOpen("mail"), has: "from Priya"},
 		"they type it":              {said: "Check my mail", typed: true, home: mail, before: func(_ *Session, on *pretend.Computer) { on.Touch() }, opens: true, screen: isOpen("mail"), has: "from Priya"},
 		"agents may not use it":     {said: "Check my mail", home: mail, keepOut: []string{"Letters"}, opens: true, screen: isOpen("mail") + unshown},
+		"it may be an echo":         {said: "Check my mail", home: mail, before: func(s *Session, _ *pretend.Computer) { s.Tells([]string{"Check my mail"}) }},
+		"they type what is told":    {said: "Check my mail", typed: true, home: mail, before: func(s *Session, _ *pretend.Computer) { s.Tells([]string{"Check my mail"}) }, opens: true, screen: isOpen("mail"), has: "from Priya"},
 		"they work with the mouse":  {said: "Check my mail", home: mail, before: func(_ *Session, on *pretend.Computer) { on.Touch() }},
 		"agents may use nothing":    {said: "Check my mail", home: mail, before: func(s *Session, _ *pretend.Computer) { s.Allow(false) }},
 		"it begins nowhere":         {said: "Tell me a joke", home: mail},
@@ -85,7 +87,7 @@ func TestWhatTheyAskForOpensFirst(t *testing.T) {
 			if took := time.Since(began); took > 5*time.Second {
 				t.Errorf("%s: they waited %s", name, took)
 			}
-			if asked := len(homes.asked) > 0; asked == (name == "an agent works here" || name == "agents may use nothing") {
+			if asked := len(homes.asked) > 0; asked == (name == "an agent works here" || name == "agents may use nothing" || name == "it may be an echo") {
 				t.Errorf("%s: it is asked where that is: %v", name, asked)
 			}
 			if got := slices.Contains(on.Did(), "launch Letters"); got != c.opens {
@@ -238,6 +240,7 @@ func TestAStepSaysWhatItIsFor(t *testing.T) {
 		"nothing more":            {nil, "show me", 1},
 		"the rest of it":          {&words{theirs: "show me the letters", nth: 2, on: first}, "show me the letters", 1},
 		"a correction":            {&words{theirs: "No, in Notes", nth: 2}, "No, in Notes", 2},
+		"what they meant":         {&words{theirs: "show me the ledger", nth: 2, instead: true}, "show me the ledger", 2},
 		"more":                    {&words{theirs: "and who wrote it", nth: 2}, "", 1},
 		"what this computer says": {&words{theirs: "show me", ours: true, nth: 2}, "show me", 1},
 	} {
@@ -249,11 +252,44 @@ func TestAStepSaysWhatItIsFor(t *testing.T) {
 		if j.said != c.said || j.turn != c.turn {
 			t.Errorf("%s: its steps are for %q, %d, want %q, %d", name, j.said, j.turn, c.said, c.turn)
 		}
+		if c.then != nil && c.then.instead && (j.wish != c.said || j.from.theirs != c.said) {
+			t.Errorf("%s: it works for %q, %q", name, j.wish, j.from.theirs)
+		}
 	}
 	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
 	if j := s.begin("r1", "Max", words{theirs: "show me", ours: true, nth: 3}); j.said != "" || j.wish != "" {
 		t.Errorf("what this computer told its agent has it work for %q, %q", j.said, j.wish)
 	}
+}
+
+// Its agent has to know that the line before was never said, and what the steps are for from then on.
+func TestWhatTheyMeantIsToldInstead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(r *run) { r.awaits(); r.does(`press "one"`) })
+		b.steers()
+		who := &person{}
+		s := New(b, mac, pretend.New(board("Board", "one")), who, nil, nil)
+		s.Allow(true)
+		wait := later(time.Second, func() {
+			if err := s.Meant(t.Context(), "show me the board", "show me the bored"); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := s.Heard(t.Context(), "show me the bored", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if got, want := b.said[1].Text, "That was heard wrong: “show me the bored”. I said: show me the board"; got != want {
+			t.Errorf("its agent is told %q, want %q", got, want)
+		}
+		if len(s.lines) != 2 {
+			t.Errorf("it keeps %+v", s.lines)
+		}
+		if !slices.ContainsFunc(who.steps, func(st Step) bool { return st.Said == "show me the board" }) {
+			t.Errorf("the steps are for %+v", who.steps)
+		}
+	})
 }
 
 // The site that an agent opens is told with that step alone, and not one that led on to another.
@@ -365,4 +401,107 @@ func TestAnAgentHearsWhatWasOpenedWithoutIt(t *testing.T) {
 			t.Error("it is told late")
 		}
 	})
+}
+
+// The line put right is taken back, also where they said more since.
+func TestALineBeforeTheLastIsTakenBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board")), &person{}, nil, nil)
+		first, last := &words{key: "a", theirs: "open the bored"}, &words{key: "b", theirs: "yes"}
+		s.lifts(first, nil)
+		s.lifts(last, nil)
+		delete(s.aloft, "a")
+		delete(s.aloft, "b")
+		if err := s.Meant(t.Context(), "open the board", "open the bored"); err != nil {
+			t.Fatal(err)
+		}
+		if !first.uttered[0].TakenBack() || last.uttered[0].TakenBack() {
+			t.Error("the wrong line was taken back")
+		}
+	})
+}
+
+// A question open for a run that heard the line is withdrawn with it.
+func TestAQuestionFromAWrongLineIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board")), &person{}, nil, nil)
+	w := &words{key: "a", theirs: "archive it"}
+	s.lifts(w, nil)
+	ctx, retract := context.WithCancelCause(t.Context())
+	before := &words{key: "b", theirs: "open the bored"} // which was taken back before it was asked
+	s.lifts(before, nil)
+	before.uttered[0].TakeBack()
+	s.jobs["r"] = &job{s: s, retract: retract, asksFor: append(slices.Clone(w.uttered), before.uttered...)}
+	s.TakeBack("something else")
+	if ctx.Err() != nil {
+		t.Fatal("withdrawn for another line")
+	}
+	s.TakeBack("archive it")
+	if ctx.Err() == nil {
+		t.Fatal("it is still asked")
+	}
+}
+
+// What they are asked for the wrong line goes, and nothing is sent, whether they say yes or not.
+func TestNothingIsSentForAWrongLine(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(time.Minute, act.Answer{Yes: true})}}
+		s, _, mail, _ := atWork(t, sam, func(r *run) {
+			r.does(answersPriya("Friday works.")...)
+			if got := r.told(t); got.Problem != heardOtherwise {
+				t.Errorf("the agent is told %+v", got)
+			}
+		})
+		wait := later(10*time.Second, func() { s.TakeBack("Tell Priya Friday works") })
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if len(mail.Sent) != 0 {
+			t.Errorf("sent %+v", mail.Sent)
+		}
+	})
+}
+
+// A correction that reached nobody is kept as one.
+func TestALostCorrectionIsKeptAsOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(*run) {})
+		b.lost["That was heard wrong: “the bored”. I said: the board"] = errors.New("no way there")
+		err := New(b, mac, pretend.New(board("Board")), &person{}, nil, nil).Meant(t.Context(), "the board", "the bored")
+		var lost *UnsaidError
+		if !errors.As(err, &lost) || lost.wrong != "the bored" || lost.Text != "the board" {
+			t.Errorf("it is lost as %+v", err)
+		}
+	})
+}
+
+// Sent again, a correction still says that it is one.
+func TestACorrectionSaidAgainIsStillOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(*run) {})
+		s := New(b, mac, pretend.New(board("Board")), &person{}, nil, nil)
+		if err := s.Again(t.Context(), &UnsaidError{Text: "the board", wrong: "the bored", key: "k"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := b.said[0].Text, "That was heard wrong: “the bored”. I said: the board"; got != want {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+}
+
+// A name told that is in no window is an echo too, and a request that holds one is not.
+func TestWhatOnlyNamesSomebodyToldIsAnEcho(t *testing.T) {
+	t.Parallel()
+	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board")), &person{}, nil, nil)
+	s.Tells([]string{"Dana Kim", "Max"})
+	for said, want := range map[string]bool{"Max.": true, "Dana Kim, Max": true, "Max, open Notes": false, "yes": false} {
+		if s.echoes(said) != want {
+			t.Errorf("%q: echo %v", said, !want)
+		}
+	}
 }

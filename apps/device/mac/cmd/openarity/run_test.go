@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/zalando/go-keyring"
@@ -38,5 +40,28 @@ func TestItSaysSoWhereItHasNoHands(t *testing.T) {
 	t.Parallel()
 	if err := runs(t.Context(), atMac{dana{t}, nil}, nil, io.Discard); err == nil {
 		t.Error("it runs with no hands")
+	}
+}
+
+// The app goes on without whatever it is not given, and tells nobody. So all it may have is here, but
+// for what this Mac of a test has not.
+func TestTheAppHasAllOfThisMac(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	hands := pretend.New(&pretend.Program{App: act.App{PID: os.Getppid(), Name: "Openarity"}})
+	o := helped(of(atMac{dana{t}, hands}, hands), nil, "/nowhere/openarity")
+	without := []string{
+		"Show",                       // comes as it runs (shell.Serve)
+		"Microphone", "Ear", "Tells", // no microphone
+		"Voice", "Speaker", "Voices", // nor a voice
+		"Models", "Others", "Shelf", // no engine lies beside this program
+	}
+	if me() == "" {
+		without = append(without, "Me")
+	}
+	is := reflect.ValueOf(o)
+	for i := range is.NumField() {
+		if name := is.Type().Field(i).Name; is.Field(i).IsZero() != slices.Contains(without, name) {
+			t.Errorf("it has no %s: %v", name, is.Field(i).IsZero())
+		}
 	}
 }

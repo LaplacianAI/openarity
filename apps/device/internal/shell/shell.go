@@ -128,22 +128,26 @@ type Shell struct {
 	unsaid *session.UnsaidError
 	off    bool // whether they were told that agents may not use this computer
 
-	mute    func()            // the microphone, at once
-	asks    map[int]time.Time // when an agent asked them something, by its entry
-	said    time.Time         // when something they said went out last
-	weighed chan struct{}     // closed once it is known of all they said whether it goes out
-	goes    sync.Mutex        // held as something that was weighed goes out, before mu: a stop comes before that or after
-	taken   int               // how often what was still being weighed was taken back
-	talking chan struct{}     // closed once they are done with what they say at the moment
-	called  []string          // whom they can turn to, by name
-	apps    []string          // the apps that are installed, as was seen when it was looked
-	looked  time.Time
-	leading sync.Mutex // held while it is learned where something led, before mu
-	went    ledTo
-	spoke   time.Time // when they said what nobody has answered yet, or none
+	mute     func()            // the microphone, at once
+	asks     map[int]time.Time // when an agent asked them something, by its entry
+	said     time.Time         // when something they said went out last
+	weighed  chan struct{}     // closed once it is known of all they said whether it goes out
+	goes     sync.Mutex        // held as something that was weighed goes out, before mu: a stop comes before that or after
+	taken    int               // how often what was still being weighed was taken back
+	talking  chan struct{}     // closed once they are done with what they say at the moment
+	called   []string          // whom they can turn to, by name
+	outlives int               // the note that stays on show as they say the next thing, by its number
+	apps     []string          // the apps that are installed, as was seen when it was looked
+	looked   time.Time
+	leading  sync.Mutex // held while it is learned where something led, before mu
+	went     ledTo
+	spoke    time.Time // when they said what nobody has answered yet, or none
 
 	coming []coming // how each of o.Models comes
 	picks  picks
+
+	unknown  string   // why the last name they added is none
+	righting righting // the line they put right just now
 
 	reads  *speech.Speaking    // answers out, where that can be
 	outs   map[string]*readOut // the runs that go on, as far as they are read out
@@ -465,6 +469,10 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.hear(d.Yes)
 	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead, DoLook, DoGet, DoDrop:
 		s.picked(ctx, d)
+	case DoKnow:
+		s.know(d)
+	case DoRight:
+		s.rights(ctx, d)
 	case DoHush:
 		s.quiet()
 	case DoMic:
@@ -504,7 +512,7 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:
 		if quick == understand.None {
-			s.change(func() { s.begins(text) })
+			s.change(func() { s.begins(text, aloud) })
 		}
 		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
 			return
@@ -515,14 +523,16 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 }
 
 // begins is that they said something new: what was on show before it is over, but for a
-// step that goes on and what they have yet to put away. The lock is held.
-func (s *Shell) begins(text string) {
-	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) })
-	s.now.Kept, s.unsaid, s.said = "", nil, time.Now()
+// step that goes on and what they have yet to put away. aloud is that it was heard, and so may be
+// wrong. The lock is held.
+func (s *Shell) begins(text string, aloud bool) {
+	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) && e.ID != s.outlives })
+	s.outlives = 0
+	s.now.Kept, s.unsaid, s.said, s.now.Right = "", nil, time.Now(), nil
 	clear(s.begun)
 	clear(s.asks)
 	s.went.after++
-	s.enter(Entry{Kind: Said, Text: text})
+	s.enter(Entry{Kind: Said, Text: text, Aloud: aloud})
 	s.spoke = time.Now()
 	if !s.off && (!s.now.May || !s.now.Allowed) {
 		s.off = true

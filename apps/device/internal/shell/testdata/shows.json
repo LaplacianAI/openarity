@@ -177,6 +177,16 @@
       }
     ],
     "names": true,
+    "known": [
+      {
+        "name": "Meenakshi",
+        "fixed": "2026-12-30"
+      },
+      {
+        "name": "Aruvi"
+      }
+    ],
+    "unknown": "“Yes” is an answer or a number.",
     "try": {
       "for": "hears",
       "by": "sarvam",
@@ -220,7 +230,8 @@
     {
       "id": 3,
       "kind": "said",
-      "text": "Reply to Priya"
+      "text": "Reply to Priya",
+      "aloud": true
     },
     {
       "id": 4,
@@ -261,6 +272,12 @@
       "since": 1798532400000
     }
   ],
+  "right": {
+    "of": "3",
+    "names": [
+      "Priya Nair"
+    ]
+  },
   "ask": {
     "id": 8,
     "title": "“Friday works.” Send it to Priya?",

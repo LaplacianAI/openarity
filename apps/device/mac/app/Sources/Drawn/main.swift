@@ -157,6 +157,26 @@ let blender = [
 	("Another steps in", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = [Entry(id: 5, kind: .note, title: "Sarvam AI does not answer", text: "This Mac hears you meanwhile.", do: "pick", of: "hears"), said] + steps }),
 ] }
 
+/// What was heard wrong, and is put right.
+@MainActor func putRight() -> [(String, Model)] {
+	let heard = Entry(id: 1, kind: .said, text: "Ask me, Naxi, whether the build is green", aloud: true)
+	func at(_ line: String, _ names: [String], _ talk: [Entry] = [], busy: Bool = true) -> Model {
+		let m = with { $0.voice = Voice(on: true); $0.talk = [heard] + talk; $0.busy = busy; $0.right = Right(of: "1", names: names) }
+		m.puts(right: heard)
+		m.draft = line
+		return m
+	}
+	return [
+		("Heard wrong", with { $0.voice = Voice(on: true); $0.talk = [heard]; $0.busy = true }),
+		("At work on it", with { $0.voice = Voice(on: true); $0.talk = [heard] + steps; $0.busy = true }),
+		("Answered", with { $0.voice = Voice(on: true); $0.talk = [heard, Entry(id: 5, kind: .agent, who: "Max", text: "Who is Naxi?")] }),
+		("Put right", at("Ask Meenakshi whether the build is green", ["Meenakshi"])),
+		("Two names", at("Ask Meenakshi and Aruvi Lanigiro whether the build is green", ["Meenakshi", "Aruvi Lanigiro"], steps)),
+		("No name", at("Ask me now whether the build is green", [])),
+		("Not sent", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 6, kind: .note, title: "Not sent", text: "“Swedish.” did not sound like it was for your agents.", do: "say", of: "Swedish.")] }),
+	]
+}
+
 struct Sheet: View {
 	let dark: Bool
 	let all: [(String, Model)]
@@ -212,6 +232,13 @@ try MainActor.assumeIsolated {
 	for dark in [false, true] {
 		try draw(Sheet(dark: dark, all: bubbles()), "bubble", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: heard()), "bubble-heard", dark: dark, to: folder)
+		try draw(Sheet(dark: dark, all: putRight()), "bubble-right", dark: dark, to: folder)
+		let names = [Known(name: "Aruvi Lanigiro"), Known(name: "Meenakshi", fixed: "2026-12-30"), Known(name: "Coimbatore"), Known(name: "Tailscale")]
+		try draw(VStack(spacing: 20) {
+			Settings(model: with(.job(.hears)) { $0.models = models(); $0.models?.known = names }).frame(width: 690, height: 260)
+			Settings(model: with(.names) { $0.models = models(); $0.models?.known = names }).frame(width: 690, height: 400)
+			Settings(model: with(.names) { $0.models = models(); $0.models?.known = names }).frame(width: 690, height: 260)
+		}.padding(20), "names", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: sights()), "sight", dark: dark, to: folder)
 		try draw(Sheet(dark: dark, all: lanes()), "behind", dark: dark, to: folder)
 		try draw(HStack(alignment: .bottom, spacing: 40) {

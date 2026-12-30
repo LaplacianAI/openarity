@@ -110,7 +110,7 @@ func TestWhatIsLearned(t *testing.T) {
 	} {
 		s := New(Options{System: &dana{}, Hands: desk(), Begins: begins, Show: func(Shows) {}})
 		for turn, one := range c.all {
-			s.change(func() { s.begins(one.said) })
+			s.change(func() { s.begins(one.said, true) })
 			for _, h := range one.opens {
 				s.learnsHome(session.Step{Opened: h, Said: one.said, Turn: turn + 1})
 			}
@@ -157,7 +157,7 @@ func TestWhatOpenedByItselfIsTurnedRound(t *testing.T) {
 	s.learnsHome(session.Step{Opened: page, Said: "show me the zibbles", Turn: 1})
 	s.learnsHome(session.Step{Opened: blorp, Said: "open my notes", Turn: 2})
 
-	said := func(text string) string { s.change(func() { s.begins(text) }); return text }
+	said := func(text string) string { s.change(func() { s.begins(text, true) }); return text }
 	s = shell()
 	homes{s}.Went(page, "show me the zibbles", 1)
 	knows(s, "it went there", "Quux, in Chrome: show me the zibbles | Blorp: open my notes")

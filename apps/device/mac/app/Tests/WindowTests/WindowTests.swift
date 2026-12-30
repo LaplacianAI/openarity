@@ -19,7 +19,7 @@ import Testing
 		#expect(now.linked == Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers."))
 		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.voice == Voice(on: true, comes: true, talks: true, words: "Reply to") && now.coming == Coming(many: 2, got: 412, of: 1076, waits: true, why: "no room", without: "You can type.") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
 		#expect(now.talk == [
-			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it.", aloud: true),
+			Entry(id: 3, kind: .said, text: "Reply to Priya", aloud: true), Entry(id: 4, kind: .agent, who: "Max", text: "On it.", aloud: true),
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
 			Entry(id: 7, kind: .note, title: "Slack is off", text: "Agents may not use it.", do: "app", of: "Slack"),
 		])
@@ -28,6 +28,7 @@ import Testing
 			id: 8, title: "“Friday works.” Send it to Priya?", body: [.init(text: "Friday works."), .init(what: "to", text: "priya@example.com")], small: "Asked each time.",
 			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28), spot: Data("a picture".utf8)
 		))
+		#expect(now.right == Right(of: "3", names: ["Priya Nair"]))
 		#expect(now.aim == Aim(id: 9, x: 412, y: 300, toX: 690, toY: 360) && now.waits == Waits(who: "Max", app: "Blender"))
 		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24", sees: true, seen: true)])
 		#expect(now.hour == Hour(minutes: 60) && now.asks == Asks(way: .full, until: 1_798_536_000_000))
@@ -44,7 +45,7 @@ import Testing
 				Who(id: "here", name: "Voices of macOS", says: "Rishi for English", here: true),
 				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", licence: "mit", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
 			]), reads: true,
-			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
+			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true, known: [Known(name: "Meenakshi", fixed: "2026-12-30"), Known(name: "Aruvi")], unknown: "“Yes” is an answer or a number.",
 			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic"), shelf: true,
 			look: Search(for: .hears, text: "a/b", went: .well, why: "It has PyTorch files.", unknown: true, names: ["a/b"], with: "whisper", of: "a/b/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/a/b", files: [.init(id: "a/b/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB")])
 		))
@@ -66,6 +67,7 @@ import Testing
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
 			Does(.read, yes: true), Does(.read, yes: false), Does(.hush),
+			Does(.know, text: "Meenakshi", yes: true), Does(.know, text: "Meenakshi", yes: false), Does(.right, text: "Ask Meenakshi", yes: false, by: "3"), Does(.right, text: "Ask Meenakshi", yes: true, by: "3", names: ["Meenakshi"]),
 			Does(.look, text: "whisper tamil", for: .hears), Does(.get, text: "a/b/ggml-model.bin", for: .hears), Does(.drop, text: "a/b/ggml-model.bin", for: .hears),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
@@ -241,6 +243,44 @@ import Testing
 		await b.until("it is told") { !b.file("told").isEmpty }
 		#expect(b.file("told").contains("call Dana") && !b.file("told").contains("ask"))
 		b.core.stop()
+	}
+
+	/// What was heard stands in the line, and what they make of it goes out in its place, with the
+	/// names that they saw and want to be known.
+	@Test(arguments: [true, false]) func whatWasHeardWrongIsPutRight(remembers: Bool) async throws {
+		let now = #""linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[{"id":3,"kind":"said","text":"Ask me, Naxi","aloud":true}],"apps":[]"#
+		let b = try Beneath("echo '{\(now)}'; read line; echo \"$line\" > told; echo '{\(now),\"right\":{\"of\":\"3\",\"names\":[\"Meenakshi\"]}}'; cat >> told")
+		b.core.start()
+		await b.until("it is on show") { !b.core.shows.talk.isEmpty }
+		let m = Model(core: b.core)
+		m.puts(right: b.core.shows.talk[0])
+		#expect(m.typing && m.draft == "Ask me, Naxi" && m.newNames.isEmpty)
+		await b.until("a name is new") { m.newNames == ["Meenakshi"] }
+		m.draft = "Ask Meenakshi"
+		m.writes()
+		m.remembers = remembers
+		m.says()
+		#expect(!m.typing && m.rights == nil && m.newNames.isEmpty)
+		m.type()
+		m.draft = "hello" // is no correction any more
+		m.writes()
+		m.says()
+		await b.until("all is told") { b.file("told").split(separator: "\n").count == 4 }
+		let told = b.file("told").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: AnyHashable] }
+		var sent: [String: AnyHashable] = ["do": "right", "text": "Ask Meenakshi", "yes": true, "by": "3"]
+		if remembers { sent["names"] = ["Meenakshi"] }
+		#expect(told == [
+			["do": "right", "text": "Ask me, Naxi", "yes": false, "by": "3"], ["do": "right", "text": "Ask Meenakshi", "yes": false, "by": "3"], sent,
+			["do": "say", "text": "hello"],
+		])
+		b.core.stop()
+	}
+
+	/// What did not go out has more around it on show than what was heard.
+	@Test func onlyWhatWasHeardStandsInTheLine() {
+		let m = model()
+		m.puts(right: Entry(id: 6, kind: .note, text: "“Swedish.” did not sound like it was for your agents.", do: "say", of: "Swedish."))
+		#expect(m.draft == "Swedish.")
 	}
 
 	/// How long they had read a question as they began to type is told with what they type.
@@ -675,6 +715,16 @@ import Testing
 	static let gateway = Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", at: true)
 	static let sarvam = Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"])
 	static let cloudflare = Who(id: "cloudflare", name: "Cloudflare", says: "Clef", models: ["clef"], key: true, wants: "Account ID")
+
+	@Test func theListInOneLine() {
+		let all = ["Aruvi", "Meenakshi", "Tailscale", "Acme"].map { Known(name: $0) }
+		#expect([0, 1, 2, 4].map { Names.says(Array(all.prefix($0))) } == ["None yet", "Aruvi", "Aruvi, Meenakshi", "Aruvi, Meenakshi and 2 more"])
+	}
+
+	@Test func whenANameWasAdded() {
+		let all = ["Dr Aruvi", "Meenakshi"].map { Known(name: $0) }
+		#expect(Names.has(all, "Dr. aruvi") && !Names.has(all, "Meena") && !Names.has(all, "Meenakshi") && !Names.has(all, nil) && !Names.has([], "Aruvi"))
+	}
 
 	@Test func whatOpensOne() {
 		#expect(!Draft().opens(Self.sarvam) && Draft(key: "k").opens(Self.sarvam))

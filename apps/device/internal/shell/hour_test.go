@@ -134,7 +134,7 @@ func TestTheyAreToldThoughItCannotBeKept(t *testing.T) {
 			s := &Shell{early: true, off: true, choices: &choices{path: c.path}} // early: there is no window to show it in
 			s.tellsOfHour()
 			s.tellsOfHour()
-			s.begins("hello")
+			s.begins("hello", true)
 			if n := len(s.now.Talk); n != 2 || !onceNote(s.now.Talk[0]) {
 				t.Fatalf("there is %+v", s.now.Talk)
 			}

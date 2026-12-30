@@ -37,6 +37,7 @@ type Shows struct {
 	Talk []Entry `json:"talk"`
 	// Behind is what goes on behind their agents meanwhile.
 	Behind []Behind `json:"behind,omitempty"`
+	Right  *Right   `json:"right,omitempty"`
 	// Ask is what they are asked, and Kept what they said that reached nobody.
 	Ask  *Ask   `json:"ask,omitempty"`
 	Kept string `json:"kept,omitempty"`
@@ -73,6 +74,18 @@ type Voice struct {
 	Words string `json:"words,omitempty"`
 }
 
+// Known is a name they want to be written right, and the day they put it right, if they did.
+type Known struct {
+	Name  string `json:"name"`
+	Fixed string `json:"fixed,omitempty"`
+}
+
+// Right is that they put right what was heard, the entry Of, and the Names that are new in it so far.
+type Right struct {
+	Of    string   `json:"of"`
+	Names []string `json:"names,omitempty"`
+}
+
 // Models is who hears them, who makes the small decisions, and who reads answers out.
 type Models struct {
 	Hears   *Work `json:"hears,omitempty"` // none where there is no microphone
@@ -84,7 +97,11 @@ type Models struct {
 	Speaks    []string          `json:"speaks"`
 	Languages []speech.Language `json:"languages"`
 	Names     bool              `json:"names"` // names go to one that hears them elsewhere: their own, their agents', those in the window
-	Try       *Try              `json:"try,omitempty"`
+	// Known are the names they want to be written right, that which came up last first, and Unknown
+	// is why the last one they added is not among them.
+	Known   []Known `json:"known,omitempty"`
+	Unknown string  `json:"unknown,omitempty"`
+	Try     *Try    `json:"try,omitempty"`
 	// Shelf is whether they can get models from Hugging Face, and Look what they look for there.
 	Shelf bool  `json:"shelf,omitempty"`
 	Look  *Look `json:"look,omitempty"`
@@ -230,7 +247,7 @@ type Entry struct {
 	// Do is what a note offers to do (Does.Do), and Of the app that is for, or the job.
 	Do string `json:"do,omitempty"`
 	Of string `json:"of,omitempty"`
-	// Aloud is that it is read out to them.
+	// Aloud is that it is read out to them, or, of what was Said, that it was heard.
 	Aloud bool `json:"aloud,omitempty"`
 }
 
@@ -327,6 +344,8 @@ type Does struct {
 	By  string      `json:"by,omitempty"`
 	For string      `json:"for,omitempty"`
 	Key keys.Secret `json:"key,omitempty"`
+	// Names are those in Text that whoever listens is to know from now on.
+	Names []string `json:"names,omitempty"`
 
 	ready *session.Ready // the window read as they began to say it aloud, or none
 }
@@ -366,7 +385,11 @@ const (
 	DoSpeak = "speak" // they speak the languages Text, by their codes
 	DoNames = "names" // names go to one that hears them elsewhere: their own, their agents', those in the window, or do not
 	DoRead  = "read"  // answers are read out, or are not
-	DoHush  = "hush"  // the one that is read out is not to go on
+	DoKnow  = "know"  // whoever listens is to know the name Text, or not any more
+	// DoRight is that the entry By was heard wrong, and they meant Text. With no Yes they still
+	// write that.
+	DoRight = "right"
+	DoHush  = "hush" // the one that is read out is not to go on
 
 	DoLook = "look" // they look for a model Text on Hugging Face, to do the job For, or for none any more
 	DoGet  = "get"  // the model Text (Who.Of) is to come

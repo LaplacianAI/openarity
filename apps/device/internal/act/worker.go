@@ -127,10 +127,14 @@ func (w *Worker) Said() []*Said { return slices.Clone(w.said) }
 // For has it work for these from here on, and not for what it was made for.
 func (w *Worker) For(said []*Said) { w.said = slices.Clone(said) }
 
+// allSaid is all they said that a step may go by. What may be no more than an echo of what stands on
+// the screen, or of what was read out to them, is none of it (Said.echo).
 func (w *Worker) allSaid() string {
-	all := make([]string, len(w.said))
-	for i, one := range w.said {
-		all[i] = one.text
+	all := make([]string, 0, len(w.said))
+	for _, one := range w.said {
+		if !one.echo && !one.TakenBack() {
+			all = append(all, one.text)
+		}
 	}
 	return strings.Join(all, " ")
 }
@@ -944,13 +948,17 @@ func (w *Worker) Glance(ctx context.Context) (Sight, error) {
 	return out, err
 }
 
+// Untold is whether whoever listens is not told a name: it is an answer, or a number that may open
+// something or pay.
+func Untold(name string) bool { return code.MatchString(name) || answers.MatchString(name) }
+
 // Names are what somebody may say of the window the work is in, so many at most.
 func (w *Worker) Names(ctx context.Context, most int) ([]string, error) {
 	v, err := w.look(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(v.Spoken(most), func(name string) bool { return code.MatchString(name) || answers.MatchString(name) }), nil
+	return slices.DeleteFunc(v.Spoken(most), Untold), nil
 }
 
 func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {

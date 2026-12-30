@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -154,27 +153,9 @@ func deaf(err error) Entry {
 	return Entry{Title: "It can’t hear you", Text: Clean(err.Error())}
 }
 
-// namesMost is how many names of a window an ear is told.
-const namesMost = 50
-
 // oneName is a name without the signs that end one on a list: to an ear "Dr. Kim" would be two.
 func oneName(s string) string {
 	return strings.Join(strings.FieldsFunc(Clean(s), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(".,;?!", r) }), " ")
-}
-
-// names are what may come up now: those they can turn to, their own, and what stands in the window in
-// front. While they are asked something that is left out: a button's name is a yes there.
-func (s *Shell) names(ctx context.Context) []string {
-	s.mu.Lock()
-	on, names, asked := s.s, slices.Clone(s.called), s.open != nil
-	s.mu.Unlock()
-	if me := oneName(s.o.Me); me != "" && !slices.Contains(names, me) {
-		names = append(names, me)
-	}
-	if on == nil || asked {
-		return names
-	}
-	return append(names, on.Names(ctx, namesMost)...)
 }
 
 // talk is what they say at the moment, from when they began until they are done.
@@ -274,7 +255,7 @@ func (t *talk) pauses(said string) {
 	if app := s.appIn(said); app != "" { // which takes no agent, unless they say more
 		if t.app == "" {
 			t.app, t.opened = app, make(chan bool, 1)
-			s.change(func() { s.begins(said) })
+			s.change(func() { s.begins(said, true) })
 			go func(opened chan<- bool) { opened <- s.opensApp(team, on, app, said) }(t.opened)
 		}
 		return
@@ -282,7 +263,7 @@ func (t *talk) pauses(said string) {
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
 	t.on, sends = on.Begin(t.first, t.d.ready)
-	s.change(func() { s.begins(t.first); t.taken = s.taken })
+	s.change(func() { s.begins(t.first, true); t.taken = s.taken })
 	go func(rest <-chan bool) {
 		err := sends(team)
 		if more := <-rest; more && errors.As(err, new(*session.UnsaidError)) {
@@ -297,6 +278,9 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 	s, whole := t.s, strings.TrimSpace(h.Words)
 	if whole != "" && s.aloud() { // before the answer to that is there
 		s.o.Microphone.LeaveOut()
+	}
+	if whole != "" {
+		s.kept(s.choices.cameUp(whole))
 	}
 	s.change(func() {
 		if s.talking != nil {
