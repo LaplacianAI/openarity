@@ -109,6 +109,7 @@ apps/device/
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
       homes.go     the places they were at, in any app: kept with what they said as an agent opened them, and opened by itself from then on
+      known.go     the names they want written right, what whoever listens is told, and a line that was heard wrong
       hour.go      how much of the screen is kept, and which of it they speak of
       ways.go      how much they are asked: first, only where they did not say so themselves, or not at all
       choices.go   what they chose, in a file of this app's folder

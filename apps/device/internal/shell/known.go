@@ -1,0 +1,203 @@
+package shell
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
+)
+
+const (
+	knownMost  = 200 // names that are kept
+	knownTold  = 40  // of these whoever listens is told, those that came up last first
+	newMost    = 3   // names that are offered of one line
+	letterMost = 60  // letters of one: some who listen take no more
+
+	// namesMost is how many names whoever listens is told, and windowMost how many of the window
+	// in front. Told too many, a model hears some that nobody said.
+	namesMost  = 80
+	windowMost = 50
+)
+
+// sameName is whether two are one name, however they are written.
+func sameName(a, b string) bool { return words.Fold(a) == words.Fold(b) }
+
+// names are those they want to be written right, that which came up last first.
+func (c *choices) names() []Known {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.Names)
+}
+
+// knows keeps a name, as the one that came up last.
+func (c *choices) knows(name Known) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Names = append([]Known{name}, slices.DeleteFunc(slices.Clone(c.Names), func(k Known) bool { return sameName(k.Name, name.Name) })...)
+	return c.keep()
+}
+
+func (c *choices) forgets(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Names = slices.DeleteFunc(slices.Clone(c.Names), func(k Known) bool { return k.Name == name })
+	return c.keep()
+}
+
+// cameUp is that they said something: the names in it are those that came up last.
+func (c *choices) cameUp(said string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var in, not []Known
+	for _, k := range c.Names {
+		if understand.Has(said, k.Name) {
+			in = append(in, k)
+		} else {
+			not = append(not, k)
+		}
+	}
+	if all := slices.Concat(in, not); !slices.Equal(all, c.Names) {
+		c.Names = all
+		return c.keep()
+	}
+	return nil
+}
+
+// names are what may come up now: their own, those they can turn to, those they want to be written
+// right, and what stands in the window in front. While they are asked something the window is left
+// out, and what is a yes to that: a button's name is one.
+func (s *Shell) names(ctx context.Context) []string {
+	s.mu.Lock()
+	on, called, yes := s.s, slices.Clone(s.called), ""
+	asked := s.open != nil
+	if asked {
+		yes = s.open.shown[len(s.open.shown)-1].q.Yes
+	}
+	s.mu.Unlock()
+	names := make([]string, 0, namesMost)
+	add := func(name string) {
+		if name != "" && len(names) < namesMost && !slices.ContainsFunc(names, func(n string) bool { return sameName(n, name) }) {
+			names = append(names, name)
+		}
+	}
+	add(oneName(s.o.Me))
+	for _, name := range called {
+		add(name)
+	}
+	kept := s.choices.names()
+	for _, k := range kept[:min(len(kept), knownTold)] {
+		if !asked || !act.Yes(k.Name, yes) {
+			add(k.Name)
+		}
+	}
+	if on != nil && !asked {
+		for _, name := range on.Names(ctx, min(windowMost, namesMost-len(names))) {
+			add(name)
+		}
+	}
+	return names
+}
+
+// learns keeps a name, or tells why it cannot be one here. fixed is that it was heard otherwise.
+func (s *Shell) learns(name string, fixed bool) (why string) {
+	k := Known{Name: oneName(name)}
+	all := s.choices.names()
+	at := slices.IndexFunc(all, func(is Known) bool { return sameName(is.Name, k.Name) })
+	switch {
+	case k.Name == "":
+		return ""
+	case act.Untold(k.Name) || understand.Quickly(k.Name) != understand.None:
+		return "“" + k.Name + "” is an answer or a number, so it can’t be a name here: it would be heard where nobody said it."
+	case utf8.RuneCountInString(k.Name) > letterMost:
+		return "That is too long for a name."
+	case at < 0 && len(all) >= knownMost:
+		return "The list is full. Take a name away that you don’t need."
+	}
+	if at >= 0 {
+		k.Fixed = all[at].Fixed
+	}
+	if fixed {
+		k.Fixed = time.Now().Format(time.DateOnly)
+	}
+	s.kept(s.choices.knows(k))
+	return ""
+}
+
+// know is that a name is on their list from now on, or is not.
+func (s *Shell) know(d Does) {
+	why := ""
+	if d.Yes {
+		why = s.learns(d.Text, false)
+	} else {
+		s.kept(s.choices.forgets(d.Text))
+	}
+	s.change(func() { s.unknown = why; s.offers() })
+}
+
+// righting is a line on show that they put right: which it is, what was heard, and whether that
+// went out.
+type righting struct {
+	id    string
+	heard string
+	went  bool
+}
+
+// rights is that they put right what was heard. While they still write, the names that are new in it
+// are on show. Once that is done it goes out, and the names they want kept are.
+func (s *Shell) rights(ctx context.Context, d Does) {
+	text := strings.TrimSpace(d.Text)
+	s.mu.Lock()
+	for _, e := range s.now.Talk {
+		if strconv.Itoa(e.ID) == d.By && (e.Kind == Said || e.Do == DoSay) {
+			s.righting = righting{id: d.By, heard: e.Text, went: e.Kind == Said}
+			if e.Do == DoSay { // which is on show since it did not go out
+				s.righting.heard = e.Of
+			}
+		}
+	}
+	is := s.righting
+	s.mu.Unlock()
+	if is.id != d.By {
+		is = righting{} // it is not known any more what that was
+	}
+	names := s.newNames(is.heard, text)
+	if !d.Yes {
+		s.change(func() { s.now.Right = &Right{Of: d.By, Names: names} })
+		return
+	}
+	for _, name := range d.Names {
+		if slices.Contains(names, name) { // which they saw
+			s.learns(name, true)
+		}
+	}
+	s.change(func() { s.now.Right, s.righting = nil, righting{}; s.offers() })
+	s.quiet()
+	switch on, team, _ := s.session(); {
+	case text == "" || is.went && text == is.heard:
+	case is.went && on != nil && understand.Quickly(text) == understand.None:
+		s.change(func() { s.begins(text, false) })
+		go func() { s.wentWrong(team, on.Meant(team, text, is.heard)) }()
+	default:
+		go s.says(ctx, text, false)
+	}
+}
+
+// newNames are the names in what they meant that were heard otherwise, and that nobody knows yet.
+func (s *Shell) newNames(heard, meant string) []string {
+	s.mu.Lock()
+	all := append(slices.Clone(s.called), oneName(s.o.Me))
+	s.mu.Unlock()
+	for _, k := range s.choices.names() {
+		all = append(all, k.Name)
+	}
+	names := slices.DeleteFunc(understand.NewNames(heard, meant), func(name string) bool {
+		return act.Untold(name) || slices.ContainsFunc(all, func(k string) bool { return sameName(k, name) })
+	})
+	return names[:min(len(names), newMost)]
+}

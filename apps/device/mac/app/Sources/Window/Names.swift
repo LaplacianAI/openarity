@@ -1,0 +1,59 @@
+import SwiftUI
+
+/// Names are those they want to be written right: whoever hears them is told these.
+struct Names: View {
+	let model: Model
+	@State private var text = ""
+	@FocusState private var focused: Bool
+
+	private var known: [Known] { model.core.shows.models?.known ?? [] }
+	private var adds: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+	var body: some View {
+		Back(to: Job.hears.title, at: "Names it should know") { model.page = .job(.hears) }
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 8) {
+				TextField("", text: $text)
+					.textFieldStyle(.plain)
+					.hint("a person, a place, a product", shows: text.isEmpty, color: Look.dim)
+					.focused($focused)
+					.onSubmit(add)
+					.accessibilityLabel("A name to add")
+					.accessibilityHint("A person, a place, a product")
+					.padding(.horizontal, 12)
+					.frame(height: 32)
+					.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look.button))
+					.overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(focused ? Look.mint : Look.edge))
+				Button("Add", action: add).buttonStyle(WindowButton(main: true)).disabled(adds.isEmpty)
+			}
+			if let why = model.core.shows.models?.unknown { Text(why).font(.small12).foregroundStyle(Look.late).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
+		}
+		.onChange(of: known) { was, now in // it is there, so the line is for the next one
+			if now.count > was.count { text = "" }
+		}
+		if !known.isEmpty {
+			Rows {
+				ForEach(known) { name in
+					if name != known.first { Hair().padding(.leading, 13) }
+					Row(title: name.name, text: name.fixed.map { "you corrected this on \(Apps.day($0))" } ?? "") {
+						Button { model.core.does(Does(.know, text: name.name, yes: false)) } label: {
+							Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Look.dim).frame(width: 28, height: 28).contentShape(.rect)
+						}
+						.buttonStyle(.plain).help("Take it off the list").accessibilityLabel("Take \(name.name) off the list")
+					}
+				}
+			}
+		}
+		Quietly("Your own name, your agents and what is on your screen are known already. The list stays on this Mac. If somebody else hears you, it goes there only where you let names go.")
+	}
+
+	private func add() {
+		if !adds.isEmpty { model.core.does(Does(.know, text: adds, yes: true)) }
+	}
+
+	/// The list in one line: the first two, and how many more.
+	static func says(_ known: [Known]) -> String {
+		let first = known.prefix(2).map(\.name).joined(separator: ", ")
+		return known.isEmpty ? "None yet" : known.count > 2 ? "\(first) and \(known.count - 2) more" : first
+	}
+}

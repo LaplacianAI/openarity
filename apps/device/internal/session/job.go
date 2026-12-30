@@ -287,7 +287,7 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	j.s.mu.Unlock()
 	switch {
 	case w.ours:
-	case w.turn() == j.turn || understand.Corrects(w.theirs):
+	case w.turn() == j.turn || w.instead || understand.Corrects(w.theirs):
 		j.said, j.turn = w.theirs, w.turn()
 	default: // it may go on with what they said before
 		j.said = ""

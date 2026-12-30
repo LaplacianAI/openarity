@@ -104,21 +104,22 @@ type Session struct {
 
 	hearing sync.Mutex // one event is heard at a time
 
-	mu    sync.Mutex
-	turn  *sync.Cond        // something changed that a job may wait for
-	leave bool              // whether agents may use this computer
-	taken int               // how often that was taken back
-	last  int64             // the last event that was heard, by its number
-	aloft map[string]*words // what was said and has not reached anyone yet, by its key
-	many  int               // how much was said so far
-	jobs  map[string]*job   // by the run each is of, until that is over
-	hands *job              // the one whose step is done now
-	knows *act.Worker       // the first there was, which all share what they know of the screen with
-	named []string          // what whoever listens was told last (Names)
-	finds bool              // whether a stream finds out where the chat is
-	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
-	order *order            // what came after what
-	why   string            // what an agent is told of the last words that got lost
+	mu     sync.Mutex
+	turn   *sync.Cond        // something changed that a job may wait for
+	leave  bool              // whether agents may use this computer
+	taken  int               // how often that was taken back
+	last   int64             // the last event that was heard, by its number
+	aloft  map[string]*words // what was said and has not reached anyone yet, by its key
+	many   int               // how much was said so far
+	newest *words            // what they said last
+	jobs   map[string]*job   // by the run each is of, until that is over
+	hands  *job              // the one whose step is done now
+	knows  *act.Worker       // the first there was, which all share what they know of the screen with
+	named  []string          // what whoever listens was told last (Names)
+	finds  bool              // whether a stream finds out where the chat is
+	early  map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
+	order  *order            // what came after what
+	why    string            // what an agent is told of the last words that got lost
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -166,17 +167,18 @@ type words struct {
 	key, text string
 	// theirs is what of it the person said, which is what a job goes by. This
 	// computer tells an agent what went wrong in words of its own.
-	theirs string
-	said   time.Time // when they said it aloud, or none where they typed it
-	ours   bool
-	bot    string // whom this computer tells, or whose question they said it to
-	first  bool   // whether they said it by themselves, and not in place of a yes
-	about  bool   // whether the window in front goes along, as it seems to be about that
-	here   bool   // whether they point at it themselves: the work goes on there
-	app    act.App
-	list   screen.List // that window's, if it went along
-	saw    *act.Worker // and who took its picture, if one did
-	echo   bool        // whether it only names what stands in the window (act.Said)
+	theirs  string
+	said    time.Time // when they said it aloud, or none where they typed it
+	ours    bool
+	bot     string // whom this computer tells, or whose question they said it to
+	instead bool   // whether it stands for what was heard otherwise (Meant)
+	first   bool   // whether they said it by themselves, and not in place of a yes
+	about   bool   // whether the window in front goes along, as it seems to be about that
+	here    bool   // whether they point at it themselves: the work goes on there
+	app     act.App
+	list    screen.List // that window's, if it went along
+	saw     *act.Worker // and who took its picture, if one did
+	echo    bool        // whether it only names what stands in the window (act.Said)
 	// uttered is what of theirs this is, or, where this computer says it, what it is for. Every run
 	// that works at it holds the same.
 	uttered []*act.Said
@@ -245,6 +247,23 @@ func (s *Session) Say(ctx context.Context, text string) error {
 // says is Say under a key, and in an app: the one in front, where it is none.
 func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool, with ...*Ready) error {
 	w := &words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in, ready: one(with), echo: aloud && s.echoes(text)}
+	s.lifts(w, nil)
+	return s.goesOut(ctx, w)
+}
+
+// heardWrong tells an agent that what it was told before was never said.
+const heardWrong = "That was heard wrong. I said: "
+
+// Meant is that they said something, and not what it was heard as, which counts for nothing any more.
+func (s *Session) Meant(ctx context.Context, text, heard string) error {
+	s.mu.Lock()
+	if s.newest != nil && s.newest.theirs == heard {
+		for _, one := range s.newest.uttered {
+			one.TakeBack()
+		}
+	}
+	s.mu.Unlock()
+	w := &words{key: agents.NewKey(), text: heardWrong + text, theirs: text, first: true, here: understand.Here(text), instead: true}
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -335,6 +354,9 @@ func (s *Session) lifts(w *words, j *job) bool {
 			first = w.on.uttered[0]
 		}
 		w.uttered = []*act.Said{act.NewSaid(w.theirs, w.echo, first)}
+	}
+	if !w.ours {
+		s.newest = w
 	}
 	s.aloft[w.key] = w
 	return true

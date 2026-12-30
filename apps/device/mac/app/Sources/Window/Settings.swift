@@ -10,6 +10,8 @@ public enum Page: Hashable, Sendable {
 	/// What there is on Hugging Face to do a job, and one of the models that they got there.
 	case look(Job)
 	case mine(String, for: Job)
+	/// The names that whoever hears them is told.
+	case names
 
 	static let all: [(page: Self, name: String, icon: String)] = [
 		(.you, "You", "person.crop.circle"), (.apps, "Apps it may use", "macwindow"), (.models, "Models", "square.stack.3d.up"),
@@ -19,7 +21,7 @@ public enum Page: Hashable, Sendable {
 	var under: Self {
 		switch self {
 		case .you, .apps, .models: self
-		case .job, .who, .look, .mine: .models
+		case .job, .who, .look, .mine, .names: .models
 		}
 	}
 }
@@ -58,6 +60,7 @@ public struct Settings: View {
 					case .models: Jobs(model: model)
 					case let .job(job): Could(model: model, job: job)
 					case let .who(id, job): One(model: model, job: job, id: id).id(model.page)
+					case .names: Names(model: model)
 					case let .look(job): Finds(model: model, job: job).id(model.page)
 					case let .mine(of, job): Mine(model: model, job: job, of: of).id(model.page)
 					}

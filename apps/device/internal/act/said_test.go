@@ -127,6 +127,29 @@ func TestWhatIsOneDeed(t *testing.T) {
 	}
 }
 
+// What was heard wrong was never said: a deed for it may be the very one they put it right for.
+func TestWhatWasHeardWrongIsForNoDeed(t *testing.T) {
+	t.Parallel()
+	for _, whole := range []bool{false, true} { // whether its first words went out before the rest
+		synctest.Test(t, func(t *testing.T) {
+			mail := inbox()
+			var got []act.Question
+			first := act.NewSaid("tell Priya fine", false, nil)
+			said := first
+			if whole {
+				said = act.NewSaid("tell Priya fine and open Files", false, first)
+			}
+			said.TakeBack()
+			w := act.New(pretend.New(&mail.Program), asking(&got), nil, mail.App, "")
+			w.For([]*act.Said{first, said})
+			w.Run(t.Context(), screen.List{}, steps(`press "Priya Nair, Friday"`, `press "Reply"`, `type "Message" "Fine."`, `press "Send"`), nil)
+			if len(got) == 0 || got[len(got)-1].Said != "" {
+				t.Errorf("whole: %v: they are asked %+v, and all as if they had said it", whole, got)
+			}
+		})
+	}
+}
+
 // Full access may end while an agent works. An app that they were not asked about then is asked about
 // as it would have been, and one that they said no to stays out.
 func TestAnAppIsAskedAboutOnceThatIsOver(t *testing.T) {

@@ -145,6 +145,9 @@ type Shell struct {
 	coming []coming // how each of o.Models comes
 	picks  picks
 
+	unknown  string   // why the last name they added is none
+	righting righting // the line they put right just now
+
 	reads  *speech.Speaking    // answers out, where that can be
 	outs   map[string]*readOut // the runs that go on, as far as they are read out
 	enough time.Time           // what they said before that is answered on the screen alone
@@ -465,6 +468,10 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.hear(d.Yes)
 	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead, DoLook, DoGet, DoDrop:
 		s.picked(ctx, d)
+	case DoKnow:
+		s.know(d)
+	case DoRight:
+		s.rights(ctx, d)
 	case DoHush:
 		s.quiet()
 	case DoMic:
@@ -504,7 +511,7 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:
 		if quick == understand.None {
-			s.change(func() { s.begins(text) })
+			s.change(func() { s.begins(text, aloud) })
 		}
 		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
 			return
@@ -515,14 +522,15 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 }
 
 // begins is that they said something new: what was on show before it is over, but for a
-// step that goes on and what they have yet to put away. The lock is held.
-func (s *Shell) begins(text string) {
+// step that goes on and what they have yet to put away. aloud is that it was heard, and so may be
+// wrong. The lock is held.
+func (s *Shell) begins(text string, aloud bool) {
 	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) })
-	s.now.Kept, s.unsaid, s.said = "", nil, time.Now()
+	s.now.Kept, s.unsaid, s.said, s.now.Right = "", nil, time.Now(), nil
 	clear(s.begun)
 	clear(s.asks)
 	s.went.after++
-	s.enter(Entry{Kind: Said, Text: text})
+	s.enter(Entry{Kind: Said, Text: text, Aloud: aloud})
 	s.spoke = time.Now()
 	if !s.off && (!s.now.May || !s.now.Allowed) {
 		s.off = true

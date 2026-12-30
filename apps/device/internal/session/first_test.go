@@ -238,6 +238,7 @@ func TestAStepSaysWhatItIsFor(t *testing.T) {
 		"nothing more":            {nil, "show me", 1},
 		"the rest of it":          {&words{theirs: "show me the letters", nth: 2, on: first}, "show me the letters", 1},
 		"a correction":            {&words{theirs: "No, in Notes", nth: 2}, "No, in Notes", 2},
+		"what they meant":         {&words{theirs: "show me the ledger", nth: 2, instead: true}, "show me the ledger", 2},
 		"more":                    {&words{theirs: "and who wrote it", nth: 2}, "", 1},
 		"what this computer says": {&words{theirs: "show me", ours: true, nth: 2}, "show me", 1},
 	} {
@@ -254,6 +255,38 @@ func TestAStepSaysWhatItIsFor(t *testing.T) {
 	if j := s.begin("r1", "Max", words{theirs: "show me", ours: true, nth: 3}); j.said != "" || j.wish != "" {
 		t.Errorf("what this computer told its agent has it work for %q, %q", j.said, j.wish)
 	}
+}
+
+// Its agent has to know that the line before was never said, and what the steps are for from then on.
+func TestWhatTheyMeantIsToldInstead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(r *run) { r.awaits(); r.does(`press "one"`) })
+		b.steers()
+		who := &person{}
+		s := New(b, mac, pretend.New(board("Board", "one")), who, nil, nil)
+		s.Allow(true)
+		wait := later(time.Second, func() {
+			s.lifts(&words{key: "x", ours: true, text: "something is new"}, nil) // which is nothing that they said
+			if s.newest.theirs != "show me the bored" {
+				t.Errorf("what they said last is %+v", s.newest)
+			}
+			delete(s.aloft, "x")
+			if err := s.Meant(t.Context(), "show me the board", "show me the bored"); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := s.Heard(t.Context(), "show me the bored", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if got, want := b.said[1].Text, "That was heard wrong. I said: show me the board"; got != want {
+			t.Errorf("its agent is told %q, want %q", got, want)
+		}
+		if !slices.ContainsFunc(who.steps, func(st Step) bool { return st.Said == "show me the board" }) {
+			t.Errorf("the steps are for %+v", who.steps)
+		}
+	})
 }
 
 // The site that an agent opens is told with that step alone, and not one that led on to another.

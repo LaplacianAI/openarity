@@ -69,6 +69,7 @@ struct Card<Content: View>: View {
 					Line(model: model)
 					if alone { MicButton(model: model) }
 				}
+				if model.rights != nil { Remembers(model: model) }
 			}
 		}
 		.padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12))
@@ -127,13 +128,14 @@ struct Line: View {
 	@Bindable var model: Model
 	@FocusState private var focused: Bool
 
-	private var asked: Bool { model.core.shows.ask != nil }
+	private var asked: Bool { model.core.shows.ask != nil && model.rights == nil }
+	private var says: String { model.rights != nil ? "What you said" : asked ? "Your answer" : "What should they do?" }
 
 	var body: some View {
 		TextField("", text: $model.draft, axis: .vertical)
 			.textFieldStyle(.plain)
 			.lineLimit(1 ... 6)
-			.hint(asked ? "yes, no, or what to change" : "What should they do?", shows: model.draft.isEmpty, color: Look.faint)
+			.hint(asked ? "yes, no, or what to change" : says, shows: model.draft.isEmpty, color: Look.faint)
 			.font(.system(size: 14))
 			.tint(Look.glow)
 			.focused($focused)
@@ -143,12 +145,35 @@ struct Line: View {
 			.overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Look.glow.opacity(0.55)))
 			.onSubmit { model.says() }
 			.onExitCommand { model.stopTyping() }
-			.onChange(of: model.draft) { was, now in if was.isEmpty, !now.isEmpty { model.began() } }
+			.onChange(of: model.draft) { was, now in
+				if was.isEmpty, !now.isEmpty { model.began() }
+				model.writes()
+			}
 			.onChange(of: model.hasKeyboard, initial: true) { _, has in
 				// A cursor that is put there before the window has the keyboard is not kept.
 				if has { Task { focused = true } }
 			}
-			.accessibilityLabel(asked ? "Your answer" : "What should they do?")
+			.accessibilityLabel(says)
+	}
+}
+
+/// Beneath the line they put right: whether the names that are new in it are to be known, and Send.
+struct Remembers: View {
+	@Bindable var model: Model
+
+	var body: some View {
+		if !model.newNames.isEmpty { // all of them are read: they are told to whoever hears them
+			let names = model.newNames.map { "“\($0)”" }.formatted(.list(type: .and).locale(Locale(identifier: "en")))
+			HStack(spacing: 9) {
+				Toggle("Remember \(names)", isOn: $model.remembers).labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(Look.glow)
+				Text("Remember \(names)").foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
+			}
+		}
+		HStack(spacing: 9) {
+			Spacer(minLength: 0)
+			Button("Cancel") { model.stopTyping() }.buttonStyle(BubbleButton())
+			Button("Send") { model.says() }.buttonStyle(BubbleButton(yes: true))
+		}
 	}
 }
 
@@ -221,7 +246,17 @@ struct Talk: View {
 				}
 				EndButton(model: model)
 			}
-			if let said, answer == nil, steps.isEmpty { Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+			if let said, model.rights != said.id {
+				if said.aloud == true { // it may be wrong, so it stays for as long as they may see that
+					HStack(alignment: .firstTextBaseline, spacing: 8) {
+						Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(answer == nil && steps.isEmpty ? 3 : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: true).help(said.text)
+						Spacer(minLength: 0)
+						if !talks { notRight(said) }
+					}
+				} else if answer == nil, steps.isEmpty {
+					Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+				}
+			}
 			if showsSteps {
 				VStack(alignment: .leading, spacing: 5) { ForEach(steps.suffix(4)) { StepRow(step: $0) } }
 			}
@@ -261,6 +296,13 @@ struct Talk: View {
 			.help("Copy")
 	}
 
+	/// What was heard is wrong, and they write what they said.
+	private func notRight(_ e: Entry) -> some View {
+		Button { model.puts(right: e) } label: { Text("Not right?").font(.small12).underline().foregroundStyle(Look.soft).frame(minHeight: 24).contentShape(.rect) }
+			.buttonStyle(.plain).fixedSize()
+			.help("Write what you said")
+	}
+
 	private func note(told e: Entry, titled: Bool) -> some View {
 		VStack(alignment: .leading, spacing: 7) {
 			if titled, let title = e.title, !title.isEmpty { Text(title).font(.name13).fixedSize(horizontal: false, vertical: true) }
@@ -268,7 +310,10 @@ struct Talk: View {
 			if e.do == Does.Deed.pick.rawValue {
 				Button("Choose who does") { model.chooses(e.of.flatMap(Job.init)) }.buttonStyle(BubbleButton(yes: true))
 			} else if let offers = Self.offers(e) {
-				Button(offers.says) { model.core.does(offers.does) }.buttonStyle(BubbleButton(yes: true))
+				HStack(spacing: 11) {
+					Button(offers.says) { model.core.does(offers.does) }.buttonStyle(BubbleButton(yes: true))
+					if e.do == Does.Deed.say.rawValue, model.rights != e.id { notRight(e) }
+				}
 			}
 		}
 		.accessibilityElement(children: .combine)
@@ -285,7 +330,7 @@ struct Talk: View {
 		case .mic: ("Open System Settings", Does(.mic))
 		case .pictures: ("Open System Settings", Does(.pictures))
 		case .say: e.of.map { ("Send it", Does(.say, text: $0)) }
-		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .home, .asks, .keeps, .forgets, nil: nil
+		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .home, .asks, .keeps, .forgets, .know, .right, nil: nil
 		}
 	}
 }

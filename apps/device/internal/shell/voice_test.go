@@ -441,17 +441,17 @@ func TestWhatAnEarIsTold(t *testing.T) {
 			t.Errorf("%s: it is told %q", what, names)
 		}
 	}
-	told("before they let agents use Mail", func(names []string) bool { return slices.Equal(names, []string{"Max", "Dr Dana Q Kim"}) })
+	told("before they let agents use Mail", func(names []string) bool { return slices.Equal(names, []string{"Dr Dana Q Kim", "Max"}) })
 	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
 	a.until("they do", func(now Shows) bool { return len(now.Apps) == 1 && now.Apps[0].May })
 	told("then", func(names []string) bool {
-		return slices.Equal(names, []string{"Max", "Dr Dana Q Kim", "Priya Nair, Friday, 10:12"})
+		return slices.Equal(names, []string{"Dr Dana Q Kim", "Max", "Priya Nair, Friday, 10:12"})
 	})
 	go func() {
 		_, _ = (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Reply"}, nil)
 	}()
 	a.asked("Send “Friday”?")
-	told("with a question open", func(names []string) bool { return slices.Equal(names, []string{"Max", "Dr Dana Q Kim"}) })
+	told("with a question open", func(names []string) bool { return slices.Equal(names, []string{"Dr Dana Q Kim", "Max"}) })
 }
 
 // Nobody is asked anything in the middle of what they say: they would answer it without

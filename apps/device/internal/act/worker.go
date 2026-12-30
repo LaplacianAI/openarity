@@ -944,13 +944,17 @@ func (w *Worker) Glance(ctx context.Context) (Sight, error) {
 	return out, err
 }
 
+// Untold is whether whoever listens is not told a name: it is an answer, or a number that may open
+// something or pay.
+func Untold(name string) bool { return code.MatchString(name) || answers.MatchString(name) }
+
 // Names are what somebody may say of the window the work is in, so many at most.
 func (w *Worker) Names(ctx context.Context, most int) ([]string, error) {
 	v, err := w.look(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(v.Spoken(most), func(name string) bool { return code.MatchString(name) || answers.MatchString(name) }), nil
+	return slices.DeleteFunc(v.Spoken(most), Untold), nil
 }
 
 func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {

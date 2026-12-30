@@ -95,6 +95,15 @@ lock your screen, your Mac goes to sleep, or somebody else uses it, until you un
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you. Whoever hears
 you is told the names in the window in front of you, of apps that agents may use, so that it spells
 them right. Numbers of four digits and more are left out of that.
+
+What it heard stays on show while that is worked at. If it is wrong, press “Not right?” and write what
+you said: your agent is told that it was heard wrong, and nothing is sent or deleted for the wrong
+one unasked. A name that is new in it is remembered, unless you switch that off there. All of these
+names are at Models, Hearing, “Names it should know”, where you add others and take them away. They
+stay on your Mac, whichever team it is linked to. Whoever hears you is told up to 80 names: your own,
+your agents', then those of the list that came up last, 40 at most, and then those in the window.
+Somebody who is not on your Mac is told them only where you let names go.
+
 A small model in the app tells a voice from a fan, a key or a door, so those start nothing.
 What it hears and does not take for a request, such as a greeting or your talk with somebody else,
 goes to no agent. It stands there as “Not sent”, with a button to send it. While the small

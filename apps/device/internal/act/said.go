@@ -48,6 +48,13 @@ func (s *Said) refuse() {
 	s.void = true
 }
 
+// TakeBack is that they never said it: it was heard otherwise. No deed is done for it from here on.
+func (s *Said) TakeBack() {
+	for ; s != nil; s = s.of {
+		s.refuse()
+	}
+}
+
 // left is what of it still stands for a deed that goes by one of these names: nothing, or what came
 // after its first words where these are gone.
 func (s *Said) left(looks []string) string {
