@@ -317,3 +317,31 @@ func TestAReadyPictureIsTakenBack(t *testing.T) {
 		}
 	}
 }
+
+// They take an app back in the moment that its window is waited for. Then nothing of it goes along.
+func TestAReadyWindowIsTakenBackAsItIsRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		after time.Duration // that they take it back, since they began to say it
+		waits time.Duration // that they are done
+	}{
+		"before they are done":   {after: 300 * time.Millisecond, waits: time.Second},
+		"while it is waited for": {after: 100 * time.Millisecond, waits: 10 * time.Millisecond},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			who := &person{}
+			b := newBrain(func(*run) {})
+			s := New(b, mac, takesTime{pretend.New(board("Board", "one"))}, who, nil, nothing{})
+			s.Allow(true)
+			ready := s.Readies(t.Context())
+			time.AfterFunc(c.after, func() { who.mu.Lock(); defer who.mu.Unlock(); who.keepOut = []string{"Board"} })
+			time.Sleep(c.waits)
+			if _, err := s.Heard(t.Context(), "what is on there", true, ready); err != nil {
+				t.Fatal(err)
+			}
+			if last := b.said[0].Computer; last != nil && last.Screen != "" {
+				t.Errorf("%s: %q goes along", name, last.Screen)
+			}
+		})
+	}
+}
