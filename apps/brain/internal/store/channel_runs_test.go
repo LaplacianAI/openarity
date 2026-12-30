@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -219,13 +220,13 @@ func TestLeftoverSteersAreTakenOnceOldestFirst(t *testing.T) {
 
 	got, err := s.TakeLeftoverSteers(t.Context(), r.ID)
 	if err != nil || len(got) != 2 || got[0].Text != "first" || got[1].Text != "second" {
-		t.Fatalf("TakeLeftoverSteers = %q, %v; want [first second]", got, err)
+		t.Fatalf("TakeLeftoverSteers = %+v, %v; want [first second]", got, err)
 	}
 	if again, err := s.TakeLeftoverSteers(t.Context(), r.ID); err != nil || len(again) != 0 {
-		t.Errorf("taking again = %q, %v; want nothing", again, err)
+		t.Errorf("taking again = %+v, %v; want nothing", again, err)
 	}
 	if theirs, err := s.TakeLeftoverSteers(t.Context(), other.ID); err != nil || len(theirs) != 1 {
-		t.Errorf("the other run's steers = %q, %v; want its one, untouched", theirs, err)
+		t.Errorf("the other run's steers = %+v, %v; want its one, untouched", theirs, err)
 	}
 }
 
@@ -418,7 +419,7 @@ func TestASteerIsNeverLostToAFinish(t *testing.T) {
 	refused := errors.Is(result, pgx.ErrNoRows)
 	taken := len(left) == 1 && left[0].Text == "late"
 	if !refused && !taken {
-		t.Errorf("the message steered into a finishing run (err %v) and the finish took %q: the steer is lost", result, left)
+		t.Errorf("the message steered into a finishing run (err %v) and the finish took %+v: the steer is lost", result, left)
 	}
 }
 
@@ -475,7 +476,7 @@ func TestAFinishWaitingOnASteerTakesItAsALeftover(t *testing.T) {
 		t.Fatalf("finish: %v", err)
 	}
 	if got := <-left; len(got) != 1 || got[0].Text != "late" {
-		t.Errorf("leftovers = %q, want [late]: a steer written before the finish must reach it", got)
+		t.Errorf("leftovers = %+v, want [late]: a steer written before the finish must reach it", got)
 	}
 }
 
@@ -755,7 +756,7 @@ func TestSteersLeftOverStartOneRunToAnswerThem(t *testing.T) {
 		t.Errorf("follow-up = %+v, want a queued run of the same agent replying in the same session, with both messages", next)
 	}
 	if left, _ := s.TakeLeftoverSteers(t.Context(), r.ID); len(left) != 0 {
-		t.Errorf("leftovers still there: %q", left)
+		t.Errorf("leftovers still there: %+v", left)
 	}
 	if got := repliesTo(t, s, r.ID); len(got) != 1 || got[0].Text != "Done." {
 		t.Errorf("replies = %+v, want the finished run's own answer as well", got)
@@ -904,6 +905,71 @@ func TestAReplyQuotesTheNewestMessageItsRunRead(t *testing.T) {
 	}
 	if quoted == nil || *quoted != read {
 		t.Errorf("the reply quotes %v, want %s, the newest message the run read (not %s)", quoted, read, late)
+	}
+}
+
+// What is for a run at work alone begins none, once that run ends without reading it, and nobody
+// waits for an answer to it. What a person said beside it is answered as ever, by itself.
+func TestWhatIsForARunAtWorkAloneBeginsNone(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for name, c := range map[string]struct {
+		said   []string // beside the notice, by their person
+		status string
+		want   string // what the next run is asked, or none
+	}{
+		"the notice alone":         {nil, "succeeded", ""},
+		"the run failed":           {nil, "failed", ""},
+		"their person said more":   {[]string{"and the docs"}, "succeeded", "and the docs"},
+		"they said several things": {[]string{"and the docs", "both of them"}, "succeeded", "and the docs\nboth of them"},
+	} {
+		conv := newConversation(t, s, "passing "+name)
+		first := conv.says(t, s, "m-1", "export it")
+		r, err := conv.startRun(t, s.Queries, &first, "export it")
+		if err != nil {
+			t.Fatalf("%s: CreateChannelRun: %v", name, err)
+		}
+		running(t, s, r.ID)
+		steered := func(externalID, text string, passing bool) uuid.UUID {
+			t.Helper()
+			id := conv.says(t, s, externalID, text)
+			if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: id, RunID: r.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: text, Passing: passing}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		notice := steered("m-2", "something new", true)
+		for i, text := range c.said {
+			steered(fmt.Sprint("m-", 3+i), text, false)
+		}
+		if read, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: r.ID}); err != nil || len(read) != len(c.said) {
+			t.Errorf("%s: beside the run %d are to be answered, %v; want %d", name, len(read), err, len(c.said))
+		}
+		answer, why := "Exported.", ""
+		if c.status == "failed" {
+			answer, why = "", "the model went away"
+		}
+		followUp := endChannelRun(t, s, r.ID, c.status, answer, why)
+		if (followUp != uuid.Nil) != (c.want != "") {
+			t.Fatalf("%s: the next run is %s", name, followUp)
+		}
+		if c.want != "" {
+			next, err := s.GetRun(t.Context(), followUp)
+			if err != nil || next.Input != c.want {
+				t.Errorf("%s: the next run is asked %q, %v; want %q", name, next.Input, err, c.want)
+			}
+			continue
+		}
+		if still, err := s.StillAnswering(t.Context(), db.StillAnsweringParams{MessageID: &notice}); err != nil || still {
+			t.Errorf("%s: somebody waits for an answer to it: %v, %v", name, still, err)
+		}
+		if left := steersAt(t, s, *r.Transcript); len(left) != 0 {
+			t.Errorf("%s: the next run of this chat would read %q", name, left)
+		}
 	}
 }
 
