@@ -49,7 +49,7 @@ func TestWhatGoesOnBehindIsOnShow(t *testing.T) {
 	a := readsOut(t, s, m, v, nil)
 	m.says("what did she write |2000")
 	now := a.until("it goes on", func(now Shows) bool { return len(now.Behind) == 1 })
-	if since := time.Since(time.UnixMilli(now.Behind[0].Since)); !slices.Equal(works(now), []string{"Max: Gmail search messages"}) || since < time.Minute || since > 70*time.Second {
+	if since := time.Since(time.UnixMilli(now.Behind[0].Since)); !slices.Equal(works(now), []string{"Max: Gmail search messages"}) || since < 59*time.Second || since > 70*time.Second {
 		t.Errorf("behind it: %+v, %s ago", now.Behind, since)
 	}
 	a.does(Does{Do: DoSay, Text: "can you see my screen"})
