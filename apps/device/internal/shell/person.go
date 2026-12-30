@@ -402,6 +402,7 @@ func (s *Shell) hears(e agents.Event) {
 
 // writes adds to what an agent writes, or begins it. The lock is held.
 func (s *Shell) writes(message, who, text string) {
+	s.wrote = time.Now()
 	at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[message] })
 	if text = Tame(text); at >= 0 {
 		s.now.Talk[at].Text += text
@@ -415,6 +416,7 @@ func (s *Shell) writes(message, who, text string) {
 
 // speaks is something that an agent says at once, on show and read out. The lock is held.
 func (s *Shell) speaks(run, who, text string) {
+	s.wrote = time.Now()
 	at := s.enter(Entry{Kind: Agent, Who: who, Text: strings.TrimSpace(Tame(text))})
 	message := strconv.Itoa(at)
 	s.begun[message] = at

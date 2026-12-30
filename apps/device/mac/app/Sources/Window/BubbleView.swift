@@ -275,7 +275,8 @@ struct Talk: View {
 		case .forget: ("Forget it here", Does(.forget))
 		case .mic: ("Open System Settings", Does(.mic))
 		case .pictures: ("Open System Settings", Does(.pictures))
-		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, nil: nil
+		case .say: e.of.map { ("Send it", Does(.say, text: $0)) }
+		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, nil: nil
 		}
 	}
 }

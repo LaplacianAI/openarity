@@ -48,6 +48,8 @@ Muted means that the microphone is off. It is so each time the app starts, and f
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
 A small model in the app tells a voice from a fan, a key or a door, so those start nothing.
+What it hears and does not take for a request, such as a greeting or your talk with somebody else,
+goes to no agent. It stands there as “Not sent”, with a button to send it.
 Somebody else in the room, or a television, is a voice to it as well.
 
 Once it is linked, three small models come in the background, once, from Hugging Face into
@@ -55,7 +57,7 @@ Once it is linked, three small models come in the background, once, from Hugging
 
 - **Two that hear you:** Whisper small, 264 MB, is here soon and hears you until Qwen3-ASR 0.6B is,
   1 GB. On a Mac with less than 12 GB of memory it is Whisper small alone. Without one you type.
-- **One that decides two small things,** 812 MB, so that you are asked less: whether your
+- **One that decides small things,** 812 MB: whether what you say is for your agents, whether your
   window goes along with what you say, and whether a button nobody knows does harm.
   Without it you are asked a little more often.
 
