@@ -89,6 +89,63 @@ func (q *Queries) AnswerOfLook(ctx context.Context, arg AnswerOfLookParams) (Ans
 	return i, err
 }
 
+const earlierWindows = `-- name: EarlierWindows :many
+SELECT last.id, last.screen, last.picture FROM (
+    SELECT DISTINCT ON (split_part(l.screen, E'\n', 1)) l.id, l.screen::text AS screen, l.picture, l.at
+    FROM looks l JOIN runs r ON r.id = l.run_id
+    WHERE r.session_id = $1::uuid AND l.id = ANY($2::uuid[]) AND l.screen IS NOT NULL
+      AND l.state = 'answered' AND (r.finished_at IS NULL OR l.at > $3::timestamptz)
+      AND split_part(l.screen, E'\n', 1) IS DISTINCT FROM (
+          SELECT split_part(f.screen, E'\n', 1) FROM looks f WHERE f.id = $4::uuid)
+    ORDER BY split_part(l.screen, E'\n', 1), l.at DESC
+) last
+ORDER BY last.at DESC
+LIMIT $5::int
+`
+
+type EarlierWindowsParams struct {
+	SessionID uuid.UUID
+	Ids       []uuid.UUID
+	After     time.Time
+	Front     *uuid.UUID
+	Most      int32
+}
+
+type EarlierWindowsRow struct {
+	ID      uuid.UUID
+	Screen  string
+	Picture []byte
+}
+
+// The last look at each of the last windows of a conversation, among those a
+// request names, but for the window that is in front now, if one is. What they
+// hold may be needed in another one.
+func (q *Queries) EarlierWindows(ctx context.Context, arg EarlierWindowsParams) ([]EarlierWindowsRow, error) {
+	rows, err := q.db.Query(ctx, earlierWindows,
+		arg.SessionID,
+		arg.Ids,
+		arg.After,
+		arg.Front,
+		arg.Most,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EarlierWindowsRow
+	for rows.Next() {
+		var i EarlierWindowsRow
+		if err := rows.Scan(&i.ID, &i.Screen, &i.Picture); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const fastModelOfRun = `-- name: FastModelOfRun :one
 SELECT c.fast_model
 FROM runs r JOIN sessions s ON s.id = r.session_id JOIN channels c ON c.id = s.channel_id
@@ -102,6 +159,21 @@ func (q *Queries) FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string,
 	var fast_model *string
 	err := row.Scan(&fast_model)
 	return fast_model, err
+}
+
+const forgetLooks = `-- name: ForgetLooks :execrows
+DELETE FROM looks USING runs
+WHERE runs.id = looks.run_id AND runs.finished_at IS NOT NULL AND looks.at < $1::timestamptz
+`
+
+// Deletes what is kept of windows for the next runs of a chat, once that is old.
+// What a run at work was shown stays for as long as it goes on.
+func (q *Queries) ForgetLooks(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetLooks, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const lookAnswered = `-- name: LookAnswered :one
@@ -168,9 +240,9 @@ func (q *Queries) LookWithWords(ctx context.Context, runID uuid.UUID) (LookWithW
 }
 
 const pictureOfLook = `-- name: PictureOfLook :one
-SELECT l.picture, NOT EXISTS (
+SELECT l.picture, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
-) AS newest
+))::bool AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id
 WHERE l.id = $1::uuid AND r.session_id = $2::uuid
 `
@@ -206,9 +278,9 @@ func (q *Queries) RunComputer(ctx context.Context, id uuid.UUID) (*uuid.UUID, er
 }
 
 const screenOfLook = `-- name: ScreenOfLook :one
-SELECT l.screen, NOT EXISTS (
+SELECT l.screen, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
-) AS newest
+))::bool AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id
 WHERE l.id = $1::uuid AND r.session_id = $2::uuid
 `
@@ -225,7 +297,8 @@ type ScreenOfLookRow struct {
 
 // What a window said, for a run of the same conversation, and whether it is the
 // last the run was told of its computer: a later look may have left the
-// transcript, or have had no window to show. No row once it is forgotten, NULL
+// transcript, or have had no window to show, and one of a run that is over is no
+// window of now (EarlierWindows). No row once it is forgotten, NULL
 // where there was none.
 func (q *Queries) ScreenOfLook(ctx context.Context, arg ScreenOfLookParams) (ScreenOfLookRow, error) {
 	row := q.db.QueryRow(ctx, screenOfLook, arg.ID, arg.SessionID)

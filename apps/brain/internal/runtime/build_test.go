@@ -49,10 +49,11 @@ type fakeStore struct {
 	attached    []db.Attachment
 	attachedErr error
 	// screens are the windows that computers showed, by look and session.
-	screens   map[db.ScreenOfLookParams]string
-	pictures  map[db.PictureOfLookParams][]byte
-	looked    bool // whether there was a look after them, which had no window or is gone
-	screenErr error
+	screens    map[db.ScreenOfLookParams]string
+	earlierErr error
+	pictures   map[db.PictureOfLookParams][]byte
+	looked     bool // whether there was a look after them, which had no window or is gone
+	screenErr  error
 	// history is every session's conversation, newest first.
 	history    map[uuid.UUID][]db.ListSessionHistoryRow
 	historyErr error
@@ -174,6 +175,37 @@ func (f *fakeStore) ScreenOfLook(_ context.Context, arg db.ScreenOfLookParams) (
 		return db.ScreenOfLookRow{Screen: &s, Newest: !f.looked}, nil
 	}
 	return db.ScreenOfLookRow{}, pgx.ErrNoRows
+}
+
+// EarlierWindows is the last look at each of the last other windows, as the query has it: the ones a
+// test keeps, by the first line of what they said.
+func (f *fakeStore) EarlierWindows(_ context.Context, arg db.EarlierWindowsParams) ([]db.EarlierWindowsRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.earlierErr != nil {
+		return nil, f.earlierErr
+	}
+	first := func(id uuid.UUID) (string, bool) {
+		s, ok := f.screens[db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}]
+		line, _, _ := strings.Cut(s, "\n")
+		return line, ok
+	}
+	had := map[string]bool{}
+	if arg.Front != nil {
+		line, _ := first(*arg.Front)
+		had[line] = true
+	}
+	var out []db.EarlierWindowsRow
+	for _, id := range slices.Backward(arg.Ids) {
+		line, ok := first(id)
+		if !ok || had[line] || len(out) == int(arg.Most) {
+			continue
+		}
+		had[line] = true
+		at := db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}
+		out = append(out, db.EarlierWindowsRow{ID: id, Screen: f.screens[at], Picture: f.pictures[db.PictureOfLookParams(at)]})
+	}
+	return out, nil
 }
 
 // PictureOfLook is how it looked, as ScreenOfLook has what it said.

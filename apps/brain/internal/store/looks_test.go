@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -322,10 +323,10 @@ func TestTheComputerOfARunIsSaid(t *testing.T) {
 	}
 }
 
-// What a window said is gone as its run ends, whoever ends it, and stays for as
-// long as the run may go on: one that waits for its person reads it when it is
-// taken up again.
-func TestWhatAWindowSaidGoesWithItsRun(t *testing.T) {
+// Of the windows that a run was told of the last looks alone are left as it ends, whoever ends it, for
+// what comes next in the chat. All stay for as long as the run may go on: one that waits for its
+// person reads them when it is taken up again.
+func TestWhatAWindowSaidMostlyGoesWithItsRun(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t, queryStore(t), "goes")
@@ -361,8 +362,12 @@ func TestWhatAWindowSaidGoesWithItsRun(t *testing.T) {
 		a.looks(t, run.ID, "c1")
 		a.answers(t, run.ID, mac, "c1", db.LookAnswered)
 		end(run.ID)
-		if n := scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run.ID); n != 0 {
-			t.Errorf("%s: %d of its looks are left", name, n)
+		want := 1 // and not the answer that it was never told of
+		if name == "its chat is deleted" {
+			want = 0
+		}
+		if n := scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run.ID); n != want {
+			t.Errorf("%s: %d of its looks are left, want %d", name, n, want)
 		}
 	}
 }
@@ -501,4 +506,80 @@ func TestAPictureOfAWindowIsReadAsItsWordsAre(t *testing.T) {
 	}
 	reads(rows[0].ID, second, true)
 	reads(with.ID, first, false)
+}
+
+// What they say next may be about a window that was in front a moment ago, in this run or in the one
+// before: the last look at each of a few is there for that, and for its own chat alone. It is no
+// window of now, and it goes soon.
+func TestTheLastWindowsStayForAWhile(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "earlier")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	var all []uuid.UUID
+	for i, says := range []string{"App: A.\none", "App: B.\none", "App: C.\none", "App: A.\ntwo", "App: D.\none"} {
+		call := fmt.Sprint("c", i)
+		a.looks(t, run.ID, call)
+		if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: call, State: db.LookAnswered, Done: []string{}, Screen: &says, Picture: []byte(says)}); err != nil {
+			t.Fatalf("AnswerLook: %v", err)
+		}
+		took, err := a.s.TakeLooks(t.Context(), run.ID)
+		if err != nil || len(took) != 1 {
+			t.Fatalf("TakeLooks: %v, %v", took, err)
+		}
+		all = append(all, took[0].ID)
+	}
+	const windows = 2
+	had := func(session uuid.UUID, front *uuid.UUID, after time.Duration) (said []string) {
+		t.Helper()
+		rows, err := a.s.EarlierWindows(t.Context(), db.EarlierWindowsParams{SessionID: session, Ids: all, After: time.Now().Add(-after), Front: front, Most: windows})
+		if err != nil {
+			t.Fatalf("EarlierWindows: %v", err)
+		}
+		for _, w := range rows {
+			if string(w.Picture) != w.Screen {
+				t.Errorf("%q has the picture %q", w.Screen, w.Picture)
+			}
+			said = append(said, w.Screen)
+		}
+		return said
+	}
+	is := func(what string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s they had %q, want %q", what, got, want)
+		}
+	}
+	is("with D in front", had(run.SessionID, &all[4], time.Minute), "App: A.\ntwo", "App: C.\none")
+	is("while it works, however long ago", had(run.SessionID, &all[4], -time.Minute), "App: A.\ntwo", "App: C.\none")
+	is("in another chat", had(a.chat(t, a.member(t, "member")).ID, nil, time.Minute))
+
+	if n, err := a.s.FinishRun(t.Context(), db.FinishRunParams{ID: run.ID, Worker: "w1", Status: "succeeded"}); err != nil || n != 1 {
+		t.Fatalf("FinishRun: %d, %v", n, err)
+	}
+	if n := scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run.ID); n != 3 {
+		t.Errorf("%d looks are left of a run that is over, want the last at each of three windows", n)
+	}
+	is("in the next run", had(run.SessionID, nil, time.Minute), "App: D.\none", "App: A.\ntwo")
+	is("later on", had(run.SessionID, nil, -time.Minute))
+	screen, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: all[4], SessionID: run.SessionID})
+	if err != nil || screen.Newest {
+		t.Errorf("a window of a run that is over is one of now: %+v, %v", screen, err)
+	}
+	picture, err := a.s.PictureOfLook(t.Context(), db.PictureOfLookParams{ID: all[4], SessionID: run.SessionID})
+	if err != nil || picture.Newest {
+		t.Errorf("and its picture is: %v, %v", picture.Newest, err)
+	}
+
+	at := a.works(t, a.member(t, "member"), mac)
+	if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: at.ID, Screen: "App: E."}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := a.s.ForgetLooks(t.Context(), time.Now().Add(-time.Minute)); err != nil || n != 0 {
+		t.Errorf("%d went before their time (%v)", n, err)
+	}
+	if n, err := a.s.ForgetLooks(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 3 {
+		t.Errorf("%d went once they were old (%v), want all three, and none of the run at work", n, err)
+	}
 }

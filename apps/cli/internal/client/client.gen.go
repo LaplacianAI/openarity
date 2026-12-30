@@ -2629,13 +2629,13 @@ type AllowedComputer struct {
 	// person lets agents see it: a JPEG of at most 512 KiB, 1280 dots on
 	// each side, and 1568 squares of 28 dots, so that no model's provider
 	// makes it smaller. It comes with `screen`, goes to the team's model, and
-	// is deleted as the run ends.
+	// is deleted with it.
 	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
 
 	// Screen The window in front, as a list with a number for each item, at
 	// most 64 KiB. Left out where the words are not about it: the agent
-	// looks if they are. What it says is kept until the run ends, and is
-	// then deleted.
+	// looks if they are. What it says is kept until the run ends, or for
+	// ten minutes more where it is one of its last windows.
 	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 }
 

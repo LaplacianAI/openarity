@@ -73,22 +73,45 @@ SELECT id, (picture IS NOT NULL)::bool AS pictured FROM looks WHERE run_id = sql
 
 -- What a window said, for a run of the same conversation, and whether it is the
 -- last the run was told of its computer: a later look may have left the
--- transcript, or have had no window to show. No row once it is forgotten, NULL
+-- transcript, or have had no window to show, and one of a run that is over is no
+-- window of now (EarlierWindows). No row once it is forgotten, NULL
 -- where there was none.
 -- name: ScreenOfLook :one
-SELECT l.screen, NOT EXISTS (
+SELECT l.screen, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
-) AS newest
+))::bool AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id
 WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uuid;
 
 -- The picture of a window, as ScreenOfLook has its words.
 -- name: PictureOfLook :one
-SELECT l.picture, NOT EXISTS (
+SELECT l.picture, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
-) AS newest
+))::bool AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id
 WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uuid;
+
+-- The last look at each of the last windows of a conversation, among those a
+-- request names, but for the window that is in front now, if one is. What they
+-- hold may be needed in another one.
+-- name: EarlierWindows :many
+SELECT last.id, last.screen, last.picture FROM (
+    SELECT DISTINCT ON (split_part(l.screen, E'\n', 1)) l.id, l.screen::text AS screen, l.picture, l.at
+    FROM looks l JOIN runs r ON r.id = l.run_id
+    WHERE r.session_id = sqlc.arg('session_id')::uuid AND l.id = ANY(sqlc.arg('ids')::uuid[]) AND l.screen IS NOT NULL
+      AND l.state = 'answered' AND (r.finished_at IS NULL OR l.at > sqlc.arg('after')::timestamptz)
+      AND split_part(l.screen, E'\n', 1) IS DISTINCT FROM (
+          SELECT split_part(f.screen, E'\n', 1) FROM looks f WHERE f.id = sqlc.narg('front')::uuid)
+    ORDER BY split_part(l.screen, E'\n', 1), l.at DESC
+) last
+ORDER BY last.at DESC
+LIMIT sqlc.arg('most')::int;
+
+-- Deletes what is kept of windows for the next runs of a chat, once that is old.
+-- What a run at work was shown stays for as long as it goes on.
+-- name: ForgetLooks :execrows
+DELETE FROM looks USING runs
+WHERE runs.id = looks.run_id AND runs.finished_at IS NOT NULL AND looks.at < sqlc.arg('before')::timestamptz;
 
 -- The steps a run gave its person's computer in an answer that was cut off as
 -- its worker stopped, which its transcript does not have. One that came to its
