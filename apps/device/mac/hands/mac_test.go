@@ -105,6 +105,13 @@ func TestOfALongListWhatShowsIsRead(t *testing.T) {
 			t.Errorf("scrolled up %v and it shows %q", up, now)
 		}
 	}
+	if is, err := on.Scrolls(t.Context(), p.App); !is || err != nil {
+		t.Errorf("a list scrolls: %v (%v)", is, err)
+	}
+	still := program(func() []screen.Item { return []screen.Item{thing(0, screen.Button, "Send", "")} })
+	if is, err := show(t, still).Scrolls(t.Context(), still.App); is || err != nil {
+		t.Errorf("nothing scrolls in this one, and it says %v (%v)", is, err)
+	}
 }
 
 // A question is looked after four times a second, and a wait two hundred times.

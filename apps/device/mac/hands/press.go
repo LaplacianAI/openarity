@@ -132,20 +132,41 @@ func orClick(app act.App, it screen.Item, el C.AXUIElementRef, err error, times 
 }
 
 // Scroll moves by a page the largest part of the window that scrolls.
-func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
+// Scrolls is as act.Computer says.
+func (h *Hands) Scrolls(ctx context.Context, app act.App) (bool, error) {
 	r, err := h.window(ctx, app)
 	if err != nil {
-		return err
+		return false, err
 	}
-	at, most := 0, 0.0
+	at, _ := r.scrolls(r.view())
+	return at > 0, nil
+}
+
+// scrolls is the largest area in a window that says that it scrolls, or its web page, as a browser
+// may not say it of that, or 0 for the window itself. area is that it was the first.
+func (r *reading) scrolls(v screen.View) (at int, area bool) {
+	most := 0.0
 	for i, it := range r.items() {
 		if size := float64(it.w * it.h); C.GoString(it.role) == "AXScrollArea" && size > most {
 			at, most = i, size
 		}
 	}
-	it := r.view()[at]
+	if at > 0 {
+		return at, true
+	}
+	return max(0, v.First(screen.Page)), false
+}
+
+func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
+	r, err := h.window(ctx, app)
+	if err != nil {
+		return err
+	}
+	v := r.view()
+	at, area := r.scrolls(v)
+	it := v[at]
 	return work(ctx, it, func(el C.AXUIElementRef) error {
-		if at > 0 && C.ax_page_by(el, flag(up)) == C.kAXErrorSuccess {
+		if area && C.ax_page_by(el, flag(up)) == C.kAXErrorSuccess {
 			return nil
 		}
 		by := it.H * 0.85

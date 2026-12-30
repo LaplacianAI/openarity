@@ -384,3 +384,29 @@ func TestASecondLookIsToldThatNothingIsNew(t *testing.T) {
 		}
 	})
 }
+
+// A look that waits for something new waits no longer once they say more: that comes first.
+func TestAWaitForSomethingNewEndsAsTheySpeak(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var took time.Duration
+		var got agents.Answer
+		b := newBrain(func(r *run) {
+			r.told(t)
+			began := time.Now()
+			got = r.told(t)
+			took = time.Since(began)
+		})
+		b.steers()
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
+		s.Allow(true)
+		wait := later(700*time.Millisecond, func() { _ = s.Say(t.Context(), "and the second one") })
+		if err := s.Say(t.Context(), "look at this"); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if took > 1500*time.Millisecond || slices.Contains(got.Done, nothingNew) {
+			t.Errorf("after %s the agent is told %+v", took, got)
+		}
+	})
+}
