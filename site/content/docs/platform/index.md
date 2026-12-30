@@ -37,11 +37,11 @@ a message on a channel.
 - **Blueprints**: a team's MCP servers, skills and agents in one file, planned
   with `oa plan` and applied with `oa apply`, or built by a coding agent that
   shows you the plan first. See [Blueprints](blueprints.md).
-- **Channels**: a Telegram bot, a [WhatsApp](whatsapp.md) number linked as a
-  device, or a `custom` signed webhook, brings messages in. Senders are let in
+- **Channels**: a Telegram bot, a Slack app, a [WhatsApp](whatsapp.md) number
+  linked as a device, or a `custom` signed webhook, brings messages in. Senders are let in
   by an admin or approver; a message to the team starts a run of the agent the
   channel names or steers the one going, and the answer goes back into the
-  Telegram or WhatsApp chat, or is posted to a custom channel's reply URL,
+  Telegram, Slack or WhatsApp chat, or is posted to a custom channel's reply URL,
   signed. See [Channels](channels.md).
 - **Schedules and watchers**: an agent run at a time, every so often or on a
   cron rule, or when a page, a feed or a webhook says something changed,
@@ -61,11 +61,5 @@ a message on a channel.
 
 ## What does not exist yet
 
-- **Slack and Discord adapters.** The seam they plug into is written, and
-  `custom` is a working generic webhook in the meantime.
-- **Watching an applied change.** With improvement on, runs are judged and
-  digested and the improver proposes changes for an approver to decide; nothing
-  yet compares an agent's runs before and after an applied change, or flags
-  one that made them worse.
-- **A sandbox.** `code` is a pattern name the runner refuses, because running
-  model-written code needs process confinement that is not written.
+- **A Discord adapter.** The seam it plugs into is written, and `custom` is a
+  working generic webhook in the meantime.

@@ -16,8 +16,9 @@ Each fact lives in exactly one place. Duplicating it means one copy goes stale.
 | The fact                                       | Lives in                                |
 | ---------------------------------------------- | --------------------------------------- |
 | What the project is, what works *today*         | `README.md`                             |
-| Environment variables and their defaults        | `README.md`                             |
-| How to run it as a user                         | `README.md`                             |
+| Environment variables and their defaults        | `site/content/docs/platform/configuration.md` |
+| How `oa` is set up, signs in and keeps it       | `site/content/docs/reference/cli.md`    |
+| How to run it as a user                         | `README.md`, in one command             |
 | How to set up a development machine             | `CONTRIBUTING.md`                       |
 | Branch, commit and pull request rules           | `CONTRIBUTING.md`                       |
 | Which command must pass before pushing          | `CONTRIBUTING.md`                       |
@@ -32,6 +33,10 @@ Each fact lives in exactly one place. Duplicating it means one copy goes stale.
 | The same facts for a stranger, on the web       | `site/content/docs/`                    |
 
 The README links the others. Nothing links back to the README.
+
+**The README stays short:** about a hundred lines, in plain words, as somebody
+who has never heard of the project would want it. A new feature is one line in
+"What you get" at most. Its details go to the page that owns them.
 
 The bottom four are the ones that rot quietly. A change to the deployment is
 rarely a change to a Go file, so nothing in `make check` fails and no test goes
@@ -50,26 +55,25 @@ document, and nowhere else.
 
 Do not wait to be asked. These changes make a document wrong:
 
-- **A new environment variable** → the README configuration table. The
+- **A new environment variable** → `docs/platform/configuration.md`. The
   `add-env-var` skill already tells you this.
-- **A new `make` target a contributor needs** → `CONTRIBUTING.md`, and the
-  README's Development block if it is one of the everyday four.
+- **A new `make` target a contributor needs** → `CONTRIBUTING.md`.
 - **A change to how the stack is started or configured** → `deployment/README.md`
   for the target itself, `deployment/QUICKSTART.md` for the walkthrough it
   replaces or changes, and `site/content/docs/get-started/`. Check whether a manual
   sequence documented elsewhere is now automated: a walkthrough that still
   works but is no longer the way anybody does it is the kind of stale that
   reads as current.
-- **A new command or subcommand** → the README quick start, and
-  `site/content/docs/reference/cli.md`, which lists the whole tree.
+- **A new command or subcommand** → `site/content/docs/reference/cli.md`,
+  which lists the whole tree.
 - **A new endpoint** → `apps/brain/api/openapi.yaml` first, since a test fails
   without it, then `site/content/docs/reference/http-api.md`.
 - **A new example under `sdk/agent/examples/`** → its README table and
   `site/content/docs/agent-sdk/examples.md`.
 - **A dependency with a version floor** — a Postgres feature, a Go version →
   the prerequisites in both files.
-- **A feature actually shipping** → move it out of "not built yet" in the
-  README. This is the one people forget, and it is the one that matters: a
+- **A feature actually shipping** → move it out of "Not there yet" in the
+  README, and of `docs/platform/index.md`. This is the one people forget, and it is the one that matters: a
   README that undersells is fixed by a two-line edit, and nobody is angry.
 - **A new endpoint that is unauthenticated on purpose** → the "things worth
   knowing" list in `SECURITY.md`.
@@ -108,12 +112,10 @@ guess is a wrong one.
 
 ## Step 4 — say what is true, including the unflattering part
 
-The README's job at this stage is to stop someone wasting an afternoon.
+Nobody should lose an afternoon to something that is not there.
 
-- A **status note near the top** — no release, no stable API, design still
-  moving.
-- **"What works today"** listing only what runs, and a closing line naming what
-  does not exist yet.
+- **"What you get"** listing only what runs, and a closing line naming what
+  is not there yet.
 - Never describe a planned component in the present tense. The design document
   is where intentions live; the README is where facts live.
 

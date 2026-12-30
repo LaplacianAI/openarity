@@ -117,11 +117,15 @@ func engine(socket, how string) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if !speaks.TryLock() { // it makes one at a time, and whoever comes meanwhile waits for long
-			time.Sleep(2 * time.Second)
-			return
+		// It makes one at a time, and whoever comes meanwhile waits for long. Not behind "late": who
+		// asked for it has left, and this server may hear of that only after it is asked again.
+		if is["input"] != "late" {
+			if !speaks.TryLock() {
+				time.Sleep(2 * time.Second)
+				return
+			}
+			defer speaks.Unlock()
 		}
-		defer speaks.Unlock()
 		if _, err := os.Stat(is["voice_ref"] + ".mute"); err == nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return

@@ -65,7 +65,8 @@ go.work                                    the go directive
 apps/brain/go.mod                          the go directive
 apps/cli/go.mod                            the go directive
 apps/device/go.mod                         the go directive
-README.md                                  the Quick start prerequisites
+README.md                                  the badge
+site/content/docs/platform/quick-start.md  the prerequisites
 CONTRIBUTING.md                            the prerequisites table
 apps/brain/README.md                       the prerequisites line
 apps/cli/README.md                         the prerequisites line

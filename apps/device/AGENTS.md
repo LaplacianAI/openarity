@@ -141,7 +141,7 @@ apps/device/
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
       Drawn           every screen as a picture, with no window: for a look at it, and for the icon
-    scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp and whisper.cpp: build/Openarity.app
+    scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp, whisper.cpp and audio.cpp: build/Openarity.app
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```

@@ -2,9 +2,9 @@
 
 The Openarity backend. One Go module, one binary, two listeners.
 
-What it does today, the API surface and every environment variable are
-documented in the [root README](../../README.md) — this file is for working on
-the module itself.
+What it does today, [its API](../../site/content/docs/reference/http-api.md) and
+[every setting](../../site/content/docs/platform/configuration.md) are in the
+docs — this file is for working on the module itself.
 
 ## Build and run
 
