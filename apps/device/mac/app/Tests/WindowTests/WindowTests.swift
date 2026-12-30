@@ -721,6 +721,11 @@ import Testing
 		#expect([0, 1, 2, 4].map { Names.says(Array(all.prefix($0))) } == ["None yet", "Aruvi", "Aruvi, Meenakshi", "Aruvi, Meenakshi and 2 more"])
 	}
 
+	@Test func whenANameWasAdded() {
+		let all = ["Dr Aruvi", "Meenakshi"].map { Known(name: $0) }
+		#expect(Names.has(all, "Dr. aruvi") && !Names.has(all, "Meena") && !Names.has(all, "Meenakshi") && !Names.has(all, nil) && !Names.has([], "Aruvi"))
+	}
+
 	@Test func whosePageItIs() {
 		let all = [Who(id: "here", name: "Pocket TTS", says: "129 MB", here: true, of: "a/b.gguf"), Who(id: "here", name: "Voices of macOS", says: "Rishi", here: true), Self.sarvam]
 		#expect(One.of(all, "here")?.name == "Voices of macOS" && One.of(all, "sarvam") == Self.sarvam && One.of(all, "none") == nil)

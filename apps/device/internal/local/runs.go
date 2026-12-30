@@ -22,6 +22,8 @@ var (
 	forSound   = regexp.MustCompile(`(?i)^mmproj.*\.gguf$`)
 	noModel    = regexp.MustCompile(`(?i)^mmproj|-\d{5}-of-\d{5}|encoder|silero|-vad`)
 	torch      = regexp.MustCompile(`(?i)\.(?:safetensors|pt|pth|ckpt)$|pytorch_model.*\.bin$`)
+	// usual is what a page says of a model whose files may well run here, or once they are made anew.
+	usual = regexp.MustCompile(`(?i)^(?:transformers|pytorch|safetensors|gguf|ggml|llama[-_.]?cpp|whisper(?:[-_.]?cpp)?|openai-whisper|mistral-common|peft|unsloth)$`)
 	// hurried are those that are made to take less time, as far as their names tell.
 	hurried = regexp.MustCompile(`(?i)turbo|distil`)
 	// rounded is how a file says how exact its numbers are.
@@ -57,6 +59,8 @@ func Runs(job providers.Job, r hub.Repo) (files []hub.File, why string) {
 	switch {
 	case len(files) > 0:
 		return files, ""
+	case job == providers.Hears && r.By != "" && !usual.MatchString(r.By):
+		return nil, "It is made for “" + r.By + "”, and this app has no such engine. Run it on a server, and choose “Your gateway”."
 	case job == providers.Hears && has(torch):
 		return nil, "It has PyTorch files alone. This computer runs GGUF files, or Whisper’s own. Run it on a server, and choose “Your gateway”."
 	case job == providers.Hears && has(forLlama):

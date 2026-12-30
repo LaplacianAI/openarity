@@ -36,13 +36,14 @@ const (
 const ThisComputer = "This computer"
 
 // opensFirst brings what they ask for to the front, if it is something that this computer knows
-// the place of. It only opens it. Nothing is, while an agent works here, or they do.
+// the place of. It only opens it. Nothing is, while an agent works here, or they do, nor for what may
+// be an echo.
 func (s *Session) opensFirst(ctx context.Context, w *words) {
 	s.mu.Lock()
 	homes := s.homes
 	idle := s.leave && len(s.jobs) == 0
 	s.mu.Unlock()
-	if homes == nil || !idle || !w.first || w.ours || w.bot != "" || w.app.Name != "" {
+	if homes == nil || !idle || !w.first || w.ours || w.echo || w.bot != "" || w.app.Name != "" {
 		return
 	}
 	ctx, done := context.WithTimeout(ctx, firstIn)

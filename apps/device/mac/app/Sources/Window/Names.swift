@@ -4,6 +4,7 @@ import SwiftUI
 struct Names: View {
 	let model: Model
 	@State private var text = ""
+	@State private var added: String? // which is on its way to the list
 	@FocusState private var focused: Bool
 
 	private var known: [Known] { model.core.shows.models?.known ?? [] }
@@ -28,8 +29,8 @@ struct Names: View {
 			}
 			if !text.isEmpty, let why = model.core.shows.models?.unknown { Text(why).font(.small12).foregroundStyle(Look.late).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
 		}
-		.onChange(of: known) { was, now in // it is there, so the line is for the next one
-			if now.count >= was.count { text = "" }
+		.onChange(of: known) { _, now in
+			if Self.has(now, added) { (text, added) = ("", nil) } // so the line is for the next one
 		}
 		if !known.isEmpty {
 			Rows {
@@ -48,7 +49,17 @@ struct Names: View {
 	}
 
 	private func add() {
-		if !adds.isEmpty { model.core.does(Does(.know, text: adds, yes: true)) }
+		guard !adds.isEmpty else { return }
+		model.core.does(Does(.know, text: adds, yes: true))
+		(text, added) = Self.has(known, adds) ? ("", nil) : (text, adds) // it stands first already, so nothing changes
+	}
+
+	/// Whether the one that was added is on the list: it is the first then, without the signs that end
+	/// one. A name that they said moves up as well, and they may be writing another.
+	static func has(_ known: [Known], _ added: String?) -> Bool {
+		func letters(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+		guard let added, let first = known.first else { return false }
+		return letters(first.name) == letters(added)
 	}
 
 	/// The list in one line: the first two, and how many more.
