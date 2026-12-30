@@ -127,10 +127,12 @@ func (w *Worker) Said() []*Said { return slices.Clone(w.said) }
 // For has it work for these from here on, and not for what it was made for.
 func (w *Worker) For(said []*Said) { w.said = slices.Clone(said) }
 
+// allSaid is all they said that a step may go by. What may be no more than an echo of what stands on
+// the screen, or of what was read out to them, is none of it (Said.echo).
 func (w *Worker) allSaid() string {
 	all := make([]string, 0, len(w.said))
 	for _, one := range w.said {
-		if !one.TakenBack() {
+		if !one.echo && !one.TakenBack() {
 			all = append(all, one.text)
 		}
 	}

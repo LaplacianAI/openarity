@@ -56,6 +56,8 @@ func TestWhatTheyAskForOpensFirst(t *testing.T) {
 		"they say it":               {said: "Check my mail", home: mail, opens: true, screen: isOpen("mail"), has: "from Priya"},
 		"they type it":              {said: "Check my mail", typed: true, home: mail, before: func(_ *Session, on *pretend.Computer) { on.Touch() }, opens: true, screen: isOpen("mail"), has: "from Priya"},
 		"agents may not use it":     {said: "Check my mail", home: mail, keepOut: []string{"Letters"}, opens: true, screen: isOpen("mail") + unshown},
+		"it may be an echo":         {said: "Check my mail", home: mail, before: func(s *Session, _ *pretend.Computer) { s.Tells([]string{"Check my mail"}) }},
+		"they type what is told":    {said: "Check my mail", typed: true, home: mail, before: func(s *Session, _ *pretend.Computer) { s.Tells([]string{"Check my mail"}) }, opens: true, screen: isOpen("mail"), has: "from Priya"},
 		"they work with the mouse":  {said: "Check my mail", home: mail, before: func(_ *Session, on *pretend.Computer) { on.Touch() }},
 		"agents may use nothing":    {said: "Check my mail", home: mail, before: func(s *Session, _ *pretend.Computer) { s.Allow(false) }},
 		"it begins nowhere":         {said: "Tell me a joke", home: mail},
@@ -85,7 +87,7 @@ func TestWhatTheyAskForOpensFirst(t *testing.T) {
 			if took := time.Since(began); took > 5*time.Second {
 				t.Errorf("%s: they waited %s", name, took)
 			}
-			if asked := len(homes.asked) > 0; asked == (name == "an agent works here" || name == "agents may use nothing") {
+			if asked := len(homes.asked) > 0; asked == (name == "an agent works here" || name == "agents may use nothing" || name == "it may be an echo") {
 				t.Errorf("%s: it is asked where that is: %v", name, asked)
 			}
 			if got := slices.Contains(on.Did(), "launch Letters"); got != c.opens {

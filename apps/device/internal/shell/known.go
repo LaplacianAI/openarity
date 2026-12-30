@@ -196,7 +196,10 @@ func (s *Shell) rights(ctx context.Context, d Does) {
 		}
 	}
 	if why != "" {
-		defer s.note(Entry{Title: "Not remembered", Text: why})
+		s.change(func() {
+			s.notes(Entry{Title: "Not remembered", Text: why})
+			s.outlives = s.ids // as what they put right begins anew
+		})
 	}
 	s.change(func() { s.now.Right, s.righting = nil, righting{}; s.offers() })
 	s.quiet()

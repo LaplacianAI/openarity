@@ -269,16 +269,30 @@ func TestTheWindowHasItsPlaces(t *testing.T) {
 
 // A name that they want remembered and that is not is told of, as the switch said it would be.
 func TestANameThatIsNotRememberedIsSaid(t *testing.T) {
-	s := newTeam(t, func(*run) {})
-	a := hears(t, s, &mic{})
-	for i := range knownMost {
-		a.choices.Names = append(a.choices.Names, Known{Name: fmt.Sprint("Name ", i)})
+	for name, e := range map[string]Entry{
+		"it went out": {Kind: Said, Text: "ask me naxi", Aloud: true},
+		"it did not":  {Kind: Note, Text: "“ask me naxi” …", Do: DoSay, Of: "ask me naxi"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTeam(t, func(*run) {})
+			a := hears(t, s, &mic{})
+			for i := range knownMost {
+				a.choices.Names = append(a.choices.Names, Known{Name: fmt.Sprint("Name ", i)})
+			}
+			id := 0
+			a.change(func() { id = a.enter(e) })
+			told := func(now Shows) bool {
+				return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Title == "Not remembered" && strings.Contains(e.Text, "full") })
+			}
+			a.does(Does{Do: DoRight, By: strconv.Itoa(id), Text: "ask Meenakshi", Yes: true, Names: []string{"Meenakshi"}})
+			s.until(t, "it goes out all the same", func() bool { return len(s.said) == 1 })
+			a.until("they are told, also once that is on show", func(now Shows) bool {
+				return told(now) && slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Text == "ask Meenakshi" })
+			})
+			a.does(Does{Do: DoSay, Text: "hello"})
+			a.until("that is over as they say something else", func(now Shows) bool {
+				return !told(now) && slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Text == "hello" })
+			})
+		})
 	}
-	id := 0
-	a.change(func() { id = a.enter(Entry{Kind: Said, Text: "ask me naxi", Aloud: true}) })
-	a.does(Does{Do: DoRight, By: strconv.Itoa(id), Text: "ask Meenakshi", Yes: true, Names: []string{"Meenakshi"}})
-	a.until("they are told", func(now Shows) bool {
-		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Title == "Not remembered" && strings.Contains(e.Text, "full") })
-	})
-	s.until(t, "it goes out all the same", func() bool { return len(s.said) == 1 })
 }

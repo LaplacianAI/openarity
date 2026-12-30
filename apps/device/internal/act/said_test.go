@@ -221,3 +221,19 @@ func TestWhatWasHeardWrongOpensNothing(t *testing.T) {
 		})
 	}
 }
+
+// Nobody may have said what an ear was told is on the screen. So it opens nothing unasked.
+func TestAnEchoFreesNoStep(t *testing.T) {
+	t.Parallel()
+	for _, echo := range []bool{true, false} {
+		board := window(act.App{Name: "Desk"}, "Desk", func() []screen.Item { return []screen.Item{item(0, screen.Text, "Hello")} })
+		letters := window(act.App{Name: "Letters"}, "Letters", func() []screen.Item { return []screen.Item{item(0, screen.Text, "Hello")} })
+		on, who := pretend.New(board, letters), &person{keepOut: []string{"Letters"}}
+		w := act.New(on, who, nil, board.App, "")
+		w.For([]*act.Said{act.NewSaid("Letters", echo, nil)})
+		w.Run(t.Context(), screen.List{}, steps(`open "Letters"`), nil)
+		if opens := slices.Contains(on.Did(), "launch Letters"); opens == echo {
+			t.Errorf("echo %v: it was opened: %v", echo, opens)
+		}
+	}
+}

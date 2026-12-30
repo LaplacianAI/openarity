@@ -721,6 +721,11 @@ import Testing
 		#expect([0, 1, 2, 4].map { Names.says(Array(all.prefix($0))) } == ["None yet", "Aruvi", "Aruvi, Meenakshi", "Aruvi, Meenakshi and 2 more"])
 	}
 
+	@Test func whenANameWasAdded() {
+		let all = ["Dr Aruvi", "Meenakshi"].map { Known(name: $0) }
+		#expect(Names.has(all, "Dr. aruvi") && !Names.has(all, "Meena") && !Names.has(all, "Meenakshi") && !Names.has(all, nil) && !Names.has([], "Aruvi"))
+	}
+
 	@Test func whatOpensOne() {
 		#expect(!Draft().opens(Self.sarvam) && Draft(key: "k").opens(Self.sarvam))
 		#expect(!Draft().opens(Self.cloudflare) && Draft(place: "a1").opens(Self.cloudflare)) // its key is kept
