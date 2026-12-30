@@ -2,9 +2,9 @@
 
 The Openarity command-line client. Talks to a brain over its HTTP API.
 
-Usage, the environment variables and the configuration file are documented in
-the [root README](../../README.md#the-cli) — this file is for working on the
-module itself.
+Usage, the environment variables and the configuration file are in
+[the docs](../../site/content/docs/reference/cli.md) — this file is for working
+on the module itself.
 
 ## Build and run
 
