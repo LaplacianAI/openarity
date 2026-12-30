@@ -76,7 +76,7 @@ struct Card<Content: View>: View {
 		.foregroundStyle(Look.bright)
 		.environment(\.colorScheme, .dark) // so are its parts that macOS draws
 		.background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Look.bubble))
-		.overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Look.bubbleEdge))
+		.overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(model.bubbleEdge, lineWidth: model.core.shows.asks.way == .full ? 2 : 1))
 	}
 }
 
@@ -101,7 +101,7 @@ struct Pill: View {
 				.padding(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6))
 				.foregroundStyle(Look.bright)
 				.background(RoundedRectangle(cornerRadius: 21, style: .circular).fill(Look.bubble))
-				.overlay(RoundedRectangle(cornerRadius: 21, style: .circular).strokeBorder(Look.bubbleEdge))
+				.overlay(RoundedRectangle(cornerRadius: 21, style: .circular).strokeBorder(model.bubbleEdge, lineWidth: model.core.shows.asks.way == .full ? 2 : 1))
 				.contentShape(Capsule())
 			}
 			.buttonStyle(.plain)
@@ -285,7 +285,7 @@ struct Talk: View {
 		case .mic: ("Open System Settings", Does(.mic))
 		case .pictures: ("Open System Settings", Does(.pictures))
 		case .say: e.of.map { ("Send it", Does(.say, text: $0)) }
-		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .home, .keeps, .forgets, nil: nil
+		case .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, .read, .hush, .look, .get, .drop, .sees, .home, .asks, .keeps, .forgets, nil: nil
 		}
 	}
 }

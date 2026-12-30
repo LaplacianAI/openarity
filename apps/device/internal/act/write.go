@@ -87,7 +87,7 @@ func (w *Worker) add(ctx context.Context, v screen.View, field screen.Item, s st
 // is the person's own.
 func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, keep, s, theirs string) error {
 	if w.givesAway(field, s) {
-		if _, err := w.yes(ctx, w.lookingUp(ctx, v, field, s), nil); err != nil {
+		if err := w.once(ctx, w.lookingUp(ctx, v, field, s)); err != nil {
 			return err
 		}
 		w.asked = append(w.asked, s)

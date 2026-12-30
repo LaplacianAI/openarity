@@ -72,6 +72,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	who := providers.New(providers.Own{Ear: own, Model: model, Voice: voices}, keys.Of)
 	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model(), Changed: who.Changed}, understand.Window{Model: who.Model()}
 	o.Meant = understand.Meant{Model: who.Model()}.Is
+	o.Told = understand.Told{Model: who.Model()}.Is
 	o.Matters = understand.Matters{Model: who.Here()}.Is
 	o.Begins, o.Which = understand.Places{Model: who.Model()}.Of, understand.Which{Model: who.Here()}.Of
 	if decides {

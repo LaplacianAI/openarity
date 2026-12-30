@@ -32,6 +32,10 @@ type choices struct {
 
 	// Spots are the places they were at, those they were at last first.
 	Spots []spot `json:"spots,omitempty"`
+	// Way is how much they are asked, Until when that holds if not for good, and Before what it was.
+	Way    Way       `json:"way,omitempty"`
+	Until  time.Time `json:"until,omitzero"`
+	Before Way       `json:"before,omitempty"`
 	// Keeps is how many minutes of the screen are kept, or none before they chose.
 	Keeps *int `json:"keeps,omitempty"`
 }
@@ -71,6 +75,7 @@ func (c *choices) goFor(team string) {
 	defer c.mu.Unlock()
 	if c.For != "" && c.For != team {
 		c.Apps, c.Spots = map[string]choice{}, nil // whose agents would be told of them
+		c.Way, c.Until, c.Before = "", time.Time{}, ""
 	}
 	c.For = team // kept with the next choice
 }

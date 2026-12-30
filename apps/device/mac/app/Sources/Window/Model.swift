@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// Model is what the bubble keeps of its own: whether they type to it, what they had time
 /// to read, and how long each question has been on show.
@@ -105,6 +106,9 @@ public final class Model {
 		if core.shows.talk.contains(where: { $0.do == Does.Deed.told.rawValue && $0.id <= last }) { core.does(Does(.told)) }
 		if core.shows.models?.reads == true { core.does(Does(.hush)) }
 	}
+
+	/// The edge of the bubble: it tells all the time that agents may do anything without a question.
+	var bubbleEdge: Color { core.shows.asks.way == .full ? Color(red: 0.93, green: 0.42, blue: 0.3) : Look.bubbleEdge }
 
 	/// How long an answer stays: long enough to be read twice, and no longer than a minute.
 	static func stays(_ entries: [Entry]) -> Duration {

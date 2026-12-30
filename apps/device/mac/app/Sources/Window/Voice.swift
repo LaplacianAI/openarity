@@ -93,7 +93,7 @@ struct Quiet: View {
 			.padding(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6))
 			.foregroundStyle(Look.bright)
 			.background(RoundedRectangle(cornerRadius: 21, style: .circular).fill(Look.bubble))
-			.overlay(RoundedRectangle(cornerRadius: 21, style: .circular).strokeBorder(Look.bubbleEdge))
+			.overlay(RoundedRectangle(cornerRadius: 21, style: .circular).strokeBorder(model.bubbleEdge, lineWidth: model.core.shows.asks.way == .full ? 2 : 1))
 		}
 	}
 }

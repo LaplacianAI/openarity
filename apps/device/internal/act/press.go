@@ -93,7 +93,7 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		if running(it.Label(), w.app.Kind == Files) {
 			q.Text = name + " runs or installs something. Open it?"
 		}
-		if _, err := w.yes(ctx, q, nil); err != nil {
+		if err := w.once(ctx, q); err != nil {
 			return err
 		}
 		var err error

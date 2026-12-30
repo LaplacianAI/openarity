@@ -43,6 +43,7 @@ type Shows struct {
 	Apps []App  `json:"apps"` // those they were asked about, by name
 	// Homes are the places that open by themselves, those they were at last first.
 	Homes []Home `json:"homes,omitempty"`
+	Asks  Asks   `json:"asks"` // how much they are asked
 	// Hour is how much of the screen is kept; none where nothing can be.
 	Hour *Hour `json:"hour,omitempty"`
 
@@ -300,6 +301,13 @@ type Home struct {
 	Said []string `json:"said"`
 }
 
+// Asks is by which Way they are asked, and Until when, in milliseconds as computers count them, if
+// that ends by itself.
+type Asks struct {
+	Way   Way   `json:"way"`
+	Until int64 `json:"until,omitempty"`
+}
+
 // Hour is how many Minutes of what was on the screen are kept, on this computer alone. 0 is none.
 type Hour struct {
 	Minutes int `json:"minutes"`
@@ -339,6 +347,8 @@ const (
 	DoSees   = "sees"   // agents may see the window of the app Text, or not
 	// DoHome is that the place By is the app Text from now on, or, with none, is forgotten.
 	DoHome = "home"
+	// DoAsks is that they are asked by the way Text from now on. Yes is for good, where that is full.
+	DoAsks = "asks"
 	// DoKeeps is that so many minutes of the screen are kept as Text says, and DoForgets that all
 	// of it is forgotten.
 	DoKeeps   = "keeps"

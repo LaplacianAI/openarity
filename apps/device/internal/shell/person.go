@@ -185,6 +185,9 @@ func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 }
 
 func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
+	if p.goesAhead(ctx, q) {
+		return act.Answer{Yes: true, Of: q}, nil
+	}
 	over, err := p.turns(ctx)
 	if err != nil {
 		return act.Answer{}, err
@@ -254,7 +257,8 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 		}
 		return may, asked
 	}
-	if may, asked := known(); asked {
+	may, asked := known()
+	if may, settled := p.choices.lets(may, asked, time.Now()); settled {
 		return may, nil
 	}
 	over, err := p.turns(ctx)
@@ -293,7 +297,8 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 }
 
 func (p person) Uses(app act.App) bool {
-	may, _ := p.choices.of(Clean(app.Name))
+	may, asked := p.choices.of(Clean(app.Name))
+	may, _ = p.choices.lets(may, asked, time.Now())
 	return may
 }
 

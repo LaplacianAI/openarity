@@ -36,6 +36,9 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 	if yes, asked := p.choices.sees(name); asked {
 		return yes, nil
 	}
+	if p.Sees(app) { // they are asked for none
+		return true, nil
+	}
 	over, err := p.turns(ctx)
 	if err != nil {
 		return false, err
@@ -67,8 +70,12 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 const aPicture = "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it when they are done. Deleting, sending and paying ask you each time."
 
 func (p person) Sees(app act.App) bool {
-	yes, _ := p.choices.sees(Clean(app.Name))
-	return yes
+	if may, asked := p.choices.of(Clean(app.Name)); asked && !may {
+		return false // nor is one seen that they do not want used
+	}
+	yes, asked := p.choices.sees(Clean(app.Name))
+	may, _ := p.choices.lets(yes, asked, time.Now())
+	return may
 }
 
 // showsIt is that agents may see an app's window, or may not.

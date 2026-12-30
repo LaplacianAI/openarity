@@ -668,8 +668,9 @@ func TestNothingIsDoneOnceItIsForgotten(t *testing.T) {
 	a.does(Does{Do: DoAnswer, Ask: a.asked("Let agents use Mail?").ID, Yes: true, MS: 900})
 	a.until("the first step is done", says("Pressed “Priya Nair, Friday, 10:12”"))
 	s.change(func() { s.keeps = true })
+	a.does(Does{Do: DoAsks, Text: "auto"})
 	a.does(Does{Do: DoForget})
-	a.until("it is forgotten", func(now Shows) bool { return now.Linked == nil })
+	a.until("it is forgotten, and how little they were asked", func(now Shows) bool { return now.Linked == nil && now.Asks.Way == WayAsk })
 	close(goes)
 	<-told
 	time.Sleep(200 * time.Millisecond)

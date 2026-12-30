@@ -173,10 +173,11 @@ func language(code string) string {
 // itemsOf are the parts of a text: what stands between its signs.
 var itemsOf = regexp.MustCompile(`[^.,;?!\n]+`)
 
-// unsaid takes out of some words what the model was only told may come up: where nobody talks it
-// says that, one after the other, and as sure as of any voice ("Next tab. Mute. Scroll down."). One
-// alone somebody may have said, and two of them in this order hardly ever. Where all that is left
-// is a word or two before that, nobody said them either.
+// unsaid is some words, or none where nobody said them: where nobody talks a model says what it was
+// only told may come up, one after the other, and as sure as of any voice ("Next tab. Mute. Scroll
+// down."). One alone somebody may have said. Two in this order are nobody's where hardly a word is
+// beside them, and three never are. It is all or nothing: a part cut out of what somebody did say
+// may turn that round ("Do not send it to Priya, Dana. Save it.").
 func unsaid(text, told string) string {
 	plain := func(s string) string { return strings.ToLower(strings.Join(words.Of(s), " ")) }
 	var hints []string
@@ -185,32 +186,26 @@ func unsaid(text, told string) string {
 			hints = append(hints, h)
 		}
 	}
-	all := itemsOf.FindAllStringIndex(text, -1)
-	at := func(i int) int { // which hint this part ends with, or none
-		is := plain(text[all[i][0]:all[i][1]])
-		return slices.IndexFunc(hints, func(h string) bool { return is == h || strings.HasSuffix(is, " "+h) })
+	beside, run, longest, last := 0, 0, 0, -2
+	for _, part := range itemsOf.FindAllString(text, -1) {
+		part = plain(part)
+		at := slices.IndexFunc(hints, func(h string) bool { return part == h || strings.HasSuffix(part, " "+h) })
+		switch {
+		case at >= 0 && at == last+1:
+			run++
+		case at >= 0:
+			run = 1
+		default:
+			run = 0
+			beside += len(strings.Fields(part))
+		}
+		if last = at; at < 0 {
+			last = -2
+		}
+		longest = max(longest, run)
 	}
-	for i := 0; i+1 < len(all); i++ {
-		first := at(i)
-		if first < 0 || first+1 >= len(hints) || at(i+1) != first+1 {
-			continue
-		}
-		end := i + 1
-		for n := first + 2; end+1 < len(all) && n < len(hints) && at(end+1) == n; n++ {
-			end++
-		}
-		left := strings.TrimSpace(text[:all[i][0]]) + " " + strings.TrimLeft(text[all[end][1]:], " .,;?!\n")
-		left = unsaid(strings.TrimSpace(left), told)
-		n := 0
-		for _, part := range itemsOf.FindAllString(left, -1) {
-			if part = plain(part); !slices.Contains(hints, part) { // one more of these is no word of theirs either
-				n += len(strings.Fields(part))
-			}
-		}
-		if n <= fewLeft {
-			return ""
-		}
-		return left
+	if longest > 2 || longest == 2 && beside <= fewLeft {
+		return ""
 	}
 	return text
 }

@@ -219,6 +219,12 @@ try MainActor.assumeIsolated {
 			Aimed(aim: Aim(id: 2, x: 100, y: 100, toX: 260, toY: 40))
 		}.padding(30).background(Color(white: dark ? 0.2 : 0.8)), "aimed", dark: dark, to: folder)
 		try draw(Settings(model: with { $0.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24", sees: true, seen: true), App(name: "Slack", may: false, since: "2026-12-26")] }).frame(width: 690, height: 720), "settings-sight", dark: dark, to: folder)
+		try draw(VStack(spacing: 20) {
+			Settings(model: with { $0.asks = Asks(way: .auto); $0.apps = [] }).frame(width: 690, height: 560)
+			Settings(model: with { $0.asks = Asks(way: .full, until: 1_798_536_000_000); $0.apps = [] }).frame(width: 690, height: 300)
+			BubbleView(model: with { $0.voice = Voice(on: true); $0.asks = Asks(way: .full); $0.talk = [said] + steps; $0.busy = true }).fixedSize()
+			BubbleView(model: with { $0.voice = Voice(on: true); $0.asks = Asks(way: .full) }).fixedSize()
+		}.padding(20), "ways", dark: dark, to: folder)
 		try draw(HStack(alignment: .top, spacing: 20) {
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.browser = true })
 			Start(model: with { $0.allowed = false; $0.coming = Coming(got: 412, of: 812) })

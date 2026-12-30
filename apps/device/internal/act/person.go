@@ -52,10 +52,21 @@ type Question struct {
 	// sentence, so whoever puts the question shows these beside it.
 	Holds, To  string
 	Files, Set []string
+	// Whom is each of those who get it, by name or address, without a "Cc", and Sends that it goes
+	// to someone, whether the window shows whom or not.
+	Whom  []string
+	Sends bool
 	// Spot is a picture of the place that would be clicked, where it is known by that alone.
 	Spot []byte
 
+	// Said is what they said for this, and have not had yet: what was done for some words is not
+	// done for them again. Grave is that it pays or deletes for good, and Opens that it only opens
+	// the address that it Holds.
+	Said         string
+	Grave, Opens bool
+
 	about string // all that a yes to it is given to
+	out   bool   // whether it sends words, or hands them out
 }
 
 // Answer is what the person said to a question.

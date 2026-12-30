@@ -54,6 +54,7 @@ apps/device/
       watch.go     adds the window in front, where something changed in it
     understand/  what the app makes by itself of something said, while they still talk
       place.go     at which of the places they were at something begins that they ask for, or at none. It knows no app by name
+      told.go      whether they said themselves that something is to be sent or done
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
@@ -109,6 +110,7 @@ apps/device/
       pipe.go      Serve, for a window that is another program
       homes.go     the places they were at, in any app: kept with what they said as an agent opened them, and opened by itself from then on
       hour.go      how much of the screen is kept, and which of it they speak of
+      ways.go      how much they are asked: first, only where they did not say so themselves, or not at all
       choices.go   what they chose, in a file of this app's folder
       besides.go   what they are at is the app they came from, and never this one
       words.go     what others wrote, tamed; who answers them
@@ -452,6 +454,12 @@ compiler, and `depguard` refuses the import.
   no other way in that keeps how the rest is set. So its line breaks become spaces,
   and Chrome has to be in front: behind another app it makes no text of keys. The
   agent is told to open it first.
+- **No window speaks for the person.** In Auto something goes ahead without a question only if they said
+  so themselves. Rules come first, and no model turns them round: whoever gets it was named by them
+  in full, and so was each file. What they said is good for one deed like it, in whichever run, and for
+  none after a no (act.Said). What is seen to pay or to delete for good is asked about, and so is what is
+  known by its picture alone. Where nobody can tell, they are asked. What is off limits is so in full
+  access too.
 - **What was on the screen is the person's.** It is kept while they are not muted, of apps that agents
   may see, never of a private window, and with passwords painted over. The key is in memory alone, and
   none of it leaves the computer but the one picture they speak of.

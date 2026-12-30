@@ -90,6 +90,9 @@ type Options struct {
 	// they mean, by its number.
 	Reel  *reel.Reel
 	Which func(ctx context.Context, said string, all []string) (at int, is bool)
+	// Told is whether they said themselves that something is to be done, or none, and then they are
+	// asked.
+	Told func(ctx context.Context, said string, d understand.Deed) bool
 	// Matters is whether something new on the screen matters for what an agent does, or none.
 	Matters func(ctx context.Context, asked, was, is string) bool
 	// Took is told how long the parts of an answer take, or is none (session.Session.Times).
@@ -169,7 +172,7 @@ func New(o Options) *Shell {
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
 	s.now.May, s.now.Apps, s.now.Homes, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), s.homesNow(), o.Allowed(), []Entry{}
-	s.now.Hour = s.hourNow()
+	s.now.Hour, s.now.Asks = s.hourNow(), s.asksNow()
 	if o.Microphone != nil && o.Ear != nil {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
 	}
@@ -180,6 +183,7 @@ func New(o Options) *Shell {
 		o.Who.Told = func(job providers.Job, _ string, err error) { s.instead(job, err) }
 		s.offers()
 	}
+	s.showsWay() // which may end by itself
 	return s
 }
 
@@ -269,7 +273,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	s.choices.goFor(l.Server + " " + l.Team)
 	s.change(func() {
 		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()
-		s.now.Homes, s.went = s.homesNow(), ledTo{}
+		s.now.Homes, s.went, s.now.Asks = s.homesNow(), ledTo{}, s.asksNow()
 	})
 	var err error
 	done := make(chan struct{})
@@ -355,13 +359,14 @@ func (s *Shell) forgets(why string) error {
 	}
 	s.quiet()
 	s.takesBack()
+	s.kept(s.choices.asksAgain())
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)
@@ -443,6 +448,8 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.showsIt(d.Text, d.Yes)
 	case DoHome:
 		go s.settlesHome(d.By, d.Text)
+	case DoAsks:
+		s.asksBy(d.Text, d.Yes)
 	case DoKeeps:
 		go s.keepsFor(d.Text)
 	case DoTold:

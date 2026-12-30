@@ -66,7 +66,7 @@ type Worker struct {
 
 	app   App
 	may   map[string]bool // by name, the apps the person was asked about for this request
-	said  []string        // everything the person said for it
+	said  []*Said         // everything the person said for it
 	aloud bool            // whether they said what they answered last, and did not type it
 	typed []typed         // the fields typed in, a field once, the last one last
 	asked []string        // the words they agreed to have looked up on the web
@@ -85,7 +85,7 @@ type whose struct {
 // New is a worker for what a person said, in the app in front of them. With no
 // judge, the person is asked about every button no rule knows.
 func New(on Computer, who Person, judge Judge, app App, said string) *Worker {
-	return &Worker{on: on, who: who, judge: judge, app: app, may: map[string]bool{}, said: []string{said}, whose: &whose{}}
+	return &Worker{on: on, who: who, judge: judge, app: app, may: map[string]bool{}, said: []*Said{NewSaid(said, false, nil)}, whose: &whose{}}
 }
 
 // Shares has it know what another worker knows of the screen, and the other way round:
@@ -102,9 +102,59 @@ func (w *Worker) Saw(with *Worker) {
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
-func (w *Worker) Hears(said string) { w.said = append(w.said, said) }
+func (w *Worker) Hears(said ...*Said) {
+	for _, one := range said {
+		if !slices.Contains(w.said, one) {
+			w.said = append(w.said, one)
+		}
+	}
+}
 
-func (w *Worker) allSaid() string { return strings.Join(w.said, " ") }
+// Said is all that they said for this request.
+func (w *Worker) Said() []*Said { return slices.Clone(w.said) }
+
+// For has it work for these from here on, and not for what it was made for.
+func (w *Worker) For(said []*Said) { w.said = slices.Clone(said) }
+
+func (w *Worker) allSaid() string {
+	all := make([]string, len(w.said))
+	for i, one := range w.said {
+		all[i] = one.text
+	}
+	return strings.Join(all, " ")
+}
+
+// saidFor is what they said for a deed, and have not had yet. A no takes back what they said
+// before it.
+func (w *Worker) saidFor(q Question) string {
+	var out []string
+	_, looks := q.spends()
+	for i, one := range w.said {
+		if i > 0 && denying.MatchString(strings.TrimSpace(one.text)) {
+			out = nil
+		}
+		if left := strings.TrimSpace(one.left(looks)); left != "" {
+			out = append(out, left)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// had is that a deed was done, so that what they said until now is not said for one like it.
+func (w *Worker) had(q Question) {
+	notes, _ := q.spends()
+	for _, one := range w.said {
+		one.spend(notes)
+	}
+}
+
+// refused is that they said no, or something else in its place: nothing they said until now is
+// said for any deed, whatever an agent asks next.
+func (w *Worker) refused() {
+	for _, one := range w.said {
+		one.refuse()
+	}
+}
 
 // At is that the person speaks of what is in front of them in another app by now,
 // where the work goes on then.
@@ -329,7 +379,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 		return errNever(app.Name)
 	}
 	may, asked := w.may[app.Name]
-	if !asked {
+	if !asked || may && !w.who.Uses(app) { // or that was so while they were asked for none
 		var err error
 		bare := false
 		if app.PID != 0 && w.on.Pictures() {
@@ -340,7 +390,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 		}
 		w.may[app.Name] = may
 	}
-	if !may || asked && !w.who.Uses(app) {
+	if !may {
 		return unusableError("the person does not want " + app.Name + " used")
 	}
 	return nil
