@@ -35,8 +35,3 @@ reviewer noticing.
   - **[Concepts](concepts/index.md)**: The argument: why a graph, what the harness owes you, and where none of it helps.
 
 </div>
-
-!!! warning
-
-    Early. There is no release and no stable API, and every page says what is
-    built and what is not.
