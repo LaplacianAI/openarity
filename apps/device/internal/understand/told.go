@@ -33,7 +33,7 @@ const (
 )
 
 // address is one of a person.
-var address = regexp.MustCompile(`[\pL\pM\pN._%+-]+@[\pL\pM\pN-]+(?:\.[\pL\pM\pN-]+)+`)
+var address = regexp.MustCompile(`[^\s<>,;:"“”()\[\]]+@[\pL\pM\pN-]+(?:\.[\pL\pM\pN-]+)+`)
 
 // Is looks at the rules first, which no model turns round: everyone who gets it has to be named in
 // what they said, and so has each file. Where nobody can tell, or the model would not see all of it,
@@ -75,8 +75,8 @@ func (t Told) Is(ctx context.Context, said string, d Deed) bool {
 	return err == nil && likely[askedFor] >= surelyTold
 }
 
-// named is whether they said a name: all of an address, or else each word of it that tells one from
-// another. "Priya" is not yet "Priya Nair", nor "Priya’s farewell", which may be a chat of twenty.
+// named is whether they said a name: all of an address, or else each of its words. "Priya" is not yet
+// "Priya Nair", nor "Priya’s farewell", which may be a chat of twenty.
 func named(name, said string) bool {
 	if at := address.FindAllString(name, -1); len(at) > 0 {
 		have := address.FindAllString(said, -1)
@@ -85,6 +85,7 @@ func named(name, said string) bool {
 		})
 	}
 	have := words.Of(address.ReplaceAllString(said, " ")) // one within an address is of that alone
-	telling := slices.DeleteFunc(words.Of(name), words.Small)
-	return len(telling) > 0 && !slices.ContainsFunc(telling, func(w string) bool { return !slices.Contains(have, w) })
+	all := words.Of(name)
+	return slices.ContainsFunc(all, func(w string) bool { return !words.Small(w) }) &&
+		!slices.ContainsFunc(all, func(w string) bool { return !slices.Contains(have, w) })
 }

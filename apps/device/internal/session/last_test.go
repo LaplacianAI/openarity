@@ -2194,6 +2194,51 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 			func(r *run) { r.does(`press "one"`); r.awaits(); r.does(press) },
 			[]string{"", ""},
 		},
+		"it was done, and another agent is handed the work": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "delete it", true) },
+			func(r *run) {
+				if r.does(press); r.id == "run1" {
+					r.b.mu.Lock()
+					r.b.begins(r.ctx, "handed", message{"", "go on with this"})
+					r.b.mu.Unlock()
+					r.finishes("handed")
+				}
+			},
+			[]string{"delete it", ""},
+		},
+		"it was done by the one that was handed the work": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "delete it", true) },
+			func(r *run) {
+				if r.id == "run1" {
+					r.does(`press "one"`)
+					r.b.mu.Lock()
+					r.b.begins(r.ctx, "handed", message{"", "go on with this"})
+					r.b.mu.Unlock()
+					time.Sleep(5 * time.Second) // it works on beside that one
+				}
+				r.does(press)
+			},
+			[]string{"delete it", "delete it", ""},
+		},
+		"done for what came later, and handed on": {
+			func(t *testing.T, s *Session) {
+				defer later(time.Second, func() { _, _ = s.Heard(t.Context(), "delete it", true) })()
+				_, _ = s.Heard(t.Context(), "look at this", true)
+			},
+			func(r *run) {
+				if r.id == "run1" {
+					r.awaits()
+					r.does(press)
+					r.b.mu.Lock()
+					r.b.begins(r.ctx, "handed", message{"", "go on with this"})
+					r.b.mu.Unlock()
+					r.finishes("handed")
+					return
+				}
+				r.does(press)
+			},
+			[]string{"look at this delete it", ""},
+		},
 		"another agent was handed the work": {
 			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", true) },
 			func(r *run) {
@@ -2248,13 +2293,15 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 					return act.Answer{Yes: true, Of: q}
 				}
 				b := newBrain(c.run)
-				if strings.HasPrefix(name, "it came") || strings.HasPrefix(name, "all of it") {
+				if strings.HasPrefix(name, "it came") || strings.HasPrefix(name, "done for") || strings.HasPrefix(name, "all of it") {
 					b.steers()
 				}
-				s := New(b, mac, pretend.New(board("Board", "one", "Archive")), &person{answers: []func(context.Context, act.Question) act.Answer{asked, asked, asked}}, nil, nil)
+				on, who := pretend.New(board("Board", "one", "Archive")), &person{answers: []func(context.Context, act.Question) act.Answer{asked, asked, asked}}
+				s := New(b, mac, on, who, nil, nil)
 				s.Allow(true)
 				_ = s.Names(t.Context(), 9)
 				c.says(t, s)
+				time.Sleep(20 * time.Second)
 				equal(t, "it is done for", got, c.want)
 			})
 		})
