@@ -44,6 +44,10 @@ such as “stop” or “mute”. What you type is answered on the screen alone,
 any more once you lock your screen or let your Mac sleep. In Settings, under Models, you switch
 it off, or choose another voice.
 
+When a tool of an agent takes long, such as a search of your mail, it goes on by itself and you
+can talk of something else. It stands under the answer with its time. The cross beside it ends that
+alone, and “Stop” ends everything.
+
 Muted means that the microphone is off. It is so each time the app starts, and from when you
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.

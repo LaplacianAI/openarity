@@ -335,6 +335,8 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 	return nil
 }
 
+func (b *brain) StopBehind(context.Context, string, int32) error { return nil }
+
 func (b *brain) Stop(ctx context.Context, id string) error {
 	b.mu.Lock()
 	hangs := b.hangs

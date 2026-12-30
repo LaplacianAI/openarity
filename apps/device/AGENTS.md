@@ -97,6 +97,7 @@ apps/device/
       try.go       one of them tried, with their own voice, before they choose it
       mine.go      models that they got from Hugging Face, or could
       leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
+      behind.go    what an agent's tools do behind it while it hears them: on show until that is over, and ended alone
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
       choices.go   what they chose, in a file of this app's folder

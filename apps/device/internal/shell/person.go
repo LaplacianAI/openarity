@@ -339,6 +339,9 @@ func (p person) Hears(e agents.Event) {
 
 // goesOn notes who is at work. The lock is held.
 func (s *Shell) goesOn(e agents.Event) {
+	if is, ok := agents.BehindIn(e); ok && !is.On() {
+		return // it may be over while its run waits for them
+	}
 	switch e.Event.(type) {
 	case stream.RunFinished:
 		s.runs[e.RunID] = going{}
@@ -374,6 +377,7 @@ func (s *Shell) hears(e agents.Event) {
 			s.finished(e.RunID, who, is)
 		}
 		s.out(e.RunID).over = true
+		s.nothingBehind(e.RunID)
 		s.forgetsOut(e.RunID)
 	case stream.Said:
 		s.speaks(e.RunID, Clean(is.Agent), is.Text)
@@ -386,6 +390,12 @@ func (s *Shell) hears(e agents.Event) {
 	case stream.ApprovalDecided:
 		s.over(func(l leave) bool { return l.id == is.ApprovalID })
 	case stream.Custom:
+		if b, ok := agents.BehindIn(e); ok {
+			s.behind(e, b)
+		}
+		if agents.Resumed(e) {
+			s.nothingBehind(e.RunID)
+		}
 		if is.Name != agents.Delivered {
 			return
 		}
@@ -432,7 +442,7 @@ func (s *Shell) finished(run, who string, is stream.RunFinished) {
 		s.notes(Entry{Who: who, Title: who + " could not finish", Text: Clean(is.Error)})
 	case stream.StatusSucceeded:
 		out := strings.TrimSpace(Tame(is.Output))
-		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && strings.TrimSpace(e.Text) == out }) {
+		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && ends(out, strings.TrimSpace(e.Text)) }) {
 			return
 		}
 		s.speaks(run, who, out)
