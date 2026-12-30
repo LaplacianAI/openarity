@@ -72,6 +72,9 @@ type Computer interface {
 	// With an error nobody knows, as not all of the menus could be read.
 	Shortcut(ctx context.Context, app App, k steps.Keys) (command screen.Item, is bool, err error)
 	Scroll(ctx context.Context, app App, up bool) error
+	// Scrolls is whether the window says of something in it that it does, as a list or a web page. A
+	// turn of the wheel on anything else may change that, as a map or a number.
+	Scrolls(ctx context.Context, app App) (bool, error)
 	// Back goes back to what the app showed before, as its own way to do that does.
 	Back(ctx context.Context, app App) error
 
@@ -111,7 +114,7 @@ func SameThing(was, now screen.Item) bool {
 	case was.Kind == screen.Command:
 		return screen.SameName(was.Name, now.Name)
 	}
-	if was.Kind == screen.Text && !words.Same(was.Value, now.Value) { // a list shows another there by now
+	if (was.Kind == screen.Text || was.Kind == screen.Heading) && !words.Same(was.Value, now.Value) { // a list shows another there by now
 		return false
 	}
 	return screen.SameName(was.Name, now.Name) && screen.SameName(was.Hint, now.Hint)

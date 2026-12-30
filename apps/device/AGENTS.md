@@ -357,6 +357,10 @@ compiler, and `depguard` refuses the import.
   Only where nobody can tell whose it is may any. The brain may not hear of a stop: then
   an agent is told as it looks, and goes on from there only with something new
   (`TestARunThatGoesOnAfterAStop`). A helper is given no computer by the brain.
+- **An agent hears that something is new, and not what** (`Stirs`): what is on the screen may
+  speak to it, and a look has all the rules (`TestAnAgentIsToldWhatIsNew`). It goes to a run at
+  work alone (`only_at_work`), so nothing on a screen begins one. The model that weighs it runs
+  here (`Set.Here`), as for what was on the screen before.
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
   for them. An agent hears that in the answer to its look. It goes as a notice, to

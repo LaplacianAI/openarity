@@ -18,12 +18,14 @@ func TestWhatOnlyShowsSomethingGoesByItsWords(t *testing.T) {
 		it(1, Field, "Name"), it(1, Password, "Password"), it(1, Group, "Photos"), says(1, "Photos"),
 		with(says(1, "Far away"), func(t *Item) { t.W = 0 }),
 		it(1, Group, "Work"), says(17, "Work"), // the text, and not what is around it
+		it(1, Group, "Plan"), it(19, Button, "End it"), says(1, "Your card"), it(21, Button, "Drop it"), // 19 to 22
+		greyed(it(1, Button, "Boat settings")), says(1, "Boat"),
 	})
 	for called, want := range map[string]struct {
 		says string
 		fit  Fit
 	}{
-		"Lake House Trip":   {"Lake", Whole},
+		"Lake House Trip":   {"Lake House Trip", Whole},
 		"lake house":        {"Lake House", Whole},
 		"House Trip":        {"House Trip", Whole},
 		"Trip":              {"House Trip", Within},
@@ -35,6 +37,9 @@ func TestWhatOnlyShowsSomethingGoesByItsWords(t *testing.T) {
 		"Photos":            {"Photos|Photos", Whole},
 		"Far away":          {"", None},
 		"Work":              {"Work", Whole},
+		"Plan":              {"", None}, // a click in its middle may be one on what it holds
+		"Your card":         {"", None},
+		"Boat":              {"Boat", Whole}, // which is no part of what is greyed out
 	} {
 		got, fit := page.Shown(called)
 		if labels(got, fit) != want.says || fit != want.fit {

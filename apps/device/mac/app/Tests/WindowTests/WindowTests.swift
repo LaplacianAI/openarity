@@ -195,6 +195,12 @@ import Testing
 		#expect(m.card == .rest)
 	}
 
+	@Test func whatIsToldOnceStaysUntilPutAway() {
+		let m = model { $0.talk = [Entry(id: 4, kind: .note, text: "Kept.", do: "told")] }
+		m.puts(away: 4) // its time is up
+		#expect(m.card != .rest)
+	}
+
 	/// Return says what stands there. With nothing there it says nothing, and least of all yes.
 	@Test func returnAloneSaysNothing() async throws {
 		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"ask":{"id":7,"title":"Send it?","yes":"Send","no":"No"}}'; cat > told"#)
@@ -364,6 +370,17 @@ import Testing
 		}
 		let without = try await high(nil), with = try await high("Some of it is shortened. All of it is on the dashboard.")
 		#expect(with > without + 20)
+	}
+
+	/// An answer is one while its agent's tools go on behind it, and stays one after that, until
+	/// the agent does or is told something new.
+	@Test func whatIsAnAnswer() {
+		let said = Entry(id: 1, kind: .said, text: "What did she write?"), step = Entry(id: 2, kind: .step, text: "Pressed “Reply”"), answer = Entry(id: 3, kind: .agent, text: "Yes."), note = Entry(id: 4, kind: .note, text: "It is off.")
+		#expect(Talk.answered([said, step, answer], behind: true, was: false))
+		#expect(Talk.answered([said, step, answer, note], behind: false, was: true))
+		#expect(!Talk.answered([said, step, answer], behind: false, was: false)) // it may only have said what it does next
+		#expect(!Talk.answered([said, answer, step], behind: false, was: true))
+		#expect(!Talk.answered([said], behind: true, was: true))
 	}
 
 	/// All that the core may offer in a note has a button.

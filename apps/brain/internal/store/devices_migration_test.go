@@ -15,6 +15,17 @@ const (
 	beforeDevicesTable = 20261231094800
 )
 
+// channelsOfToday lends a database from before it what the brain of today reads of a
+// channel, for as long as a test makes some. What it returns takes that back.
+func channelsOfToday(t *testing.T, s *Store) (later func()) {
+	t.Helper()
+	exec(t, s, `ALTER TABLE channels ADD COLUMN fast_model text`)
+	return func() {
+		t.Helper()
+		exec(t, s, `ALTER TABLE channels DROP COLUMN fast_model`)
+	}
+}
+
 // Going back leaves a database the brain before it can run on: no channel of
 // a kind it does not know, whatever was said there, and everything else as
 // it was. Coming forward again works on what is left.
@@ -27,12 +38,14 @@ func TestTheDevicesMigrationGoesBackWithTheAppInUse(t *testing.T) {
 	if _, err := p.UpTo(t.Context(), messagesDeviceKey); err != nil {
 		t.Fatalf("UpTo(%d): %v", messagesDeviceKey, err)
 	}
+	later := channelsOfToday(t, s)
 	a := newApp(t, s, "in-use")
 	id, _ := a.link(t, a.person, "Mac")
 	a.says(t, a.person, &id, "hello")
 	rawRun(t, s, runFixture{a.team, a.chat(t, a.person).ID, insertAgent(t, s, a.team, "triage")}, "session:x")
 	c := newBotConversation(t, s, "stays", nil, a.team)
 	kept := c.says(t, s, "s-1", "on Slack")
+	later()
 
 	if _, err := p.DownTo(t.Context(), beforeDevicesTable); err != nil {
 		t.Fatalf("DownTo(%d): %v", beforeDevicesTable, err)

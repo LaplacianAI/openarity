@@ -105,6 +105,13 @@ func TestOfALongListWhatShowsIsRead(t *testing.T) {
 			t.Errorf("scrolled up %v and it shows %q", up, now)
 		}
 	}
+	if is, err := on.Scrolls(t.Context(), p.App); !is || err != nil {
+		t.Errorf("a list scrolls: %v (%v)", is, err)
+	}
+	still := program(func() []screen.Item { return []screen.Item{thing(0, screen.Button, "Send", "")} })
+	if is, err := show(t, still).Scrolls(t.Context(), still.App); is || err != nil {
+		t.Errorf("nothing scrolls in this one, and it says %v (%v)", is, err)
+	}
 }
 
 // A question is looked after four times a second, and a wait two hundred times.
@@ -353,6 +360,7 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 	}
 	for id, want := range map[string]act.AppKind{
 		"com.apple.Passwords": act.Locked, "com.apple.systempreferences": act.Locked, "com.apple.keychainaccess": act.Locked, "com.1password.1password": act.Locked,
+		"io.github.laplacianai.openarity": act.Locked, "io.github.laplacianai.openarity.other": act.Plain,
 		"com.bitwarden.desktop": act.Locked, "com.apple.mail": act.Plain, "org.example.com.apple.passwords": act.Plain, "com.apple.finder": act.Files, "": act.Plain,
 	} {
 		if got := hands.Kind(id, ""); got != want {
@@ -361,6 +369,18 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 	}
 	if got := hands.Kind("com.apple.Safari", "/Applications/Safari.app"); got != act.Browser {
 		t.Errorf("Safari is %d", got)
+	}
+	for pid, want := range map[int]act.AppKind{os.Getpid(): act.Locked, os.Getppid(): act.Locked, 0: act.Plain} {
+		if got := hands.Front(pid, "org.example.blorp"); got != want {
+			t.Errorf("an app with the number %d is %d, want %d", pid, got, want)
+		}
+	}
+	for id, want := range map[string]bool{
+		"com.apple.UserNotificationCenter": true, "com.apple.SecurityAgent": false, "com.apple.loginwindow": false, "com.example.launcher": false, "": false,
+	} {
+		if hands.Passes(id) != want {
+			t.Errorf("%q in front is passed over: %v", id, !want)
+		}
 	}
 	app, err := hands.New().Front(t.Context())
 	if err != nil || app.PID == 0 || app.Name == "" {

@@ -3,12 +3,14 @@ package shell
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
@@ -36,6 +38,25 @@ func (h spot) shownAs() string {
 	return Clean(cmp.Or(h.Called, h.Address) + ", in " + cmp.Or(h.App, "your browser"))
 }
 
+// toldAs is what an agent is told of it: nothing that a page wrote, as a title may say anything.
+func (h spot) toldAs() string {
+	if h.Address == "" {
+		return Clean(h.App)
+	}
+	return Clean(cmp.Or(h.Site(), "a site") + ", in " + cmp.Or(h.App, "your browser"))
+}
+
+// weighedAs is what the model is told of it, with the title as what it is.
+func (h spot) weighedAs() string {
+	if h.Address == "" || h.Called == "" || h.Called == h.Site() {
+		return h.toldAs()
+	}
+	return screen.Quote(h.Called, calledMost) + " at " + h.toldAs()
+}
+
+// calledMost is how much of a title that is.
+const calledMost = 40
+
 // homes tells which place something they say opens at once (session.Homes).
 type homes struct{ *Shell }
 
@@ -48,60 +69,74 @@ func (h homes) For(ctx context.Context, said string) (act.Home, string, bool) {
 	all := h.choices.spots()
 	places := make([]understand.Place, len(all))
 	for i, s := range all {
-		places[i] = understand.Place{Is: s.shownAs(), Said: s.Said}
+		places[i] = understand.Place{Is: s.weighedAs(), Said: s.Said}
 	}
 	at, is := h.o.Begins(ctx, said, places, agents)
 	if !is {
 		return act.Home{}, "", false
 	}
-	return all[at].Home, all[at].shownAs(), true
+	return all[at].Home, all[at].toldAs(), true
 }
 
+// Went is as session.Homes says.
+func (h homes) Went(to act.Home, said string, turn int) { h.leads(to, said, turn, true) }
+
 // learnsHome keeps the place that an agent opened first for something they said, so that it opens
-// by itself as they say the like again. After "no, in the other one" it is that one for what they
-// said before, and the wrong one is not.
+// by itself as they say the like again.
 func (s *Shell) learnsHome(st session.Step) {
-	if st.Own || s.o.Begins == nil || st.Opened == (act.Home{}) {
-		return
+	if !st.Own && s.o.Begins != nil && st.Opened != (act.Home{}) && st.Said != "" {
+		s.leads(st.Opened, st.Said, st.Turn, false)
 	}
+}
+
+// leads is that a place was opened for something they said: by this computer, which knew it, or by
+// an agent, which it learns from. After "no, in the other one" it is that one for what they said
+// before, and the wrong one is not, whoever opened that.
+func (s *Shell) leads(to act.Home, said string, turn int, own bool) {
+	s.leading.Lock() // one after the other, as each goes by the one before it
+	defer s.leading.Unlock()
 	s.mu.Lock()
-	said, id := s.lastSaid()
-	if learned := s.went.of == id; learned {
-		s.mu.Unlock()
-		return
-	}
-	wrong := 0
-	if understand.Corrects(said) {
-		said, wrong = s.went.said, s.went.spot
-	}
+	last := s.went
 	s.mu.Unlock()
-	said = words.Plain(said)
-	if n := len(strings.Fields(said)); n == 0 || n > saysMost {
-		return
+	if turn != 0 && turn <= last.turn {
+		return // where that begins is known, or they said something else since
 	}
-	at, err := s.choices.goesTo(st.Opened, said, wrong)
+	said = words.Plain(said)
+	wrong, turned := 0, understand.Corrects(said)
+	if turned {
+		if last.after != 1 || time.Since(last.at) > turnsIn || !understand.Elsewhere(said, to.Address != "", to.App, to.Called, to.Site()) {
+			return
+		}
+		said, wrong = last.said, last.spot
+	}
+	if n := len(strings.Fields(said)); n == 0 || n > saysMost {
+		said = "" // what it is about is more than a place
+	}
+	at, err := 0, error(nil)
+	switch {
+	case own && !turned:
+		at, err = s.choices.used(to)
+	case said != "":
+		at, err = s.choices.goesTo(to, said, wrong)
+	}
 	s.change(func() {
-		s.went, s.now.Homes = ledTo{of: id, said: said, spot: at}, s.homesNow()
+		s.went, s.now.Homes = ledTo{said: said, turn: max(turn, last.turn), spot: at, at: time.Now()}, s.homesNow()
 	})
 	s.kept(err)
 }
 
 // ledTo is where something led that they said last: what they say next may turn that round.
 type ledTo struct {
-	of   int // what they said, by its entry
-	said string
-	spot int
+	said string // none where it was about more than a place
+	turn int    // which of all they said that was, or none where no agent heard of it
+	spot int    // the place, where it is kept
+	at   time.Time
+	// after is how many things they said since: only the next one is about that.
+	after int
 }
 
-// lastSaid is what they said last, as it is on show, and which entry that is. The lock is held.
-func (s *Shell) lastSaid() (string, int) {
-	for _, e := range slices.Backward(s.now.Talk) {
-		if e.Kind == Said {
-			return e.Text, e.ID
-		}
-	}
-	return "", 0
-}
+// turnsIn is how long after that they may.
+const turnsIn = 2 * time.Minute
 
 // homesNow is where they were, as it is shown.
 func (s *Shell) homesNow() (all []Home) {
@@ -145,9 +180,9 @@ func (s *Shell) looksAtApps(ctx context.Context, lately time.Duration) {
 func (s *Shell) appIn(said string) string {
 	called := understand.App(said)
 	s.mu.Lock()
-	app := act.AppOf(s.apps, called)
+	app, may := act.AppOf(s.apps, called), s.now.May && s.now.Allowed
 	s.mu.Unlock()
-	if app == "" {
+	if app == "" || !may { // an agent hears that then, and they are told why nothing opens
 		return ""
 	}
 	for _, h := range s.choices.spots() {
@@ -167,15 +202,12 @@ func names(said, called string) bool {
 	return last != "" && slices.Equal(words.Of(last), words.Of(called))
 }
 
-// opensApp opens one, with no agent, and is whether that was done.
+// opensApp opens one, with no agent, and is whether they are done with that: it is open, or they
+// stopped it.
 func (s *Shell) opensApp(ctx context.Context, on *session.Session, app, said string) bool {
-	s.change(func() { s.begins(said) })
-	if on.OpensApp(ctx, app, said) != nil {
-		return false
+	err := on.OpensApp(ctx, app, said)
+	if err == nil {
+		s.leads(act.Home{App: app}, said, 0, true)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, id := s.lastSaid()
-	s.went = ledTo{of: id, said: said}
-	return true
+	return err == nil || errors.Is(err, session.ErrStopped)
 }

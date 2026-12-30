@@ -44,7 +44,7 @@ public final class Model {
 		if now.busy, let waits = now.waits { return .waits(waits) }
 		if !now.kept.isEmpty || now.lost { return .lost(kept: now.kept) }
 		if now.linked == nil { return core.begun ? .unlinked : .rest } // it is not known before
-		let new = now.talk.filter { $0.id > seen }
+		let new = now.talk.filter { $0.id > seen || $0.do == Does.Deed.told.rawValue } // that one stays until they put it away
 		return new.isEmpty && !now.busy ? .rest : .talk(new, busy: now.busy)
 	}
 
@@ -103,6 +103,7 @@ public final class Model {
 	/// They put it away themselves: they have read enough of it, and heard enough.
 	func enough(of last: Int) {
 		puts(away: last)
+		if core.shows.talk.contains(where: { $0.do == Does.Deed.told.rawValue && $0.id <= last }) { core.does(Does(.told)) }
 		if core.shows.models?.reads == true { core.does(Does(.hush)) }
 	}
 

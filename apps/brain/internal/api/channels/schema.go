@@ -47,6 +47,12 @@ type channel struct {
 	// TriggerWord is the word a message must hold to ask the channel, such
 	// as @Fduv; null is none.
 	TriggerWord *string `json:"trigger_word"`
+	// TakesFastModel is whether the channel has computers to work, as the team's
+	// app has, so a client offers fast_model only there.
+	TakesFastModel bool `json:"takes_fast_model"`
+	// FastModel is the model that does the quick steps on people's computers
+	// before the agent is asked; null is none.
+	FastModel *string `json:"fast_model"`
 }
 
 // listedChannel is a row of the channels list: the channel, and how recently
@@ -93,12 +99,14 @@ type updateRequest struct {
 	// AgentID gives the channel another agent to answer it: its bot's, or a
 	// custom channel's default, an agent of the team. Absent or null keeps it.
 	AgentID *uuid.UUID `json:"agent_id"`
+	// FastModel names the fast model; null or "" takes it away.
+	FastModel nullableString `json:"fast_model"`
 }
 
 // empty is whether the edit sends nothing to change.
 func (r updateRequest) empty() bool {
 	return r.Name == nil && !r.ReplyURL.Set && r.NotifyStrangers == nil && r.ReplyMode == nil && r.AnswersIn == nil &&
-		r.TriggerWord == nil && r.AgentID == nil
+		r.TriggerWord == nil && r.AgentID == nil && !r.FastModel.Set
 }
 
 type created struct {

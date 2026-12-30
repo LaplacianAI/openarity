@@ -32,24 +32,26 @@ type team struct {
 	*httptest.Server
 	works func(r *run) // what the agent does with something said
 
-	mu      sync.Mutex
-	news    chan struct{} // closed as something changes
-	chat    []stream.Envelope
-	key     string // the one key that opens anything
-	out     string // what a key that opens nothing is told
-	away    bool   // it answers nobody
-	keeps   bool   // it signs nobody out
-	hears   bool   // somebody listens, and misses nothing from here on
-	listens int    // how many streams are open
-	said    []agents.Words
-	posts   int // how often something was sent to be said
-	runs    []*run
-	decided []string
-	goesOn  chan struct{} // until it is closed, more may come of what they decided
-	cut     bool          // somebody stopped listening to that before
-	stopped []string
-	refuses string // what it does not take
-	looks   map[string]chan agents.Answer
+	mu    sync.Mutex
+	news  chan struct{} // closed as something changes
+	chat  []stream.Envelope
+	key   string // the one key that opens anything
+	out   string // what a key that opens nothing is told
+	away  bool   // it answers nobody
+	keeps bool   // it signs nobody out
+	// signsOut is what comes before it does, if set.
+	signsOut func()
+	hears    bool // somebody listens, and misses nothing from here on
+	listens  int  // how many streams are open
+	said     []agents.Words
+	posts    int // how often something was sent to be said
+	runs     []*run
+	decided  []string
+	goesOn   chan struct{} // until it is closed, more may come of what they decided
+	cut      bool          // somebody stopped listening to that before
+	stopped  []string
+	refuses  string // what it does not take
+	looks    map[string]chan agents.Answer
 }
 
 // run is the agent at work.
@@ -71,6 +73,9 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 		_, _ = io.WriteString(w, `{"id":"d1","name":"Dana’s MacBook Air","person":"Dana","team":{"name":"Acme"},"bots":[{"agent":"Max","word":null}]}`)
 	})
 	mux.HandleFunc("DELETE /device", func(w http.ResponseWriter, _ *http.Request) {
+		if s.signsOut != nil {
+			s.signsOut()
+		}
 		s.change(func() {
 			if s.keeps {
 				w.WriteHeader(http.StatusInternalServerError)

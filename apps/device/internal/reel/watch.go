@@ -2,11 +2,13 @@ package reel
 
 import (
 	"context"
+	"errors"
 	"image"
 	"strings"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // Watch adds to a reel what is on the screen: the window in front, where something changed in it.
@@ -19,12 +21,14 @@ type Watch struct {
 	While func() bool
 	// New is told what was added, and what the window said before that, if it was of the same app. It
 	// must not wait. It may be none.
-	New func(is Shot, was string, picture []byte)
-	// Failed is told once why nothing is kept.
+	New func(is Shot, was string)
+	// Failed is told once why nothing is kept, and Began, if there is one, as the first is.
 	Failed func(error)
+	Began  func()
 
 	app   act.App // the last one that was added, and how it looked from afar
 	looks []uint8
+	id    int
 	was   string
 }
 
@@ -39,6 +43,8 @@ const (
 	wide, high = 96, 60
 	stirs      = 16
 	enough     = 4
+	// saysMost is how much of what a window says is kept to find it by.
+	saysMost = 4000
 )
 
 // Run watches until ctx ends.
@@ -60,21 +66,33 @@ func (w *Watch) Run(ctx context.Context) {
 // once adds the window in front if it changed. It is an error where it cannot be kept, and none
 // where it is not to be seen.
 func (w *Watch) once(ctx context.Context) error {
+	epoch, at := w.Reel.since(), w.Reel.now() // before anything is asked
 	if !w.Reel.On() || !w.While() {
+		w.id, w.was = 0, ""
 		return nil
 	}
 	app, err := w.On.Front(ctx)
 	if err != nil || !w.Sees(app) {
+		w.id, w.was = 0, ""
 		return nil //nolint:nilerr // there is nothing to keep
 	}
+	if app != w.app {
+		w.was = "" // of another one, which agents may not see any more
+	}
 	p, err := w.On.See(ctx, app)
+	if errors.Is(err, act.ErrNoLeave) {
+		w.id = 0
+		return err // they take it that this is kept
+	}
 	if err != nil {
+		w.id = 0
 		return nil //nolint:nilerr // as well
 	}
 	now := afar(p.Image)
-	if app == w.app && same(w.looks, now) {
+	if app == w.app && same(w.looks, now) && w.Reel.still(w.id) {
 		return nil
 	}
+	w.id = 0 // until it is kept, the last one is not how things look
 	title, says, shot, err := act.Shoot(ctx, w.On, app, w.Sees)
 	if err != nil {
 		return nil //nolint:nilerr // a private one, or another by now
@@ -86,12 +104,20 @@ func (w *Watch) once(ctx context.Context) error {
 	if !w.While() { // or no more, by the time it was read
 		return nil
 	}
-	s := Shot{App: app.Name, Title: title, Says: strings.Join(says, " ")}
-	if w.New != nil {
-		w.New(s, w.was, b)
+	s := Shot{At: at, App: app.Name, Title: title, Says: words.Cut(strings.Join(says, " "), saysMost)}
+	id, err := w.Reel.add(s, b, epoch)
+	if err != nil || id == 0 {
+		return err
 	}
-	w.app, w.looks, w.was = app, now, s.App+": "+s.Title+". "+s.Says
-	return w.Reel.Add(s, b)
+	if w.Began != nil {
+		w.Began()
+		w.Began = nil
+	}
+	if w.New != nil {
+		w.New(s, w.was)
+	}
+	w.app, w.looks, w.was, w.id = app, now, s.App+": "+s.Title+". "+s.Says, id
+	return nil
 }
 
 // afar is a picture as somebody sees it who stands far away, dot by dot, in grey.
