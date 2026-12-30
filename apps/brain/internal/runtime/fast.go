@@ -59,7 +59,7 @@ key "cmd+t"             a shortcut of this app, esc, an arrow
 scroll down             or up
 web "https://..."       a web address, only one that they named
 look                    see what came of your steps, before you can write the next ones. It ends your answer
-agent                   it needs what is not in this window and not a few steps away: their notes, mail, memory, the web, an answer in words, comparing, planning, long writing, a picture
+agent                   it needs what is not in this window and not a few steps away: what they had in front before, their notes, mail, memory, the web, an answer in words, comparing, planning, long writing, a picture
 wait                    what they said breaks off, or says too little yet
 nothing                 it was not meant for the computer, or asks for nothing: an answer to somebody beside them or on the phone, thanks
 

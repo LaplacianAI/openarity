@@ -185,22 +185,29 @@ func (f *fakeStore) EarlierWindows(_ context.Context, arg db.EarlierWindowsParam
 	if f.earlierErr != nil {
 		return nil, f.earlierErr
 	}
-	first := func(id uuid.UUID) (string, bool) {
-		s, ok := f.screens[db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}]
-		line, _, _ := strings.Cut(s, "\n")
-		return line, ok
+	window := func(id uuid.UUID) string {
+		for line := range strings.Lines(f.screens[db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}]) {
+			if strings.HasPrefix(line, "App: ") {
+				return strings.TrimSpace(line)
+			}
+		}
+		return ""
 	}
-	front, _ := first(arg.Front)
-	had := map[string]bool{front: true}
+	front := window(arg.Front)
+	if front == "" {
+		return nil, nil
+	}
+	had := map[string]bool{} // and whether it had a picture
 	var out []db.EarlierWindowsRow
 	for _, id := range slices.Backward(arg.Ids) {
-		line, ok := first(id)
-		if !ok || had[line] || len(out) == int(arg.Most) {
+		at := db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}
+		of, picture := window(id), f.pictures[db.PictureOfLookParams(at)]
+		pictured, seen := had[of]
+		if of == "" || of == front || !seen && len(had) == int(arg.Most) || seen && (pictured || picture == nil) {
 			continue
 		}
-		had[line] = true
-		at := db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}
-		out = append(out, db.EarlierWindowsRow{ID: id, Screen: f.screens[at], Picture: f.pictures[db.PictureOfLookParams(at)]})
+		had[of] = pictured || picture != nil
+		out = append(out, db.EarlierWindowsRow{ID: id, Screen: f.screens[at], Picture: picture})
 	}
 	return out, nil
 }

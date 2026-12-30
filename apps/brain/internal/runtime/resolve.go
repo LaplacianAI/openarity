@@ -218,8 +218,8 @@ type place struct{ msg, part int }
 // every file. It reports how many files went as files.
 //
 // Of the windows a person's computer showed the newest is sent, and so of their
-// pictures: the steps go by it. The last look at each of a few other windows
-// goes too, for what is in them to be used elsewhere, and says that it is no
+// pictures: the steps go by it. The last look at each of a few other windows,
+// and the last that had a picture, goes too, for what is in them to be used elsewhere, and says that it is no
 // window of now. Any other is only named.
 func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bool) (agent.Request, int, error) {
 	var (
@@ -409,7 +409,7 @@ func (w earlierWindow) told(withPicture bool) string {
 }
 
 // earlier is the last look at each of the last other windows of those that a
-// request names, by its reference, and what the newest of all said, which is
+// request names, and the last with a picture, by its reference, and what the newest of all said, which is
 // the one in front. Where that is none of now the agent is shown no window, and
 // so none of those before: its person may have taken the leave back.
 func (r *resolving) earlier(ctx context.Context, session uuid.UUID, msgs []agent.Message, screens []place) (map[string]earlierWindow, string, error) {

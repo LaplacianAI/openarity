@@ -437,6 +437,29 @@ func TestARequestHasTheNewestPictureAlone(t *testing.T) {
 			t.Errorf("%s: sent %q (%v), want %q", name, got, err, c.want)
 		}
 	}
+	// What they had in front before keeps the picture that it was seen with last.
+	photo, later, canvas := uuid.New(), uuid.New(), uuid.New()
+	had := newResolveFixture(t)
+	had.store.screens, had.store.pictures = map[db.ScreenOfLookParams]string{}, map[db.PictureOfLookParams][]byte{{ID: photo, SessionID: session}: []byte("photo"), {ID: canvas, SessionID: session}: []byte("canvas")}
+	for id, says := range map[uuid.UUID]string{photo: "App: Photo.", later: "(A note.)\nApp: Photo.", canvas: "App: Draw."} {
+		had.store.screens[db.ScreenOfLookParams{ID: id, SessionID: session}] = says
+	}
+	if _, err := had.client.Complete(withSession(t.Context(), session), asking(slices.Concat(windowOf(photo, true), windowOf(later, false), windowOf(canvas, true))...)); err != nil {
+		t.Fatal(err)
+	}
+	var kept, told int
+	for _, part := range had.inner.sent[0].Messages[0].Content {
+		if part.Type == agent.ContentImage && string(part.Blob.Data) == "photo" {
+			kept++
+		}
+		if strings.HasPrefix(part.Text, "[earlier window ") {
+			told++
+		}
+	}
+	if kept != 1 || told != 2 {
+		t.Errorf("the photo went %d times, and %d looks at it are told", kept, told)
+	}
+
 	f := fixture(t)
 	f.store.screenErr = errors.New("connection refused")
 	if _, err := ask(f, t.Context()); err == nil {

@@ -356,7 +356,7 @@ func TestWhatAWindowSaidMostlyGoesWithItsRun(t *testing.T) {
 		"its chat is deleted": func(uuid.UUID) { exec(t, a.s, `DELETE FROM sessions WHERE channel_id = $1`, a.channel.ID) },
 	} {
 		run := a.works(t, a.person, mac)
-		if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "the gate code is 5521"}); err != nil {
+		if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "App: Notes.\nthe gate code is 5521"}); err != nil {
 			t.Fatalf("ShowComputer: %v", err)
 		}
 		a.looks(t, run.ID, "c1")
@@ -508,9 +508,55 @@ func TestAPictureOfAWindowIsReadAsItsWordsAre(t *testing.T) {
 	reads(with.ID, first, false)
 }
 
+// sees has a run told of a window, with a picture of it or none.
+func (a app) sees(t *testing.T, run, device uuid.UUID, call, says, picture string) uuid.UUID {
+	t.Helper()
+	a.looks(t, run, call)
+	arg := db.AnswerLookParams{RunID: run, DeviceID: device, Look: call, State: db.LookAnswered, Done: []string{}, Screen: &says}
+	if picture != "" {
+		arg.Picture = []byte(picture)
+	}
+	if _, err := a.s.AnswerLook(t.Context(), arg); err != nil {
+		t.Fatalf("AnswerLook: %v", err)
+	}
+	took, err := a.s.TakeLooks(t.Context(), run)
+	if err != nil || len(took) != 1 {
+		t.Fatalf("TakeLooks: %v, %v", took, err)
+	}
+	return took[0].ID
+}
+
+func (a app) ends(t *testing.T, run uuid.UUID) {
+	t.Helper()
+	if n, err := a.s.FinishRun(t.Context(), db.FinishRunParams{ID: run, Worker: "w1", Status: "succeeded"}); err != nil || n != 1 {
+		t.Fatalf("FinishRun: %d, %v", n, err)
+	}
+}
+
+// before is what a request has of the windows before the one in front, the newest first, each with
+// its picture. Of what is over it has as much as ended less than ago ago.
+func (a app) before(t *testing.T, session, front uuid.UUID, ago time.Duration, ids ...uuid.UUID) (had []string) {
+	t.Helper()
+	rows, err := a.s.EarlierWindows(t.Context(), db.EarlierWindowsParams{SessionID: session, Ids: ids, After: time.Now().Add(-ago), Front: front, Most: 2})
+	if err != nil {
+		t.Fatalf("EarlierWindows: %v", err)
+	}
+	for _, w := range rows {
+		had = append(had, w.Screen+"|"+string(w.Picture))
+	}
+	return had
+}
+
+func theyHad(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s they had %q, want %q", what, got, want)
+	}
+}
+
 // What they say next may be about a window that was in front a moment ago, in this run or in the one
 // before: the last look at each of a few is there for that, and for its own chat alone. It is no
-// window of now, and it goes soon.
+// window of now, and it goes soon after the run is over, however long that took.
 func TestTheLastWindowsStayForAWhile(t *testing.T) {
 	t.Parallel()
 
@@ -519,50 +565,17 @@ func TestTheLastWindowsStayForAWhile(t *testing.T) {
 	run := a.works(t, a.person, mac)
 	var all []uuid.UUID
 	for i, says := range []string{"App: A.\none", "App: B.\none", "App: C.\none", "App: A.\ntwo", "App: D.\none"} {
-		call := fmt.Sprint("c", i)
-		a.looks(t, run.ID, call)
-		if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: call, State: db.LookAnswered, Done: []string{}, Screen: &says, Picture: []byte(says)}); err != nil {
-			t.Fatalf("AnswerLook: %v", err)
-		}
-		took, err := a.s.TakeLooks(t.Context(), run.ID)
-		if err != nil || len(took) != 1 {
-			t.Fatalf("TakeLooks: %v, %v", took, err)
-		}
-		all = append(all, took[0].ID)
+		all = append(all, a.sees(t, run.ID, mac, fmt.Sprint("c", i), says, "p"))
 	}
-	const windows = 2
-	had := func(session, front uuid.UUID, after time.Duration) (said []string) {
-		t.Helper()
-		rows, err := a.s.EarlierWindows(t.Context(), db.EarlierWindowsParams{SessionID: session, Ids: all, After: time.Now().Add(-after), Front: front, Most: windows})
-		if err != nil {
-			t.Fatalf("EarlierWindows: %v", err)
-		}
-		for _, w := range rows {
-			if string(w.Picture) != w.Screen {
-				t.Errorf("%q has the picture %q", w.Screen, w.Picture)
-			}
-			said = append(said, w.Screen)
-		}
-		return said
-	}
-	is := func(what string, got []string, want ...string) {
-		t.Helper()
-		if !slices.Equal(got, want) {
-			t.Errorf("%s they had %q, want %q", what, got, want)
-		}
-	}
-	is("with D in front", had(run.SessionID, all[4], time.Minute), "App: A.\ntwo", "App: C.\none")
-	is("while it works, however long ago", had(run.SessionID, all[4], -time.Minute), "App: A.\ntwo", "App: C.\none")
-	is("in another chat", had(a.chat(t, a.member(t, "member")).ID, all[4], time.Minute))
+	exec(t, a.s, `UPDATE looks SET at = at - interval '1 hour' WHERE run_id = $1`, run.ID)
+	theyHad(t, "with D in front", a.before(t, run.SessionID, all[4], time.Minute, all...), "App: A.\ntwo|p", "App: C.\none|p")
+	theyHad(t, "in another chat", a.before(t, a.chat(t, a.member(t, "member")).ID, all[4], time.Minute, all...))
+	theyHad(t, "with nothing known to be in front", a.before(t, run.SessionID, uuid.New(), time.Minute, all...))
 
-	if n, err := a.s.FinishRun(t.Context(), db.FinishRunParams{ID: run.ID, Worker: "w1", Status: "succeeded"}); err != nil || n != 1 {
-		t.Fatalf("FinishRun: %d, %v", n, err)
-	}
+	a.ends(t, run.ID)
 	if n := scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run.ID); n != 3 {
 		t.Errorf("%d looks are left of a run that is over, want the last at each of three windows", n)
 	}
-	is("in the next run", had(run.SessionID, uuid.New(), time.Minute), "App: D.\none", "App: A.\ntwo")
-	is("later on", had(run.SessionID, uuid.New(), -time.Minute))
 	screen, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: all[4], SessionID: run.SessionID})
 	if err != nil || screen.Newest {
 		t.Errorf("a window of a run that is over is one of now: %+v, %v", screen, err)
@@ -572,16 +585,61 @@ func TestTheLastWindowsStayForAWhile(t *testing.T) {
 		t.Errorf("and its picture is: %v, %v", picture.Newest, err)
 	}
 
-	at := a.works(t, a.member(t, "member"), mac)
-	if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: at.ID, Screen: "App: E."}); err != nil {
-		t.Fatal(err)
-	}
+	next := a.works(t, a.person, mac)
+	now := a.sees(t, next.ID, mac, "n", "App: E.", "")
+	unsent := a.sees(t, next.ID, mac, "u", "(It was not sent along.)", "")
+	all = append(all, now, unsent)
+	theyHad(t, "in the next run", a.before(t, run.SessionID, now, time.Minute, all...), "App: D.\none|p", "App: A.\ntwo|p")
+	theyHad(t, "with none that was sent along", a.before(t, run.SessionID, unsent, time.Minute, all...))
+	theyHad(t, "later on", a.before(t, run.SessionID, now, -time.Minute, all...))
 	if n, err := a.s.ForgetLooks(t.Context(), time.Now().Add(-time.Minute)); err != nil || n != 0 {
 		t.Errorf("%d went before their time (%v)", n, err)
 	}
 	if n, err := a.s.ForgetLooks(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 3 {
 		t.Errorf("%d went once they were old (%v), want all three, and none of the run at work", n, err)
 	}
+}
+
+// The app may write a note before the window. That is the same window, and a note alone is none.
+func TestAWindowGoesByItsAppAndTitle(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "notes")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	var all []uuid.UUID
+	for i, says := range []string{"(Opened just now.)\nApp: A.\none", "App: A.\ntwo", "(Opened just now.)\nApp: B.\none", "App: C.\none", "(It was not sent along.)\n", "(Opened just now.)\nApp: C.\ntwo"} {
+		all = append(all, a.sees(t, run.ID, mac, fmt.Sprint("c", i), says, ""))
+	}
+	theyHad(t, "with C in front", a.before(t, run.SessionID, all[5], time.Minute, all...), "(Opened just now.)\nApp: B.\none|", "App: A.\ntwo|")
+	a.ends(t, run.ID)
+	left := scalar[string](t, a.s, `SELECT string_agg(split_part(screen, E'\n', 1), ', ' ORDER BY at) FROM looks WHERE run_id = $1`, run.ID)
+	if want := "App: A., (Opened just now.), (Opened just now.)"; left != want {
+		t.Errorf("%q are left, want %q", left, want)
+	}
+}
+
+// A later look without a picture says nothing of how the window looked, so the last one with a
+// picture stays beside it.
+func TestThePictureOfAWindowOutlivesALaterLookWithNone(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "pictured")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	var all []uuid.UUID
+	for i, l := range [][2]string{{"App: Photo.\none", "old"}, {"App: Photo.\ntwo", "a photo"}, {"App: Photo.\nthree", ""}, {"App: Photo.\nfour", ""}, {"App: Draw.\none", "a canvas"}} {
+		all = append(all, a.sees(t, run.ID, mac, fmt.Sprint("c", i), l[0], l[1]))
+	}
+	want := []string{"App: Photo.\nfour|", "App: Photo.\ntwo|a photo"}
+	theyHad(t, "while it works", a.before(t, run.SessionID, all[4], time.Minute, all...), want...)
+	a.ends(t, run.ID)
+	if n := scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run.ID); n != 3 {
+		t.Errorf("%d looks are left, want the last of each window and the photo", n)
+	}
+	next := a.works(t, a.person, mac)
+	now := a.sees(t, next.ID, mac, "n", "App: Draw.\ntwo", "")
+	theyHad(t, "in the next run", a.before(t, run.SessionID, now, time.Minute, append(all, now)...), want...)
 }
 
 // Whoever signs a computer out wants nothing of it left behind, whether a run was over by then or not.
@@ -594,7 +652,7 @@ func TestSigningAComputerOutDeletesItsWindows(t *testing.T) {
 	shown := func(device uuid.UUID, ends bool) uuid.UUID {
 		t.Helper()
 		run := a.works(t, a.person, device)
-		if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "the gate code is 5521"}); err != nil {
+		if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "App: Notes.\nthe gate code is 5521"}); err != nil {
 			t.Fatal(err)
 		}
 		if ends {
@@ -609,10 +667,14 @@ func TestSigningAComputerOutDeletesItsWindows(t *testing.T) {
 	}
 	over, elsewhere := shown(mac, true), shown(other, true)
 	working := shown(mac, false)
+	chat := a.chat(t, a.person).ID
+	photo, front := a.sees(t, working, mac, "c1", "App: Photo.", "p"), a.sees(t, working, mac, "c2", "App: Draw.", "")
+	theyHad(t, "signed in", a.before(t, chat, front, time.Minute, photo, front), "App: Photo.|p")
 	if left(over) != 1 || left(elsewhere) != 1 {
 		t.Fatal("nothing is kept of a run that is over")
 	}
 	exec(t, a.s, `UPDATE devices SET signed_out_at = now(), spent_key_hash = key_hash, key_hash = NULL WHERE id = $1`, mac)
+	theyHad(t, "signed out", a.before(t, chat, front, time.Minute, photo, front))
 	if left(over) != 0 || left(elsewhere) != 1 {
 		t.Errorf("%d looks are left of the computer that was signed out, and %d of the other", left(over), left(elsewhere))
 	}

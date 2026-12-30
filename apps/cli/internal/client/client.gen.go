@@ -8409,8 +8409,9 @@ type ClientInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8431,8 +8432,9 @@ type ClientInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8525,6 +8527,7 @@ type ClientInterface interface {
 	// | `scroll down`, `scroll up` | scrolls the window |
 	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 	// | `scroll down 412,300` | scrolls with the pointer there |
 	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
@@ -8643,6 +8646,7 @@ type ClientInterface interface {
 	// | `scroll down`, `scroll up` | scrolls the window |
 	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 	// | `scroll down 412,300` | scrolls with the pointer there |
 	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
@@ -12094,8 +12098,9 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12126,8 +12131,9 @@ func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, look string, co
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12230,6 +12236,7 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // | `scroll down`, `scroll up` | scrolls the window |
 // | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 // | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 // | `scroll down 412,300` | scrolls with the pointer there |
 // | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
@@ -12358,6 +12365,7 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // | `scroll down`, `scroll up` | scrolls the window |
 // | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 // | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 // | `scroll down 412,300` | scrolls with the pointer there |
 // | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
@@ -26235,8 +26243,9 @@ type ClientWithResponsesInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26257,8 +26266,9 @@ type ClientWithResponsesInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26351,6 +26361,7 @@ type ClientWithResponsesInterface interface {
 	// | `scroll down`, `scroll up` | scrolls the window |
 	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 	// | `scroll down 412,300` | scrolls with the pointer there |
 	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
@@ -26469,6 +26480,7 @@ type ClientWithResponsesInterface interface {
 	// | `scroll down`, `scroll up` | scrolls the window |
 	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 	// | `scroll down 412,300` | scrolls with the pointer there |
 	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
@@ -37523,8 +37535,9 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37551,8 +37564,9 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37651,6 +37665,7 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // | `scroll down`, `scroll up` | scrolls the window |
 // | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 // | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 // | `scroll down 412,300` | scrolls with the pointer there |
 // | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
@@ -37775,6 +37790,7 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // | `scroll down`, `scroll up` | scrolls the window |
 // | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
 // | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
 // | `scroll down 412,300` | scrolls with the pointer there |
 // | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |

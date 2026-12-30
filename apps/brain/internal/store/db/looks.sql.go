@@ -90,17 +90,20 @@ func (q *Queries) AnswerOfLook(ctx context.Context, arg AnswerOfLookParams) (Ans
 }
 
 const earlierWindows = `-- name: EarlierWindows :many
-SELECT last.id, last.screen, last.picture FROM (
-    SELECT DISTINCT ON (split_part(l.screen, E'\n', 1)) l.id, l.screen::text AS screen, l.picture, l.at
+WITH seen AS (
+    SELECT l.id, l.screen::text AS screen, l.picture, l.at, window_of(l.screen) AS win
     FROM looks l JOIN runs r ON r.id = l.run_id
-    WHERE r.session_id = $1::uuid AND l.id = ANY($2::uuid[]) AND l.screen IS NOT NULL
-      AND l.state = 'answered' AND (r.finished_at IS NULL OR l.at > $3::timestamptz)
-      AND split_part(l.screen, E'\n', 1) IS DISTINCT FROM (
-          SELECT split_part(f.screen, E'\n', 1) FROM looks f WHERE f.id = $4::uuid)
-    ORDER BY split_part(l.screen, E'\n', 1), l.at DESC
-) last
-ORDER BY last.at DESC
-LIMIT $5::int
+    JOIN devices d ON d.id = r.device_id AND d.signed_out_at IS NULL
+    WHERE r.session_id = $1::uuid AND l.id = ANY($2::uuid[])
+      AND l.state = 'answered' AND (r.finished_at IS NULL OR r.finished_at > $3::timestamptz)
+      AND window_of(l.screen) <> (SELECT window_of(f.screen) FROM looks f WHERE f.id = $4::uuid)
+), last AS (
+    SELECT seen.win, max(seen.at) AS seen_at, max(seen.at) FILTER (WHERE seen.picture IS NOT NULL) AS pictured_at
+    FROM seen GROUP BY seen.win ORDER BY max(seen.at) DESC LIMIT $5::int
+)
+SELECT seen.id, seen.screen, seen.picture FROM seen JOIN last ON last.win = seen.win
+WHERE seen.at IN (last.seen_at, last.pictured_at)
+ORDER BY seen.at DESC
 `
 
 type EarlierWindowsParams struct {
@@ -118,8 +121,9 @@ type EarlierWindowsRow struct {
 }
 
 // The last look at each of the last windows of a conversation, among those a
-// request names, but for the window that is in front now. What they hold may be
-// needed in that one.
+// request names, and the last with a picture where that is another. Not of the
+// window that is in front now, and none where that is not known: what they hold
+// may be needed in that one.
 func (q *Queries) EarlierWindows(ctx context.Context, arg EarlierWindowsParams) ([]EarlierWindowsRow, error) {
 	rows, err := q.db.Query(ctx, earlierWindows,
 		arg.SessionID,
@@ -163,11 +167,11 @@ func (q *Queries) FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string,
 
 const forgetLooks = `-- name: ForgetLooks :execrows
 DELETE FROM looks USING runs
-WHERE runs.id = looks.run_id AND runs.finished_at IS NOT NULL AND looks.at < $1::timestamptz
+WHERE runs.id = looks.run_id AND runs.finished_at < $1::timestamptz
 `
 
-// Deletes what is kept of windows for the next runs of a chat, once that is old.
-// What a run at work was shown stays for as long as it goes on.
+// Deletes what is kept of windows for the next runs of a chat, once their run is
+// over for long enough. What a run at work was shown stays for as long as it goes on.
 func (q *Queries) ForgetLooks(ctx context.Context, before time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, forgetLooks, before)
 	if err != nil {
