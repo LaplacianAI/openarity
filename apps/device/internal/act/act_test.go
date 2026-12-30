@@ -182,7 +182,7 @@ func TestAChangeAtTheQuestionIsMadeAndAskedAbout(t *testing.T) {
 		if got.Next != act.Heard || got.Text != "make it Saturday" || len(mail.Sent) != 0 {
 			t.Fatalf("%+v and %v sent, want what they said and nothing sent", got, mail.Sent)
 		}
-		w.Hears(got.Text)
+		w.Hears(act.NewSaid(got.Text, false, nil))
 		got = w.Run(t.Context(), sight.List, steps(`type "Message" "Saturday works."`, `press "Send"`), nil)
 		if want := []pretend.Reply{{To: "Priya Nair", Text: "Saturday works."}}; got.Next != act.More || !slices.Equal(mail.Sent, want) {
 			t.Errorf("%+v, sent %+v, want %+v", got, mail.Sent, want)
