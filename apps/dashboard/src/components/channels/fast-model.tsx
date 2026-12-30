@@ -82,9 +82,12 @@ function ChooseFastModel({
     },
   });
   const typed = name.trim();
+  // The model is asked first, which takes a while. Until then nothing else is
+  // saved, and the box stays: what came of it is told there.
+  const saving = save.isPending;
 
   return (
-    <Dialog open onOpenChange={(o) => (o ? undefined : onClose())}>
+    <Dialog open onOpenChange={(o) => (o || saving ? undefined : onClose())}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Fast model</DialogTitle>
@@ -131,7 +134,8 @@ function ChooseFastModel({
                 type="button"
                 variant="outline"
                 className="text-destructive"
-                loading={save.isPending && save.variables === null}
+                loading={saving && save.variables === null}
+                disabled={saving}
                 onClick={() => save.mutate(null)}
               >
                 Use none
@@ -140,13 +144,13 @@ function ChooseFastModel({
               <span />
             )}
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={!typed || typed === has}
-                loading={save.isPending && save.variables !== null}
+                disabled={saving || !typed || typed === has}
+                loading={saving && save.variables !== null}
               >
                 Save
               </Button>

@@ -23,6 +23,7 @@ func TestAModelIsAskedOnce(t *testing.T) {
 		"nobody's":     {404, `{"error":{"message":"no such model","code":"model_not_found"}}`, false, true},
 		"a bad key":    {401, `{"error":{"message":"no","code":"invalid_api_key"}}`, false, true},
 		"busy":         {429, `{"error":{"message":"later"}}`, false, false},
+		"too long":     {408, `{}`, false, false},
 		"out of order": {503, `{}`, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {

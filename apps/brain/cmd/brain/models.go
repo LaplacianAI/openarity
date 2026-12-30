@@ -38,7 +38,7 @@ func (m models) Answers(ctx context.Context, model string) error {
 		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "Answer with one word: yes"}}}},
 	})
 	var no *agent.ModelError
-	if errors.As(err, &no) && no.Status < http.StatusInternalServerError && no.Status != http.StatusTooManyRequests {
+	if errors.As(err, &no) && no.Status < http.StatusInternalServerError && no.Status != http.StatusTooManyRequests && no.Status != http.StatusRequestTimeout {
 		return channels.ModelRefused(no.Error())
 	}
 	return err

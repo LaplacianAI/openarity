@@ -487,18 +487,58 @@ describe("the fast model of the team's app", () => {
     expect(model).toHaveValue("quik");
   });
 
-  it("is taken away with Use none", async () => {
+  it("does one thing at a time while a model is asked", async () => {
+    let answers = () => {};
+    const asked = new Promise<void>((done) => {
+      answers = done;
+    });
     const seen = brain({
       ...team(["channel:write"]),
       ...BOTS,
       ...agents,
       ...listed({ ...app, fast_model: "quick-one" }),
-      "PATCH /teams/{id}/channels/{cid}": { body: { ...app, fast_model: null } },
+      "PATCH /teams/{id}/channels/{cid}": async () => {
+        await asked;
+        return { body: { ...app, fast_model: "big-one" } };
+      },
     });
     at("c1", "settings");
     await userEvent.click(await screen.findByRole("button", { name: "Change the fast model" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Use none" }));
-    await waitFor(() => expect(sent(seen, "PATCH")).toEqual({ fast_model: null }));
+    const model = await screen.findByLabelText("Model");
+    await userEvent.clear(model);
+    await userEvent.type(model, "big-one{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Use none" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.type(model, "{Enter}{Escape}");
+    expect(screen.getByRole("dialog", { name: "Fast model" })).toBeInTheDocument();
+    answers();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(seen.filter((r) => r.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("is taken away with Use none", async () => {
+    let done = () => {};
+    const saved = new Promise<void>((is) => {
+      done = is;
+    });
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...BOTS,
+      ...agents,
+      ...listed({ ...app, fast_model: "quick-one" }),
+      "PATCH /teams/{id}/channels/{cid}": async () => {
+        await saved;
+        return { body: { ...app, fast_model: null } };
+      },
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Change the fast model" }));
+    await userEvent.type(await screen.findByLabelText("Model"), "-2");
+    await userEvent.click(screen.getByRole("button", { name: "Use none" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    done();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(seen, "PATCH")).toEqual({ fast_model: null });
   });
 
   it("is read by who may not change it, and is not there for other channels", async () => {

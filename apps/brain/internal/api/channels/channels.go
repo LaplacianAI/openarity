@@ -793,7 +793,7 @@ func (h *handler) updateRows(w http.ResponseWriter, r *http.Request, row db.Chan
 		return nil
 	}
 
-	// Last, as it asks the model: nothing else of the edit is refused after it.
+	// Last of the checks, as it asks the model.
 	fast, ok := h.fastModelOK(w, r, row, req.FastModel)
 	if !ok {
 		return nil

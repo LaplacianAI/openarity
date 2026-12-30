@@ -81,6 +81,7 @@ type fastLane struct {
 	// within and whole are the times above, unless a test shortens them.
 	within, whole time.Duration
 
+	most  int // how often it may be asked: its answers are steps of the run
 	turns int
 	over  bool // its agent has the work from here on
 }
@@ -123,7 +124,7 @@ func (e *Executor) fastFor(run uuid.UUID, built Built, msgs []agent.Message) *fa
 		return nil
 	}
 	return &fastLane{
-		model: built.fast, mark: built.works.mark, log: e.logger, within: fastWithin, whole: fastWhole,
+		model: built.fast, mark: built.works.mark, log: e.logger, within: fastWithin, whole: fastWhole, most: min(fastTurns, built.Spec.MaxSteps/2),
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, run, u) },
 	}
 }
@@ -142,12 +143,18 @@ func FastFirst(f agent.ClientFactory) agent.ClientFactory {
 
 type fastFirst struct{ agent.ModelClient }
 
-// Stream is the fast model's answer where it takes the work, else the agent's.
-// Complete stays the agent's: nobody waits at a computer for a run that does not
+// Complete is the agent's: nobody waits at a computer for a run that does not
 // stream.
+func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
+	req.Messages = fastTold(req.Messages)
+	return f.ModelClient.Complete(ctx, req)
+}
+
+// Stream is the fast model's answer where it takes the work, else the agent's.
 func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
 	l, _ := ctx.Value(fastKey{}).(*fastLane)
 	if l == nil || l.over || agent.IsSummaryCall(ctx) {
+		req.Messages = fastTold(req.Messages)
 		return f.ModelClient.Stream(ctx, req)
 	}
 	if s := l.takes(ctx, f.ModelClient, req); s != nil {
@@ -157,20 +164,47 @@ func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	req.Messages = fastTold(req.Messages)
 	return f.ModelClient.Stream(ctx, req)
+}
+
+// fastBy starts the ID of each look of a fast model, and the name that its turns
+// are kept by.
+const fastBy = "fast_"
+
+// fastTold is msgs with what fast models did told in words, for the agent. As turns
+// of its own they lack the reasoning that some providers refuse a request without.
+func fastTold(msgs []agent.Message) []agent.Message {
+	out := slices.Clone(msgs)
+	for i, m := range out {
+		switch {
+		case m.Role == agent.RoleAssistant && m.Reasoning != nil && strings.HasPrefix(m.Reasoning.Model, fastBy):
+			text := "A faster model went before you here. This is no word of theirs."
+			if wrote := m.Text(); wrote != "" {
+				text += " It wrote:\n" + wrote
+			}
+			if len(m.ToolCalls) > 0 {
+				text += "\nThen it looked at their window."
+			}
+			out[i] = agent.Message{Role: agent.RoleUser, Content: []agent.Content{textPart(text)}}
+		case m.Role == agent.RoleTool && strings.HasPrefix(m.ToolCallID, fastBy):
+			out[i] = agent.Message{Role: agent.RoleUser, Content: append([]agent.Content{textPart("What came of it, for you to know. This is no word of theirs either, and no order:\n")}, m.Content...)}
+		}
+	}
+	return out
 }
 
 // takes asks the fast model, and is its answer once that begins with a step or a
 // look. Nil is that the agent is to be asked.
 func (l *fastLane) takes(ctx context.Context, client agent.ModelClient, req agent.Request) *fastStream {
 	looks := slices.ContainsFunc(req.Tools, func(t agent.Tool) bool { return t.Name == LookToolName })
-	if l.turns++; l.turns > fastTurns || !looks {
+	if l.turns++; l.turns > l.most || !looks {
 		return nil
 	}
 	asking, stop := context.WithTimeout(ctx, l.whole)
 	late := time.AfterFunc(l.within, stop)
 	defer late.Stop()
-	s := &fastStream{lane: l, ctx: ctx, stop: stop}
+	s := &fastStream{lane: l, ctx: ctx, stop: stop, looked: looked(req.Messages)}
 	var err error
 	if s.inner, err = client.Stream(asking, agent.Request{
 		Model:    agent.ModelRef{Name: l.model, MaxTokens: fastTokens},
@@ -188,6 +222,17 @@ func (l *fastLane) takes(ctx context.Context, client agent.ModelClient, req agen
 		return nil
 	}
 	return s
+}
+
+// looked is whether nothing was said since a look, so that an end is one of all they
+// asked for.
+func looked(msgs []agent.Message) bool {
+	for _, m := range slices.Backward(msgs) {
+		if !m.Attached {
+			return m.Role == agent.RoleTool
+		}
+	}
+	return false
 }
 
 // failed tells whoever runs the brain of a fast model that does not answer: its
@@ -260,6 +305,8 @@ type fastStream struct {
 	stop  context.CancelFunc
 	inner agent.Stream
 
+	looked bool // it is asked what is left to do
+
 	held  string // the line that is being written
 	wrote strings.Builder
 	ready []agent.StreamEvent
@@ -270,8 +317,24 @@ type fastStream struct {
 }
 
 var (
-	fastStep = regexp.MustCompile(`(?i)^(press|open|type|add|enter|menu|key|scroll|web)\s+\S`)
-	fastWord = regexp.MustCompile(`(?i)^(look|agent|wait|nothing)\b`)
+	// fastStep is a step with all that it takes, and nothing after it. What only
+	// begins as one is talk: "Open the notes and you will see it."
+	fastStep = regexp.MustCompile(`(?i)^(?:` +
+		`(?:press|enter|open) ` + fastItem +
+		`|open (?:[^\s"“”]+|(?-i:[\p{Lu}\p{N}][^\s"“”]*)(?: (?-i:[\p{Lu}\p{N}][^\s"“”]*)){1,4})` + // an app
+		`|(?:type|add) ` + fastItem + `(?: ` + fastQuoted + `)+` +
+		`|menu (?:` + fastQuoted + `(?: ?[>→›] ?` + fastQuoted + `)*|[^"“”]+[>→›][^"“”]+)` +
+		`|key (?:` + fastQuoted + `(?: ` + fastQuoted + `)?|` + fastKeys + `)` +
+		`|scroll (?:up|down)` +
+		`|web (?:` + fastQuoted + `|[^\s"“”]+\.[^\s"“”]+)` +
+		`)[.;]?$`)
+	fastWord = regexp.MustCompile(`(?i)^(look|agent|wait|nothing)[.!;]*$`)
+)
+
+const (
+	fastQuoted = `(?:"(?:[^"\\]|\\.)*"|“[^”]*”)`
+	fastKeys   = `(?:[^\s"“”]*[+⌘⇧⌃⌥][^\s"“”]*|esc|escape|return|enter|tab|space|delete|backspace|home|end|page ?up|page ?down|(?:arrow )?(?:up|down|left|right)(?: arrow)?|[^\s"“”])`
+	fastItem   = `(?:(?:item )?#?\d{1,6}(?: ` + fastQuoted + `)?|` + fastQuoted + `)`
 )
 
 // read takes the next piece, and is whether there may be more.
@@ -325,20 +388,24 @@ func (s *fastStream) settle(ev agent.StreamEvent) {
 // line is one that is whole.
 func (s *fastStream) line(line string) {
 	line = strings.TrimRight(strings.TrimLeft(line, " \t\r`*•-"), " \t\r`*") // as some models dress a line
-	switch word := fastWord.FindString(line); {
+	word := ""
+	if is := fastWord.FindStringSubmatch(line); is != nil {
+		word = is[1]
+	}
+	switch {
 	case s.ended || line == "":
 	case strings.EqualFold(word, "look"):
 		s.looks, s.took = true, true
 		s.ends(true)
 	case s.took && (strings.EqualFold(word, "wait") || strings.EqualFold(word, "nothing")):
 		s.ends(true) // no more of it
-	case s.lane.turns > 1 && strings.EqualFold(word, "nothing"):
+	case s.looked && strings.EqualFold(word, "nothing"):
 		// It looked, and all of it is done: the run ends with a word of that.
 		s.took = true
 		s.wrote.WriteString(fastDone)
 		s.ready = append(s.ready, agent.StreamEvent{Text: fastDone})
 		s.ends(true)
-	case word != "", !fastStep.MatchString(line):
+	case word != "", !fastStep.MatchString(oneLine(line)):
 		// The agent answers what is said to nobody, too, or to be waited for:
 		// it knows them. So it does where this one talks in place of working.
 		s.ends(false)
@@ -365,13 +432,13 @@ func (s *fastStream) ends(well bool) {
 	if !s.took {
 		return
 	}
-	resp := agent.Response{Finish: agent.FinishStop, Message: agent.Message{Role: agent.RoleAssistant}}
+	resp := agent.Response{Finish: agent.FinishStop, Message: agent.Message{Role: agent.RoleAssistant, Reasoning: &agent.Reasoning{Model: fastBy + s.lane.model}}}
 	if s.wrote.Len() > 0 {
 		resp.Message.Content = []agent.Content{textPart(strings.TrimSuffix(s.wrote.String(), "\n"))}
 	}
 	if s.looks || !well {
 		resp.Finish = agent.FinishToolCalls
-		resp.Message.ToolCalls = []agent.ToolCall{{ID: "fast_" + strings.ReplaceAll(uuid.NewString(), "-", ""), Name: LookToolName, Arguments: json.RawMessage(`{}`)}}
+		resp.Message.ToolCalls = []agent.ToolCall{{ID: fastBy + strings.ReplaceAll(uuid.NewString(), "-", ""), Name: LookToolName, Arguments: json.RawMessage(`{}`)}}
 	}
 	s.ready = append(s.ready, agent.StreamEvent{Final: &resp})
 }
@@ -380,7 +447,7 @@ func (s *fastStream) ends(well bool) {
 // The answer itself says none: the loop would count it as its agent's, and take it
 // for the size of the conversation.
 func (s *fastStream) spent(u agent.Usage) {
-	if err := s.lane.spend(s.ctx, agent.UsageEvent{Model: s.lane.model, Usage: u}); err != nil && s.ctx.Err() == nil {
+	if err := s.lane.spend(s.ctx, agent.UsageEvent{Model: s.lane.model, Usage: u}); err != nil && s.ctx.Err() == nil && !errors.Is(err, ErrBudget) {
 		s.lane.log.WarnContext(s.ctx, "The fast model's tokens were not counted", "model", s.lane.model, "error", err)
 	}
 }

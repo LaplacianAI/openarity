@@ -27,9 +27,11 @@ type pieces struct {
 	refuse error
 	asked  []agent.Request
 	agents []agent.Request
+	whole  []agent.Request
 }
 
-func (p *pieces) Complete(context.Context, agent.Request) (agent.Response, error) {
+func (p *pieces) Complete(_ context.Context, req agent.Request) (agent.Response, error) {
+	p.whole = append(p.whole, req)
 	return agent.Response{}, errors.New("nobody asks it so")
 }
 
@@ -105,6 +107,10 @@ func TestWhatAFastModelTakes(t *testing.T) {
 		"nothing":                    {0, []string{"nothing"}, "stop", nil, "the agent", false, true, true},
 		"half a sentence":            {0, []string{"wait\n"}, "stop", nil, "the agent", false, true, true},
 		"talk":                       {0, []string{"Sure, I will press 1\n", "press 1\n"}, "stop", nil, "the agent", false, true, true},
+		"talk of nothing":            {0, []string{"Nothing happened, the button is missing.\n"}, "stop", nil, "the agent", false, true, true},
+		"talk of a look":             {0, []string{"Look, I can't find that button.\n"}, "stop", nil, "the agent", false, true, true},
+		"talk that begins as a step": {0, []string{"press 1\nOpen the Notes app and you will see it."}, "stop", nil, "k7> press 1", true, true, true},
+		"half a name":                {0, []string{"press 1\npress \"Pay"}, "stop", nil, "k7> press 1", true, true, true},
 		"no words at all":            {0, nil, "stop", nil, "the agent", false, true, true},
 		"cut off in its last line":   {0, []string{"press 1\npress 1"}, "length", nil, "k7> press 1", true, true, true},
 		"broken off in a line":       {0, []string{"press 1\npress 1"}, "", nil, "k7> press 1", true, true, false},
@@ -119,7 +125,7 @@ func TestWhatAFastModelTakes(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				p := &pieces{each: c.each, writes: c.writes, finish: c.finish, refuse: c.refuse}
 				var spent []agent.UsageEvent
-				l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: fastWithin, whole: fastWhole, spend: func(_ context.Context, u agent.UsageEvent) error {
+				l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: fastWithin, whole: fastWhole, most: fastTurns, spend: func(_ context.Context, u agent.UsageEvent) error {
 					spent = append(spent, u)
 					return nil
 				}}
@@ -181,7 +187,7 @@ func reads(t *testing.T, client agent.ModelClient, ctx context.Context, req agen
 func TestWhatAFastModelReads(t *testing.T) {
 	t.Parallel()
 	p := &pieces{writes: []string{"press 1"}, finish: "stop"}
-	l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, spend: func(context.Context, agent.UsageEvent) error { return nil }}
+	l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, spend: func(context.Context, agent.UsageEvent) error { return nil }}
 	client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
 	picture := agent.Content{Type: agent.ContentImage, Blob: &agent.Blob{Ref: pictureRef + "p1"}}
 	old := said("Open Priya")
@@ -220,6 +226,106 @@ func TestWhatAFastModelReads(t *testing.T) {
 	}
 }
 
+// Whatever a model writes that is one of the steps it was told of goes out, and no talk.
+func TestWhatIsAStepOfAFastModel(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{
+		`press "Next"`, `press 8`, `press #12`, `press 12 "Send"`, `Press “Send”.`, `open "Garden plan.pdf"`, `open 6`, `open Calculator`, `open Google Chrome`,
+		`type "Message to Karthikeyan" "Yes, one o'clock works"`, `type "To" "Dana, \"D\""`, `type "Note" "one\ntwo"`, `type 7 "was" "is"`, `add "Bio" " I also like cricket."`,
+		`enter "Search"`, `menu "View > Zoom in"`, `menu "View" > "Zoom In"`, `menu View > Zoom In`, `key "cmd+t"`, `key cmd+t`, `key esc`, `key down arrow`, `key "esc" "close it"`,
+		`scroll down`, `web "https://example.com/a"`, `web example.com`, `type  "City"   "Salem"`,
+	} {
+		if !fastStep.MatchString(oneLine(step)) {
+			t.Errorf("%s is no step", step)
+		}
+	}
+	for _, talk := range []string{
+		`Open the Notes app and you will see it.`, `press "Send" and she has it`, `Press Send`, `type "City"`, `type "He said ""yes"""`, `Type your name first`, `open "Notes`, `Key points of the page`, `Key points`,
+		`Scroll down to see more`, `Web design`, `menu "View`, `Menu is closed`, `add it`, `Enter the city`, `press`, `click "Send"`,
+	} {
+		if fastStep.MatchString(oneLine(talk)) {
+			t.Errorf("%s is a step", talk)
+		}
+	}
+}
+
+// What the fast model did is told to the agent in words. A turn that some other model wrote
+// lacks its reasoning, and DeepSeek refuses those once a request has tools.
+func TestAnAgentIsToldWhatAFastModelDid(t *testing.T) {
+	t.Parallel()
+	p := &pieces{writes: []string{"press 1\nlook"}, finish: "stop"}
+	client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+	ctx := withFast(t.Context(), &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, spend: func(context.Context, agent.UsageEvent) error { return nil }})
+	req := agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: []agent.Message{said("Press it")}}
+	_, looks := reads(t, client, ctx, req)
+	req.Messages = append(req.Messages, looks.Message, agent.Message{Role: agent.RoleTool, ToolCallID: looks.Message.ToolCalls[0].ID, Content: []agent.Content{textPart("Done: Pressed")}})
+	p.writes = []string{"agent"} // which goes on in the same run
+	reads(t, client, withFast(t.Context(), &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, spend: func(context.Context, agent.UsageEvent) error { return nil }}), req)
+	if len(p.agents) != 1 || slices.ContainsFunc(p.agents[0].Messages, func(m agent.Message) bool { return m.Role != agent.RoleUser }) {
+		t.Errorf("the agent goes on from %+v", p.agents)
+	}
+	p.agents, p.writes = nil, []string{"nothing"}
+	_, done := reads(t, client, ctx, req)
+	its := agent.Message{Role: agent.RoleAssistant, Content: []agent.Content{textPart("Mine.")}, ToolCalls: []agent.ToolCall{{ID: "c", Name: LookToolName}}, Reasoning: &agent.Reasoning{Model: agentName}}
+	req.Messages = append(req.Messages, done.Message, said("And now?"), its, agent.Message{Role: agent.RoleTool, ToolCallID: "c", Content: []agent.Content{textPart("Seen")}})
+	kept := slices.Clone(req.Messages)
+
+	reads(t, client, t.Context(), req) // a later run, with no fast model
+	got := p.agents[0].Messages
+	if len(p.agents) != 1 || len(got) != len(kept) {
+		t.Fatalf("the agent reads %+v", got)
+	}
+	for i, want := range []string{"Press it", "k7> press 1", "Done: Pressed", fastDone, "And now?", "Mine.", "Seen"} {
+		if text := got[i].Text(); !strings.Contains(text, want) || (i > 0 && i < 4) != strings.Contains(text, "no word of theirs") {
+			t.Errorf("message %d is %q, want %q in it", i, text, want)
+		}
+		if theirs := i == 5; theirs != (got[i].Role == agent.RoleAssistant) || theirs != (len(got[i].ToolCalls) > 0) || (i == 6) != (got[i].Role == agent.RoleTool) {
+			t.Errorf("message %d is %+v", i, got[i])
+		}
+	}
+	if kept[1].Role != agent.RoleAssistant || req.Messages[1].Role != agent.RoleAssistant || req.Messages[2].Role != agent.RoleTool {
+		t.Error("what is kept of the run was changed")
+	}
+	if _, err := client.Complete(t.Context(), req); err == nil || p.whole[0].Messages[1].Role != agent.RoleUser {
+		t.Error("a request that does not stream has its turns as the agent's")
+	}
+}
+
+// They said more since it looked, or it did not look at all: that nothing is to do is then for
+// the agent to see, which may know better.
+func TestNothingIsAnEndOnlyAfterALook(t *testing.T) {
+	t.Parallel()
+	look := []agent.Message{{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: "c", Name: LookToolName}}}, {Role: agent.RoleTool, ToolCallID: "c", Content: []agent.Content{textPart("Done")}}}
+	window := agent.Message{Role: agent.RoleUser, Attached: true, Content: []agent.Content{textPart("the window")}}
+	for name, c := range map[string]struct {
+		msgs []agent.Message
+		want string
+	}{
+		"it looked":           {append([]agent.Message{said("Press it")}, look...), fastDone},
+		"with the window":     {append(append([]agent.Message{said("Press it")}, look...), window), fastDone},
+		"they said more":      {append(append([]agent.Message{said("Press it")}, look...), window, agent.Message{Role: agent.RoleUser, Content: []agent.Content{textPart("and thanks")}}), "the agent"},
+		"it is the first one": {[]agent.Message{said("Press it")}, "the agent"},
+	} {
+		p := &pieces{writes: []string{"nothing"}, finish: "stop"}
+		l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, turns: 1, spend: func(context.Context, agent.UsageEvent) error { return nil }}
+		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+		if text, _ := reads(t, client, withFast(t.Context(), l), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: c.msgs}); text != c.want {
+			t.Errorf("%s: it says %q, want %q", name, text, c.want)
+		}
+	}
+}
+
+// Its answers are steps of the run: it leaves its agent at least half of them.
+func TestAFastModelLeavesStepsForItsAgent(t *testing.T) {
+	t.Parallel()
+	for steps, want := range map[int]int{40: fastTurns, 6: 3, 3: 1, 1: 0} {
+		built := Built{fast: fastName, works: &computer{mark: "k7>"}, Spec: agent.Spec{MaxSteps: steps}}
+		if l := (&Executor{}).fastFor(uuid.New(), built, []agent.Message{said("Press it")}); l.most != want {
+			t.Errorf("of %d steps it may take %d, want %d", steps, l.most, want)
+		}
+	}
+}
+
 // Once it looked and nothing is left to do, the run is over, and says so. It is no
 // reason to wake the agent. To wait then is: something was not said to its end.
 func TestAFastModelComesToAnEndByItself(t *testing.T) {
@@ -229,12 +335,13 @@ func TestAFastModelComesToAnEndByItself(t *testing.T) {
 		agents int
 	}{"nothing": {fastDone, 0}, "wait": {"the agent", 1}} {
 		p := &pieces{writes: []string{"press 1\nlook"}, finish: "stop"}
-		l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, spend: func(context.Context, agent.UsageEvent) error { return nil }}
+		l := &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, spend: func(context.Context, agent.UsageEvent) error { return nil }}
 		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
 		req := agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: []agent.Message{said("Press it")}}
 		ctx := withFast(t.Context(), l)
 		reads(t, client, ctx, req)
 		p.writes = []string{word}
+		req.Messages = append(req.Messages, agent.Message{Role: agent.RoleTool, ToolCallID: "c", Content: []agent.Content{textPart("Done: Pressed")}})
 		text, final := reads(t, client, ctx, req)
 		if text != c.text || final.Message.Text() != c.text || len(final.Message.ToolCalls) != 0 || len(p.agents) != c.agents {
 			t.Errorf("%s: it says %q, keeps %+v, and its agent was asked %d times", word, text, final, len(p.agents))
@@ -247,7 +354,7 @@ func TestAFastModelComesToAnEndByItself(t *testing.T) {
 func TestWhenNoFastModelIsAsked(t *testing.T) {
 	t.Parallel()
 	lane := func() *fastLane {
-		return &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, spend: func(context.Context, agent.UsageEvent) error { return nil }}
+		return &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, spend: func(context.Context, agent.UsageEvent) error { return nil }}
 	}
 	for name, c := range map[string]struct {
 		lane  *fastLane
@@ -349,13 +456,13 @@ func TestWhichRunsHaveAFastModel(t *testing.T) {
 		msgs  []agent.Message
 		want  bool
 	}{
-		"one with a window":          {Built{fast: fastName, works: works}, with(screenRef + "w"), true},
-		"with a picture of it too":   {Built{fast: fastName, works: works}, with(screenRef+"w", pictureRef+"p"), true},
-		"no window with these words": {Built{fast: fastName, works: works}, with(), false},
-		"a file beside it":           {Built{fast: fastName, works: works}, with(screenRef+"w", attachmentRef+"f"), false},
-		"no fast model":              {Built{works: works}, with(screenRef + "w"), false},
+		"one with a window":          {Built{fast: fastName, works: works, Spec: agent.Spec{MaxSteps: 40}}, with(screenRef + "w"), true},
+		"with a picture of it too":   {Built{fast: fastName, works: works, Spec: agent.Spec{MaxSteps: 40}}, with(screenRef+"w", pictureRef+"p"), true},
+		"no window with these words": {Built{fast: fastName, works: works, Spec: agent.Spec{MaxSteps: 40}}, with(), false},
+		"a file beside it":           {Built{fast: fastName, works: works, Spec: agent.Spec{MaxSteps: 40}}, with(screenRef+"w", attachmentRef+"f"), false},
+		"no fast model":              {Built{works: works, Spec: agent.Spec{MaxSteps: 40}}, with(screenRef + "w"), false},
 		"on no computer":             {Built{fast: fastName}, with(screenRef + "w"), false},
-		"nothing said":               {Built{fast: fastName, works: works}, nil, false},
+		"nothing said":               {Built{fast: fastName, works: works, Spec: agent.Spec{MaxSteps: 40}}, nil, false},
 	} {
 		if l := (&Executor{}).fastFor(uuid.New(), c.built, c.msgs); (l != nil) != c.want || l != nil && (l.model != fastName || l.mark != "k7>") {
 			t.Errorf("%s: %+v, want one %v", name, l, c.want)
