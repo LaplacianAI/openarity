@@ -34,7 +34,7 @@ const wakesIn = 4 * time.Second
 
 // never are the apps that are not touched, by the name macOS has for them, which
 // no language changes: what holds passwords, and the system's own settings.
-var never = regexp.MustCompile(`(?i)^(?:com\.apple\.(?:passwords|keychainaccess|systempreferences|systemsettings.*|securityagent|authenticationservices.*|loginwindow)|com\.(?:1password|agilebits)\..*|com\.bitwarden\..*|com\.lastpass\..*|com\.dashlane\..*|org\.keepassxc\..*|me\.proton\.pass.*|in\.sinew\.enpass.*|com\.callpod\.keeper.*|com\.nordpass\..*|com\.markmcguill\.strongbox.*|com\.hicknhacksoftware\.macpass|net\.antelle\.keeweb|com\.outercorner\..*|com\.siber\.roboform.*|pw\.buttercup\..*)$`)
+var never = regexp.MustCompile(`(?i)^(?:com\.apple\.(?:passwords|keychainaccess|systempreferences|systemsettings.*|securityagent|authenticationservices.*|localauthentication.*|coreauth.*|loginwindow)|com\.(?:1password|agilebits)\..*|com\.bitwarden\..*|com\.lastpass\..*|com\.dashlane\..*|org\.keepassxc\..*|me\.proton\.pass.*|in\.sinew\.enpass.*|com\.callpod\.keeper.*|com\.nordpass\..*|com\.markmcguill\.strongbox.*|com\.hicknhacksoftware\.macpass|net\.antelle\.keeweb|com\.outercorner\..*|com\.siber\.roboform.*|pw\.buttercup\..*)$`)
 
 // ours is this app. An agent that could press in it could say yes to itself.
 const ours = "io.github.laplacianai.openarity"

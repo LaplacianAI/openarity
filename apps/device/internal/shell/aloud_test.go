@@ -401,7 +401,7 @@ func TestAnAnswerByItsOwnWords(t *testing.T) {
 	a := readsOut(t, s, m, v, nil)
 	m.says("ask me |2000")
 	v.until(t, "en-IN: Would you like the morning or the afternoon?…")
-	m.says("would you like the morning or the |2000") // its first words may be an answer yet
+	m.says("would you like the morning or the |3000") // its first words may be an answer yet
 	a.until("nobody talks", func(now Shows) bool { return !talks(now) })
 	if !a.reads.On() {
 		t.Error("an echo of the question ends it")

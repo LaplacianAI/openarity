@@ -369,7 +369,7 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 		}
 	}
 	for id, want := range map[string]bool{
-		"com.apple.UserNotificationCenter": true, "com.apple.SecurityAgent": false, "com.apple.loginwindow": false, "com.example.launcher": false, "": false,
+		"com.apple.UserNotificationCenter": true, "com.apple.SecurityAgent": false, "com.apple.LocalAuthentication.UIAgent": false, "com.apple.loginwindow": false, "com.example.launcher": false, "": false,
 	} {
 		if hands.Passes(id) != want {
 			t.Errorf("%q in front is passed over: %v", id, !want)

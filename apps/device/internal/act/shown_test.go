@@ -25,6 +25,13 @@ func hinted(says, hint string) screen.Item {
 	return it
 }
 
+// beside is a word of a line, so far from its left.
+func beside(says string, x float64) screen.Item {
+	it := text(0, says)
+	it.X, it.Y, it.W = x, 300, 30
+	return it
+}
+
 // calm is a judge who finds one thing risky, and no pictures.
 type calm struct{}
 
@@ -50,6 +57,8 @@ func TestPlainWordsArePressed(t *testing.T) {
 		"a plain word":              {`press "Continue"`, "Continue", "Press “Continue”", ""},
 		"what its hint makes of it": {`press "Lakeside"`, "Lakeside", "Press “Lakeside”", ""},
 		"what its words are":        {`press "account"`, "", "", "“account” is only a part of “Delete account”"},
+		"a word of a line":          {`press "now"`, "now", "Press “now”", ""},
+		"what is in a group":        {`press "Card"`, "Card", "Press “Card”", ""},
 		"one of two alike":          {`press "Open"`, "", "", "“Open” stands there 2 times: look with picture, and click the one you mean"},
 		"what holds a button":       {`press "Your plan"`, "", "", "“Your plan” is not on the screen"},
 		"a field gets the cursor":   {`press "Name"`, "Name", "", ""},
@@ -62,7 +71,7 @@ func TestPlainWordsArePressed(t *testing.T) {
 				app := window(act.App{Name: "Chats", Kind: act.Browser}, "Chats", func() []screen.Item {
 					moves := text(0, "Now open")
 					moves.Y = at
-					return []screen.Item{text(0, "Lake House Trip"), text(0, "Lake Cleaners"), text(0, "Delete chat"), text(0, "Got it,"), text(0, "pay now"), hinted("Lakeside", "Delete all"), hinted("Delete account", "Opens settings"), hinted("Cabin", "Blorp it"), text(0, "Continue"), text(0, "Open"), text(0, "Open"), text(0, "Your plan"), item(12, screen.Button, "End plan"), item(0, screen.Button, "Mute"), field(screen.Field, "Name", ""), moves}
+					return []screen.Item{text(0, "Lake House Trip"), text(0, "Lake Cleaners"), text(0, "Delete chat"), text(0, "Got it,"), text(0, "pay now"), hinted("Lakeside", "Delete all"), hinted("Delete account", "Opens settings"), hinted("Cabin", "Blorp it"), text(0, "Continue"), text(0, "Open"), text(0, "Open"), text(0, "Your plan"), item(12, screen.Button, "End plan"), beside("Pay", 0), beside("now", 34), beside("Later", 200), item(0, screen.Group, "Card"), text(17, "Delete photo"), item(0, screen.Button, "Mute"), field(screen.Field, "Name", ""), moves}
 				})
 				app.Press = func(it screen.Item) { pressed, at = it.Label(), at+50 }
 				who := &person{}
@@ -221,4 +230,17 @@ func TestTheNamesForAnEar(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, "it is told", got, []string{"Priya Nair", "Room 12", "Sender"})
+}
+
+// What sends may be a sign whose hint alone says so. The question then has the message and who gets it.
+func TestASignThatSendsIsAskedAboutWithItsMessage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app := window(act.App{Name: "Chats"}, "Chats", func() []screen.Item {
+			return []screen.Item{field(screen.Field, "To", "Dana"), field(screen.Document, "Message", "Fine."), hinted("➤➤➤", "Send")}
+		})
+		who := &person{}
+		run(t, pretend.New(app), who, calm{}, app.App, "tell Dana", `press "➤➤➤"`)
+		equal(t, "asked", who.asked, []string{"“Fine.” Send it to Dana?"})
+	})
 }

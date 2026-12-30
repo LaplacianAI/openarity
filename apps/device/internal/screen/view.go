@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"hash/maphash"
 	"iter"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,6 +93,25 @@ type Item struct {
 	known known
 	// With are the texts after it that make up the name it was found by (Shown).
 	With []Item
+	// Near is what is shown in it, or beside it as if it were one with it (Shown): a click on it may
+	// do what these say.
+	Near []string
+}
+
+// Words are all that an item goes by, each once: what it is called and shows, its hint, and that of
+// what is one with it.
+func (t Item) Words() []string {
+	all := append([]string{t.Label(), t.Says(), t.Name, t.Hint}, t.Near...)
+	for _, p := range t.With {
+		all = append(all, p.Says(), p.Name, p.Hint)
+	}
+	var out []string
+	for _, s := range all {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // Label is what a person would call it.
@@ -516,12 +536,45 @@ func (v View) Shown(called string) ([]Item, Fit) {
 		for _, j := range parts[i] {
 			out[at].With = append(out[at].With, v[j])
 		}
+		out[at].Near = v.near(i)
 	}
 	return out, best
 }
 
 // apart is how many texts side by side may be one name.
 const apart = 8
+
+// near is what a click on an item that only shows something may be about beside its own words: what
+// is shown in it, and what goes on in the same line, as "Pay" and "now" set apart.
+func (v View) near(i int) (out []string) {
+	for j := range v {
+		if j != i && v.Inside(j, i) && v[j].Says() != "" {
+			out = append(out, v[j].Says())
+		}
+	}
+	if v[i].Kind != Text {
+		return out
+	}
+	const gap = 12 // points between two words
+	joins := func(a, b Item) bool {
+		return a.Kind == Text && b.Kind == Text && a.Parent == b.Parent && math.Abs(a.Y-b.Y) < 4 && b.X >= a.X+a.W-2 && b.X <= a.X+a.W+gap
+	}
+	from, to := i, i
+	for from > 0 && joins(v[from-1], v[from]) {
+		from--
+	}
+	for to+1 < len(v) && joins(v[to], v[to+1]) {
+		to++
+	}
+	if from == to {
+		return out
+	}
+	var line []string
+	for _, t := range v[from : to+1] {
+		line = append(line, t.Says())
+	}
+	return append(out, strings.Join(line, " "))
+}
 
 // together is whether a text and those that come after it in its block are a name.
 func (v View) together(i int, n name) (Fit, []int) {

@@ -135,6 +135,14 @@ func sending(name string) way {
 // this name.
 func handsOver(name string) bool { return sending(name) != none || gives.MatchString(name) }
 
+// calls is all that a deed may be called by: of what only shows something that is each of its words.
+func calls(t screen.Item) []string {
+	if t.Kind.Shows() {
+		return t.Words()
+	}
+	return []string{t.Label()}
+}
+
 // listed is whether a name is that of an item of a list, which only opens: who
 // or what it is, and somewhere after it when. "Dana Kim, Lunch?, 11:10" is one,
 // "Erase everything, today" is not. A button takes more than that (entry).
@@ -183,14 +191,7 @@ func pressing(t screen.Item, said string) rule {
 	}
 	// Pressing it does what pressing a button does.
 	r := free
-	all := []string{t.Label(), t.Value, t.Name, t.Hint}
-	for _, p := range t.With {
-		all = append(all, p.Value, p.Name, p.Hint)
-	}
-	for _, s := range all {
-		if s == "" {
-			continue
-		}
+	for _, s := range t.Words() {
 		switch judged(screen.Item{Kind: screen.Button, Name: s}, said) {
 		case ask:
 			return ask
