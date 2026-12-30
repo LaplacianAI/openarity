@@ -55,15 +55,21 @@ func (s *Shell) stopsBehind(id string) {
 }
 
 // toolName is the name of a tool as words: "Gmail search messages" for
-// "gmail_search_messages", and "Search my files" for "searchMyFiles".
+// "gmail_search_messages", and "Get PDF report" for "getPDFReport".
 func toolName(tool string) string {
 	var out strings.Builder
-	was := ' '
-	for _, r := range Tame(tool) {
+	was, all := ' ', []rune(Tame(tool)+"  ")
+	for i, r := range all[:len(all)-2] {
+		next := all[i+1]
+		if next == 's' && unicode.IsUpper(was) && !unicode.IsLower(all[i+2]) {
+			next = 'S' // several of what the letters stand for: "getURLs"
+		}
 		switch {
 		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
 			out.WriteByte(' ')
-		case unicode.IsUpper(r) && (unicode.IsLower(was) || unicode.IsDigit(was)):
+		case unicode.IsUpper(r) && unicode.IsUpper(next) && (unicode.IsLower(was) || unicode.IsDigit(was)):
+			out.WriteString(" " + string(r)) // letters that stand for words
+		case unicode.IsUpper(r) && (unicode.IsLower(was) || unicode.IsDigit(was) || unicode.IsUpper(was) && unicode.IsLower(next)):
 			out.WriteString(" " + string(unicode.ToLower(r)))
 		default:
 			out.WriteRune(r)

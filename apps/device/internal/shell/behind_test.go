@@ -121,10 +121,31 @@ func TestNothingIsBehindARunThatIsOver(t *testing.T) {
 func TestAToolIsNamedInWords(t *testing.T) {
 	t.Parallel()
 	for tool, want := range map[string]string{
-		"gmail_search_messages": "Gmail search messages", "searchMyFiles": "Search my files", "web-search": "Web search", "HTTP2 get": "HTTP2 get", "\u202e": "A tool", "": "A tool",
+		"gmail_search_messages": "Gmail search messages", "searchMyFiles": "Search my files", "web-search": "Web search", "HTTP2 get": "HTTP2 get", "getPDFReport": "Get PDF report", "getURL": "Get URL", "getURLs": "Get URLs", "listIDsOfTeam": "List IDs of team", "getUserSettings": "Get user settings", "HTTPServer": "HTTP server", "getUserID": "Get user ID", "planB": "Plan b", "\u202e": "A tool", "": "A tool",
 	} {
 		if got := toolName(tool); got != want || strings.Contains(got, "  ") {
 			t.Errorf("%q is named %q, want %q", tool, got, want)
 		}
 	}
+}
+
+// An answer that comes at once is on show and read out, also where another agent said its last
+// words before.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerIsNotTakenForAnothers(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := starts(t, s, nil)
+	s.change(func() {
+		s.put("r8", stream.TextMessageChunk{MessageID: "1", Delta: "Done."})
+		s.put("r9", stream.RunFinished{Status: stream.StatusSucceeded, Output: "I moved the meeting.\n\nDone."})
+		s.put("r8", stream.RunFinished{Status: stream.StatusSucceeded, Output: "I look.\n\nDone."})
+		s.put("r7", stream.Said{Agent: "Eve", Text: "That was all."})
+	})
+	now := a.until("all of it is there", says("That was all."))
+	var texts []string
+	for _, e := range now.Talk {
+		texts = append(texts, e.Text)
+	}
+	equal(t, "it shows", texts, []string{"Done.", "I moved the meeting.\n\nDone.", "That was all."})
 }
