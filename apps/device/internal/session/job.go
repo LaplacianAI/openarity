@@ -75,6 +75,7 @@ type job struct {
 	halt    context.CancelFunc      // ends that
 	ended   bool                    // whether nothing more is done for it, as they stopped it
 	skipped bool                    // whether something new was with its run by then, and it was not done
+	wish    string                  // what they asked of it, or none where it is at work for no words of theirs
 	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said is in news
@@ -239,9 +240,7 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	j.s.who.Does(Step{Agent: j.agent, App: on.App().Name, What: act.Soon(j.list, do)})
 	r := on.Run(ctx, j.list, line, nil)
 	j.s.who.Does(Step{})
-	j.s.mu.Lock()
-	j.s.stepped = time.Now()
-	j.s.mu.Unlock()
+	j.s.steps()
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:
@@ -276,6 +275,11 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
 	}
 	j.from.theirs += " " + w.theirs
+	j.s.mu.Lock()
+	if j.wish != "" && !w.ours {
+		j.wish += " " + w.theirs
+	}
+	j.s.mu.Unlock()
 	switch {
 	case w.ours:
 	case w.turn() == j.turn || understand.Corrects(w.theirs):
@@ -294,6 +298,13 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	}
 	if j.heard == w.key {
 		j.heard = message
+	}
+}
+
+// wishes notes what they ask of it. The session's lock is held.
+func (j *job) wishes(w *words) {
+	if j.wish = w.theirs; w.ours {
+		j.wish = ""
 	}
 }
 

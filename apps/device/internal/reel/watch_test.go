@@ -6,6 +6,8 @@ import (
 	"errors"
 	"image/jpeg"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -257,5 +259,40 @@ func TestTheSystemLetsNobody(t *testing.T) {
 	w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }}
 	if err := w.once(t.Context()); !errors.Is(err, act.ErrNoLeave) {
 		t.Errorf("it is told %v", err)
+	}
+}
+
+// What was there before is told of the same app alone, and not after a while in which nothing was
+// to be seen.
+func TestWhatWasThereBefore(t *testing.T) {
+	t.Parallel()
+	d, other := pretend.NewDrawing(), pretend.NewDrawing()
+	d.Title, other.Title, other.Name = "Plans", "Secrets", "Sketches"
+	on := pretend.New(&d.Program, &other.Program)
+	r, _, _ := kept(t)
+	listens := true
+	var got []string
+	w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return listens }, New: func(is Shot, was string) {
+		title, _, _ := strings.Cut(was, ".")
+		got = append(got, is.Title+" after "+title)
+	}}
+	looks := func(change func()) {
+		t.Helper()
+		change()
+		if err := w.once(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	looks(func() {})
+	looks(func() { on.Change(func() { d.Title, d.Shapes[0].X = "Error", 200 }) })
+	looks(func() { on.Switch(&other.Program) })
+	looks(func() { on.Switch(&d.Program) })
+	listens = false
+	looks(func() {})
+	listens = true
+	looks(func() { on.Change(func() { d.Shapes[0].X = 40 }) })
+	want := []string{"Plans after ", "Error after Blender: Plans", "Secrets after ", "Error after ", "Error after "}
+	if !slices.Equal(got, want) {
+		t.Errorf("it is told\n%q\nwant\n%q", got, want)
 	}
 }

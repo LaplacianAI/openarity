@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -58,17 +59,11 @@ func (s *Shell) watches(ctx context.Context) {
 	if err := s.o.Reel.Keeps(time.Duration(s.choices.keeps()) * time.Minute); err != nil {
 		s.notKept(err)
 	}
-	w := reel.Watch{
-		Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour,
-		Sees: func(app act.App) bool { p := person{s, ctx}; return p.Uses(app) && p.Sees(app) },
-		While: func() bool {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.now.Voice != nil && s.now.Voice.On && s.now.Linked != nil && s.now.May && s.now.Allowed
-		},
-	}
+	w := reel.Watch{Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour, Sees: s.maySee, While: s.listening}
+	var telling sync.WaitGroup
+	defer telling.Wait()
 	if s.o.Matters != nil {
-		w.New = func(is reel.Shot, was string, picture []byte) { go s.stirs(ctx, is, was, picture) }
+		w.New = func(is reel.Shot, was string) { telling.Go(func() { s.stirs(is, was) }) }
 	}
 	w.Run(ctx)
 	_ = s.o.Reel.Forget() // nobody could read it any more
@@ -170,20 +165,32 @@ func cutTo(s string, most int) string {
 	return s
 }
 
-// stirs tells an agent at work of something new on the screen, if that matters for it.
-func (s *Shell) stirs(ctx context.Context, is reel.Shot, was string, picture []byte) {
-	on, _, _ := s.session()
+// maySee is whether agents may use an app and see it, as things stand.
+func (s *Shell) maySee(app act.App) bool {
+	p := person{Shell: s}
+	return p.Uses(app) && p.Sees(app)
+}
+
+// listening is whether it hears them, for agents that may work here.
+func (s *Shell) listening() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now.Voice != nil && s.now.Voice.On && s.now.Linked != nil && s.now.May && s.now.Allowed
+}
+
+// stirs tells an agent at work of something new on the screen, if that matters for it. It ends with
+// the link that it is of.
+func (s *Shell) stirs(is reel.Shot, was string) {
+	on, team, _ := s.session()
 	if on == nil {
 		return
 	}
 	now := is.App + ": " + is.Title + ". " + is.Says
-	began := time.Now()
-	told := on.Stirs(ctx, session.Stir{App: is.App, Title: is.Title, Screen: "In front of them now: " + Clean(is.App) + ", “" + Clean(is.Title) + "”\n" + cutTo(Clean(is.Says), 2000), Picture: picture}, func(ctx context.Context, asked string) bool {
-		return s.o.Matters(ctx, asked, cutTo(was, 600), cutTo(now, 600))
-	})
-	if told {
+	on.Stirs(team, session.Stir{At: is.At, Told: func() {
 		s.change(func() {
-			s.enter(Entry{Kind: Step, Who: s.named("This computer"), Text: "Told your agent what is new on the screen", MS: time.Since(began).Milliseconds()})
+			s.enter(Entry{Kind: Step, Who: s.named("This computer"), Text: "Told your agent that something is new on the screen", MS: time.Since(is.At).Milliseconds()})
 		})
-	}
+	}}, func(ctx context.Context, asked string) bool {
+		return s.o.Matters(ctx, asked, cutTo(was, 600), cutTo(now, 600)) && s.listening() && s.maySee(act.App{Name: is.App})
+	})
 }

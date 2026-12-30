@@ -59,8 +59,9 @@ is told by the small model on your Mac alone, whoever else you chose: where that
 none. You are told once that this is on. “Forget it now” is in the settings and in the menu bar.
 
 While an agent works your Mac looks out for it: when an error comes up, a question, or what it waits
-for is there, it tells the agent by itself, with a picture. That is so while it is not muted, and in
-apps that you let agents see.
+for is there, it tells the agent by itself to look again. That is so while it is not muted, while it
+remembers what was on your screen, and in apps that you let agents see. What is new is weighed by the
+small model on your Mac alone, so without that no agent is told.
 
 Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
 opens by itself, before your agent does its first step, in any app and on any site. "No, in the

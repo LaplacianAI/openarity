@@ -251,8 +251,8 @@ func TestAStepSaysWhatItIsFor(t *testing.T) {
 		}
 	}
 	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
-	if j := s.begin("r1", "Max", words{theirs: "show me", ours: true, nth: 3}); j.said != "" {
-		t.Errorf("what this computer told its agent has it work for %q", j.said)
+	if j := s.begin("r1", "Max", words{theirs: "show me", ours: true, nth: 3}); j.said != "" || j.wish != "" {
+		t.Errorf("what this computer told its agent has it work for %q, %q", j.said, j.wish)
 	}
 }
 

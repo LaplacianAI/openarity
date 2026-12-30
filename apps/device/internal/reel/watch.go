@@ -21,7 +21,7 @@ type Watch struct {
 	While func() bool
 	// New is told what was added, and what the window said before that, if it was of the same app. It
 	// must not wait. It may be none.
-	New func(is Shot, was string, picture []byte)
+	New func(is Shot, was string)
 	// Failed is told once why nothing is kept, and Began, if there is one, as the first is.
 	Failed func(error)
 	Began  func()
@@ -66,15 +66,18 @@ func (w *Watch) Run(ctx context.Context) {
 // once adds the window in front if it changed. It is an error where it cannot be kept, and none
 // where it is not to be seen.
 func (w *Watch) once(ctx context.Context) error {
-	epoch := w.Reel.since() // before anything is asked
+	epoch, at := w.Reel.since(), w.Reel.now() // before anything is asked
 	if !w.Reel.On() || !w.While() {
-		w.id = 0
+		w.id, w.was = 0, ""
 		return nil
 	}
 	app, err := w.On.Front(ctx)
 	if err != nil || !w.Sees(app) {
-		w.id = 0
+		w.id, w.was = 0, ""
 		return nil //nolint:nilerr // there is nothing to keep
+	}
+	if app != w.app {
+		w.was = "" // of another one, which agents may not see any more
 	}
 	p, err := w.On.See(ctx, app)
 	if errors.Is(err, act.ErrNoLeave) {
@@ -100,7 +103,7 @@ func (w *Watch) once(ctx context.Context) error {
 	if !w.While() { // or no more, by the time it was read
 		return nil
 	}
-	s := Shot{App: app.Name, Title: title, Says: words.Cut(strings.Join(says, " "), saysMost)}
+	s := Shot{At: at, App: app.Name, Title: title, Says: words.Cut(strings.Join(says, " "), saysMost)}
 	id, err := w.Reel.add(s, b, epoch)
 	if err != nil || id == 0 {
 		return err
@@ -110,7 +113,7 @@ func (w *Watch) once(ctx context.Context) error {
 		w.Began = nil
 	}
 	if w.New != nil {
-		w.New(s, w.was, b)
+		w.New(s, w.was)
 	}
 	w.app, w.looks, w.was, w.id = app, now, s.App+": "+s.Title+". "+s.Says, id
 	return nil

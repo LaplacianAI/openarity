@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,14 +145,23 @@ func TestAnAgentHearsOfWhatPopsUp(t *testing.T) {
 	}), &mic{}
 	on := pretend.New(&d.Program)
 	asked := make(chan [3]string, 9)
+	var muted atomic.Bool
+	mutes := func() {}
 	a := starts(t, s, func(o *Options) {
 		o.Microphone, o.Ear, o.Hands, o.Reel = m, m, on, hour
-		o.Matters = func(_ context.Context, asks, was, is string) bool { asked <- [3]string{asks, was, is}; return true }
+		o.Matters = func(_ context.Context, asks, was, is string) bool {
+			if muted.Load() {
+				mutes()
+			}
+			asked <- [3]string{asks, was, is}
+			return true
+		}
 	})
 	a.does(Does{Do: DoApp, Text: "Blender", Yes: true})
 	a.does(Does{Do: DoSees, Text: "Blender", Yes: true})
 	a.does(Does{Do: DoHear, Yes: true})
 	a.until("it hears them", func(now Shows) bool { return now.Voice != nil && now.Voice.On })
+	mutes = func() { a.change(func() { a.now.Voice.On = false }) }
 	a.does(Does{Do: DoSay, Text: "render it"})
 	a.until("it scrolled", func(now Shows) bool {
 		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Kind == Step })
@@ -159,14 +169,24 @@ func TestAnAgentHearsOfWhatPopsUp(t *testing.T) {
 	time.Sleep(3500 * time.Millisecond) // that is not of the step any more
 	on.Change(func() { d.Title, d.Shapes[0].X = "Error", 200 })
 	a.until("they see that it is told", func(now Shows) bool {
-		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Text == "Told your agent what is new on the screen" })
+		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Text == "Told your agent that something is new on the screen" })
 	})
 	if got := <-asked; got[0] != "render it" || !strings.Contains(got[1], "Untitled") || !strings.Contains(got[2], "Error") {
 		t.Errorf("it is asked about %q", got)
 	}
 	last := s.said[len(s.said)-1]
-	if last.Computer == nil || !strings.Contains(last.Computer.Screen, "“Error”") || len(last.Computer.Picture) == 0 {
-		t.Errorf("its agent is shown %+v", last.Computer)
+	if !last.OnlyAtWork || last.Computer == nil || last.Computer.Screen != "" || strings.Contains(last.Text, "Error") {
+		t.Errorf("its agent is told %+v", last)
+	}
+	// Muted as it is weighed, nobody is told.
+	muted.Store(true)
+	time.Sleep(5500 * time.Millisecond)
+	n := len(s.heard())
+	on.Change(func() { d.Title, d.Shapes[0].X = "Another", 40 })
+	<-asked
+	time.Sleep(300 * time.Millisecond)
+	if got := s.heard(); len(got) != n {
+		t.Errorf("muted, they are told %q", got[n:])
 	}
 	close(goes)
 	a.until("it goes on", says("Rendered."))
