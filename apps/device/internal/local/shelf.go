@@ -185,7 +185,7 @@ func (s *Shelf) Runs(ctx context.Context, job providers.Job, f hub.File) (own pr
 		}
 		own.Ear, run = e, e.Run
 	case providers.Says:
-		m := &Mouth{Kept: by}
+		m := &Mouth{Kept: by} // alone, so that nobody steps in
 		own.Voice, run = m, m.Run
 	case providers.Decides:
 		m := &Small{Kept: by}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +175,8 @@ func TestAVoiceNeedsItsEngine(t *testing.T) {
 	}
 	if s, is := o.Shelf.(*local.Shelf); !is || s.By(providers.Says, local.Pocket) == nil || s.By(providers.Hears, local.WhisperSmall) != nil {
 		t.Error("the wrong ones may be got")
+	} else if by := s.By(providers.Says, local.Pocket).By; !slices.Equal(by, []string{"--backend", "metal"}) {
+		t.Errorf("it computes with %q", by)
 	}
 	rests, over := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer over()

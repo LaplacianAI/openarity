@@ -227,13 +227,16 @@ struct One: View {
 
 	private var now: Models? { model.core.shows.models }
 	private var work: Work? { now?.of(job) }
-	private var who: Who? { work?.who.first { $0.id == id } }
+	private var who: Who? { Self.of(work?.who ?? [], id) }
+
+	/// Whoever has a file (Who.of) is a model of this Mac, and has no page.
+	static func of(_ all: [Who], _ id: String) -> Who? { all.first { $0.id == id && $0.of == nil } }
 
 	var body: some View {
 		Back(to: job.title, at: who?.name ?? "") { model.page = .job(job) }
 			.onAppear {
 				draft.place = who?.where ?? ""
-				if work?.by == id, let model = work?.model {
+				if who?.here != true, work?.by == id, let model = work?.model {
 					let parts = model.split(separator: " ", maxSplits: job == .says ? 1 : 0).map(String.init)
 					(draft.model, draft.voice) = (parts.first ?? "", parts.dropFirst().first ?? "")
 				}
@@ -243,7 +246,7 @@ struct One: View {
 		if let work, let who, who.here == true {
 			Rows { Row(title: who.name, text: who.says) { EmptyView() } }
 			Quietly("macOS has more voices, and better ones, in System Settings under Accessibility. The one you choose there for a language speaks here.")
-			TryCard(job: job, try: ours, ready: true, uses: work.by == id ? nil : "these", begins: tries, ends: ends, allows: {}, use: use)
+			TryCard(job: job, try: ours, ready: true, uses: work.by == id && (work.model ?? "").isEmpty ? nil : "these", begins: tries, ends: ends, allows: {}, use: use)
 		} else if let now, let work, let who {
 			Rows {
 				if let wants = who.wants {

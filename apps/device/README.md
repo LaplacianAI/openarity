@@ -155,7 +155,9 @@ long as the one of 0.6B, and heard no more.
 speaker p248 of the [VCTK corpus](https://doi.org/10.7488/ds/2645), recorded for this at the University
 of Edinburgh by Yamagishi, Veaux and MacDonald. The model is by
 [Kyutai](https://huggingface.co/kyutai/pocket-tts). Both are under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). On an M1 it begins after less than 0.1 s.
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and both were changed: Kyutai cleaned the
+recording (“enhanced”), and the model was converted to GGUF, with its numbers rounded to 8 bits, by
+[audio.cpp](https://huggingface.co/audio-cpp/audio.cpp-gguf). On an M1 it begins after less than 0.1 s.
 Each time the app starts it takes a while to be there. Until then, for any other language, and where
 it does not begin within 2 seconds, a voice of macOS says it. No voice is made of anybody's recording
 here but this one.

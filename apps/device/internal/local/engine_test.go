@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -105,6 +106,7 @@ func engine(socket, how string) {
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
 	})
+	var speaks sync.Mutex
 	http.HandleFunc("/v1/audio/speech", func(w http.ResponseWriter, r *http.Request) { // as audio.cpp's server is asked
 		var is map[string]string
 		if json.NewDecoder(r.Body).Decode(&is) != nil || is["model"] != "pocket_tts" || is["response_format"] != "pcm" || is["stream_format"] != "audio" {
@@ -115,13 +117,32 @@ func engine(socket, how string) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		if !speaks.TryLock() { // it makes one at a time, and whoever comes meanwhile waits for long
+			time.Sleep(2 * time.Second)
+			return
+		}
+		defer speaks.Unlock()
+		if _, err := os.Stat(is["voice_ref"] + ".mute"); err == nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		switch is["input"] {
+		case "stalls":
+			_, _ = io.WriteString(w, "abcd")
+			_ = http.NewResponseController(w).Flush()
+			select {
+			case <-time.After(5 * time.Second):
+			case <-r.Context().Done():
+			}
 		case "broken":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = io.WriteString(w, "what went wrong")
 		case "nothing":
 		case "late":
-			time.Sleep(2 * time.Second)
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
 			_, _ = io.WriteString(w, "too late")
 		default:
 			for _, piece := range []string{"abc", "d", "efgh"} { // a sample may come in two parts

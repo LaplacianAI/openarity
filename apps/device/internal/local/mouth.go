@@ -40,8 +40,14 @@ var Pocket = hub.File{
 	},
 }
 
-// silentMost is how long it may take to begin. After that the system's voice says it.
-var silentMost = 2 * time.Second
+var (
+	// silentMost is how long it may take to begin. After that the system's voice says it.
+	silentMost = 2 * time.Second
+	// stallsMost is how long it may stop in the middle: what is said next waits for it.
+	stallsMost = 10 * time.Second
+	// warmsAgain is how long it waits before it tries once more to say something, at most.
+	warmsAgain = 10 * time.Second
+)
 
 const (
 	// pocket is how audio.cpp calls that kind of model, and the one that runs.
@@ -50,8 +56,8 @@ const (
 	soundsMost = 8 << 10
 )
 
-func reads(engine, model string) []string {
-	return []string{engine, "--model", model, "--host", "unix:" + Socket, "--family", pocket, "--model-id", pocket, "--task", "tts", "--mode", "streaming", "--backend", "metal"}
+func (m *Mouth) reads(engine, model string) []string {
+	return append([]string{engine, "--model", model, "--host", "unix:" + Socket, "--family", pocket, "--model-id", pocket, "--task", "tts", "--mode", "streaming"}, m.By...)
 }
 
 // Run gets a model and its voice and runs it, until ctx ends (Kept). What it says first takes it
@@ -70,22 +76,36 @@ func (m *Mouth) Run(ctx context.Context, of hub.File, told func(at int64, waits 
 	}()
 	go func() {
 		defer close(warmed)
+		again := 100 * time.Millisecond
 		for ctx.Err() == nil {
-			said := false
+			var why error
 			for _, err := range m.says(ctx, "Hello.", voice) {
-				said = err == nil
+				why = err
 			}
-			if said {
+			if why == nil {
 				m.voice.Store(&voice)
+				told(of.Whole(), nil)
 				return
+			}
+			if m.Kept.There() && ctx.Err() == nil { // its engine runs, and that is what it answers
+				told(of.Whole(), why)
+				again = min(2*again, warmsAgain)
 			}
 			select {
 			case <-ctx.Done():
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(again):
 			}
 		}
 	}()
-	return m.run(ctx, of, reads, told)
+	return m.run(ctx, of, m.reads, told)
+}
+
+// Plain is who speaks where they chose no model: the system, or this one where there is none.
+func (m *Mouth) Plain() providers.Voices {
+	if m.System == nil {
+		return m
+	}
+	return m.System
 }
 
 // There is whether it speaks at once.
@@ -109,7 +129,8 @@ func (m *Mouth) For(language string) string {
 	return ""
 }
 
-// Say is as speech.Voice says.
+// Say is as speech.Voice says. The engine makes one after the other, so it is asked once what is said
+// before is made, and has its 2 s from then on.
 func (m *Mouth) Say(ctx context.Context, words, language string) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		voice := m.voice.Load()
@@ -117,12 +138,24 @@ func (m *Mouth) Say(ctx context.Context, words, language string) iter.Seq2[[]byt
 			m.system(ctx, words, language, errNotThere, yield)
 			return
 		}
+		if earlier := speech.Before(ctx); earlier != nil {
+			select {
+			case <-earlier:
+			case <-ctx.Done():
+				yield(nil, ctx.Err())
+				return
+			}
+		}
 		on, over := context.WithCancel(ctx)
 		defer over()
 		late := time.AfterFunc(silentMost, over)
 		defer late.Stop()
+		if m.System == nil || m.System.For(language) == "" { // nobody steps in, so it has all its time
+			late.Stop()
+		}
 		first := true
 		for sound, err := range m.says(on, words, *voice) {
+			late.Stop() // whoever takes the sound may be slow
 			switch {
 			case ctx.Err() != nil:
 				yield(nil, ctx.Err())
@@ -130,15 +163,15 @@ func (m *Mouth) Say(ctx context.Context, words, language string) iter.Seq2[[]byt
 			case err != nil && first: // nothing was heard of it
 				m.system(ctx, words, language, err, yield)
 				return
-			case first:
-				if first = false; !late.Stop() {
-					m.system(ctx, words, language, on.Err(), yield)
-					return
-				}
+			case first && on.Err() != nil: // it came too late
+				m.system(ctx, words, language, on.Err(), yield)
+				return
 			}
+			first = false
 			if !yield(sound, err) || err != nil {
 				return
 			}
+			late.Reset(stallsMost)
 		}
 	}
 }
@@ -185,13 +218,13 @@ func (m *Mouth) says(ctx context.Context, words, voice string) iter.Seq2[[]byte,
 			yield(nil, fmt.Errorf("the voice answered %s", resp.Status))
 			return
 		}
-		sound, kept, any := make([]byte, soundsMost), 0, false
+		sound, kept, some := make([]byte, soundsMost), 0, false
 		for {
 			n, err := resp.Body.Read(sound[kept:])
 			n += kept
 			whole := n &^ 1 // a sample has two bytes
 			if whole > 0 {
-				any = true
+				some = true
 				if !yield(bytes.Clone(sound[:whole]), nil) {
 					return
 				}
@@ -200,7 +233,7 @@ func (m *Mouth) says(ctx context.Context, words, voice string) iter.Seq2[[]byte,
 				sound[0] = sound[whole]
 			}
 			switch {
-			case errors.Is(err, io.EOF) && any:
+			case errors.Is(err, io.EOF) && some:
 				return
 			case errors.Is(err, io.EOF):
 				yield(nil, errors.New("the voice said nothing"))

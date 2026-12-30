@@ -124,7 +124,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 func kept(engine, folder, self string) (*local.Kept, bool) {
 	engine = filepath.Join(filepath.Dir(self), "engine", engine)
 	_, err := os.Stat(engine)
-	return &local.Kept{Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}}, err == nil && folder != ""
+	return &local.Kept{Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}, By: []string{"--backend", "metal"}}, err == nil && folder != ""
 }
 
 // comes is the model of this Mac that does a job: this one, or another that they got and chose.

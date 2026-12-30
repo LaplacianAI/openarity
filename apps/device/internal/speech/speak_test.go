@@ -480,3 +480,63 @@ func TestItIsNotOnWhileItIsHeld(t *testing.T) {
 	}
 	s.Silent()
 }
+
+// inTurn is a voice that makes one after the other, but for what somebody else says ("!").
+type inTurn struct{ *loud }
+
+func (v inTurn) Say(ctx context.Context, words, language string) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		if strings.HasSuffix(words, "!") {
+			v.mu.Lock()
+			v.made = append(v.made, language+": "+words)
+			v.mu.Unlock()
+			yield([]byte(words), nil) // at once, while the one before is still made
+			return
+		}
+		if earlier := Before(ctx); earlier != nil {
+			select {
+			case <-earlier:
+			case <-ctx.Done():
+				yield(nil, ctx.Err())
+				return
+			}
+		}
+		for b, err := range v.loud.Say(ctx, words, language) {
+			if !yield(b, err) {
+				return
+			}
+		}
+	}
+}
+
+// A sentence waits for all before it, also where the last of these was done first.
+func TestOneIsMadeAfterTheOther(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: time.Second}
+		s, _ := speaking(l)
+		s.Voice = inTurn{l}
+		s.Writes("a", "One. Two! Three.\n")
+		made := func(want ...string) {
+			t.Helper()
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			slices.Sort(l.made)
+			if !slices.Equal(l.made, want) {
+				t.Errorf("by now it makes %q, want %q", l.made, want)
+			}
+		}
+		passes(900 * time.Millisecond)
+		made("en-IN: One.", "en-IN: Two!")
+		passes(200 * time.Millisecond)
+		made("en-IN: One.", "en-IN: Three.", "en-IN: Two!")
+		s.Silent()
+		s.Writes("b", "Four.\n") // which waits for nothing that nobody wants any more
+		passes(100 * time.Millisecond)
+		made("en-IN: Four.", "en-IN: One.", "en-IN: Three.", "en-IN: Two!")
+		passes(5 * time.Second)
+		if got := l.words(); !slices.Equal(got[len(got)-1:], []string{"Four."}) {
+			t.Errorf("they hear %q", got)
+		}
+	})
+}

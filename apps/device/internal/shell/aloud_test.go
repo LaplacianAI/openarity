@@ -851,3 +851,26 @@ func TestATryOfAVoiceThatHangs(t *testing.T) {
 		}
 	})
 }
+
+// A try is in a language that this one has a voice for, though they speak another one more.
+func TestATryIsInALanguageItSpeaks(t *testing.T) {
+	v := &aloud{}
+	o := Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}}
+	reads(&mic{}, v, "")(&o)
+	o.Who = providers.New(providers.Own{Voice: v}, keys.Of)
+	s := New(o)
+	by, err := s.o.Who.Once(providers.Chosen{}, s.o.Who.Own())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, speaks := range map[string][]string{samples["en"]: {"hi-IN", "en-IN"}, samples["ta"]: {"hi-IN", "ta-IN", "en-IN"}} {
+		s.speaksOnce(t.Context(), by, Try{For: "says", By: "here"}, speaks)
+		if is := s.now.Models.Try; is.Went != WentWell || is.Title != want {
+			t.Errorf("who speaks %q hears %+v", speaks, is)
+		}
+	}
+	s.speaksOnce(t.Context(), by, Try{For: "says", By: "here"}, []string{"hi-IN"})
+	if is := s.now.Models.Try; is.Went != WentWell || is.Title != samples["en"] {
+		t.Errorf("who speaks nothing that it does hears %+v", is)
+	}
+}

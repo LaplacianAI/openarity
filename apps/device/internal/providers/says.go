@@ -21,6 +21,14 @@ func (s *Set) VoiceFor(language string) string {
 	return s.own.Voice.For(language)
 }
 
+// CanSay is whether somebody has a voice for a language: whom they chose, or this computer.
+func (s *Set) CanSay(language string) bool {
+	s.mu.Lock()
+	f, in := s.says, s.in
+	s.mu.Unlock()
+	return f != nil && in(language) || s.VoiceFor(language) != ""
+}
+
 type voice struct{ *Set }
 
 // Say is as speech.Voice says. Where one that is somewhere else has no sound after 2 s, or

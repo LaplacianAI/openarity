@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,8 +133,137 @@ func TestWhichVoiceItHas(t *testing.T) {
 	if got, err := readsOut(t.Context(), alone, "broken", "en-IN"); got != "" || err == nil {
 		t.Errorf("alone it says %q, %v", got, err)
 	}
+	if alone.Plain() != alone {
+		t.Error("alone it is not who speaks with no model")
+	}
+	if system := (&Mouth{Kept: &Kept{}, System: voices{}}).Plain(); system != (voices{}) {
+		t.Errorf("with no model it is %v", system)
+	}
 	if got := (&Mouth{Kept: &Kept{}, System: voices{}}).For("en-IN"); got != "Rishi" {
 		t.Errorf("beside the system it is %q", got)
+	}
+}
+
+// Nobody steps in at a try, so there it has all its time, and they are told how much it took.
+//
+//nolint:paralleltest // it changes how long it waits
+func TestAloneItMayTakeItsTime(t *testing.T) {
+	was := silentMost
+	defer func() { silentMost = was }()
+	silentMost = 300 * time.Millisecond
+	m := &Mouth{Kept: &Kept{}}
+	speaksUp(t, m)
+	if got, err := readsOut(t.Context(), m, "late", "en-IN"); got != "too late" || err != nil {
+		t.Errorf("it says %q, %v", got, err)
+	}
+}
+
+// What is said next waits for it, so it may not stop for good.
+//
+//nolint:paralleltest // it changes how long it waits
+func TestOneThatStallsIsLeft(t *testing.T) {
+	was := stallsMost
+	defer func() { stallsMost = was }()
+	stallsMost = 300 * time.Millisecond
+	m := &Mouth{Kept: &Kept{}, System: voices{}}
+	speaksUp(t, m)
+	began := time.Now()
+	if got, err := readsOut(t.Context(), m, "stalls", "en-IN"); got != "abcd" || err == nil || time.Since(began) > 2*time.Second {
+		t.Errorf("after %s it says %q, %v", time.Since(began), got, err)
+	}
+}
+
+// listener is a loudspeaker that takes all at once.
+type listener struct {
+	mu  sync.Mutex
+	all []string
+}
+
+func (*listener) Holds(bool) {}
+
+func (l *listener) Play(_ context.Context, sound iter.Seq2[[]byte, error]) error {
+	var is strings.Builder
+	for b, err := range sound {
+		if err != nil {
+			return err
+		}
+		is.Write(b)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.all = append(l.all, is.String())
+	return nil
+}
+
+// Its engine makes one after the other, and an answer is written faster than that. The voice may
+// not change in the middle of it.
+//
+//nolint:paralleltest // it changes how long it waits
+func TestOneVoiceReadsAWholeAnswer(t *testing.T) {
+	was := silentMost
+	defer func() { silentMost = was }()
+	silentMost = 500 * time.Millisecond
+	m, l := &Mouth{Kept: &Kept{}, System: voices{}}, &listener{}
+	speaksUp(t, m)
+	s := &speech.Speaking{Voice: m, Speaker: l, Speaks: func() []string { return []string{"en-IN"} }, Failed: func(err error) { t.Error(err) }}
+	s.Writes("a", "One. Two. Three.\n")
+	for began := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		l.mu.Lock()
+		all := slices.Clone(l.all)
+		l.mu.Unlock()
+		if len(all) == 3 || time.Since(began) > 10*time.Second {
+			if want := []string{"abcdefgh", "abcdefgh", "abcdefgh"}; !slices.Equal(all, want) {
+				t.Errorf("they hear %q, want %q", all, want)
+			}
+			return
+		}
+	}
+}
+
+// Else it seems to be in use while macOS reads, and nobody knows why.
+//
+//nolint:paralleltest // engines of their own
+func TestAVoiceThatSaysNothingIsToldOf(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Mouth{Kept: &Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}, System: voices{}}
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	of := hub.File{Repo: "a/b", Name: "m.gguf", Sum: sum, Size: 3, Part: &hub.File{Repo: "a/c", Name: "somebody.wav", Sum: sum, Size: 3}}
+	mute := of.Part.In(m.Folder) + ".mute"
+	for _, f := range []string{of.In(m.Folder), of.Part.In(m.Folder), mute} {
+		if err := os.WriteFile(f, []byte("abc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, end := context.WithCancel(t.Context())
+	told, over := make(chan error, 100), make(chan error, 1)
+	go func() { over <- m.Run(ctx, of, func(_ int64, waits error) { told <- waits }) }()
+	is := func(what string, right func(error) bool) {
+		t.Helper()
+		for late := time.After(20 * time.Second); ; {
+			select {
+			case err := <-told:
+				if right(err) {
+					return
+				}
+			case <-late:
+				t.Fatal(what)
+			}
+		}
+	}
+	is("nobody is told", func(err error) bool { return err != nil && strings.Contains(err.Error(), "500") })
+	if m.There() {
+		t.Error("it is there, and says nothing")
+	}
+	if err := os.Remove(mute); err != nil {
+		t.Fatal(err)
+	}
+	is("it is not told that it speaks", func(err error) bool { return err == nil && m.There() })
+	end()
+	if err := <-over; err != nil {
+		t.Error(err)
 	}
 }
 
@@ -148,7 +279,7 @@ func TestTheMouthItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Mouth{Kept: &Kept{Folder: folder, Engine: engine, Guard: []string{self, "guard"}}}
+	m := &Mouth{Kept: &Kept{Folder: folder, Engine: engine, Guard: []string{self, "guard"}, By: []string{"--backend", "metal"}}}
 	ctx, end := context.WithCancel(t.Context())
 	over := make(chan error, 1)
 	began := time.Now()

@@ -31,6 +31,9 @@ var (
 // Runs is which files of a repository do a job on this computer, the biggest first. With
 // none, why says it as people are told.
 func Runs(job providers.Job, r hub.Repo) (files []hub.File, why string) {
+	if job == providers.Says { // of these it runs one kind alone, which stands on the list
+		return nil, "What reads out here is on the list already. No other runs yet."
+	}
 	var sounds []hub.File
 	for _, f := range r.Files {
 		if forSound.MatchString(path.Base(f.Name)) {
