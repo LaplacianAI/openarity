@@ -80,7 +80,7 @@ struct Could: View {
 			case .says:
 				Rows { Row(title: "Read answers out", text: "Those to what you say aloud. What you type is answered on the screen.") { Switch(on: now.reads == true, label: "Read answers out") { model.core.does(Does(.read, yes: $0)) } } }
 			case .decides:
-				Quietly("Does your window go along with what you say? Do you have to be asked about a button that no rule knows? What a rule asks about is always asked.")
+				Quietly("Does your window go along with what you type? Do you have to be asked about a button that no rule knows? What a rule asks about is always asked.")
 			}
 			let here = work.who.filter { $0.here == true }, away = work.who.filter { $0.here != true }
 			let last = here.last { $0.id != "rules" } // of the models: what else there is stands after it

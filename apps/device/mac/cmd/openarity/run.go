@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
@@ -26,6 +28,12 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 	voices, speaker := on.Voice()
 	return shell.Serve(ctx, helped(shell.Options{
 		System: on, Hands: hands, Microphone: on.Microphone(), Speaker: speaker, Own: func(app act.App) bool { return app.PID == window },
-		Called: "Mac", Folder: folder(), Version: version(),
+		Called: "Mac", Folder: folder(), Version: version(), Took: took,
 	}, voices, self), in, out)
+}
+
+// took writes down how long something took, where this app says what went wrong with itself. It has
+// nothing of what was said or seen.
+func took(what string, how time.Duration) {
+	fmt.Fprintf(os.Stderr, "%s  %5d ms  %s\n", time.Now().Format("2006-01-02 15:04:05"), how.Milliseconds(), what)
 }
