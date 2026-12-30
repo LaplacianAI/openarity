@@ -367,7 +367,7 @@ func TestAChannelsWordKeepsClearOfItsOtherBots(t *testing.T) {
 // register mounts the channels API on mux, guarded by a.
 func register(t *testing.T, mux *http.ServeMux, s *fakeStore, a *fakeAuthz) {
 	t.Helper()
-	New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s)).
+	New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s), nil).
 		Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 }
 

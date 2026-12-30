@@ -123,6 +123,13 @@ export type Channel = {
   can_trigger_word?: boolean;
   /** The word a message must hold to ask it, such as `@Fduv`; null is none. */
   trigger_word?: string | null;
+  /**
+   * Whether the channel has computers to work, as the team's app has.
+   * Optional: a brain from before the field sends none.
+   */
+  takes_fast_model?: boolean;
+  /** The model that does the quick steps there before the agent is asked; null is none. */
+  fast_model?: string | null;
 };
 
 /**
@@ -182,6 +189,8 @@ export type UpdateChannelRequest = {
   trigger_word?: string;
   /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
   agent_id?: string;
+  /** The fast model, asked one question before it is saved; null takes it away. */
+  fast_model?: string | null;
 };
 
 /** The system a linked device runs. */
