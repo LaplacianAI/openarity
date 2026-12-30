@@ -176,12 +176,13 @@ type words struct {
 	app    act.App
 	list   screen.List // that window's, if it went along
 	saw    *act.Worker // and who took its picture, if one did
-	echo   bool        // whether it only names what stands in the window (act.Worker.Echoes)
-	// after is the work that this goes on with, where this computer says that itself.
-	after  *act.Account
-	ready  *Ready // the window read as they began to say it, or none
-	opened string // what of theirs this computer opened for it, as they call it
-	stir   *Stir  // that something is new on the screen, where this computer says that
+	echo   bool        // whether it only names what stands in the window (act.Said)
+	// uttered is what of theirs this is, or, where this computer says it, what it is for. Every run
+	// that works at it holds the same.
+	uttered []*act.Said
+	ready   *Ready // the window read as they began to say it, or none
+	opened  string // what of theirs this computer opened for it, as they call it
+	stir    *Stir  // that something is new on the screen, where this computer says that
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
@@ -328,6 +329,13 @@ func (s *Session) lifts(w *words, j *job) bool {
 	}
 	s.many++
 	w.number, w.nth = s.order.now, s.many
+	if w.uttered == nil && w.theirs != "" {
+		var first *act.Said
+		if w.on != nil && len(w.on.uttered) > 0 {
+			first = w.on.uttered[0]
+		}
+		w.uttered = []*act.Said{act.NewSaid(w.theirs, w.echo, first)}
+	}
 	s.aloft[w.key] = w
 	return true
 }
@@ -722,7 +730,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				// One that nobody here asked: it was handed the work.
 				from := words{}
 				if w != nil {
-					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn(), echo: w.echo, after: w.after}
+					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn(), uttered: w.uttered}
 				}
 				j = s.begin(e.RunID, e.Agent, from)
 				s.settles(ctx, did)

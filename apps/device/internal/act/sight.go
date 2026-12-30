@@ -275,7 +275,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 			q.Text, q.Yes = "Drag it "+quote(name)+" in "+w.app.Name+"?", "Drag it"
 		}
 		q.about = q.Text
-		if _, err := w.yes(ctx, q, nil); err != nil {
+		if err := w.once(ctx, q); err != nil {
 			return err
 		}
 		// They took their time, and may have pressed the yes with the mouse.

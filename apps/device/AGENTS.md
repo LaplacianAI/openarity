@@ -455,9 +455,11 @@ compiler, and `depguard` refuses the import.
   and Chrome has to be in front: behind another app it makes no text of keys. The
   agent is told to open it first.
 - **No window speaks for the person.** In Auto something goes ahead without a question only if they said
-  so themselves. Rules come first, and no model turns them round: whoever gets it was named by them,
-  and a file was spoken of. What pays, or deletes for good, is asked about, and so is what is known by
-  its picture alone. Where nobody can tell, they are asked. What is off limits is so in full access too.
+  so themselves. Rules come first, and no model turns them round: whoever gets it was named by them
+  in full, and so was each file. What they said is good for one deed like it, in whichever run, and for
+  none after a no (act.Said). What is seen to pay or to delete for good is asked about, and so is what is
+  known by its picture alone. Where nobody can tell, they are asked. What is off limits is so in full
+  access too.
 - **What was on the screen is the person's.** It is kept while they are not muted, of apps that agents
   may see, never of a private window, and with passwords painted over. The key is in memory alone, and
   none of it leaves the computer but the one picture they speak of.

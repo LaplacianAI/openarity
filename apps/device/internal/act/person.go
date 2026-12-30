@@ -66,6 +66,7 @@ type Question struct {
 	Grave, Opens bool
 
 	about string // all that a yes to it is given to
+	out   bool   // whether it sends words, or hands them out
 }
 
 // Answer is what the person said to a question.

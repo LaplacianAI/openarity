@@ -94,7 +94,7 @@ Muted means that the microphone is off. It is so each time the app starts, and f
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you. Whoever hears
 you is told the names in the window in front of you, of apps that agents may use, so that it spells
-them right. Codes and card numbers are left out of that.
+them right. Numbers of four digits and more are left out of that.
 A small model in the app tells a voice from a fan, a key or a door, so those start nothing.
 What it hears and does not take for a request, such as a greeting or your talk with somebody else,
 goes to no agent. It stands there as “Not sent”, with a button to send it. While the small

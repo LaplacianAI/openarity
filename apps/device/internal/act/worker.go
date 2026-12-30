@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -73,9 +73,7 @@ type Worker struct {
 
 	app   App
 	may   map[string]bool // by name, the apps the person was asked about for this request
-	said  []string        // everything the person said for it
-	echo  []string        // what of it only names what is on the screen (Echoes)
-	gave  map[string]int  // how much of it was said by the time a deed was done, by whom that is for
+	said  []*Said         // everything the person said for it
 	aloud bool            // whether they said what they answered last, and did not type it
 	typed []typed         // the fields typed in, a field once, the last one last
 	asked []string        // the words they agreed to have looked up on the web
@@ -156,7 +154,7 @@ type whose struct {
 // New is a worker for what a person said, in the app in front of them. With no
 // judge, the person is asked about every button no rule knows.
 func New(on Computer, who Person, judge Judge, app App, said string) *Worker {
-	return &Worker{on: on, who: who, judge: judge, app: app, may: map[string]bool{}, said: []string{said}, whose: &whose{}}
+	return &Worker{on: on, who: who, judge: judge, app: app, may: map[string]bool{}, said: []*Said{NewSaid(said, false, nil)}, whose: &whose{}}
 }
 
 // Shares has it know what another worker knows of the screen, and the other way round:
@@ -173,56 +171,58 @@ func (w *Worker) Saw(with *Worker) {
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
-func (w *Worker) Hears(said string) { w.said = append(w.said, said) }
-
-func (w *Worker) allSaid() string { return strings.Join(w.said, " ") }
-
-// Echoes is that something they said is no more than what an ear was told is on the screen. Where
-// nobody talks it may hear just that, so no deed is done for it unasked.
-func (w *Worker) Echoes(said string) { w.echo = append(w.echo, said) }
-
-// Account is what they said for a request, and what was done for that already.
-type Account struct {
-	said, echo []string
-	gave       map[string]int
+func (w *Worker) Hears(said ...*Said) {
+	for _, one := range said {
+		if !slices.Contains(w.said, one) {
+			w.said = append(w.said, one)
+		}
+	}
 }
 
-// Account is that as it is now.
-func (w *Worker) Account() *Account {
-	return &Account{slices.Clone(w.said), slices.Clone(w.echo), maps.Clone(w.gave)}
+// Said is all that they said for this request.
+func (w *Worker) Said() []*Said { return slices.Clone(w.said) }
+
+// For has it work for these from here on, and not for what it was made for.
+func (w *Worker) For(said []*Said) { w.said = slices.Clone(said) }
+
+func (w *Worker) allSaid() string {
+	all := make([]string, len(w.said))
+	for i, one := range w.said {
+		all[i] = one.text
+	}
+	return strings.Join(all, " ")
 }
 
-// GoesOn has it go on from there.
-func (w *Worker) GoesOn(from *Account) {
-	w.said, w.echo, w.gave = slices.Clone(from.said), slices.Clone(from.echo), maps.Clone(from.gave)
-}
-
-// saidFor is what they said for a deed since the last one like it was done. A no takes back what
-// they said before it.
+// saidFor is what they said for a deed, and have not had yet. A no takes back what they said
+// before it.
 func (w *Worker) saidFor(q Question) string {
 	var out []string
-	had := w.gave[q.like()]
-	for i, s := range w.said[had:] {
-		if i > 0 && denying.MatchString(strings.TrimSpace(s)) {
+	_, looks := q.spends()
+	for i, one := range w.said {
+		if i > 0 && denying.MatchString(strings.TrimSpace(one.text)) {
 			out = nil
 		}
-		if slices.Contains(w.echo, s) {
-			continue
+		if left := strings.TrimSpace(one.left(looks)); left != "" {
+			out = append(out, left)
 		}
-		if i == 0 && had > 0 { // the whole of something whose first words it was done for
-			s = strings.TrimPrefix(words.Fold(s), words.Fold(words.Plain(w.said[had-1])))
-		}
-		out = append(out, s)
 	}
-	return strings.TrimSpace(strings.Join(out, " "))
+	return strings.Join(out, " ")
 }
 
 // had is that a deed was done, so that what they said until now is not said for one like it.
 func (w *Worker) had(q Question) {
-	if w.gave == nil {
-		w.gave = map[string]int{}
+	notes, _ := q.spends()
+	for _, one := range w.said {
+		one.spend(notes)
 	}
-	w.gave[q.like()] = len(w.said)
+}
+
+// refused is that they said no, or something else in its place: nothing they said until now is
+// said for any deed, whatever an agent asks next.
+func (w *Worker) refused() {
+	for _, one := range w.said {
+		one.refuse()
+	}
 }
 
 // At is that the person speaks of what is in front of them in another app by now,
@@ -461,7 +461,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 		return errNever(app.Name)
 	}
 	may, asked := w.may[app.Name]
-	if !asked {
+	if !asked || may && !w.who.Uses(app) { // or that was so while they were asked for none
 		var err error
 		bare := false
 		if app.PID != 0 && w.on.Pictures() {
@@ -472,7 +472,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 		}
 		w.may[app.Name] = may
 	}
-	if !may || asked && !w.who.Uses(app) {
+	if !may {
 		return unusableError("the person does not want " + app.Name + " used")
 	}
 	return nil
@@ -536,10 +536,19 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 		}
 		return nil
 	}
+	var first, through screen.View // as it was at first, and what was gone through further down
 	for began := time.Now(); ; {
 		v, err := w.look(ctx)
 		if err != nil {
 			return nil, was, err
+		}
+		if first == nil {
+			first = v
+		}
+		if through != nil {
+			if err := elsewhere(through, v, name); err != nil {
+				return nil, was, err
+			}
 		}
 		now, ok, err := match(v)
 		if ok {
@@ -559,8 +568,8 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 				return nil, was, err
 			}
 			if further {
-				further = false // once: what it may bring is looked for above, as any other
-				if err := w.further(ctx, v, name, match, below); err != nil {
+				further, through = false, v // once: what it may bring is looked for above, as any other
+				if err := w.further(ctx, v, ticking(first, v), name, match, below); err != nil {
 					return nil, was, err
 				}
 				continue
@@ -589,43 +598,44 @@ func noCursor(v screen.View, stayed int) error {
 
 // further goes down the window until it shows what match takes, as a person does who does not see it
 // yet: many lists have only what is in sight. Where that comes nowhere, or it is there and greyed
-// out, the window is left as it was, as near as its pages come to that. It ends where the window
-// shows something else by then, or a box: they may have gone there, and it is no longer what was
-// looked through.
+// out, the window is left as it was, as near as its pages come to that. It fails where the window
+// shows something else by then, or a box: they may have gone there, and nothing is pressed in what
+// was not looked through. live is what changes there by itself.
 func (w *Worker) further(
-	ctx context.Context, start screen.View, name string,
+	ctx context.Context, start screen.View, live []screen.Item, name string,
 	match func(screen.View) (screen.Item, bool, error), greyed func(screen.View) error,
 ) error {
-	page := func(v screen.View, up bool) (screen.View, error) {
-		until := wait{most: scrollsIn, enough: func(now screen.View) bool { return moved(v, now) }} // a clock is no scroll
-		got, err := w.act(ctx, v, until, func() error { return w.on.Scroll(ctx, w.app, up) })
-		if err = cmp.Or(err, got.then); err != nil {
-			return nil, err
-		}
-		return got.view, nil
-	}
 	if is, err := w.on.Scrolls(ctx, w.app); err != nil || !is {
 		return err
+	}
+	went, left := false, func() { w.did("Scrolled down") }
+	page := func(v screen.View, up bool) (screen.View, error) {
+		until := wait{most: scrollsIn, enough: func(now screen.View) bool { return moved(v, now, live) }}
+		got, err := w.act(ctx, v, until, func() error {
+			err := w.on.Scroll(ctx, w.app, up)
+			went = went || err == nil
+			return err
+		})
+		if err = cmp.Or(err, got.then); err == nil {
+			err = elsewhere(start, got.view, name)
+		}
+		if err != nil && went {
+			left()
+		}
+		return got.view, err
 	}
 	v, down := start, 0
 	var no error
 	for range furtherMost {
 		now, err := page(v, false)
 		if err != nil {
-			if down > 0 {
-				w.did("Scrolled down")
-			}
 			return err
 		}
-		if now == nil || now.Title() != start.Title() || now.First(screen.Dialog) >= 0 {
-			return nil
-		}
-		_, ok, err := match(now)
-		if ok || err != nil {
+		if _, ok, err := match(now); ok || err != nil {
 			w.did("Scrolled down to " + quote(name))
 			return nil //nolint:nilerr // whoever looks for it finds out the same
 		}
-		if !moved(v, now) { // it goes no further
+		if !moved(v, now, live) { // it goes no further
 			break
 		}
 		down, v = down+1, now
@@ -636,10 +646,10 @@ func (w *Worker) further(
 	for range down {
 		now, err := page(v, true)
 		if err != nil {
-			w.did("Scrolled down")
 			return err
 		}
-		if now == nil {
+		if !moved(v, now, live) { // it does not go back
+			left()
 			break
 		}
 		v = now
@@ -647,27 +657,74 @@ func (w *Worker) further(
 	return no
 }
 
-// moved is whether a window was scrolled between two looks: something in it is at another height, or
-// more of it is gone than a clock and a sign that something loads.
-func moved(was, now screen.View) bool {
+// elsewhere says so where a window shows something else than what was looked through, or a box.
+func elsewhere(start, now screen.View, name string) error {
+	if now == nil || now.Title() != start.Title() {
+		return fmt.Errorf("%s was looked for further down, and another window came: look again", quote(name))
+	}
+	if box := now.First(screen.Dialog); box >= 0 {
+		return fmt.Errorf("%s was looked for further down, and a box came in front: %s", quote(name), quote(now[box].Label()))
+	}
+	return nil
+}
+
+// moved is whether a window was scrolled between two looks: something in it is at another height,
+// something to use gave way to another, or more of it is gone than a sign that something loads. What
+// was changing by itself before (live) tells nothing.
+func moved(was, now screen.View, live []screen.Item) bool {
+	ticks := func(t screen.Item) bool {
+		return slices.ContainsFunc(live, func(l screen.Item) bool { return counted(l, t) })
+	}
 	heights := map[string][]float64{}
 	of := func(t screen.Item) string { return string(t.Kind) + "\x00" + t.Label() }
+	had := map[string]bool{}
+	for _, t := range was {
+		had[of(t)] = true
+	}
+	came := false
 	for _, t := range now {
 		heights[of(t)] = append(heights[of(t)], t.Y)
+		came = came || t.Label() != "" && t.Kind.Usable() && !had[of(t)]
 	}
-	gone := 0
+	gone, left := 0, false
 	for _, t := range was {
-		if t.Label() == "" || t.Kind == screen.Window || t.Kind == screen.Page {
+		if t.Label() == "" || t.Kind == screen.Window || t.Kind == screen.Page || ticks(t) {
 			continue
 		}
 		switch at := heights[of(t)]; {
 		case len(at) == 0:
 			gone++
+			left = left || t.Kind.Usable()
 		case !slices.ContainsFunc(at, func(y float64) bool { return math.Abs(y-t.Y) <= 1 }):
 			return true
 		}
 	}
-	return gone > 2
+	return gone > 2 || left && came
+}
+
+// ticking is what in a window counts by itself, as a clock or "Resend in 9": it is at the same place
+// with other digits than at first, though nobody did anything.
+func ticking(first, now screen.View) (live []screen.Item) {
+	for _, t := range now {
+		as := func(o screen.Item) bool { return counted(o, t) }
+		if slices.ContainsFunc(first, as) && !slices.ContainsFunc(first, func(o screen.Item) bool { return as(o) && o.Label() == t.Label() }) {
+			live = append(live, t)
+		}
+	}
+	return live
+}
+
+// counted is whether two items are one but for the digits in what they say.
+func counted(a, b screen.Item) bool {
+	bare := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsDigit(r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	return a.Kind == b.Kind && math.Abs(a.X-b.X) <= 1 && math.Abs(a.Y-b.Y) <= 1 && bare(a.Label()) == bare(b.Label())
 }
 
 // behind says so when a box is in front of an item. The box may hold the

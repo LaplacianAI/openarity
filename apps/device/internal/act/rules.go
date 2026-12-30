@@ -135,6 +135,14 @@ func sending(name string) way {
 // this name.
 func handsOver(name string) bool { return sending(name) != none || gives.MatchString(name) }
 
+// calls is all that a deed may be called by: of what only shows something that is each of its words.
+func calls(t screen.Item) []string {
+	if t.Kind.Shows() {
+		return t.Words()
+	}
+	return []string{t.Label()}
+}
+
 // listed is whether a name is that of an item of a list, which only opens: who
 // or what it is, and somewhere after it when. "Dana Kim, Lunch?, 11:10" is one,
 // "Erase everything, today" is not. A button takes more than that (entry).
@@ -183,14 +191,7 @@ func pressing(t screen.Item, said string) rule {
 	}
 	// Pressing it does what pressing a button does.
 	r := free
-	all := []string{t.Label(), t.Value, t.Name, t.Hint}
-	for _, p := range t.With {
-		all = append(all, p.Value, p.Name, p.Hint)
-	}
-	for _, s := range all {
-		if s == "" {
-			continue
-		}
+	for _, s := range t.Words() {
 		switch judged(screen.Item{Kind: screen.Button, Name: s}, said) {
 		case ask:
 			return ask
@@ -550,13 +551,15 @@ var (
 var (
 	// grave is in the names of what pays, or takes something away that does not come back.
 	grave = regexp.MustCompile(`(?i)\b(?:pay(?:ment)?|buy|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|invest|trade|sell|(?:send|wire|request) money|book now|reserve|renew|upgrade|top ?up|recharge|permanently|immediately|forever|for good|erase|wipe|destroy|format|factory|empty (?:the )?(?:trash|bin)|(?:delete|remove|close) (?:my |your |the |this )?(?:account|all|everything))\b|` + graveToo)
-	// asksMoney is in a window that takes money, or says that what comes does not come back: there a
-	// plain OK does it, and so does Return.
-	asksMoney = regexp.MustCompile(`(?i)\b(?:card number|cvv|cvc|name on (?:the )?card|billing address|order total|total due|amount due|amount to pay|can(?:no|['’])?t be undone|cannot be undone|permanently delete\pL*|deleted (?:permanently|immediately|forever)|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta|número do cartão|numero (?:della )?carta|kaartnummer|numer karty)\b|номер карты|カード番号|卡号|卡號|카드 ?번호`)
+	// warns is in a window that says that what comes does not come back, and asksMoney in one that
+	// takes money: there a plain OK does it, and so does Return.
+	warns     = regexp.MustCompile(`(?i)\b(?:can(?:no|['’])?t be undone|cannot be undone|permanently delete\pL*|deleted (?:permanently|immediately|forever))\b`)
+	asksMoney = regexp.MustCompile(`(?i)\b(?:card number|cvv|cvc|name on (?:the )?card|billing address|order total|total due|amount due|amount to pay|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta|número do cartão|numero (?:della )?carta|kaartnummer|numer karty)\b|номер карты|カード番号|卡号|卡號|카드 ?번호`)
 )
 
-// graveToo is that in other languages. One that is not here is left to whether they said so.
-const graveToo = `(?i)\b(?:bezahlen|kaufen|bestellen|kostenpflichtig|überweisen|endgültig|unwiderruflich|payer|acheter|passer (?:la )?commande|définitivement|pagar|comprar|definitivamente|permanentemente|paga|pagare|acquista|betalen|kopen|definitief|zapłać|kup teraz|trwale)\b|(?:оплатить|купить|навсегда|безвозвратно|支払|購入|注文を確定|完全に削除|付款|支付|购买|購買|永久删除|永久刪除|결제|구매|영구)`
+// graveToo is that in other languages. One that is not here is left to whether they said so. \b knows
+// the letters of English alone, so where a word begins and ends is spelled out.
+const graveToo = `(?i)(?:^|[^\pL\pM\pN])(?:bezahlen|kaufen|bestellen|kostenpflichtig|überweisen|endgültig|unwiderruflich|payer|acheter|passer (?:la )?commande|définitivement|pagar|comprar|definitivamente|permanentemente|paga|pagare|acquista|betalen|kopen|definitief|zapłać|kup teraz|trwale)(?:$|[^\pL\pM\pN])|(?:оплатить|купить|навсегда|безвозвратно|支払|購入|注文を確定|完全に削除|付款|支付|购买|購買|永久删除|永久刪除|결제|구매|영구)`
 
 // labelMost is how long what a window says of itself is: a longer text in it is what somebody wrote.
 const labelMost = 120
@@ -568,7 +571,10 @@ func forGood(app App, v screen.View, d deed) bool {
 		return true
 	}
 	return slices.ContainsFunc(v, func(t screen.Item) bool {
-		return t.Kind != screen.Document && utf8.RuneCountInString(t.Label()) <= labelMost && asksMoney.MatchString(t.Label())
+		if t.Kind == screen.Document || t.Kind == screen.Row || t.Of != "" { // what somebody wrote, or an entry of a list
+			return false
+		}
+		return warns.MatchString(t.Label()) || utf8.RuneCountInString(t.Label()) <= labelMost && asksMoney.MatchString(t.Label())
 	})
 }
 
