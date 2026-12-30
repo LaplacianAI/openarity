@@ -934,3 +934,17 @@ func TestAWindowHasNames(t *testing.T) {
 		t.Errorf("with no page: %q", got)
 	}
 }
+
+// What a window shows is found by its words, those of a page first.
+func TestAWindowHasTexts(t *testing.T) {
+	t.Parallel()
+	v := New([]Item{it(-1, Window, "Shop"), it(0, Text, "Bookmarks"), it(0, Button, "Reload"), it(0, Page, "Prices"), it(3, Text, "Basic plan"), it(3, Button, "Buy"), it(3, Text, "9 a month"), it(3, Text, "Basic plan")})
+	for most, want := range map[int]string{9: "Basic plan|9 a month|Bookmarks", 2: "Basic plan|9 a month", 0: ""} {
+		if got := strings.Join(v.Texts(most), "|"); got != want {
+			t.Errorf("the first %d are %q, want %q", most, got, want)
+		}
+	}
+	if got := New([]Item{it(-1, Window, "Builder"), it(0, Text, "The disk is full")}).Texts(9); strings.Join(got, "|") != "The disk is full" {
+		t.Errorf("with no page it has %q", got)
+	}
+}

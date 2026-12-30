@@ -398,15 +398,20 @@ func TestPrivateWindowsAreKnownByTheirTitle(t *testing.T) {
 	t.Parallel()
 
 	for title, want := range map[string]bool{
-		"New Tab - Google Chrome (Incognito)": true,
-		"Private Browsing":                    true,
-		"Bank — Private Browsing":             true,
-		"Shop - [InPrivate] - Microsoft Edge": true,
-		"Private Browsing on the Mac":         true, // it cannot tell, so it keeps out
-		"Private equity explained":            false,
-		"How incognito mode works - Chrome":   false,
-		"Inbox":                               false,
-		"":                                    false,
+		"New Tab - Google Chrome (Incognito)":     true,
+		"Private Browsing":                        true,
+		"Bank — Private Browsing":                 true,
+		"Shop - [InPrivate] - Microsoft Edge":     true,
+		"Private Browsing on the Mac":             true, // it cannot tell, so it keeps out
+		"Neuer Tab - Google Chrome (Inkognito)":   true,
+		"Boutique — Navigation privée":            true,
+		"Bank — Mozilla Firefox Private Browsing": true,
+		"银行 - Google Chrome (无痕模式)":               true,
+		"Was ist Inkognito? - Chrome":             false,
+		"Private equity explained":                false,
+		"How incognito mode works - Chrome":       false,
+		"Inbox":                                   false,
+		"":                                        false,
 	} {
 		if got := private(screen.View{{Kind: screen.Window, Name: title}}); got != want {
 			t.Errorf("window %q private: %v, want %v", title, got, want)

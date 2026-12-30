@@ -512,11 +512,15 @@ var (
 	never = regexp.MustCompile(`(?i)^(?:passwords|keychain access|1password.*|bitwarden|lastpass.*|dashlane|keepass.*|proton pass|enpass|keeper.*|nordpass|roboform|strongbox|secrets(?: \d+)?|macpass|keeweb|buttercup)$`)
 	// hidden is in the title of a window the person does not want looked at.
 	hidden = regexp.MustCompile(`(?i)[(\[—–-] ?(?:incognito|inprivate|private browsing|private)[)\]]?\s*$|^(?:new )?(?:incognito|private)(?: browsing| tab| window)\b|[—–-] \[?inprivate\]?(?: |$)`)
+	// hiddenToo is that in other languages, and after the name of its browser: whoever cannot tell keeps out.
+	hiddenToo = regexp.MustCompile(`(?i)[(\[—–-] ?(?:[\pL ]{0,20} )?(?:private browsing|inkognito|incógnito|anônima|navigation privée|navegación privada|navegação privada|navigazione (?:privata|anonima)|privates? (?:surfen|fenster)|privater modus|privénav\pL+|privat (?:surfning|browsing|nettlesing)|инкогнито|приватный просмотр|シークレット|プライベート(?:ブラウズ|ブラウジング)?|无痕(?:模式|浏览)?|隐私浏览|無痕(?:模式|瀏覽)?|시크릿 모드|개인정보 보호 브라우징)[)\]]?\s*$`)
 )
 
 func untouchable(app App) bool { return app.Kind == Locked || never.MatchString(app.Name) }
 
-func private(v screen.View) bool { return hidden.MatchString(v.Title()) }
+func private(v screen.View) bool {
+	return hidden.MatchString(v.Title()) || hiddenToo.MatchString(v.Title())
+}
 
 var denying = regexp.MustCompile(`(?i)^(?:no|nope|not|don.?t|do not|never|stop|cancel|wait|abort|later|skip|decline|deny|reject)\b`)
 

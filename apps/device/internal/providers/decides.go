@@ -15,6 +15,26 @@ func (s *Set) Model() understand.Model { return model{s} }
 
 type model struct{ *Set }
 
+// Here is the model on this computer alone, for what may not leave it. Whoever else
+// was chosen is never asked, and with the rules chosen nobody is.
+func (s *Set) Here() understand.Model { return here{s} }
+
+type here struct{ *Set }
+
+// There is whether it can be asked at once.
+func (h here) There() bool {
+	_, may := model(h).now()
+	return may && is(h.own.Model)
+}
+
+// Ask asks the one on this computer.
+func (h here) Ask(ctx context.Context, state understand.Facts, q understand.Question) (map[string]float64, error) {
+	if !h.There() {
+		return nil, errNobody
+	}
+	return h.own.Model.Ask(ctx, state, q)
+}
+
 func (m model) now() (f *far[understand.Model], here bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

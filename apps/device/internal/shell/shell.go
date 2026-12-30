@@ -355,6 +355,11 @@ func (s *Shell) forgets(why string) error {
 		clear(s.begun)
 		clear(s.outs)
 	})
+	if s.o.Reel != nil { // it was seen for whom it was linked to
+		if err := s.o.Reel.Forget(); err != nil {
+			s.note(Entry{Title: "Not all of it is forgotten", Text: sentence(Clean(err.Error())) + "."})
+		}
+	}
 	return nil
 }
 
@@ -578,6 +583,9 @@ func (s *Shell) lends(app string, yes bool) {
 		return
 	}
 	err := s.choices.set(app, yes)
+	if !yes && s.o.Reel != nil {
+		s.o.Reel.Stale()
+	}
 	s.change(func() {
 		s.now.Apps = s.choices.apps()
 		s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoApp && e.Of == app && yes })

@@ -21,7 +21,7 @@ func (s *Session) remembers(ctx context.Context, w *words, window string, pictur
 	s.mu.Lock()
 	past := s.past
 	s.mu.Unlock()
-	if past == nil || !w.first || w.ours {
+	if past == nil || w.ours || !w.first && w.on == nil {
 		return window, picture
 	}
 	what, was, is := past.Of(ctx, w.theirs)

@@ -44,6 +44,14 @@ func TestWhatTheySawBeforeGoesAlong(t *testing.T) {
 		if window, picture := s.remembers(t.Context(), w, "as it is", nil); window != "as it is" || picture != nil || p.asked != n {
 			t.Error("what this computer says itself is about the past")
 		}
+		w = &words{on: &words{}, theirs: "show me that, as it was before"} // whose first words said nothing of it
+		if window, picture := s.remembers(t.Context(), w, "as it is", nil); window == "as it is" || picture == nil {
+			t.Error("the rest of what they say is not about the past")
+		}
+		w = &words{theirs: "before"}
+		if window, _ := s.remembers(t.Context(), w, "as it is", nil); window != "as it is" {
+			t.Error("what they say in place of a yes is about the past")
+		}
 		w = &words{first: true, theirs: "before"}
 		w.saw = act.New(s.on, onlooker{s.who}, nil, act.App{}, "")
 		if s.remembers(t.Context(), w, "", nil); w.saw != nil {
