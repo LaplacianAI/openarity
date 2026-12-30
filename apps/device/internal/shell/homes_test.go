@@ -100,14 +100,17 @@ func TestWhatIsLearned(t *testing.T) {
 		"what else it had stays":     {[]then{{"open my zibbles", []act.Home{blorp}}, {"make a bloop", []act.Home{blorp}}, {"no, in the browser", []act.Home{page}}}, "Quux, in Chrome: make a bloop | Blorp: open my zibbles"},
 		"the last three it was for":  {[]then{{"one", []act.Home{blorp}}, {"two", []act.Home{blorp}}, {"three", []act.Home{blorp}}, {"Two.", []act.Home{blorp}}, {"four", []act.Home{blorp}}}, "Blorp: three, Two, four"},
 		"a wish that begins as a no": {[]then{{"open my zibbles", []act.Home{blorp}}, {"Actually, show me the frobs", []act.Home{page}}}, "Blorp: open my zibbles"},
+		"a no after such a wish":     {[]then{{"open my zibbles", []act.Home{blorp}}, {"Actually, show me the frobs", []act.Home{{}}}, {"No, in Mail", []act.Home{{App: "Mail"}}}}, "Blorp: open my zibbles"},
+		"it names another place":     {[]then{{"open my zibbles", []act.Home{blorp}}, {"No, use Notes", []act.Home{page}}}, "Blorp: open my zibbles"},
+		"no browser was opened":      {[]then{{"open my zibbles", []act.Home{blorp}}, {"No, in the browser", []act.Home{{App: "Notes"}}}}, "Blorp: open my zibbles"},
 		"a no to nothing":            {[]then{{"no, in the browser", []act.Home{page}}}, ""},
 		"nobody knows for what":      {[]then{{"", []act.Home{page}}}, ""},
-		"more opens in between":      {[]then{{"open my zibbles", []act.Home{blorp}}, {"", []act.Home{page}}, {"no, in Notes", []act.Home{{App: "Notes"}}}}, "Notes: open my zibbles"},
 		"nothing opened":             {[]then{{"how are you", []act.Home{{}}}}, ""},
 		"too long to be about place": {[]then{{strings.Repeat("and so on ", 7), []act.Home{blorp}}}, ""},
 	} {
 		s := New(Options{System: &dana{}, Hands: desk(), Begins: begins, Show: func(Shows) {}})
 		for turn, one := range c.all {
+			s.change(func() { s.begins(one.said) })
 			for _, h := range one.opens {
 				s.learnsHome(session.Step{Opened: h, Said: one.said, Turn: turn + 1})
 			}
@@ -154,21 +157,26 @@ func TestWhatOpenedByItselfIsTurnedRound(t *testing.T) {
 	s.learnsHome(session.Step{Opened: page, Said: "show me the zibbles", Turn: 1})
 	s.learnsHome(session.Step{Opened: blorp, Said: "open my notes", Turn: 2})
 
+	said := func(text string) string { s.change(func() { s.begins(text) }); return text }
 	s = shell()
 	homes{s}.Went(page, "show me the zibbles", 1)
 	knows(s, "it went there", "Quux, in Chrome: show me the zibbles | Blorp: open my notes")
 	s.learnsHome(session.Step{Opened: act.Home{App: "Docs"}, Said: "show me the zibbles", Turn: 1}) // what its agent opens then
-	s.learnsHome(session.Step{Opened: act.Home{App: "Mail"}, Said: "No, in Mail", Turn: 2})
+	s.learnsHome(session.Step{Opened: act.Home{App: "Mail"}, Said: said("No, in Mail"), Turn: 2})
 	knows(s, "it was wrong", "Mail: show me the zibbles | Blorp: open my notes")
-	homes{s}.Went(blorp, "No, in Blorp", 3) // which it knows, so that opens by itself
+	homes{s}.Went(blorp, said("No, in Blorp"), 3) // which it knows, so that opens by itself
 	knows(s, "wrong again", "Blorp: open my notes, show me the zibbles")
 
-	s.leads(act.Home{App: "Notes"}, "open Notes", 0, true) // with no agent
-	s.learnsHome(session.Step{Opened: page, Said: "no, on the site", Turn: 4})
+	s.leads(act.Home{App: "Notes"}, "open Notes", 0, true)                                          // with no agent
+	s.learnsHome(session.Step{Opened: act.Home{App: "Docs"}, Said: "show me the zibbles", Turn: 2}) // of an agent that is late
+	s.learnsHome(session.Step{Opened: page, Said: said("no, on the site"), Turn: 4})
 	knows(s, "an app was wrong", "Quux, in Chrome: open Notes | Blorp: open my notes, show me the zibbles")
 
+	s.learnsHome(session.Step{Opened: blorp, Said: "show me the zibbles", Turn: 2}) // of an agent that is late
+	s.learnsHome(session.Step{Opened: act.Home{App: "Mail"}, Turn: 5})              // for nobody knows what
+	knows(s, "of something before that", "Quux, in Chrome: open Notes | Blorp: open my notes, show me the zibbles")
 	s.change(func() { s.went.at = time.Now().Add(-turnsIn) })
-	s.learnsHome(session.Step{Opened: act.Home{App: "Mail"}, Said: "no, in Mail", Turn: 5})
+	s.learnsHome(session.Step{Opened: act.Home{App: "Mail"}, Said: said("no, in Mail"), Turn: 5})
 	knows(s, "long after that", "Quux, in Chrome: open Notes | Blorp: open my notes, show me the zibbles")
 }
 

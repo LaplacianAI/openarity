@@ -372,6 +372,17 @@ import Testing
 		#expect(with > without + 20)
 	}
 
+	/// An answer is one while its agent's tools go on behind it, and stays one after that, until
+	/// the agent does or is told something new.
+	@Test func whatIsAnAnswer() {
+		let said = Entry(id: 1, kind: .said, text: "What did she write?"), step = Entry(id: 2, kind: .step, text: "Pressed “Reply”"), answer = Entry(id: 3, kind: .agent, text: "Yes."), note = Entry(id: 4, kind: .note, text: "It is off.")
+		#expect(Talk.answered([said, step, answer], behind: true, was: false))
+		#expect(Talk.answered([said, step, answer, note], behind: false, was: true))
+		#expect(!Talk.answered([said, step, answer], behind: false, was: false)) // it may only have said what it does next
+		#expect(!Talk.answered([said, answer, step], behind: false, was: true))
+		#expect(!Talk.answered([said], behind: true, was: true))
+	}
+
 	/// All that the core may offer in a note has a button.
 	@Test func eachOfferHasItsButton() {
 		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here", "mic": "Open System Settings", "pictures": "Open System Settings", "say": "Send it"] {

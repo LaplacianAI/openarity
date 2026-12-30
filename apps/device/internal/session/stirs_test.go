@@ -79,7 +79,11 @@ func TestAnAgentIsToldWhatIsNew(t *testing.T) {
 			}
 			var told atomic.Int64
 			began := time.Now()
-			go s.Stirs(t.Context(), Stir{At: began.Add(-c.seen), Told: func() { told.Store(int64(time.Since(began)) + 1) }}, matters)
+			var telling sync.WaitGroup
+			defer telling.Wait()
+			telling.Go(func() {
+				s.Stirs(t.Context(), Stir{At: began.Add(-c.seen), Told: func() { told.Store(int64(time.Since(began)) + 1) }}, matters)
+			})
 			time.Sleep(c.takes + time.Second) // long before its run is over
 			s.mu.Lock()
 			delete(s.jobs, "other")
@@ -124,7 +128,11 @@ func TestAStepGoesOnThoughSomethingIsNew(t *testing.T) {
 		over := make(chan error, 1)
 		go func() { over <- s.Say(t.Context(), "export it") }()
 		time.Sleep(4 * time.Second)
-		go s.Stirs(t.Context(), Stir{At: time.Now()}, func(context.Context, string) bool { return true })
+		var telling sync.WaitGroup
+		defer telling.Wait()
+		telling.Go(func() {
+			s.Stirs(t.Context(), Stir{At: time.Now()}, func(context.Context, string) bool { return true })
+		})
 		if err := <-over; err != nil {
 			t.Fatal(err)
 		}

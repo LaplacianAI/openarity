@@ -69,7 +69,8 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 		return nil, err
 	}
 	// Each request carries the bytes of the files its transcript names.
-	clients := runtime.Resolving(openaicompat.Factory(), dbStore, attachments)
+	// A run at a computer asks its channel's fast model first.
+	clients := runtime.FastFirst(runtime.Resolving(openaicompat.Factory(), dbStore, attachments))
 	// Whoever runs it seals the error it hands back with runpanic.Seal, and
 	// recovers with runpanic.Recover on any goroutine it starts beside a run.
 	runner, err := agent.New(clients, runtime.Patterns()...)

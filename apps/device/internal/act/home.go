@@ -163,24 +163,27 @@ var titleParts = regexp.MustCompile(`\s+[-–—|·•]\s+`)
 // calledMost is how long the name of a site is, at most.
 const calledMost = 40
 
-var (
-	// plainPath is a part of an address that is a word or two, or a small number: "calendar", "my-files", "u", "0".
-	plainPath = regexp.MustCompile(`^(?:[A-Za-z]{1,20}(?:[-_][A-Za-z]{1,20}){0,3}|[0-9]{1,2})$`)
-	// doesPath is one that does something as it is opened, or is for one time alone.
-	doesPath = regexp.MustCompile(`(?i)(?:log|sign)[-_]?(?:in|out|off|up)|reset|token|auth|invit|join|verif|confirm|cancel|revoke|unsubscribe|delete|remove|activat|accept|approve|magic|callback|share`)
-)
+// doesPath is a part of an address that does something as it is opened, or lets somebody in.
+var doesPath = regexp.MustCompile(`(?i)(?:log|sign)[-_]?(?:in|out|off|up)|reset|token|auth|invit|join|verif|confirm|cancel|revoke|unsubscribe|delete|remove|activat|accept|approve|magic|callback|share|passw|recover|unlock`)
 
-// Kept is what of an address is kept to open again: all of its path where that is only where
-// something is, and else the site alone. What stands in one may be a key to it.
-func Kept(address string) string {
+// Kept is what of an address is kept to open again, that was opened for something they said: its
+// path where that is made of their own words, as "/board" is for "show me the board", and else the
+// site alone. Whatever else stands in one may be a key to it.
+func Kept(address, said string) string {
 	u, err := url.Parse(address)
 	if err != nil || u.Host == "" {
 		return ""
 	}
 	kept := url.URL{Scheme: u.Scheme, Host: u.Host}
-	if path := strings.Trim(u.Path, "/"); path != "" && !slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
-		return !plainPath.MatchString(part) || doesPath.MatchString(part)
-	}) {
+	var theirs []string
+	for _, w := range strings.Fields(said) {
+		if !strings.ContainsAny(strings.Trim(w, ".,;:!?"), "./") { // an address that they said is none of their words
+			theirs = append(theirs, w)
+		}
+	}
+	have := words.Stems(strings.Join(theirs, " "))
+	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' || r == '-' || r == '_' })
+	if len(parts) > 0 && !doesPath.MatchString(u.Path) && !slices.ContainsFunc(parts, func(p string) bool { return !have[words.Stem(strings.ToLower(p))] }) {
 		kept.Path = u.Path
 	}
 	return kept.String()
