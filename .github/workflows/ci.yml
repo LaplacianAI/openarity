@@ -668,7 +668,7 @@ jobs:
     # others, and gives a job up that finds none in 15 minutes. What is tested is
     # the same on both.
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 40 # with engines that are built anew
     defaults:
       run:
         working-directory: apps/device
@@ -700,6 +700,15 @@ jobs:
 
       - name: The window
         run: make window
+
+      # Its engines are built from their sources, each at one version, which build.sh names.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            apps/device/mac/app/.build/llama-*.tar.gz
+            apps/device/mac/app/.build/whisper-*
+            apps/device/mac/app/.build/audio-*
+          key: device-engines-${{ runner.os }}-${{ hashFiles('apps/device/mac/scripts/build.sh') }}
 
       - name: The app is put together
         run: |
