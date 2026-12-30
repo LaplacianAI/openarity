@@ -32,6 +32,9 @@ type choices struct {
 
 	// Spots are the places they were at, those they were at last first.
 	Spots []spot `json:"spots,omitempty"`
+	// Names are those they want to be written right, that which came up last first. They are
+	// theirs, whichever team this computer is linked to.
+	Names []Known `json:"names,omitempty"`
 	// Way is how much they are asked, Until when that holds if not for good, and Before what it was.
 	Way    Way       `json:"way,omitempty"`
 	Until  time.Time `json:"until,omitzero"`

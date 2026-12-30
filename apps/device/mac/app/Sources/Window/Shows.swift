@@ -18,6 +18,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var behind: [Behind] = []
 	public var ask: Ask?
 	public var kept = ""
+	public var right: Right?
 	public var apps: [App] = []
 	public var homes: [Home] = []
 	public var hour: Hour?
@@ -27,7 +28,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, homes, hour, asks, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, right, apps, homes, hour, asks, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,6 +47,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		behind = try c.decodeIfPresent([Behind].self, forKey: .behind) ?? []
 		ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
 		kept = try c.decodeIfPresent(String.self, forKey: .kept) ?? ""
+		right = try c.decodeIfPresent(Right.self, forKey: .right)
 		apps = try c.decode([App].self, forKey: .apps)
 		homes = try c.decodeIfPresent([Home].self, forKey: .homes) ?? []
 		hour = try c.decodeIfPresent(Hour.self, forKey: .hour)
@@ -139,11 +141,13 @@ public struct Models: Decodable, Equatable, Sendable {
 	public var speaks: [String]
 	public var languages: [Language]
 	public var names: Bool
+	public var known: [Known]?
+	public var unknown: String?
 	public var `try`: Try?
 	public var shelf: Bool?
 	public var look: Search?
 
-	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, try is: Try? = nil, shelf: Bool? = nil, look: Search? = nil) {
+	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, known: [Known]? = nil, unknown: String? = nil, try is: Try? = nil, shelf: Bool? = nil, look: Search? = nil) {
 		self.hears = hears
 		self.decides = decides
 		self.says = says
@@ -151,6 +155,8 @@ public struct Models: Decodable, Equatable, Sendable {
 		self.speaks = speaks
 		self.languages = languages
 		self.names = names
+		self.known = known
+		self.unknown = unknown
 		self.try = `is`
 		self.shelf = shelf
 		self.look = look
@@ -163,6 +169,29 @@ public struct Models: Decodable, Equatable, Sendable {
 		case .decides: decides
 		case .says: says
 		}
+	}
+}
+
+/// Known is a name they want to be written right, and the day they put it right, if they did.
+public struct Known: Decodable, Equatable, Identifiable, Sendable {
+	public var name: String
+	public var fixed: String?
+	public var id: String { name }
+
+	public init(name: String, fixed: String? = nil) {
+		self.name = name
+		self.fixed = fixed
+	}
+}
+
+/// Right is that they put right what was heard, an entry, and the names that are new in it so far.
+public struct Right: Decodable, Equatable, Sendable {
+	public var of: String
+	public var names: [String]?
+
+	public init(of entry: String, names: [String]? = nil) {
+		self.of = entry
+		self.names = names
 	}
 }
 
@@ -502,7 +531,7 @@ public struct Hour: Decodable, Equatable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, right }
 
 	public var `do`: Deed
 	public var text: String?
@@ -512,8 +541,9 @@ public struct Does: Encodable, Equatable, Sendable {
 	public var by: String?
 	public var `for`: Job?
 	public var key: String?
+	public var names: [String]?
 
-	public init(_ deed: Deed, text: String? = nil, yes: Bool? = nil, ask: Int? = nil, ms: Int? = nil, by: String? = nil, for job: Job? = nil, key: String? = nil) {
+	public init(_ deed: Deed, text: String? = nil, yes: Bool? = nil, ask: Int? = nil, ms: Int? = nil, by: String? = nil, for job: Job? = nil, key: String? = nil, names: [String]? = nil) {
 		self.do = deed
 		self.text = text
 		self.yes = yes
@@ -522,5 +552,6 @@ public struct Does: Encodable, Equatable, Sendable {
 		self.by = by
 		self.for = job
 		self.key = key
+		self.names = names
 	}
 }

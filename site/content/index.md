@@ -27,8 +27,3 @@ already have, or take the agent loop on its own. **[Read the docs](docs/index.md
 - **[An agent loop you can take on its own](docs/agent-sdk/index.md)**: sdk/agent is a separate Go module with one dependency and no database, server or configuration file. ReAct, plan-then-act, ReWOO and reflection, behind an interface you can add your own pattern to.
 
 </div>
-
-!!! warning "Early"
-
-    There is no release yet, and no stable API. Every page says what is built
-    and what is not.

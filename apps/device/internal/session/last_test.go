@@ -2271,6 +2271,22 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 			},
 			[]string{"archive it", ""},
 		},
+		"what was heard wrong is for none": {
+			func(t *testing.T, s *Session) {
+				defer later(time.Second, func() { _ = s.Meant(t.Context(), "tidy the board", "archive it") })()
+				_, _ = s.Heard(t.Context(), "archive it", true)
+			},
+			func(r *run) { r.awaits(); r.does(press) },
+			[]string{"tidy the board"},
+		},
+		"what was heard wrong is another thing by now": {
+			func(t *testing.T, s *Session) {
+				defer later(time.Second, func() { _ = s.Meant(t.Context(), "tidy the board", "open the bored") })()
+				_, _ = s.Heard(t.Context(), "archive it", true)
+			},
+			func(r *run) { r.awaits(); r.does(press) },
+			[]string{"archive it tidy the board"},
+		},
 		"it was done, and this computer says what was not": {
 			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
 			func(r *run) {
@@ -2293,7 +2309,7 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 					return act.Answer{Yes: true, Of: q}
 				}
 				b := newBrain(c.run)
-				if strings.HasPrefix(name, "it came") || strings.HasPrefix(name, "done for") || strings.HasPrefix(name, "all of it") {
+				if strings.HasPrefix(name, "it came") || strings.HasPrefix(name, "done for") || strings.HasPrefix(name, "all of it") || strings.HasPrefix(name, "what was heard") {
 					b.steers()
 				}
 				on, who := pretend.New(board("Board", "one", "Archive")), &person{answers: []func(context.Context, act.Question) act.Answer{asked, asked, asked}}

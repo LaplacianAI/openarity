@@ -52,7 +52,7 @@ func (s *Shell) next(ctx context.Context, d Does) {
 		s.does(ctx, d, true)
 		return
 	}
-	s.change(func() { s.begins(d.Text) })
+	s.change(func() { s.begins(d.Text, true) })
 	_, sends := on.Begin(d.Text, d.ready)
 	go func() { s.wentWrong(team, sends(team)) }()
 }

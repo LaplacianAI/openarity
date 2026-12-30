@@ -19,6 +19,7 @@ type Said struct {
 
 	mu    sync.Mutex
 	void  bool     // they said no since
+	wrong bool     // they never said it (TakeBack): it authorizes nothing
 	spent []string // the kinds of deeds that were done for it (Question.spends)
 }
 
@@ -46,6 +47,23 @@ func (s *Said) refuse() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.void = true
+}
+
+// TakeBack is that they never said it: it was heard otherwise. No deed is done for it from here on.
+func (s *Said) TakeBack() {
+	for ; s != nil; s = s.of {
+		s.refuse()
+		s.mu.Lock()
+		s.wrong = true
+		s.mu.Unlock()
+	}
+}
+
+// TakenBack is whether they never said it.
+func (s *Said) TakenBack() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wrong
 }
 
 // left is what of it still stands for a deed that goes by one of these names: nothing, or what came

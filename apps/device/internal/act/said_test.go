@@ -127,6 +127,29 @@ func TestWhatIsOneDeed(t *testing.T) {
 	}
 }
 
+// What was heard wrong was never said: a deed for it may be the very one they put it right for.
+func TestWhatWasHeardWrongIsForNoDeed(t *testing.T) {
+	t.Parallel()
+	for _, whole := range []bool{false, true} { // whether its first words went out before the rest
+		synctest.Test(t, func(t *testing.T) {
+			mail := inbox()
+			var got []act.Question
+			first := act.NewSaid("tell Priya fine", false, nil)
+			said := first
+			if whole {
+				said = act.NewSaid("tell Priya fine and open Files", false, first)
+			}
+			said.TakeBack()
+			w := act.New(pretend.New(&mail.Program), asking(&got), nil, mail.App, "")
+			w.For([]*act.Said{first, said})
+			w.Run(t.Context(), screen.List{}, steps(`press "Priya Nair, Friday"`, `press "Reply"`, `type "Message" "Fine."`, `press "Send"`), nil)
+			if len(got) == 0 || got[len(got)-1].Said != "" {
+				t.Errorf("whole: %v: they are asked %+v, and all as if they had said it", whole, got)
+			}
+		})
+	}
+}
+
 // Full access may end while an agent works. An app that they were not asked about then is asked about
 // as it would have been, and one that they said no to stays out.
 func TestAnAppIsAskedAboutOnceThatIsOver(t *testing.T) {
@@ -164,4 +187,53 @@ func (e *ending) MayUse(context.Context, act.App, bool) (bool, error) {
 	e.times++
 	e.uses = e.uses || e.says
 	return e.uses, nil
+}
+
+// A misheard line opens no app and no address unasked.
+func TestWhatWasHeardWrongOpensNothing(t *testing.T) {
+	t.Parallel()
+	for name, wrong := range map[string]bool{"said": false, "taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				notes := window(act.App{Name: "Notes"}, "Notes", func() []screen.Item { return nil })
+				browser := window(act.App{Name: "Chrome", Kind: act.Browser}, "Tab", func() []screen.Item { return nil })
+				mail := inbox()
+				for line, step := range map[string]string{"open Notes": `open "Notes"`, "open notion.so": `web "notion.so"`} {
+					var got []act.Question
+					on, who := pretend.New(&mail.Program, notes, browser), asking(&got)
+					who.keepOut = []string{"Notes"}
+					said := act.NewSaid(line, false, nil)
+					if wrong {
+						said.TakeBack()
+					}
+					w := act.New(on, who, nil, browser.App, "")
+					w.For([]*act.Said{said})
+					w.Run(t.Context(), screen.List{}, steps(step), nil)
+					if line == "open Notes" && slices.Contains(on.Did(), "launch Notes") == wrong {
+						t.Errorf("%q: did %q", line, on.Did())
+					}
+					if line == "open notion.so" && (len(got) > 0) != wrong {
+						t.Errorf("%q: asked %+v", line, got)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Nobody may have said what an ear was told is on the screen. So it opens nothing unasked.
+func TestAnEchoFreesNoStep(t *testing.T) {
+	t.Parallel()
+	for _, echo := range []bool{true, false} {
+		board := window(act.App{Name: "Desk"}, "Desk", func() []screen.Item { return []screen.Item{item(0, screen.Text, "Hello")} })
+		letters := window(act.App{Name: "Letters"}, "Letters", func() []screen.Item { return []screen.Item{item(0, screen.Text, "Hello")} })
+		on, who := pretend.New(board, letters), &person{keepOut: []string{"Letters"}}
+		w := act.New(on, who, nil, board.App, "")
+		w.For([]*act.Said{act.NewSaid("Letters", echo, nil)})
+		w.Run(t.Context(), screen.List{}, steps(`open "Letters"`), nil)
+		if opens := slices.Contains(on.Did(), "launch Letters"); opens == echo {
+			t.Errorf("echo %v: it was opened: %v", echo, opens)
+		}
+	}
 }

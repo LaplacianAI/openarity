@@ -76,7 +76,11 @@ struct Could: View {
 		if let now = model.core.shows.models, let work = now.of(job) {
 			switch job {
 			case .hears:
-				Rows { Row(title: "You speak", text: "") { Speaks(now: now) { model.core.does(Does(.speak, text: $0)) } } }
+				Rows {
+					Row(title: "You speak", text: "") { Speaks(now: now) { model.core.does(Does(.speak, text: $0)) } }
+					Hair().padding(.leading, 13)
+					Button { model.page = .names } label: { Row(title: "Names it should know", text: Names.says(now.known ?? [])) { Goes() }.contentShape(Rectangle()) }.buttonStyle(.plain)
+				}
 			case .says:
 				Rows { Row(title: "Read answers out", text: "Those to what you say aloud. What you type is answered on the screen.") { Switch(on: now.reads == true, label: "Read answers out") { model.core.does(Does(.read, yes: $0)) } } }
 			case .decides:

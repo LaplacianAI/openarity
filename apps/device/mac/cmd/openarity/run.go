@@ -26,15 +26,20 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 	if hands == nil {
 		return errNoHands
 	}
-	window := os.Getppid()
 	self, _ := os.Executable()
 	voices, speaker := on.Voice()
-	return shell.Serve(ctx, helped(shell.Options{
-		Reel:   hour(),
-		Me:     me(),
-		System: on, Hands: hands, Microphone: on.Microphone(), Speaker: speaker, Own: func(app act.App) bool { return app.PID == window },
-		Called: "Mac", Folder: folder(), Version: version(), Took: took,
-	}, voices, self), in, out)
+	o := of(on, hands)
+	o.Speaker = speaker
+	return shell.Serve(ctx, helped(o, voices, self), in, out)
+}
+
+// of is what the app has of this Mac, beside who does the smaller jobs (helped).
+func of(on system, hands act.Computer) shell.Options {
+	window := os.Getppid()
+	return shell.Options{
+		System: on, Hands: hands, Microphone: on.Microphone(), Own: func(app act.App) bool { return app.PID == window },
+		Reel: hour(), Me: me(), Called: "Mac", Folder: folder(), Version: version(), Took: took,
+	}
 }
 
 // hour keeps the last while of the screen, where macOS lays what no backup is made of. Where it

@@ -9,6 +9,10 @@ public final class Model {
 	public let core: Core
 	public private(set) var typing = false
 	public var draft = ""
+	/// The entry they put right, of which something else was heard, and whether the names that are
+	/// new in it are to be known from then on.
+	private(set) var rights: Int?
+	public var remembers = true
 	/// Whether what they type goes to the bubble. They may have gone back to their app with a
 	/// line half written: then it is wanted once more, and not closed.
 	var hasKeyboard = false
@@ -55,6 +59,21 @@ public final class Model {
 		wanted += 1
 	}
 
+	/// They put right what was heard: it stands in the line, to be changed there.
+	public func puts(right e: Entry) {
+		(rights, remembers, draft, typing) = (e.id, true, (e.of ?? "").isEmpty ? e.text : e.of!, true)
+		wanted += 1
+		writes()
+	}
+
+	/// They changed the line they put right: which names are new in it?
+	func writes() {
+		if let rights { core.does(Does(.right, text: draft, yes: false, by: String(rights))) }
+	}
+
+	/// The names that are new in the line they put right.
+	var newNames: [String] { rights.flatMap { core.shows.right?.of == String($0) ? core.shows.right?.names : nil } ?? [] }
+
 	/// Shows who does the smaller jobs, or who could do one of them.
 	func chooses(_ job: Job?) {
 		page = job.map { .job($0) } ?? .models
@@ -72,6 +91,7 @@ public final class Model {
 		typing = false
 		draft = ""
 		reads = nil
+		rights = nil
 	}
 
 	/// The first letter of a line: what they read until then is what it may answer.
@@ -80,6 +100,10 @@ public final class Model {
 	public func says() {
 		let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !text.isEmpty else { return } // Return alone says nothing, and least of all yes
+		if let rights {
+			if core.begun, core.does(Does(.right, text: text, yes: true, by: String(rights), names: remembers && !newNames.isEmpty ? newNames : nil)) { stopTyping() }
+			return
+		}
 		// With nobody there to hear it, as while the program beneath starts again, it stays.
 		if core.begun, core.does(Does(.say, text: text, ask: reads?.ask, ms: reads?.ms)) { stopTyping() }
 	}
