@@ -319,8 +319,8 @@ compiler, and `depguard` refuses the import.
   here steps in after 2 s, or a third of the time a decision has. From then on it hears them
   at once, and one question at a time beside it finds out whether the other works again
   (`TestNobodyWaitsForOneThatFailed`).
-- **Nothing leaves this computer that they did not choose to send.** Names from their window
-  go along only where they let them (`Chosen.Nameless`), a try sends none, and one that decides
+- **Nothing leaves this computer that they did not choose to send.** Names, their own, their
+  agents' and those from their window, go along only where they let them (`Chosen.Nameless`), a try sends none, and one that decides
   is tried with a window that is made up (`understand.Try`).
 - **One chat, however many streams.** Each begins after what was heard so far on
   any of them, and what has a higher number than all before is new. So a step is

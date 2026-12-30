@@ -104,7 +104,7 @@ Who does these two jobs, and who reads out, is yours to choose, in Settings unde
 | On your Mac | Qwen3-ASR 0.6B, Whisper small, or another from Hugging Face | those of macOS | qev 0.8B, Kev 4B, another from Hugging Face, or rules alone |
 | Elsewhere | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together | Sarvam AI, Deepgram, ElevenLabs, Groq, Together | TypeSafe, Ollama, Cloudflare |
 | Where you say | your gateway, such as LiteLLM or OmniRoute | your gateway | your gateway |
-| What it gets to know | the sound while you talk, and if you allow that names from your window and of your agents | the sentences that are read out | what you said, the app, its window's title and eight names in it, or a button's name |
+| What it gets to know | the sound while you talk, and if you allow that names from your window, your own as your Mac has it, and those of your agents | the sentences that are read out | what you said, the app, its window's title and eight names in it, or a button's name |
 
 You give a key, which goes into your Keychain and into no file, and try it with your own
 voice before you use it. Which models there are the app asks whoever you gave a key to, so a

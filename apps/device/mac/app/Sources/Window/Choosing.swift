@@ -270,8 +270,8 @@ struct One: View {
 				}
 				if job == .hears {
 					Hair().padding(.leading, 13)
-					Row(title: "Send names from my window", text: "With your agents’ names, they help it spell. Only from apps your agents may use.") {
-						Switch(on: now.names, label: "Send names from my window") { model.core.does(Does(.names, yes: $0)) }
+					Row(title: "Send names", text: "Your own, as this Mac has it, your agents’, and those in your window. They help it spell. Of a window only where your agents may use the app.") {
+						Switch(on: now.names, label: "Send names") { model.core.does(Does(.names, yes: $0)) }
 					}
 				}
 			}
