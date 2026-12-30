@@ -51,6 +51,8 @@ type Options struct {
 	// Own is whether an app is the one they talk to this by. What they are at is the one
 	// they came from.
 	Own func(act.App) bool
+	// Me is what this computer calls them, for whoever hears them to spell it right. There may be none.
+	Me string
 	// Judge and Mind are as a session has them. There may be none.
 	Judge act.Judge
 	Mind  session.Mind
