@@ -126,6 +126,7 @@ type inboxStore struct {
 	// working is the run of each root's tree at work, when not the root.
 	working map[uuid.UUID]uuid.UUID
 	steers  map[uuid.UUID][]string
+	passing []bool // of each steer, whether it is for a run at work alone
 	// asked is every message marked as asking; consumed every run taking
 	// messages, as the store was asked.
 	asked    []uuid.UUID
@@ -230,6 +231,7 @@ func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (strin
 		run = id
 	}
 	f.steers[run] = append(slices.Clone(f.steers[run]), arg.Text)
+	f.passing = append(f.passing, arg.Passing)
 	return run.String(), nil
 }
 

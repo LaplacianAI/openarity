@@ -5870,6 +5870,12 @@ type SayOnDeviceRequest struct {
 	// says that it is not theirs.
 	Notice *bool `json:"notice,omitempty" yaml:"notice,omitempty"`
 
+	// OnlyAtWork A notice is worth something to a run at work alone, as that something
+	// is new on the screen. Where none is, it is stored and unanswered, and
+	// a run that ends without reading it is followed by none. Only with
+	// `notice`: without that it is a 400.
+	OnlyAtWork *bool `json:"only_at_work,omitempty" yaml:"only_at_work,omitempty"`
+
 	// Text At most 100 KiB
 	Text string `json:"text" yaml:"text"`
 
