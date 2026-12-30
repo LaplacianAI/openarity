@@ -83,6 +83,8 @@ type sayRequest struct {
 	With *uuid.UUID `json:"with"`
 	// Notice is that nobody says it: the app tells BotID something.
 	Notice bool `json:"notice"`
+	// OnlyAtWork is that a notice is for a run at work alone: none begins for it.
+	OnlyAtWork bool `json:"only_at_work"`
 	// Computer is that the agent may work this computer for it, as its person
 	// allows; left out, it may not.
 	Computer *computer `json:"computer"`

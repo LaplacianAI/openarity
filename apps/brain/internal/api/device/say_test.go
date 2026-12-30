@@ -384,11 +384,20 @@ func TestTheAppTellsAnAgentSomething(t *testing.T) {
 		len(f.said) != 1 || !f.said[0].m.Notice || *f.said[0].ch.BotID != coder.ID {
 		t.Errorf("%d %s: %+v, want a notice to coder", got.status, got.body, f.said)
 	}
+	if f.said[0].m.OnlyAtWork {
+		t.Error("it is for a run at work alone, and nobody said so")
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-4","text":"[From this computer] No.","only_at_work":true}`); got.status != 400 || !strings.Contains(got.body, "only_at_work") || len(f.said) != 1 {
+		t.Errorf("%d %s: what a person says is for a run at work alone", got.status, got.body)
+	}
 	if got := f.call(t, "POST", "/device/say", `{"key":"k-2","text":"Hello."}`); got.status != 200 || f.said[1].m.Notice {
 		t.Errorf("%d: %+v, want their own words", got.status, f.said[1])
 	}
 	if got := f.call(t, "POST", "/device/say", `{"key":"k-3","text":"[From this computer] No.","notice":true}`); got.status != 400 || !strings.Contains(got.body, "bot_id") || len(f.said) != 2 {
 		t.Errorf("for nobody in particular: %d %s, %d said", got.status, got.body, len(f.said))
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-5","text":"[From this computer] New.","notice":true,"only_at_work":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 200 || len(f.said) != 3 || !f.said[2].m.OnlyAtWork {
+		t.Errorf("%d %s: %+v, want a notice for a run at work alone", got.status, got.body, f.said)
 	}
 }
 

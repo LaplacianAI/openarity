@@ -29,6 +29,7 @@ type Repo struct {
 	Decides string   // which kind of model that decides it is (decision_type), or none
 	Speaks  bool     // it is one to talk with
 	Hears   bool     // it says that it is one that hears
+	By      string   // what it says that runs it, as "audio.cpp", or none
 }
 
 const (
@@ -51,6 +52,7 @@ func (s Site) Look(ctx context.Context, repo string) (Repo, error) {
 		Sha   string
 		Gated any    // "auto" or "manual", or false
 		Does  string `json:"pipeline_tag"`
+		By    string `json:"library_name"`
 		Card  struct {
 			Licence  any `json:"license"` // one, or several
 			Language any // so is this
@@ -71,6 +73,9 @@ func (s Site) Look(ctx context.Context, repo string) (Repo, error) {
 	r := Repo{Asks: is.Gated != nil && is.Gated != false, Decides: is.GGUF.Decides, Speaks: is.GGUF.Speaks != "", Hears: is.Does == "automatic-speech-recognition"}
 	r.Licence = strings.Join(all(is.Card.Licence), ", ")
 	r.Speech = all(is.Card.Language)
+	if library.MatchString(is.By) {
+		r.By = is.By
+	}
 	for _, f := range is.Siblings { // what is small has no sum, and is no model
 		if sum.MatchString(f.LFS.SHA256) && f.Size > 0 && fs.ValidPath(f.Name) && !strings.ContainsFunc(f.Name, odd) {
 			r.Files = append(r.Files, File{Repo: repo, Version: is.Sha, Name: f.Name, Size: f.Size, Sum: f.LFS.SHA256})
@@ -124,6 +129,7 @@ var errOther = errors.New("Hugging Face says something else than what it has") /
 var (
 	version = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	sum     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	library = regexp.MustCompile(`^\w[\w.+-]{0,29}$`)
 	part1   = regexp.MustCompile(`^\w[\w.-]{0,95}$`)
 )
 
