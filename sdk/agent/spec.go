@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"slices"
 )
@@ -47,6 +48,17 @@ type Spec struct {
 	// Code puts the tools behind run_code, for scripts to call; nil leaves
 	// it off. Any pattern runs with it.
 	Code *CodeMode
+	// Around is given each tool that the model calls itself, as the run has
+	// it, and returns the one that runs in its place: to time it, say, or to
+	// answer before it is done. A script's calls are not given to it, but
+	// run_code is, which runs the script. It keeps the tool's name; nil
+	// leaves every tool as it is.
+	Around func(Tool) Tool
+	// Stays is asked each time the run would end well, with what it has so
+	// far, and may wait before it answers. True goes on with another turn, of
+	// MaxSteps of its own, whose first request reads what the session holds
+	// by then; false ends the run, and an error fails it. nil ends the run.
+	Stays func(ctx context.Context, sofar Result) (bool, error)
 
 	// codeNames is set by code mode on the spec a pattern runs: the tools
 	// the model is not given, and the tool it finds tools with, so that a
@@ -109,6 +121,31 @@ func (s Spec) ScriptTool(name string) (Tool, bool) {
 		return Tool{}, false
 	}
 	return *st.direct, true
+}
+
+// around is s with Around about each tool that the model calls itself, a
+// script's that it calls directly among them (ScriptTool).
+func (s Spec) around() Spec {
+	if s.Around == nil {
+		return s
+	}
+	tools := make([]Tool, len(s.Tools))
+	for i, t := range s.Tools {
+		tools[i] = s.Around(t)
+	}
+	s.Tools = tools
+	if s.codeNames != nil {
+		names := &codeNames{scripts: make(map[string]scriptTool, len(s.codeNames.scripts)), search: s.codeNames.search}
+		for name, st := range s.codeNames.scripts {
+			if st.direct != nil {
+				t := s.Around(*st.direct)
+				st.direct = &t
+			}
+			names.scripts[name] = st
+		}
+		s.codeNames = names
+	}
+	return s
 }
 
 func System(prompt string) []Content {

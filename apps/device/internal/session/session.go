@@ -73,6 +73,10 @@ type Step struct {
 	Took       time.Duration // until it was done, without the time the person took to answer
 	Opened     act.Home      // the place that it opened, if it did
 	Own        bool          // no agent did it, but this computer by itself (ThisComputer)
+	// Said is what they said that it is for, and Turn which of all they said that was. There is none
+	// where that is not known, as after they said more to an agent at work.
+	Said string
+	Turn int
 }
 
 // Mind tells whether something they said is about the window in front of them, which it
@@ -89,10 +93,9 @@ type Session struct {
 	who   Person
 	judge act.Judge
 	mind  Mind
-	homes Homes    // or none
-	alone alone    // what was opened last with no agent
-	ready *readied // the window as they began to talk, or none
-	past  Past     // or none
+	homes Homes // or none
+	alone alone // what was opened last with no agent
+	past  Past  // or none
 	times func(what string, took time.Duration)
 
 	hearing sync.Mutex // one event is heard at a time
@@ -100,6 +103,7 @@ type Session struct {
 	mu    sync.Mutex
 	turn  *sync.Cond        // something changed that a job may wait for
 	leave bool              // whether agents may use this computer
+	taken int               // how often that was taken back
 	last  int64             // the last event that was heard, by its number
 	aloft map[string]*words // what was said and has not reached anyone yet, by its key
 	many  int               // how much was said so far
@@ -116,9 +120,9 @@ type Session struct {
 
 // New is a session at the computer with this id. It does one step at a time
 // there, whichever agents work it, and may read a window meanwhile. With no judge
-// the person is asked about every button that no rule knows, and with no mind no
-// window goes along with what they say. Agents may not use the computer until Allow
-// says so.
+// the person is asked about every button that no rule knows. With no mind a window
+// goes along only with what they say aloud, as it was read while they talked
+// (Readies). Agents may not use the computer until Allow says so.
 func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, mind Mind) *Session {
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
@@ -140,6 +144,7 @@ func (s *Session) Allow(may bool) {
 	if s.leave = may; may {
 		return
 	}
+	s.taken++
 	for _, j := range s.jobs {
 		j.takeBack(noLeave)
 	}
@@ -166,6 +171,7 @@ type words struct {
 	app    act.App
 	list   screen.List // that window's, if it went along
 	saw    *act.Worker // and who took its picture, if one did
+	ready  *Ready      // the window read as they began to say it, or none
 	opened string      // what of theirs this computer opened for it, as they call it
 	// done and failed are what the last run did here and was not told of.
 	done   []string
@@ -178,17 +184,25 @@ type words struct {
 	runs   []string // that it reached
 }
 
+// turn is which of all they said this is. The rest of something has that of its first words.
+func (w *words) turn() int {
+	if w.on != nil {
+		return w.on.nth
+	}
+	return w.nth
+}
+
 // Heard is something they said to their computer, and not as the answer to a
 // question that is open (understand.To). What is quick is done at once, with no
 // agent, and the rest is said to them. It gives which it was: to hear nothing any
 // more (understand.Mute) is for whoever listens. Agents at work are not waited for:
 // it is as if they had used the trackpad, which they may at any moment. aloud is that they did
-// not type it.
-func (s *Session) Heard(ctx context.Context, text string, aloud bool) (understand.Quick, error) {
+// not type it, and with is what Readies gave as they began to say it.
+func (s *Session) Heard(ctx context.Context, text string, aloud bool, with ...*Ready) (understand.Quick, error) {
 	quick := understand.Quickly(text)
 	switch quick {
 	case understand.None:
-		return quick, s.says(ctx, text, agents.NewKey(), act.App{}, aloud)
+		return quick, s.says(ctx, text, agents.NewKey(), act.App{}, aloud, with...)
 	case understand.Stop:
 		return quick, s.Stop(ctx)
 	case understand.Back:
@@ -217,8 +231,8 @@ func (s *Session) Say(ctx context.Context, text string) error {
 }
 
 // says is Say under a key, and in an app: the one in front, where it is none.
-func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool) error {
-	w := &words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in}
+func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool, with ...*Ready) error {
+	w := &words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in, ready: one(with)}
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -233,6 +247,14 @@ func (s *Session) goesOut(ctx context.Context, w *words) error {
 	return err
 }
 
+// one is the window that was readied for something said, or none.
+func one(with []*Ready) *Ready {
+	if len(with) == 0 {
+		return nil
+	}
+	return with[0]
+}
+
 // Talk is something they say aloud, whose first words go out while they still talk.
 type Talk struct {
 	s     *Session
@@ -240,9 +262,10 @@ type Talk struct {
 }
 
 // Begin says the first words of something. What it gives sends them, and returns as Say
-// does. What they say from now on comes after that, whenever it is called.
-func (s *Session) Begin(first string) (*Talk, func(context.Context) error) {
-	w := &words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first)}
+// does. What they say from now on comes after that, whenever it is called. with is what
+// Readies gave as they began.
+func (s *Session) Begin(first string, with ...*Ready) (*Talk, func(context.Context) error) {
+	w := &words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), ready: one(with)}
 	s.lifts(w, nil)
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
@@ -311,7 +334,7 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 		s.queues(ctx, w)
 		s.mu.Lock()
 		if w.on.lost {
-			w.text, w.first = w.theirs, true
+			w.text, w.first, w.ready = w.theirs, true, w.on.ready
 		}
 		s.mu.Unlock()
 		out.Text = w.text
@@ -394,7 +417,8 @@ func shown(sight act.Sight) (window string, picture []byte) {
 	return sight.String(), picture
 }
 
-// showsIn is how long words wait for the window they are about.
+// showsIn is how long words wait for the window they are about: for the one that was read as they
+// began, and again where that has to be read anew.
 const showsIn = time.Second
 
 // unshown goes along in place of the window that something said is about. With nothing there
@@ -408,20 +432,26 @@ func (s *Session) shows(ctx context.Context, w *words) (window string, picture [
 	if !s.allowed() {
 		return "", nil
 	}
-	ctx, done := context.WithTimeout(ctx, showsIn)
-	defer done()
 	if w.app.Name == "" {
-		w.app, _ = s.on.Front(ctx) // with none, a step says what is wrong
+		front, done := context.WithTimeout(ctx, showsIn)
+		w.app, _ = s.on.Front(front) // with none, a step says what is wrong
+		done()
 	}
 	if !w.first || s.worksIn(w.app) {
 		return "", nil
 	}
-	if w.opened == "" {
-		if sight, by := s.takesReady(ctx, w.app, w.theirs); by != nil {
+	if w.opened == "" && (w.here || !s.works()) { // else it may be for that work, and is weighed as ever
+		wait, done := context.WithTimeout(ctx, showsIn)
+		sight, by := s.takesReady(wait, w.ready, w.app, w.theirs)
+		done()
+		if by != nil {
 			w.about, w.list, w.saw = true, sight.List, by
 			return shown(sight)
 		}
 	}
+	// Reading it now has its own time: waiting for the one above may have used all of it.
+	ctx, done := context.WithTimeout(ctx, showsIn)
+	defer done()
 	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
 	if w.opened != "" {
 		defer func() { window = isOpen(w.opened) + window }()
@@ -434,6 +464,18 @@ func (s *Session) shows(ctx context.Context, w *words) (window string, picture [
 	}
 	w.about, w.list, w.saw = true, sight.List, looks
 	return shown(sight)
+}
+
+// works is whether an agent is at work here, in whichever app.
+func (s *Session) works() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.jobs {
+		if !j.ended {
+			return true
+		}
+	}
+	return false
 }
 
 // worksIn is whether an agent is at work in an app. It sees that window by itself,
@@ -641,7 +683,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				// One that nobody here asked: it was handed the work.
 				from := words{}
 				if w != nil {
-					from = words{theirs: w.theirs, ours: w.ours, app: w.app}
+					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn()}
 				}
 				j = s.begin(e.RunID, e.Agent, from)
 				s.settles(ctx, did)

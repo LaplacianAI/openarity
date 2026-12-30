@@ -24,6 +24,8 @@ var codeDirect = []string{
 	// Their computer answers a call it reads on the run's stream, and a
 	// script's own calls are not there.
 	LookToolName,
+	// What it reads and stops are calls that the model made itself.
+	BehindToolName,
 	DelegateToolName, ReplyToolName, ShowToolName, AskToolName, SendFileToolName,
 	HistoryToolName, AttachmentsToolName, ReadAttachmentToolName,
 	PlanToolName, BrowserScreenshotToolName, GraphToolName, RememberToolName,
