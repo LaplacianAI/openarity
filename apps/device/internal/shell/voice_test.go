@@ -421,7 +421,7 @@ func TestAnEarThatIsLost(t *testing.T) {
 //nolint:paralleltest // the key store is the process's
 func TestWhatAnEarIsTold(t *testing.T) {
 	s, m := newTeam(t, func(*run) {}), &mic{}
-	a := starts(t, s, func(o *Options) { o.Microphone, o.Ear, o.Me = m, m, "Dana \u202eKim" })
+	a := starts(t, s, func(o *Options) { o.Microphone, o.Ear, o.Me = m, m, "Dr. Dana \u202eQ. Kim" })
 	a.does(Does{Do: DoHear, Yes: true})
 	a.until("it hears them", func(now Shows) bool { return now.Voice != nil && now.Voice.On })
 	m.says("|400") // it knows the room
@@ -441,17 +441,17 @@ func TestWhatAnEarIsTold(t *testing.T) {
 			t.Errorf("%s: it is told %q", what, names)
 		}
 	}
-	told("before they let agents use Mail", func(names []string) bool { return slices.Equal(names, []string{"Max", "Dana Kim"}) })
+	told("before they let agents use Mail", func(names []string) bool { return slices.Equal(names, []string{"Max", "Dr Dana Q Kim"}) })
 	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
 	a.until("they do", func(now Shows) bool { return len(now.Apps) == 1 && now.Apps[0].May })
 	told("then", func(names []string) bool {
-		return slices.Equal(names, []string{"Max", "Dana Kim", "Priya Nair, Friday, 10:12"})
+		return slices.Equal(names, []string{"Max", "Dr Dana Q Kim", "Priya Nair, Friday, 10:12"})
 	})
 	go func() {
 		_, _ = (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Reply"}, nil)
 	}()
 	a.asked("Send “Friday”?")
-	told("with a question open", func(names []string) bool { return slices.Equal(names, []string{"Max", "Dana Kim"}) })
+	told("with a question open", func(names []string) bool { return slices.Equal(names, []string{"Max", "Dr Dana Q Kim"}) })
 }
 
 // Nobody is asked anything in the middle of what they say: they would answer it without
