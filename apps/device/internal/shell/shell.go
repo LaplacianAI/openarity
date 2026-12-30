@@ -433,6 +433,8 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		go s.settlesHome(d.By, d.Text)
 	case DoKeeps:
 		go s.keepsFor(d.Text)
+	case DoTold:
+		go s.putsAway()
 	case DoForgets:
 		go s.forgetsHour()
 	case DoPictures:
@@ -494,9 +496,9 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*sess
 }
 
 // begins is that they said something new: what was on show before it is over, but for a
-// step that goes on. The lock is held.
+// step that goes on and what they have yet to put away. The lock is held.
 func (s *Shell) begins(text string) {
-	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick })
+	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) })
 	s.now.Kept, s.unsaid = "", nil
 	clear(s.begun)
 	s.enter(Entry{Kind: Said, Text: text})
@@ -626,7 +628,11 @@ func (s *Shell) enter(e Entry) int {
 	e.ID = s.ids
 	s.now.Talk = append(s.now.Talk, e)
 	if n := len(s.now.Talk); n > talkMost {
-		s.now.Talk = s.now.Talk[n-talkMost:]
+		from := 0
+		if onceNote(s.now.Talk[0]) { // it stays until they put it away
+			from = 1
+		}
+		s.now.Talk = slices.Delete(s.now.Talk, from, from+n-talkMost)
 	}
 	return e.ID
 }

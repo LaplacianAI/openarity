@@ -484,7 +484,7 @@ public struct Hour: Decodable, Equatable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told }
 
 	public var `do`: Deed
 	public var text: String?

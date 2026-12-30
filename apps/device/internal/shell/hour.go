@@ -30,16 +30,23 @@ func (c *choices) keeps() int {
 	return *c.Keeps
 }
 
-// tellsKeeps is whether they are still to be told that it is, which counts as done then.
+// tellsKeeps is whether they are still to be told that it is.
 func (c *choices) tellsKeeps() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.Keeps == nil
+}
+
+// toldKeeps is that they were: they put it away.
+func (c *choices) toldKeeps() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.Keeps != nil {
-		return false
+		return nil
 	}
 	minutes := usually
 	c.Keeps = &minutes
-	return c.keep() == nil
+	return c.keep()
 }
 
 func (c *choices) setKeeps(minutes int) error {
@@ -71,11 +78,21 @@ func (s *Shell) watches(ctx context.Context) {
 	_ = s.o.Reel.Forget() // nobody could read it any more
 }
 
-// tellsOfHour tells them once that this is kept, as they did not ask for it.
+// tellsOfHour tells them that this is kept, as they did not ask for it, until they put that away.
 func (s *Shell) tellsOfHour() {
-	if s.choices.tellsKeeps() {
-		s.note(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It stays on this computer, so that you can ask about it. The settings have less, more, or none of it."})
-	}
+	s.change(func() {
+		if s.choices.tellsKeeps() && !slices.ContainsFunc(s.now.Talk, onceNote) {
+			s.notes(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It stays on this computer, so that you can ask about it. The settings have less, more, or none of it.", Do: DoTold})
+		}
+	})
+}
+
+func onceNote(e Entry) bool { return e.Do == DoTold }
+
+// putsAway takes down what they are told once, and keeps that they were.
+func (s *Shell) putsAway() {
+	s.change(func() { s.now.Talk = slices.DeleteFunc(s.now.Talk, onceNote) })
+	s.kept(s.choices.toldKeeps())
 }
 
 func (s *Shell) notKept(err error) {
@@ -98,7 +115,10 @@ func (s *Shell) keepsFor(text string) {
 	}
 	kept := s.choices.setKeeps(minutes)
 	err = s.o.Reel.Keeps(time.Duration(minutes) * time.Minute)
-	s.change(func() { s.now.Hour = s.hourNow() })
+	s.change(func() {
+		s.now.Hour = s.hourNow()
+		s.now.Talk = slices.DeleteFunc(s.now.Talk, onceNote) // they chose, so they know
+	})
 	s.kept(kept)
 	if err != nil {
 		s.notKept(err)
