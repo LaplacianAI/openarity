@@ -33,10 +33,12 @@ const (
 	saidOther = "They did not say yes, but spoke to someone else."
 	theySpoke = "They said something before that was done, which you get as their next words."
 	noLeave   = "They do not let agents use this computer."
-	noAnswer  = "They did not answer, so that was not done."
-	asleep    = "This computer was asleep or offline, so your steps were not done."
-	cutOff    = "Your steps were interrupted on this computer, so not all of them were done."
-	halted    = "They stopped all that went on at this computer, so your steps were not done."
+	// nothingNew stands among what was done: looking a third time shows no more.
+	nothingNew = "Waited for something new, and nothing changed since your last look. Do a step, or tell the person what you see"
+	noAnswer   = "They did not answer, so that was not done."
+	asleep     = "This computer was asleep or offline, so your steps were not done."
+	cutOff     = "Your steps were interrupted on this computer, so not all of them were done."
+	halted     = "They stopped all that went on at this computer, so your steps were not done."
 )
 
 // forThem is each of these in words for the person.
@@ -379,6 +381,9 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	j.list = screen.List{}
 	var sight act.Sight
 	var err error
+	if len(a.Done) == 0 && a.Problem == "" && !sees && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
+		a.Done = []string{nothingNew}
+	}
 	if j.s.allowed() {
 		began := time.Now()
 		sight, err = j.worker(ctx).Look(ctx, sees)
@@ -396,7 +401,17 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	if j.s.brain.Answer(ctx, look, a) != nil {
 		return // it is told with its next look
 	}
+	if a.Screen != nil {
+		j.worker(ctx).Told(sight)
+	}
 	j.list, j.done, j.failed, j.heard, j.unread = sight.List, nil, "", "", nil
+}
+
+// hasNews is whether something came that is to be done before anything else.
+func (j *job) hasNews() bool {
+	j.s.mu.Lock()
+	defer j.s.mu.Unlock()
+	return len(j.news) > 0
 }
 
 // over is that the run ended as its agent meant it to. It may have promised what

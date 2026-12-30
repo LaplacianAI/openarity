@@ -325,7 +325,7 @@ func TestAnItemThatIsNotThereYetIsWaitedFor(t *testing.T) {
 		}
 		began := time.Now()
 		got := w.Run(t.Context(), sight.List, steps(`press "Publish"`, `press "Reply"`), nil)
-		if took := time.Since(began); got.Next != act.Failed || !strings.HasPrefix(got.Text, "“Publish” is not on the screen") || took < 2*time.Second || took > 3*time.Second {
+		if took := time.Since(began); got.Next != act.Failed || !strings.HasPrefix(got.Text, "“Publish” is not on the screen") || took < 2*time.Second || took > 5*time.Second {
 			t.Errorf("%+v after %s, want it said after a while", got, took)
 		}
 	})

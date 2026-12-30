@@ -346,6 +346,14 @@ func (c *Computer) Scroll(ctx context.Context, app act.App, up bool) error {
 	})
 }
 
+// Scrolls is whether a program does something as it is scrolled.
+func (c *Computer) Scrolls(ctx context.Context, app act.App) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	return err == nil && p.Scroll != nil, err
+}
+
 func (c *Computer) Back(ctx context.Context, app act.App) error {
 	return c.work(ctx, app, "back", func(p *Program) {
 		if p.Back != nil {

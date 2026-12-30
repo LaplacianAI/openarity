@@ -72,6 +72,9 @@ type Computer interface {
 	// With an error nobody knows, as not all of the menus could be read.
 	Shortcut(ctx context.Context, app App, k steps.Keys) (command screen.Item, is bool, err error)
 	Scroll(ctx context.Context, app App, up bool) error
+	// Scrolls is whether the window says of something in it that it does, as a list or a web page. A
+	// turn of the wheel on anything else may change that, as a map or a number.
+	Scrolls(ctx context.Context, app App) (bool, error)
 	// Back goes back to what the app showed before, as its own way to do that does.
 	Back(ctx context.Context, app App) error
 
