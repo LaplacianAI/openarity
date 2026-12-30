@@ -131,6 +131,7 @@ func (l *Listener) Words(ctx context.Context, sound []byte, how speech.How) (tex
 	}
 	told := usually(how)
 	is, err := l.writes(ctx, sound, told, "")
+	is.text = unsaid(is.text, told)
 	if err != nil || is.text == "" || len(how.Languages) == 0 {
 		return is.text, is.unsure, err
 	}
@@ -140,10 +141,11 @@ func (l *Listener) Words(ctx context.Context, sound []byte, how speech.How) (tex
 		return is.text, is.unsure, nil
 	}
 	again, err := l.writes(ctx, sound, told, first)
+	again.text = unsaid(again.text, told)
 	switch {
 	case err != nil:
 		return "", false, err
-	case !repeats(again.text, told):
+	case again.text != "":
 		return again.text, again.unsure, nil
 	case theirs:
 		return is.text, is.unsure, nil
@@ -151,8 +153,9 @@ func (l *Listener) Words(ctx context.Context, sound []byte, how speech.How) (tex
 	return "", false, nil // in no language of theirs, and nothing in one
 }
 
-// usually is what may come up: what people say to a computer, and the names in front of them.
-func usually(how speech.How) string { return hint(speech.Base(how.Languages), how.Names) }
+// usually is what may come up: the names in front of them. Told what people say to a computer it
+// took "next tab" for "next time" less often, and said all of that where nobody talked.
+func usually(how speech.How) string { return hint("", how.Names) }
 
 // language is what the model calls one, by its code.
 func language(code string) string {
@@ -167,11 +170,53 @@ func language(code string) string {
 	return name
 }
 
-// repeats is whether some words are only what the model was told may come up, one after the
-// other. One of them alone somebody may have said.
-func repeats(text, told string) bool {
-	return len(sentences.FindAllString(text, -1))+strings.Count(text, ",") > 1 && strings.Contains(words.Plain(told), words.Plain(text))
+// itemsOf are the parts of a text: what stands between its signs.
+var itemsOf = regexp.MustCompile(`[^.,;?!\n]+`)
+
+// unsaid takes out of some words what the model was only told may come up: where nobody talks it
+// says that, one after the other, and as sure as of any voice ("Next tab. Mute. Scroll down."). One
+// alone somebody may have said, and two of them in this order hardly ever. Where all that is left
+// is a word or two before that, nobody said them either.
+func unsaid(text, told string) string {
+	plain := func(s string) string { return strings.ToLower(strings.Join(words.Of(s), " ")) }
+	var hints []string
+	for _, h := range itemsOf.FindAllString(told, -1) {
+		if h = plain(h); h != "" {
+			hints = append(hints, h)
+		}
+	}
+	all := itemsOf.FindAllStringIndex(text, -1)
+	at := func(i int) int { // which hint this part ends with, or none
+		is := plain(text[all[i][0]:all[i][1]])
+		return slices.IndexFunc(hints, func(h string) bool { return is == h || strings.HasSuffix(is, " "+h) })
+	}
+	for i := 0; i+1 < len(all); i++ {
+		first := at(i)
+		if first < 0 || first+1 >= len(hints) || at(i+1) != first+1 {
+			continue
+		}
+		end := i + 1
+		for n := first + 2; end+1 < len(all) && n < len(hints) && at(end+1) == n; n++ {
+			end++
+		}
+		left := strings.TrimSpace(text[:all[i][0]]) + " " + strings.TrimLeft(text[all[end][1]:], " .,;?!\n")
+		left = unsaid(strings.TrimSpace(left), told)
+		n := 0
+		for _, part := range itemsOf.FindAllString(left, -1) {
+			if part = plain(part); !slices.Contains(hints, part) { // one more of these is no word of theirs either
+				n += len(strings.Fields(part))
+			}
+		}
+		if n <= fewLeft {
+			return ""
+		}
+		return left
+	}
+	return text
 }
+
+// fewLeft is how many words are nothing beside a list that nobody said: "Yeah, okay."
+const fewLeft = 3
 
 // written is what the model wrote.
 type written struct {

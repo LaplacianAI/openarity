@@ -115,13 +115,13 @@ func (w *Whisper) Words(ctx context.Context, sound []byte, how speech.How) (word
 		return "", false, fmt.Errorf("the ear's answer makes no sense: %w", err)
 	}
 	words, unsure = said(out.Segments)
-	return words, unsure, nil
+	return unsaid(words, hint(language, how.Names)), unsure, nil
 }
 
 // inEnglish is what people say to their computer. Told that it comes, Whisper takes "next
-// tab" for "next time" less often. Where it hears nothing it may say what it was told, so
-// nothing that answers a question may stand there: no "send it".
-const inEnglish = "Open a new tab. Next tab. Mute. Scroll down. Reply to her."
+// tab" for "next time" less often. Where it hears nothing it may say what it was told (unsaid),
+// so nothing may stand there that sends, answers or mutes.
+const inEnglish = "Open a new tab. Next tab."
 
 // hint is what may come up, in the way of something that was said before.
 func hint(language string, names []string) string {

@@ -3,6 +3,7 @@ package understand
 import (
 	"context"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
@@ -36,6 +37,26 @@ var sighs = regexp.MustCompile(`(?i)^(?:(?:oh|ah|uh|um|hey|sorry|okay|ok)\b[ ,.!
 func Corrects(said string) bool {
 	return corrects.MatchString(sighs.ReplaceAllString(words.Plain(said), ""))
 }
+
+// otherPlace is what is left of that where all they say is another place.
+var otherPlace = regexp.MustCompile(`(?i)^(?:(?:(?:open|show|do|use|try|put) (?:it|that|this|them) )?(?:in|on|from|with|using|at)(?: [\pL\pN'’.-]+){1,4}|(?:i meant? )?(?:the|my)(?: [\pL\pN'’.-]+){1,2})$`)
+
+// Elsewhere is whether they turn it round and name another place for it, and nothing more: "No, in
+// the browser". "Actually, show me the report" is a wish of its own.
+func Elsewhere(said string) bool {
+	rest := words.Plain(said)
+	for {
+		less := strings.TrimLeft(corrects.ReplaceAllString(sighs.ReplaceAllString(rest, ""), ""), " ,.!")
+		if less == rest {
+			break
+		}
+		rest = less
+	}
+	return Corrects(said) && otherPlace.MatchString(rest) && !further.MatchString(rest)
+}
+
+// further is that something else is said with it.
+var further = regexp.MustCompile(`(?i)\b(?:and|then|but|to)\b`)
 
 // Is is whether it is. Rules look first, so that what is clearly asked for waits for nobody. busy
 // is that an agent is at work, which they may correct. Where nobody can tell, it is.

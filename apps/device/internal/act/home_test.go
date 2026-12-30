@@ -162,3 +162,17 @@ func TestWhichPlaceAStepOpened(t *testing.T) {
 		})
 	}
 }
+
+// What stands in an address may let somebody in, or do something. That is not kept.
+func TestWhatIsKeptOfAnAddress(t *testing.T) {
+	t.Parallel()
+	for address, want := range map[string]string{
+		"https://quux.example/board": "https://quux.example/board", "https://mail.quux.example/mail/u/0/#inbox": "https://mail.quux.example/mail/u/0/", "http://quux.example:8080/my-files": "http://quux.example:8080/my-files",
+		"https://quux.example": "https://quux.example", "https://quux.example/reset/aGk3Jx9": "https://quux.example", "https://quux.example/cb#access_token=abc": "https://quux.example/cb",
+		"https://quux.example/logout": "https://quux.example", "https://quux.example/d/1aB9xkQ/edit": "https://quux.example", "https://quux.example/invite/abc": "https://quux.example", "https://quux.example/a?key=1": "https://quux.example/a", "nonsense": "", "%": "",
+	} {
+		if got := act.Kept(address); got != want {
+			t.Errorf("of %q is kept %q, want %q", address, got, want)
+		}
+	}
+}

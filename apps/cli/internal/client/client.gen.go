@@ -6539,7 +6539,11 @@ type SkillUpload struct {
 
 // StopOnDeviceRequest defines model for StopOnDeviceRequest.
 type StopOnDeviceRequest struct {
-	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+	// Behind Stop only this piece of what goes on behind the run, by the number
+	// its `behind` event gives, and leave the run. What was done of it by
+	// then stays done.
+	Behind *int32             `json:"behind,omitempty" yaml:"behind,omitempty"`
+	RunID  openapi_types.UUID `json:"run_id" yaml:"run_id"`
 }
 
 // Team defines model for Team.
@@ -8620,7 +8624,9 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8631,7 +8637,9 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12341,7 +12349,9 @@ func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, bod
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12362,7 +12372,9 @@ func (c *Client) StopRunOnDeviceWithBody(ctx context.Context, contentType string
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -26438,7 +26450,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26449,7 +26463,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -37746,7 +37762,9 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, param
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37763,7 +37781,9 @@ func (c *ClientWithResponses) StopRunOnDeviceWithBodyWithResponse(ctx context.Co
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

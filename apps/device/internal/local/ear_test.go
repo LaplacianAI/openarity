@@ -129,13 +129,14 @@ func TestTheListenerIsAsked(t *testing.T) {
 		"in another language":          {english, false, answer{"Russian", "Мьют", -.3}, answer{"", "Mute.", -.01}, "Mute.", false, "listen in |listen in English"},
 		"nobody talks":                 {english, true, answer{"English", "", -.01}, answer{"", "Open a new tab.", -.01}, "", false, "listen in "},
 		"only a sign":                  {english, false, answer{"English", " . ", -.01}, answer{}, "", false, "listen in "},
-		"a noise in another language":  {english, false, answer{"Chinese", "嗯", -.3}, answer{"", "Open a new tab. Next tab. Mute.", -.01}, "", false, "listen in |listen in English"},
+		"a noise in another language":  {english, false, answer{"Chinese", "嗯", -.3}, answer{"", "Priya, Max.", -.01}, "", false, "listen in |listen in English"},
+		"at the first time":            {english, false, answer{"English", "Yeah, okay. Priya, Max.", -.01}, answer{}, "", false, "listen in "},
 		"or the names":                 {english, false, answer{"Chinese", "嗯", -.3}, answer{"", "Priya, Max", -.01}, "", false, "listen in |listen in English"},
-		"a doubt that brings the list": {english, true, answer{"English", "Undo dat.", -1}, answer{"", "Open a new tab. Next tab. Mute.", -.01}, "Undo dat.", true, "listen in |listen in English"},
+		"a doubt that brings the list": {english, true, answer{"English", "Undo dat.", -1}, answer{"", "Priya, Max", -.01}, "Undo dat.", true, "listen in |listen in English"},
 		"nobody says what they speak":  {nil, false, answer{"Hindi", "मेल खोलो", -.01}, answer{}, "मेल खोलो", false, "listen in "},
 	} {
 		l, asked := listening(t, qwens, func(told, in string) (string, string, float64) {
-			if told != inEnglish && told != inEnglish+" Priya, Max." { // the silence that it was given first came with no names
+			if told != "" && told != "Priya, Max." { // the silence that it was given first came with no names
 				t.Errorf("%s: it is told %q", name, told)
 			}
 			if in != "" {
@@ -429,5 +430,35 @@ func TestAnEarThatFailsIsDeaf(t *testing.T) {
 		if l.warm.Load() != c.warm {
 			t.Errorf("%s: it hears them: %v", name, !c.warm)
 		}
+	}
+}
+
+// Where nobody talks a speech model says what it was told may come up, as sure as of any voice. On
+// 29 December it had an agent "reply to her". One of these somebody may well say.
+func TestWhatItWasToldIsNotHeard(t *testing.T) {
+	t.Parallel()
+	const told = "Open a new tab. Next tab. Mute. Scroll down. Reply to her. Coder, shrijeeth-hub, Priya Nair."
+	for text, want := range map[string]string{
+		"Open a new tab. Next tab. Mute. Scroll down. Reply to her.":                                   "",
+		"Yeah, okay. Let me open a new tab. Next tab. Mute. Scroll down. Reply to her. Shrijeeth-hub.": "",
+		"Coder, shrijeeth-hub, Priya Nair.":                                                            "",
+		"next tab mute":                                                                                "next tab mute",
+		"Next tab, mute":                                                                               "",
+		"Can you tell me what this page is about? Scroll down. Reply to her.":                          "Can you tell me what this page is about?",
+		"Scroll down. Reply to her. Can you tell me what this page is about?":                          "Can you tell me what this page is about?",
+		"Next tab.":                             "Next tab.",
+		"Reply to her.":                         "Reply to her.",
+		"Scroll down. Next tab.":                "Scroll down. Next tab.",
+		"Open a new tab. Then look for shoes.":  "Open a new tab. Then look for shoes.",
+		"Reply to her that Friday works.":       "Reply to her that Friday works.",
+		"Ask Coder, and tell Priya Nair later.": "Ask Coder, and tell Priya Nair later.",
+		"":                                      "",
+	} {
+		if got := unsaid(text, told); got != want {
+			t.Errorf("%q is heard as %q, want %q", text, got, want)
+		}
+	}
+	if got := unsaid("Next tab. Mute.", ""); got != "Next tab. Mute." {
+		t.Errorf("told nothing, it leaves %q", got)
 	}
 }

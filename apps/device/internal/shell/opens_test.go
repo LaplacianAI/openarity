@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ func TestAnAppOpensWithNoAgent(t *testing.T) {
 	a.does(Does{Do: DoSay, Text: "open Chrome"})
 	now := a.until("it is open", says("Opened Google Chrome"))
 	equal(t, "it shows", lines(now), []string{"said open Chrome", "step This Mac: Opened Google Chrome"})
+
+	a.until("a no would turn that round", func(Shows) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.went.said == "open Chrome" })
 
 	m.says("open Blender |2000")
 	a.until("it is open", says("Opened Blender 4.3"))
@@ -75,9 +78,39 @@ func TestWhatDoesNotOpenGoesToAnAgent(t *testing.T) {
 	a.does(Does{Do: DoSay, Text: "open Blender"})
 	want = append(want, "open Blender")
 	s.until(t, "what may not", func() bool { return len(s.said) == len(want) })
+	a.until("why it is not opened is on show once", func(now Shows) bool {
+		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Do == DoMay })
+	})
 	equal(t, "agents hear", s.heard(), want)
 	if got := on.Did(); slices.ContainsFunc(got, func(d string) bool { return strings.Contains(d, "Blender") || strings.Contains(d, "Keychain") }) {
 		t.Errorf("it did %q", got)
+	}
+}
+
+// atFront is a computer that does something else as it is asked what is in front.
+type atFront struct {
+	act.Computer
+	does func()
+}
+
+func (f *atFront) Front(ctx context.Context) (act.App, error) {
+	f.does()
+	return f.Computer.Front(ctx)
+}
+
+// They stop it as it opens. Then no agent opens it for them either.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAppThatIsStoppedGoesToNoAgent(t *testing.T) {
+	s := newTeam(t, func(r *run) { r.writes("a", "I open it.") })
+	apps := withApps("Desk", "Blender")
+	on := &atFront{apps, func() {}}
+	a := starts(t, s, func(o *Options) { o.Hands = on })
+	a.until("it knows the apps", func(Shows) bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.apps) == 2 })
+	on.does = func() { a.stops(context.Background()) }
+	a.says(t.Context(), "open Blender", false)
+	if heard := s.heard(); len(heard) != 0 || len(apps.Did()) != 0 {
+		t.Errorf("agents hear %q, and it did %q", heard, apps.Did())
 	}
 }
 

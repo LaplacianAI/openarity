@@ -522,8 +522,9 @@ type person struct {
 	lost  []string
 	// untold is what no agent was told of, that was not done.
 	untold []string
-	sees   []string // the apps they let agents see
-	aloud  []string // the runs that have something they said aloud, and "not r1" those that they typed to
+	does   func(Step) // as each begins and is over, if set
+	sees   []string   // the apps they let agents see
+	aloud  []string   // the runs that have something they said aloud, and "not r1" those that they typed to
 }
 
 func (p *person) Reaches(runs []string, said time.Time) {
@@ -589,8 +590,11 @@ func (p *person) Ask(ctx context.Context, q act.Question, _ <-chan act.Question)
 
 func (p *person) Does(s Step) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.steps = append(p.steps, s)
+	p.mu.Unlock()
+	if p.does != nil {
+		p.does(s)
+	}
 }
 
 func (p *person) Did(s Step) {
