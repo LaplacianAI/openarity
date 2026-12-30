@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -598,6 +599,35 @@ func TestANoticeIsNobodysWords(t *testing.T) {
 	d.Notice = true
 	if got, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil || got.Run == uuid.Nil {
 		t.Errorf("with nothing at work: %+v, %v; want a run", got, err)
+	}
+}
+
+// A notice may be worth something to a run at work alone. It is left there as that, and where none
+// is at work none begins.
+func TestANoticeForARunAtWorkAlone(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	notice := func(id string, only bool) Delivery {
+		d := delivery(id, "[From this computer] Something new is on their screen.")
+		d.Notice, d.OnlyAtWork = true, only
+		return d
+	}
+	got, err := a.inbox.DeliverOne(t.Context(), a.ch, notice("m-1", true))
+	if err != nil || got.Run != uuid.Nil || got.Steered != uuid.Nil || got.Unanswered != nothingAtWork || len(a.store.created) != 0 {
+		t.Fatalf("with nothing at work: %+v, %v, and %d runs; want none", got, err, len(a.store.created))
+	}
+	if err := a.deliver(t, delivery("m-2", "answer the mail")); err != nil {
+		t.Fatal(err)
+	}
+	for i, only := range []bool{true, false} {
+		got, err := a.inbox.DeliverOne(t.Context(), a.ch, notice(fmt.Sprint("m-", 3+i), only))
+		if err != nil || got.Steered != a.store.created[0].ID {
+			t.Errorf("only at work %v: %+v, %v; want it read by the run at work", only, got, err)
+		}
+	}
+	if want := []bool{true, false}; !slices.Equal(a.store.passing, want) || len(a.store.created) != 1 {
+		t.Errorf("they are left as %v, want %v, and %d runs began", a.store.passing, want, len(a.store.created))
 	}
 }
 
