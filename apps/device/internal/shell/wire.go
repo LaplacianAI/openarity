@@ -83,7 +83,7 @@ type Models struct {
 	// they mix it with.
 	Speaks    []string          `json:"speaks"`
 	Languages []speech.Language `json:"languages"`
-	Names     bool              `json:"names"` // names of the window in front go to one that hears them elsewhere
+	Names     bool              `json:"names"` // names go to one that hears them elsewhere: their own, their agents', those in the window
 	Try       *Try              `json:"try,omitempty"`
 	// Shelf is whether they can get models from Hugging Face, and Look what they look for there.
 	Shelf bool  `json:"shelf,omitempty"`
@@ -364,7 +364,7 @@ const (
 	DoKey   = "key"   // Key opens By. With none the one that is kept is taken away
 	DoWhere = "where" // By has to know Text as well (Who.Wants)
 	DoSpeak = "speak" // they speak the languages Text, by their codes
-	DoNames = "names" // names of the window in front go to one that hears them elsewhere, or do not
+	DoNames = "names" // names go to one that hears them elsewhere: their own, their agents', those in the window, or do not
 	DoRead  = "read"  // answers are read out, or are not
 	DoHush  = "hush"  // the one that is read out is not to go on
 
