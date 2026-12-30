@@ -64,6 +64,7 @@ func loadChoices(folder string) *choices {
 	if err != nil || c.Apps == nil {
 		c.Apps, c.Off, c.Models, c.lost = map[string]choice{}, true, providers.Chosen{}, true
 	}
+	c.Spots = slices.DeleteFunc(c.Spots, func(s spot) bool { return len(s.Said) == 0 || s.App == "" && s.Address == "" })
 	return c
 }
 
@@ -73,7 +74,8 @@ func (c *choices) goFor(team string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.For != "" && c.For != team {
-		c.Apps = map[string]choice{}
+		c.Apps, c.Spots = map[string]choice{}, nil // whose agents would be told of them
+		c.Way, c.Until, c.Before = "", time.Time{}, ""
 	}
 	c.For = team // kept with the next choice
 }
@@ -129,6 +131,19 @@ func (c *choices) spots() []spot {
 	return slices.Clone(c.Spots)
 }
 
+// used is that they are at a place that is kept, and which it is, or none.
+func (c *choices) used(h act.Home) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := slices.IndexFunc(c.Spots, func(s spot) bool { return s.App == h.App && s.Address == h.Address })
+	if at < 0 {
+		return 0, nil
+	}
+	is := c.Spots[at]
+	c.Spots = slices.Insert(slices.Delete(slices.Clone(c.Spots), at, at+1), 0, is)
+	return is.ID, c.keep()
+}
+
 // goesTo keeps that something they said is about a place, and not about the wrong one, if there was
 // one. It is which place that is.
 func (c *choices) goesTo(h act.Home, said string, wrong int) (id int, err error) {
@@ -172,7 +187,17 @@ func (c *choices) settles(id int, app string) error {
 	case app == "":
 		c.Spots = slices.Delete(c.Spots, at, at+1)
 	default:
-		c.Spots[at].Home = act.Home{App: app}
+		is := &c.Spots[at]
+		is.Home, is.Said = act.Home{App: app}, slices.Clone(is.Said)
+		if same := slices.IndexFunc(c.Spots, func(s spot) bool { return s.ID != id && s.Home == is.Home }); same >= 0 {
+			for _, said := range c.Spots[same].Said { // one place, and all that is about it
+				if !slices.ContainsFunc(is.Said, func(s string) bool { return words.Same(s, said) }) {
+					is.Said = append([]string{said}, is.Said...)
+				}
+			}
+			is.Said = is.Said[max(0, len(is.Said)-saidMost):]
+			c.Spots = slices.Delete(c.Spots, same, same+1)
+		}
 	}
 	return c.keep()
 }

@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +20,11 @@ type at struct {
 	home  act.Home
 	takes time.Duration
 	asked []string
+	went  []string
+}
+
+func (a *at) Went(to act.Home, said string, turn int) {
+	a.went = append(a.went, fmt.Sprintf("%s for %q, %d", to.App, said, turn))
 }
 
 func (a *at) For(ctx context.Context, said string) (act.Home, string, bool) {
@@ -84,6 +91,9 @@ func TestWhatTheyAskForOpensFirst(t *testing.T) {
 			if got := slices.Contains(on.Did(), "launch Letters"); got != c.opens {
 				t.Errorf("%s: it was opened: %v, by %q", name, got, on.Did())
 			}
+			if want := c.opens; want != slices.Equal(homes.went, []string{fmt.Sprintf("Letters for %q, 1", c.said)}) || !want && len(homes.went) > 0 {
+				t.Errorf("%s: it is told that it went to %q", name, homes.went)
+			}
 			got := ""
 			if b.said[0].Computer != nil {
 				got = b.said[0].Computer.Screen
@@ -143,6 +153,107 @@ func TestAPlaceOpensOnce(t *testing.T) {
 			t.Errorf("asked of %q", homes.asked)
 		}
 	})
+}
+
+// They say stop, begin to type, or agents may do nothing any more, as something is about to open:
+// then it does not.
+func TestAPlaceDoesNotOpenAfterAll(t *testing.T) {
+	t.Parallel()
+	for name, then := range map[string]func(s *Session, on *pretend.Computer){
+		"they say stop":         func(s *Session, _ *pretend.Computer) { _ = s.Stop(context.Background()) },
+		"they use their mouse":  func(_ *Session, on *pretend.Computer) { on.Touch() },
+		"agents may do nothing": func(s *Session, _ *pretend.Computer) { s.Allow(false) },
+		"an agent begins to work": func(s *Session, _ *pretend.Computer) {
+			s.mu.Lock()
+			s.jobs["r0"] = &job{s: s, run: "r0"}
+			s.mu.Unlock()
+		},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			on := pretend.New(board("Board", "one"), board("Letters", "from Priya"))
+			who := &person{}
+			s := New(newBrain(func(*run) {}), mac, on, who, nil, nil)
+			homes := &at{home: act.Home{App: "Letters"}}
+			s.OpensFirst(homes)
+			s.Allow(true)
+			time.Sleep(time.Minute)
+			who.does = func(st Step) {
+				if strings.HasPrefix(st.What, "Opens ") {
+					then(s, on)
+				}
+			}
+			w := &words{key: "k", theirs: "Check my mail", said: time.Now(), first: true}
+			s.lifts(w, nil)
+			s.opensFirst(t.Context(), w)
+			if got := on.Did(); len(got) != 0 || len(homes.went) != 0 || w.opened != "" {
+				t.Errorf("%s: it did %q, and went to %q", name, got, homes.went)
+			}
+		})
+	}
+}
+
+// Who stops an app that was to open with no agent has nobody go on with it.
+func TestAnAppIsStoppedAsItOpens(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on, who := pretend.New(board("Board", "one"), board("Letters", "from Priya")), &person{}
+		s := New(newBrain(func(*run) {}), mac, on, who, nil, nil)
+		s.Allow(true)
+		who.does = func(st Step) {
+			if st.What != "" {
+				_ = s.Stop(t.Context())
+			}
+		}
+		if err := s.OpensApp(t.Context(), "Letters", "open Letters"); !errors.Is(err, ErrStopped) || len(on.Did()) != 0 {
+			t.Errorf("it did %q, with %v", on.Did(), err)
+		}
+	})
+}
+
+// Each step says which of their words it is for. After they said more to an agent at work nobody
+// knows that, unless they only turned round what they said before.
+func TestAStepSaysWhatItIsFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(r *run) {
+			r.does(`open "Letters"`)
+			_, _ = r.sees()
+		})
+		who := &person{}
+		s := New(b, mac, pretend.New(board("Board", "one"), board("Letters", "a")), who, nil, nil)
+		s.Allow(true)
+		if err := s.Say(t.Context(), "show me the letters"); err != nil {
+			t.Fatal(err)
+		}
+		if at := slices.IndexFunc(who.steps, func(st Step) bool { return st.Opened.App == "Letters" }); at < 0 || who.steps[at].Said != "show me the letters" || who.steps[at].Turn != 1 {
+			t.Errorf("the steps are %+v", who.steps)
+		}
+	})
+	first := &words{theirs: "show me", nth: 1}
+	for name, c := range map[string]struct {
+		then *words
+		said string
+		turn int
+	}{
+		"nothing more":            {nil, "show me", 1},
+		"the rest of it":          {&words{theirs: "show me the letters", nth: 2, on: first}, "show me the letters", 1},
+		"a correction":            {&words{theirs: "No, in Notes", nth: 2}, "No, in Notes", 2},
+		"more":                    {&words{theirs: "and who wrote it", nth: 2}, "", 1},
+		"what this computer says": {&words{theirs: "show me", ours: true, nth: 2}, "show me", 1},
+	} {
+		s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
+		j := s.begin("r1", "Max", *first)
+		if c.then != nil {
+			j.hears(t.Context(), c.then, "")
+		}
+		if j.said != c.said || j.turn != c.turn {
+			t.Errorf("%s: its steps are for %q, %d, want %q, %d", name, j.said, j.turn, c.said, c.turn)
+		}
+	}
+	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
+	if j := s.begin("r1", "Max", words{theirs: "show me", ours: true, nth: 3}); j.said != "" || j.wish != "" {
+		t.Errorf("what this computer told its agent has it work for %q, %q", j.said, j.wish)
+	}
 }
 
 // The site that an agent opens is told with that step alone, and not one that led on to another.

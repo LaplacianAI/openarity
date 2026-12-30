@@ -183,6 +183,7 @@ struct Talk: View {
 	@State private var over = false
 	@State private var copied = false
 	@State private var points = false // with their mouse, since this began
+	@State private var wasAnswered = false
 
 	private var steps: [Entry] { talk.filter { $0.kind == .step || $0.kind == .now } }
 	private var answer: Entry? { talk.last { $0.kind == .agent } }
@@ -193,8 +194,10 @@ struct Talk: View {
 	/// The note that is all there is: its title is the card's.
 	private var head: Entry? { !busy && latest == nil && said == nil && notes.first?.title?.isEmpty == false ? notes.first : nil }
 	private var behind: [Behind] { model.core.shows.behind }
-	/// They have an answer, and what goes on is behind it.
-	private var answered: Bool { !behind.isEmpty && talk.last { $0.kind != .note }?.kind == .agent }
+	private var answered: Bool { Self.answered(talk, behind: !behind.isEmpty, was: wasAnswered) }
+	/// They have an answer, and what goes on is behind it. It stays one once that is over, until
+	/// there is something newer.
+	static func answered(_ talk: [Entry], behind: Bool, was: Bool) -> Bool { (behind || was) && talk.last { $0.kind != .note }?.kind == .agent }
 	/// While they work it is the steps that count, and once it is done what was said.
 	private var showsSteps: Bool { !steps.isEmpty && (busy && !answered || answer == nil) }
 
@@ -231,6 +234,7 @@ struct Talk: View {
 		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all, unless it is read out to them
 			if was, !now, let answer, answer.aloud != true { tell(String(Answer.set(answer.text).characters)) }
 		}
+		.onChange(of: answered, initial: true) { _, now in wasAnswered = now }
 		.onChange(of: model.core.shows.aim, initial: true) { _, aim in if aim != nil { points = true } }
 		.onChange(of: busy) { _, now in if !now { points = false } }
 		.onHover { over = $0 }
@@ -277,6 +281,7 @@ struct Talk: View {
 		case .allow: ("Open System Settings", Does(.allow))
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
+		case .told: ("OK", Does(.told))
 		case .mic: ("Open System Settings", Does(.mic))
 		case .pictures: ("Open System Settings", Does(.pictures))
 		case .say: e.of.map { ("Send it", Does(.say, text: $0)) }

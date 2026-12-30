@@ -74,7 +74,8 @@ func (p person) Sees(app act.App) bool {
 		return false // nor is one seen that they do not want used
 	}
 	yes, asked := p.choices.sees(Clean(app.Name))
-	return p.choices.lets(yes, asked, time.Now())
+	may, _ := p.choices.lets(yes, asked, time.Now())
+	return may
 }
 
 // showsIt is that agents may see an app's window, or may not.
@@ -83,6 +84,9 @@ func (s *Shell) showsIt(app string, yes bool) {
 		return
 	}
 	err := s.choices.setSees(app, yes)
+	if !yes && s.o.Reel != nil {
+		s.o.Reel.Stale()
+	}
 	s.change(func() { s.now.Apps = s.choices.apps() })
 	s.kept(err)
 }

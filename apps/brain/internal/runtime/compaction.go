@@ -237,6 +237,18 @@ func (l *softLines) numbered(e agent.Event) agent.Event {
 	return e
 }
 
+// turned is that the run goes on after a turn of so many steps: the next has the
+// agent's whole MaxSteps again, and is numbered on from this one.
+func (l *softLines) turned(steps int) {
+	if l == nil || steps == 0 {
+		return
+	}
+	l.stepsBefore += steps
+	if l.steps > 0 {
+		l.steps += steps
+	}
+}
+
 // stepped is called as each step starts. It returns the wrap-up to record
 // when this step is stepsLeft from the run's last. A run of so few steps that
 // the ask would refuse its tools almost at once is never asked.

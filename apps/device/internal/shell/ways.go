@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -29,12 +28,18 @@ const fullFor = time.Hour
 func (c *choices) way(now time.Time) (Way, time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.wayAt(now)
+}
+
+// wayAt is way. The lock is held. The time is the one on the wall: the other clock of a computer
+// stands still while that sleeps.
+func (c *choices) wayAt(now time.Time) (Way, time.Time) {
 	switch {
 	case c.Way == WayAuto:
 		return WayAuto, time.Time{}
 	case c.Way == WayFull && c.Until.IsZero():
 		return WayFull, time.Time{}
-	case c.Way == WayFull && now.Before(c.Until):
+	case c.Way == WayFull && now.Round(0).Before(c.Until):
 		return WayFull, c.Until
 	case c.Way == WayFull: // that is over, and it goes back to what they had before
 		if c.Before == WayAuto {
@@ -45,13 +50,20 @@ func (c *choices) way(now time.Time) (Way, time.Time) {
 }
 
 func (c *choices) setWay(to Way, until, now time.Time) error {
-	before, _ := c.way(now)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if before != WayFull {
+	if before, _ := c.wayAt(now); before != WayFull {
 		c.Before = before
 	}
-	c.Way, c.Until = to, until
+	c.Way, c.Until = to, until.Round(0)
+	return c.keep()
+}
+
+// asksAgain is that they are asked as at first: how much was chosen for one team's agents alone.
+func (c *choices) asksAgain() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Way, c.Until, c.Before = "", time.Time{}, ""
 	return c.keep()
 }
 
@@ -68,10 +80,25 @@ func (s *Shell) asksBy(way string, forGood bool) {
 		return
 	}
 	err := s.choices.setWay(to, until, now)
-	s.change(func() { s.now.Asks = s.asksNow() })
+	s.showsWay()
 	s.kept(err)
-	if !until.IsZero() {
-		time.AfterFunc(fullFor+time.Second, func() { s.change(func() { s.now.Asks = s.asksNow() }) })
+}
+
+// showsWayEvery is how often it is looked whether full access is over: a timer stands still while
+// the computer sleeps.
+const showsWayEvery = 20 * time.Second
+
+// showsWay has it on show how they are asked now, and once that ends by itself.
+func (s *Shell) showsWay() {
+	now := s.asksNow()
+	s.mu.Lock()
+	same := s.now.Asks == now
+	s.mu.Unlock()
+	if !same {
+		s.change(func() { s.now.Asks = now })
+	}
+	if now.Until != 0 {
+		time.AfterFunc(min(time.Until(time.UnixMilli(now.Until))+100*time.Millisecond, showsWayEvery), s.showsWay)
 	}
 }
 
@@ -85,18 +112,15 @@ func (s *Shell) asksNow() Asks {
 	return a
 }
 
-// lets is whether an app may be used, or seen, without a question: they said so, or are asked for
-// none, and did not say no to that one.
-func (c *choices) lets(yes, asked bool, now time.Time) bool {
+// lets is whether an app may be used, or seen, and whether that is settled: they said so, or are
+// asked for none.
+func (c *choices) lets(yes, asked bool, now time.Time) (may, settled bool) {
 	if asked {
-		return yes
+		return yes, true
 	}
 	way, _ := c.way(now)
-	return way != WayAsk
+	return way != WayAsk, way != WayAsk
 }
-
-// plainAddress is an address that says nothing about anybody: it has nothing at its end.
-func plainAddress(at string) bool { return len(at) <= 80 && !strings.ContainsAny(at, "?=&%@#") }
 
 // goesAhead is whether something is done without a question. Whatever a window says, it is never
 // for that: what they said is, and in full access their choice.
@@ -108,11 +132,13 @@ func (p person) goesAhead(ctx context.Context, q act.Question) bool {
 		switch {
 		case q.Grave, len(q.Spot) > 0: // known by an agent's words for it alone
 			return false
-		case q.Opens && plainAddress(q.Holds):
-			return true
+		case q.Sends && len(q.Whom) == 0: // nobody can tell who gets it
+			return false
+		case q.Opens: // it is not one they named, and any address may carry something out
+			return false
 		}
 		began := time.Now()
-		told := p.o.Told != nil && p.o.Told(ctx, q.Said, understand.Deed{Text: q.Text, To: q.To, Holds: q.Holds, Files: q.Files})
+		told := p.o.Told != nil && p.o.Told(ctx, q.Said, understand.Deed{Text: q.Text, To: q.Whom, Holds: q.Holds, Files: q.Files, Set: q.Set})
 		if p.o.Took != nil {
 			p.o.Took("whether they said so", time.Since(began))
 		}

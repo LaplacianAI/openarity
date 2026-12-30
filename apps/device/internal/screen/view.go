@@ -90,15 +90,32 @@ type Item struct {
 	// and what the item is known by (identity.go).
 	Of    string
 	known known
+	// With are the texts after it that make up the name it was found by (Shown).
+	With []Item
 }
 
 // Label is what a person would call it.
 func (t Item) Label() string {
+	if len(t.With) > 0 {
+		all := make([]string, 0, len(t.With)+1)
+		first := t
+		first.With = nil
+		for _, p := range append([]Item{first}, t.With...) {
+			all = append(all, p.Label())
+		}
+		return strings.Join(all, " ")
+	}
 	if t.unnamed() {
 		return "text field" // what it holds is not its name
 	}
+	if t.Kind == Text || t.Kind == Heading { // their words are on show, and a hint is a page's to choose
+		return cmp.Or(t.Says(), t.Hint)
+	}
 	return cmp.Or(t.Name, t.Hint, t.Value)
 }
+
+// Shows is whether an item only shows something, and can be pressed by its words.
+func (k Kind) Shows() bool { return k == Text || k == Heading || k == Image || k == Group }
 
 func (t Item) unnamed() bool { return t.Kind.TakesText() && t.Name == "" && t.Hint == "" }
 
@@ -244,6 +261,24 @@ func isName(s string) bool {
 	}
 	r, _ := utf8.DecodeRuneInString(s)
 	return unicode.IsLetter(r) && !unicode.IsLower(r)
+}
+
+// Texts are the first few things that a view only shows, each once: an error, a price. What is on a
+// page comes before what is around it.
+func (v View) Texts(most int) []string {
+	var out []string
+	page := v.First(Page)
+	for _, onPage := range []bool{true, false} {
+		for i, t := range v {
+			if len(out) == most || t.Kind != Text || (page >= 0 && v.Inside(i, page)) != onPage {
+				continue
+			}
+			if said := bare(t.Says(), labelMost); said != "" && !slices.Contains(out, said) {
+				out = append(out, said)
+			}
+		}
+	}
+	return out
 }
 
 // around goes from an item outwards, through all it is in. An item comes
@@ -432,7 +467,8 @@ func (v View) Shown(called string) ([]Item, Fit) {
 	n := newName(called)
 	front, rest := v.order()
 	var got []int
-	best := None
+	parts := map[int][]int{}   // of those that are a name only together
+	best, greyed := None, None // the last is how well something fits that cannot be used now
 	takes := func(i int, fit Fit) {
 		if fit == None || fit < best {
 			return
@@ -445,8 +481,8 @@ func (v View) Shown(called string) ([]Item, Fit) {
 	}
 	for _, i := range append(front, rest...) {
 		t := v[i]
-		if t.Kind.Usable() && !t.Enabled && n.fits(t.Label()) != None {
-			return nil, None
+		if t.Kind.Usable() && !t.Enabled {
+			greyed = max(greyed, n.fits(t.Label()))
 		}
 		if t.W < 2 || t.H < 2 || v.partOfUsable(i) {
 			continue
@@ -457,15 +493,29 @@ func (v View) Shown(called string) ([]Item, Fit) {
 				takes(i, n.fits(t.Label()))
 			}
 		case Text, Heading:
-			takes(i, max(n.fits(t.Says()), v.together(i, n)))
+			fit := n.fits(t.Says())
+			if whole, with := v.together(i, n); whole > fit {
+				fit, parts[i] = whole, with
+			}
+			if fit != None && !v.holdsUsable(i) { // or a click in its middle may land on what it holds
+				takes(i, fit)
+			}
 		case Image, Group:
-			takes(i, n.fits(t.Name))
+			if fit := n.fits(t.Name); fit != None && !v.holdsUsable(i) {
+				takes(i, fit)
+			}
 		case Window, Dialog, Page, Button, Link, Checkbox, Choice, Row, Password, MenuName, Menu, Command:
 		}
+	}
+	if greyed >= best { // that is meant, and nothing else is pressed for it
+		return nil, None
 	}
 	out := make([]Item, len(got))
 	for at, i := range got {
 		out[at] = v[i]
+		for _, j := range parts[i] {
+			out[at].With = append(out[at].With, v[j])
+		}
 	}
 	return out, best
 }
@@ -474,7 +524,8 @@ func (v View) Shown(called string) ([]Item, Fit) {
 const apart = 8
 
 // together is whether a text and those that come after it in its block are a name.
-func (v View) together(i int, n name) Fit {
+func (v View) together(i int, n name) (Fit, []int) {
+	var with []int
 	all, parts := v[i].Says(), 1
 	for j := i + 1; j < len(v) && parts < apart; j++ {
 		if v[j].Parent != v[i].Parent {
@@ -488,11 +539,12 @@ func (v View) together(i int, n name) Fit {
 		}
 		parts++
 		all += " " + v[j].Says()
+		with = append(with, j)
 		if n.fits(all) == Whole {
-			return Whole
+			return Whole, with
 		}
 	}
-	return None
+	return None, nil
 }
 
 // Nameless is whether a window shows next to nothing by name, as a drawing, a
@@ -565,6 +617,16 @@ func (v View) nameRows() {
 			}
 		}
 	}
+}
+
+// holdsUsable is whether something that can be used is in an item.
+func (v View) holdsUsable(i int) bool {
+	for j := i + 1; j < len(v); j++ {
+		if v[j].Kind.Usable() && v.Inside(j, i) {
+			return true
+		}
+	}
+	return false
 }
 
 // partOfUsable is whether an item is in one that can be used, which speaks for

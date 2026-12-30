@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -174,8 +175,36 @@ func does(part string) bool {
 }
 
 // pressing is the rule for pressing an item. said is what the person has said.
-// Its name is read whole: what comes after a comma may be what it does.
+// What only shows something is found by its words, its name or its hint, so
+// each of them is judged, and the strictest counts.
 func pressing(t screen.Item, said string) rule {
+	if !t.Kind.Shows() {
+		return judged(t, said)
+	}
+	// Pressing it does what pressing a button does.
+	r := free
+	all := []string{t.Label(), t.Value, t.Name, t.Hint}
+	for _, p := range t.With {
+		all = append(all, p.Value, p.Name, p.Hint)
+	}
+	for _, s := range all {
+		if s == "" {
+			continue
+		}
+		switch judged(screen.Item{Kind: screen.Button, Name: s}, said) {
+		case ask:
+			return ask
+		case unsure:
+			r = unsure
+		case free:
+		}
+	}
+	return r
+}
+
+// judged is the rule for an item by its label.
+// Its name is read whole: what comes after a comma may be what it does.
+func judged(t screen.Item, said string) rule {
 	if t.Kind == screen.Row || t.Kind.TakesText() {
 		return free // a row is picked, and a field gets the cursor
 	}
@@ -511,15 +540,44 @@ var (
 	// they go by everywhere. A system's hands add their own (Locked).
 	never = regexp.MustCompile(`(?i)^(?:passwords|keychain access|1password.*|bitwarden|lastpass.*|dashlane|keepass.*|proton pass|enpass|keeper.*|nordpass|roboform|strongbox|secrets(?: \d+)?|macpass|keeweb|buttercup)$`)
 	// hidden is in the title of a window the person does not want looked at.
-	hidden = regexp.MustCompile(`(?i)[(\[—–-] ?(?:incognito|inprivate|private browsing|private)[)\]]?\s*$|^(?:new )?(?:incognito|private)(?: browsing| tab| window)\b|[—–-] \[?inprivate\]?(?: |$)`)
+	hidden = regexp.MustCompile(`(?i)[(（\[—–-] ?(?:incognito|inprivate|private browsing|private)[)）\]]?\s*$|^(?:new )?(?:incognito|private)(?: browsing| tab| window)\b|[—–-] \[?inprivate\]?(?: |$)`)
+	// hiddenToo is that in other languages, and after the name of its browser: whoever cannot tell keeps out.
+	hiddenToo = regexp.MustCompile(`(?i)[(（\[—–-] ?(?:[\pL ]{0,20} )?(?:private browsing|inkognito|incógnito|anônima|navigation privée|navegación privada|navegação privada|navigazione (?:privata|anonima)|privates? (?:surfen|fenster)|privater modus(?: von mozilla firefox)?|privénav\pL+|privat (?:surfning|browsing|nettlesing)|инкогнито|приватный просмотр|シークレット(?: ?(?:モード|ウィンドウ))?|プライベート(?:ブラウズ|ブラウジング)?|无痕(?:模式|浏览)?|隐私浏览|無痕(?:模式|瀏覽)?|시크릿(?: 모드)?|개인정보 보호 브라우징|사생활 보호 모드|navegação privativa|tryb prywatny|navigation privée de mozilla firefox)[)）\]]?\s*$|[(（]in incognito[)）]\s*$`)
+	// hiddenBare is a whole title of nothing but that and the browser. A longer one is a page about it.
+	hiddenBare = regexp.MustCompile(`(?i)^(?:navigation privée|navigazione privata) [—–-] (?:google chrome|chromium|brave|microsoft edge|mozilla firefox)\s*$`)
 )
 
-// grave is in the names of what pays, or takes something away that does not come back.
-var grave = regexp.MustCompile(`(?i)\b(?:pay(?:ment)?|buy|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|invest|trade|sell|permanently|forever|for good|erase|wipe|destroy|format|factory|empty (?:the )?(?:trash|bin)|(?:delete|remove|close) (?:my |your |the |this )?(?:account|all|everything))\b`)
+var (
+	// grave is in the names of what pays, or takes something away that does not come back.
+	grave = regexp.MustCompile(`(?i)\b(?:pay(?:ment)?|buy|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|invest|trade|sell|(?:send|wire|request) money|book now|reserve|renew|upgrade|top ?up|recharge|permanently|immediately|forever|for good|erase|wipe|destroy|format|factory|empty (?:the )?(?:trash|bin)|(?:delete|remove|close) (?:my |your |the |this )?(?:account|all|everything))\b|` + graveToo)
+	// asksMoney is in a window that takes money, or says that what comes does not come back: there a
+	// plain OK does it, and so does Return.
+	asksMoney = regexp.MustCompile(`(?i)\b(?:card number|cvv|cvc|name on (?:the )?card|billing address|order total|total due|amount due|amount to pay|can(?:no|['’])?t be undone|cannot be undone|permanently delete\pL*|deleted (?:permanently|immediately|forever)|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta|número do cartão|numero (?:della )?carta|kaartnummer|numer karty)\b|номер карты|カード番号|卡号|卡號|카드 ?번호`)
+)
+
+// graveToo is that in other languages. One that is not here is left to whether they said so.
+const graveToo = `(?i)\b(?:bezahlen|kaufen|bestellen|kostenpflichtig|überweisen|endgültig|unwiderruflich|payer|acheter|passer (?:la )?commande|définitivement|pagar|comprar|definitivamente|permanentemente|paga|pagare|acquista|betalen|kopen|definitief|zapłać|kup teraz|trwale)\b|(?:оплатить|купить|навсегда|безвозвратно|支払|購入|注文を確定|完全に削除|付款|支付|购买|購買|永久删除|永久刪除|결제|구매|영구)`
+
+// labelMost is how long what a window says of itself is: a longer text in it is what somebody wrote.
+const labelMost = 120
+
+// forGood is whether a deed pays or deletes for good, whatever its button is called: by what its
+// window says, and by the keys that leave out the bin.
+func forGood(app App, v screen.View, d deed) bool {
+	if app.Kind == Files && d.keys.Key == "delete" && d.keys.Mods&^steps.Main != 0 {
+		return true
+	}
+	return slices.ContainsFunc(v, func(t screen.Item) bool {
+		return t.Kind != screen.Document && utf8.RuneCountInString(t.Label()) <= labelMost && asksMoney.MatchString(t.Label())
+	})
+}
 
 func untouchable(app App) bool { return app.Kind == Locked || never.MatchString(app.Name) }
 
-func private(v screen.View) bool { return hidden.MatchString(v.Title()) }
+func private(v screen.View) bool {
+	t := v.Title()
+	return hidden.MatchString(t) || hiddenToo.MatchString(t) || hiddenBare.MatchString(t)
+}
 
 var denying = regexp.MustCompile(`(?i)^(?:no|nope|not|don.?t|do not|never|stop|cancel|wait|abort|later|skip|decline|deny|reject)\b`)
 
@@ -543,6 +601,13 @@ const (
 	// to whoever else is there.
 	firm    = `yes|go ahead|go for it|do it|do that|please do`
 	passing = `y|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
+)
+
+var (
+	// code is a number that whoever listens is not told, as it may open something or pay.
+	code = regexp.MustCompile(`\d[\d -]{2,}\d`)
+	// answers is what a yes or a no to a question may be: whoever is told that may hear it.
+	answers = regexp.MustCompile(`(?i)^(?:` + firm + `|` + passing + `|no|nope|stop|cancel|send(?: it)?|delete(?: it)?|confirm)$`)
 )
 
 // daily is what people say all day, whatever a button is called.

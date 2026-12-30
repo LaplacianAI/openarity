@@ -9,6 +9,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 const (
@@ -65,6 +66,8 @@ type job struct {
 	agent string // whose run it is, by name
 	bot   string // and by its bot, if that is known; under the session's lock
 	from  words  // what it began with
+	said  string // what of theirs its steps are for by now, or none
+	turn  int    // and which of all they said that is
 
 	// These are under the session's lock.
 	app     act.App                 // where it works
@@ -74,6 +77,7 @@ type job struct {
 	halt    context.CancelFunc      // ends that
 	ended   bool                    // whether nothing more is done for it, as they stopped it
 	skipped bool                    // whether something new was with its run by then, and it was not done
+	wish    string                  // what they asked of it, or none where it is at work for no words of theirs
 	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said is in news
@@ -202,6 +206,12 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 			j.from.app, _ = j.s.on.Front(context.WithoutCancel(ctx)) // for what is done later as well
 		}
 		j.w = act.New(j.s.on, asker{j.s.who, j}, j.s.judge, j.from.app, j.from.theirs)
+		if j.from.echo {
+			j.w.Echoes(j.from.theirs)
+		}
+		if j.from.after != nil {
+			j.w.GoesOn(j.from.after)
+		}
 		j.s.mu.Lock()
 		if j.s.knows == nil {
 			j.s.knows = j.w
@@ -238,9 +248,7 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	j.s.who.Does(Step{Agent: j.agent, App: on.App().Name, What: act.Soon(j.list, do)})
 	r := on.Run(ctx, j.list, line, nil)
 	j.s.who.Does(Step{})
-	j.s.mu.Lock()
-	j.s.stepped = time.Now()
-	j.s.mu.Unlock()
+	j.s.steps()
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:
@@ -271,10 +279,25 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	j.carries(w)
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
+	if w.echo {
+		on.Echoes(w.theirs)
+	}
 	if w.saw != nil {
 		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
 	}
 	j.from.theirs += " " + w.theirs
+	j.s.mu.Lock()
+	if j.wish != "" && !w.ours {
+		j.wish += " " + w.theirs
+	}
+	j.s.mu.Unlock()
+	switch {
+	case w.ours:
+	case w.turn() == j.turn || understand.Corrects(w.theirs):
+		j.said, j.turn = w.theirs, w.turn()
+	default: // it may go on with what they said before
+		j.said = ""
+	}
 	if w.here && w.app.Name != "" {
 		on.At(w.app)
 	}
@@ -289,10 +312,20 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	}
 }
 
+// wishes notes what they ask of it. The session's lock is held.
+func (j *job) wishes(w *words) {
+	if j.wish = w.theirs; w.ours {
+		j.wish = ""
+	}
+}
+
 // begins is that the run began with what they said, or with what this computer told
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
 	j.from, j.list = *w, w.list
+	if j.said, j.turn = w.theirs, w.turn(); w.ours {
+		j.said = ""
+	}
 	if j.w != nil && w.saw != nil {
 		j.w.Saw(w.saw)
 	}
@@ -388,7 +421,7 @@ func (j *job) over(ctx context.Context) {
 		j.s.who.NotDone(j.agent, j.failed)
 	default:
 		j.say(&words{
-			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot,
+			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot, after: j.worker(ctx).Account(),
 			app: j.worker(ctx).App(), done: j.done, failed: j.failed,
 		})
 	}
@@ -432,7 +465,7 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 // Did is of the step that goes on. One may do several things, one after the other.
 func (a asker) Did(what string) {
 	now := time.Now()
-	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since), Opened: a.j.w.Opened()})
+	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since), Opened: a.j.w.Opened(), Said: a.j.said, Turn: a.j.turn})
 	a.j.since = now
 }
 

@@ -269,6 +269,34 @@ func TestWhatAnEarIsTold(t *testing.T) {
 	}
 }
 
+// What may not leave this computer is asked of the model here alone, whoever else was chosen.
+func TestTheModelHereAlone(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		there, here *one
+		rules       bool
+		want        float64 // or an error
+	}{
+		"nobody chose one":          {nil, &one{yes: .1}, false, .1},
+		"one far away is chosen":    {&one{yes: .9}, &one{yes: .1}, false, .1},
+		"and there is none here":    {&one{yes: .9}, nil, false, -1},
+		"the one here is not there": {nil, &one{away: true}, false, -1},
+		"the rules decide alone":    {nil, &one{yes: .1}, true, -1},
+	} {
+		s, _ := set(c.there, c.here)
+		if c.rules {
+			s.chosen.Decides.By = Rules
+		}
+		likely, err := s.Here().Ask(t.Context(), nil, understand.Question{})
+		if (err != nil) != (c.want < 0) || err == nil && likely[understand.Yes] != c.want {
+			t.Errorf("%s: %v, %v, want %v", name, likely, err, c.want)
+		}
+		if c.there != nil && c.there.asked.Load() != 0 {
+			t.Errorf("%s: the one far away is asked", name)
+		}
+	}
+}
+
 // Whoever asks for a small decision waits for little. So the one here is asked as well
 // once a third of that is over.
 func TestTheModelHereStepsIn(t *testing.T) {

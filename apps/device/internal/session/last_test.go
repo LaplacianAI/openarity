@@ -2128,3 +2128,135 @@ func TestLeaveIsLookedAtLast(t *testing.T) {
 		})
 	}
 }
+
+// An ear that is told the names of a window may hear one where nobody talks. That is said to an
+// agent as ever, and it is no word of theirs that something is done for unasked.
+func TestWhatOnlyNamesTheWindow(t *testing.T) {
+	t.Parallel()
+	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "Archive", "Priya Nair")), &person{}, nil, nil)
+	if s.echoes("Archive") {
+		t.Error("nobody was told a name, and it echoes one")
+	}
+	s.Allow(true)
+	_ = s.Names(t.Context(), 9)
+	for said, want := range map[string]bool{
+		"Archive.": true, "archive": true, "Archive, Priya Nair.": true, "Archive it.": false, "Priya Nair, send it": false, "Archive. Thanks": false, "Priya": false, "": false, " . ": false,
+	} {
+		if s.echoes(said) != want {
+			t.Errorf("%q only names the window: %v", said, !want)
+		}
+	}
+	first, _ := s.Begin("Archive")
+	if !first.first.echo {
+		t.Error("their first words are taken for theirs")
+	}
+}
+
+// What a deed is done for unasked goes with it to whoever puts the question: what they said, and
+// have not had yet, whichever way it came to the agent.
+func TestWhatADeedIsDoneFor(t *testing.T) {
+	t.Parallel()
+	press := `press "Archive"`
+	for name, c := range map[string]struct {
+		says func(t *testing.T, s *Session)
+		run  func(r *run)
+		want []string
+	}{
+		"they said it": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
+			func(r *run) { r.does(press) },
+			[]string{"archive it"},
+		},
+		"it is a name in the window": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", true) },
+			func(r *run) { r.does(press) },
+			[]string{""},
+		},
+		"they typed that name": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", false) },
+			func(r *run) { r.does(press) },
+			[]string{"Archive"},
+		},
+		"it came while the agent was at work": {
+			func(t *testing.T, s *Session) {
+				defer later(time.Second, func() { _, _ = s.Heard(t.Context(), "Archive", true) })()
+				_, _ = s.Heard(t.Context(), "look at this", true)
+			},
+			func(r *run) { r.does(`press "one"`); r.awaits(); r.does(press) },
+			[]string{"look at this", "look at this"},
+		},
+		"all of it is a name, first words and rest": {
+			func(t *testing.T, s *Session) {
+				on, begins := s.Begin("Archive")
+				defer later(time.Second, func() { _ = on.End(t.Context(), "one", "Archive, one") })()
+				_ = begins(t.Context())
+			},
+			func(r *run) { r.does(`press "one"`); r.awaits(); r.does(press) },
+			[]string{"", ""},
+		},
+		"another agent was handed the work": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", true) },
+			func(r *run) {
+				if r.id == "run1" {
+					r.b.mu.Lock()
+					r.b.begins(r.ctx, "handed", message{"", "go on with this"})
+					r.b.mu.Unlock()
+					r.finishes("handed")
+					return
+				}
+				r.does(press)
+			},
+			[]string{""},
+		},
+		"and that after some of it was done": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
+			func(r *run) {
+				switch r.id {
+				case "run1":
+					r.does(press, `press "No such thing"`)
+				case "run2":
+					r.b.mu.Lock()
+					r.b.begins(r.ctx, "handed", message{"", "go on with this"})
+					r.b.mu.Unlock()
+					r.finishes("handed")
+				default:
+					r.told(t)
+					r.does(press)
+				}
+			},
+			[]string{"archive it", ""},
+		},
+		"it was done, and this computer says what was not": {
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
+			func(r *run) {
+				if r.id == "run2" {
+					r.told(t) // it looks first
+				}
+				if r.does(press); r.id == "run1" {
+					r.does(`press "No such thing"`)
+				}
+			},
+			[]string{"archive it", ""},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var got []string
+				asked := func(_ context.Context, q act.Question) act.Answer {
+					got = append(got, q.Said)
+					return act.Answer{Yes: true, Of: q}
+				}
+				b := newBrain(c.run)
+				if strings.HasPrefix(name, "it came") || strings.HasPrefix(name, "all of it") {
+					b.steers()
+				}
+				s := New(b, mac, pretend.New(board("Board", "one", "Archive")), &person{answers: []func(context.Context, act.Question) act.Answer{asked, asked, asked}}, nil, nil)
+				s.Allow(true)
+				_ = s.Names(t.Context(), 9)
+				c.says(t, s)
+				equal(t, "it is done for", got, c.want)
+			})
+		})
+	}
+}

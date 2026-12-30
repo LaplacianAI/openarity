@@ -115,6 +115,7 @@ type Shell struct {
 
 	mu     sync.Mutex
 	now    Shows
+	early  bool // it is not known yet whether this computer is linked, so nothing is shown
 	ids    int
 	begun  map[string]int   // the entry of each message that agents write, by its id
 	runs   map[string]going // how each run stands that was heard of
@@ -125,13 +126,17 @@ type Shell struct {
 	unsaid *session.UnsaidError
 	off    bool // whether they were told that agents may not use this computer
 
-	mute    func()        // the microphone, at once
-	wrote   time.Time     // when an agent wrote or said something last
-	weighed chan struct{} // closed once it is known of all they said whether it goes out
-	talking chan struct{} // closed once they are done with what they say at the moment
-	called  []string      // whom they can turn to, by name
-	apps    []string      // the apps that are installed, as was seen when it was looked
+	mute    func()            // the microphone, at once
+	asks    map[int]time.Time // when an agent asked them something, by its entry
+	said    time.Time         // when something they said went out last
+	weighed chan struct{}     // closed once it is known of all they said whether it goes out
+	goes    sync.Mutex        // held as something that was weighed goes out, before mu: a stop comes before that or after
+	taken   int               // how often what was still being weighed was taken back
+	talking chan struct{}     // closed once they are done with what they say at the moment
+	called  []string          // whom they can turn to, by name
+	apps    []string          // the apps that are installed, as was seen when it was looked
 	looked  time.Time
+	leading sync.Mutex // held while it is learned where something led, before mu
 	went    ledTo
 	spoke   time.Time // when they said what nobody has answered yet, or none
 
@@ -157,9 +162,10 @@ func New(o Options) *Shell {
 		o.Own = func(act.App) bool { return false }
 	}
 	s := &Shell{
-		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
+		early: true, // else one that is linked is taken for one that is not, and they are asked to link it
+		o:     o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
-		begun: map[string]int{}, runs: map[string]going{}, outs: map[string]*readOut{},
+		begun: map[string]int{}, asks: map[int]time.Time{}, runs: map[string]going{}, outs: map[string]*readOut{},
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
 		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
@@ -175,6 +181,7 @@ func New(o Options) *Shell {
 		o.Who.Told = func(job providers.Job, _ string, err error) { s.instead(job, err) }
 		s.offers()
 	}
+	s.showsWay() // which may end by itself
 	return s
 }
 
@@ -185,7 +192,9 @@ func (s *Shell) change(f func()) {
 	f()
 	now := s.now
 	now.Talk = slices.Clone(now.Talk) // the rest is made anew each time
-	s.o.Show(now)
+	if !s.early {
+		s.o.Show(now)
+	}
 }
 
 // Run is the app until ctx ends. It links this computer once they want that, and lets
@@ -260,7 +269,10 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	c := agents.New(l.Server, l.Key)
 	c.Lost = func(error) { s.change(func() { s.now.Lost = true }) }
 	s.choices.goFor(l.Server + " " + l.Team)
-	s.change(func() { s.now.Linked, s.now.Apps = &Linked{Server: l.Server, Team: l.Team}, s.choices.apps() })
+	s.change(func() {
+		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()
+		s.now.Homes, s.went, s.now.Asks = s.homesNow(), ledTo{}, s.asksNow()
+	})
 	var err error
 	done := make(chan struct{})
 	go func() { defer close(done); err = s.hearsAll(ctx, c, l) }()
@@ -272,6 +284,8 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 			over() // and with it what they said over this link
 			return s.signedOut(l, err)
 		case force := <-s.toUnlink:
+			// The server may take a while to be told, and nothing goes out meanwhile.
+			s.takesBack()
 			if err := c.SignOut(ctx); err != nil && !force { // a key that is only forgotten here still opens the chat
 				s.note(Entry{Text: Clean(l.Team) + " was not told, so this computer is still linked: " + Clean(err.Error()), Do: DoForget})
 				continue
@@ -342,17 +356,25 @@ func (s *Shell) forgets(why string) error {
 		return err
 	}
 	s.quiet()
+	s.takesBack()
+	s.kept(s.choices.asksAgain())
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.now.Asks, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
+		clear(s.asks)
 		clear(s.outs)
 	})
+	if s.o.Reel != nil { // it was seen for whom it was linked to
+		if err := s.o.Reel.Forget(); err != nil {
+			s.note(Entry{Title: "Not all of it is forgotten", Text: sentence(Clean(err.Error())) + "."})
+		}
+	}
 	return nil
 }
 
@@ -398,7 +420,7 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	switch d.Do {
 	case DoSay:
 		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
-			go s.says(ctx, text, aloud)
+			go s.says(ctx, text, aloud, d.ready)
 		}
 	case DoAnswer:
 		s.presses(d)
@@ -428,6 +450,8 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.asksBy(d.Text, d.Yes)
 	case DoKeeps:
 		go s.keepsFor(d.Text)
+	case DoTold:
+		go s.putsAway()
 	case DoForgets:
 		go s.forgetsHour()
 	case DoPictures:
@@ -465,7 +489,7 @@ func sent[T any](ctx context.Context, to chan<- T, v T) {
 var errUnreached = errors.New("your team was not reached yet")
 
 // says is something they said, until all of it is done here.
-func (s *Shell) says(ctx context.Context, text string, aloud bool) {
+func (s *Shell) says(ctx context.Context, text string, aloud bool, with ...*session.Ready) {
 	quick := understand.Quickly(text)
 	switch on, team, linked := s.session(); {
 	case !linked:
@@ -477,23 +501,25 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool) {
 	case on == nil && quick == understand.None:
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:
-		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
-			return
-		}
 		if quick == understand.None {
 			s.change(func() { s.begins(text) })
 		}
-		_, err := on.Heard(team, text, aloud)
+		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
+			return
+		}
+		_, err := on.Heard(team, text, aloud, with...)
 		s.wentWrong(team, err)
 	}
 }
 
 // begins is that they said something new: what was on show before it is over, but for a
-// step that goes on. The lock is held.
+// step that goes on and what they have yet to put away. The lock is held.
 func (s *Shell) begins(text string) {
-	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick })
-	s.now.Kept, s.unsaid = "", nil
+	s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Kind != Now && e.Do != DoPick && !onceNote(e) })
+	s.now.Kept, s.unsaid, s.said = "", nil, time.Now()
 	clear(s.begun)
+	clear(s.asks)
+	s.went.after++
 	s.enter(Entry{Kind: Said, Text: text})
 	s.spoke = time.Now()
 	if !s.off && (!s.now.May || !s.now.Allowed) {
@@ -548,7 +574,10 @@ func (s *Shell) again() {
 // the chat by themselves.
 func (s *Shell) stops(ctx context.Context) {
 	s.quiet()
+	s.takesBack()
 	s.mu.Lock()
+	s.said = time.Time{} // there is nothing to turn round any more, or to answer
+	clear(s.asks)
 	on, runs := s.s, []string(nil)
 	for id, r := range s.runs {
 		if r.on && !r.part { // a part ends with the whole
@@ -578,6 +607,9 @@ func (s *Shell) lends(app string, yes bool) {
 		return
 	}
 	err := s.choices.set(app, yes)
+	if !yes && s.o.Reel != nil {
+		s.o.Reel.Stale()
+	}
 	s.change(func() {
 		s.now.Apps = s.choices.apps()
 		s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoApp && e.Of == app && yes })
@@ -618,7 +650,11 @@ func (s *Shell) enter(e Entry) int {
 	e.ID = s.ids
 	s.now.Talk = append(s.now.Talk, e)
 	if n := len(s.now.Talk); n > talkMost {
-		s.now.Talk = s.now.Talk[n-talkMost:]
+		from := 0
+		if onceNote(s.now.Talk[0]) { // it stays until they put it away
+			from = 1
+		}
+		s.now.Talk = slices.Delete(s.now.Talk, from, from+n-talkMost)
 	}
 	return e.ID
 }
