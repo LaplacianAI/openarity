@@ -49,6 +49,7 @@ type Store interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	DeviceRun(ctx context.Context, arg db.DeviceRunParams) (uuid.UUID, error)
 	RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error)
+	StopBehind(ctx context.Context, arg db.StopBehindParams) (int32, error)
 
 	AnswerLook(ctx context.Context, arg db.AnswerLookParams) (uuid.UUID, error)
 	LookAnswered(ctx context.Context, arg db.LookAnsweredParams) (bool, error)
@@ -284,11 +285,27 @@ func (h *handler) stop(w http.ResponseWriter, r *http.Request, s speaker) {
 		h.fail(w, r, "failed to read a run to stop", err)
 		return
 	}
+	if req.Behind != nil {
+		h.stopBehind(w, r, run, *req.Behind)
+		return
+	}
 	switch _, err := h.store.RequestRunCancel(r.Context(), run); {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "the run has already finished", http.StatusConflict)
 	case err != nil:
 		h.fail(w, r, "failed to stop a run", err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+// stopBehind stops one piece of what goes on behind a run, and leaves the run.
+func (h *handler) stopBehind(w http.ResponseWriter, r *http.Request, run uuid.UUID, n int32) {
+	switch _, err := h.store.StopBehind(r.Context(), db.StopBehindParams{RunID: run, N: n}); {
+	case errors.Is(err, pgx.ErrNoRows):
+		http.Error(w, "that is over already, or never went on behind this run", http.StatusConflict)
+	case err != nil:
+		h.fail(w, r, "failed to stop what goes on behind a run", err)
 	default:
 		w.WriteHeader(http.StatusAccepted)
 	}

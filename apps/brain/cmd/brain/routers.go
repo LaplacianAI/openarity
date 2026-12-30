@@ -90,7 +90,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		whoami.New(logger, d.dbStore),
 		teams.New(logger, teamStore{d.dbStore}, d.authorizer, cfg.TeamPurgeAfter),
 		channels.New(logger, d.dbStore, d.authorizer, channelSecrets{d.secretStore, d.secretWriter}, d.registry, cfg.WebhookPublicURL,
-			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore),
+			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore, newModels(cfg)),
 		skills.New(logger, skillStore{d.dbStore}, d.attachments, d.importer),
 		mcpservers.New(logger, mcpStore{d.dbStore}, d.discoverer, d.secretWriter, mcpservers.Ending{Secrets: d.secretStore, Revoker: d.oauth}),
 		agents.New(logger, agentStore{d.dbStore}, runtime.Loops(), d.authorizer),

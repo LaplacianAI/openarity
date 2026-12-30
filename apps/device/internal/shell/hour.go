@@ -3,7 +3,10 @@ package shell
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -28,6 +31,25 @@ func (c *choices) keeps() int {
 	return *c.Keeps
 }
 
+// tellsKeeps is whether they are still to be told that it is.
+func (c *choices) tellsKeeps() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Keeps == nil
+}
+
+// toldKeeps is that they were: they put it away.
+func (c *choices) toldKeeps() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Keeps != nil {
+		return nil
+	}
+	minutes := usually
+	c.Keeps = &minutes
+	return c.keep()
+}
+
 func (c *choices) setKeeps(minutes int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -44,20 +66,31 @@ func (s *Shell) watches(ctx context.Context) {
 	if err := s.o.Reel.Keeps(time.Duration(s.choices.keeps()) * time.Minute); err != nil {
 		s.notKept(err)
 	}
-	w := reel.Watch{
-		Reel: s.o.Reel, On: s.on, Failed: s.notKept,
-		Sees: func(app act.App) bool { p := person{s, ctx}; return p.Uses(app) && p.Sees(app) },
-		While: func() bool {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.now.Voice != nil && s.now.Voice.On && s.now.Linked != nil && s.now.May && s.now.Allowed
-		},
-	}
+	w := reel.Watch{Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour, Sees: s.maySee, While: s.listening}
+	var telling sync.WaitGroup
+	defer telling.Wait()
 	if s.o.Matters != nil {
-		w.New = func(is reel.Shot, was string, picture []byte) { go s.stirs(ctx, is, was, picture) }
+		w.New = func(is reel.Shot, was string) { telling.Go(func() { s.stirs(is, was) }) }
 	}
 	w.Run(ctx)
 	_ = s.o.Reel.Forget() // nobody could read it any more
+}
+
+// tellsOfHour tells them that this is kept, as they did not ask for it, until they put that away.
+func (s *Shell) tellsOfHour() {
+	s.change(func() {
+		if s.choices.tellsKeeps() && !slices.ContainsFunc(s.now.Talk, onceNote) {
+			s.notes(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It stays on this computer, so that you can ask about it. The settings have less, more, or none of it.", Do: DoTold})
+		}
+	})
+}
+
+func onceNote(e Entry) bool { return e.Do == DoTold }
+
+// putsAway takes down what they are told once, and keeps that they were.
+func (s *Shell) putsAway() {
+	s.change(func() { s.now.Talk = slices.DeleteFunc(s.now.Talk, onceNote) })
+	s.kept(s.choices.toldKeeps())
 }
 
 func (s *Shell) notKept(err error) {
@@ -80,7 +113,10 @@ func (s *Shell) keepsFor(text string) {
 	}
 	kept := s.choices.setKeeps(minutes)
 	err = s.o.Reel.Keeps(time.Duration(minutes) * time.Minute)
-	s.change(func() { s.now.Hour = s.hourNow() })
+	s.change(func() {
+		s.now.Hour = s.hourNow()
+		s.now.Talk = slices.DeleteFunc(s.now.Talk, onceNote) // they chose, so they know
+	})
 	s.kept(kept)
 	if err != nil {
 		s.notKept(err)
@@ -109,20 +145,26 @@ func (p past) Of(ctx context.Context, said string) (what string, picture []byte,
 	if !is || p.o.Reel == nil {
 		return "", nil, false
 	}
-	some := p.o.Reel.Around(said, at, pastMost)
+	who := person{p.Shell, ctx}
+	may := func(s reel.Shot) bool { app := act.App{Name: s.App}; return who.Uses(app) && who.Sees(app) }
+	some := slices.DeleteFunc(p.o.Reel.Around(understand.Seen(said), at, math.MaxInt), func(s reel.Shot) bool { return !may(s) })
+	some = some[:min(len(some), pastMost)]
+	if len(some) == 0 {
+		return "", nil, false
+	}
 	told := make([]string, len(some))
 	for i, s := range some {
-		told[i] = fmt.Sprintf("%s: %s, %s. In it: %s", Clean(s.App), Clean(s.Title), since(now.Sub(s.At)), cutTo(Clean(s.Says), 200))
+		told[i] = fmt.Sprintf("%s: %s, %s. In it: %s", Clean(s.App), Clean(s.Title), since(now.Sub(s.Until)), cutTo(Clean(s.Says), 200))
 	}
 	i, is := p.o.Which(ctx, said, told)
-	if !is {
+	if !is || !may(some[i]) { // or no more, by the time it was told
 		return "", nil, false
 	}
 	picture, err := p.o.Reel.Picture(some[i].ID)
 	if err != nil { // it is too old by now
 		return "", nil, false
 	}
-	return fmt.Sprintf("%s, in %s, as it was %s", Clean(some[i].Title), Clean(some[i].App), since(now.Sub(some[i].At))), picture, true
+	return fmt.Sprintf("%s, in %s, as it was %s", Clean(some[i].Title), Clean(some[i].App), since(now.Sub(some[i].Until))), picture, true
 }
 
 // since is how long ago something was, in words.
@@ -143,20 +185,32 @@ func cutTo(s string, most int) string {
 	return s
 }
 
-// stirs tells an agent at work of something new on the screen, if that matters for it.
-func (s *Shell) stirs(ctx context.Context, is reel.Shot, was string, picture []byte) {
-	on, _, _ := s.session()
+// maySee is whether agents may use an app and see it, as things stand.
+func (s *Shell) maySee(app act.App) bool {
+	p := person{Shell: s}
+	return p.Uses(app) && p.Sees(app)
+}
+
+// listening is whether it hears them, for agents that may work here.
+func (s *Shell) listening() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now.Voice != nil && s.now.Voice.On && s.now.Linked != nil && s.now.May && s.now.Allowed
+}
+
+// stirs tells an agent at work of something new on the screen, if that matters for it. It ends with
+// the link that it is of.
+func (s *Shell) stirs(is reel.Shot, was string) {
+	on, team, _ := s.session()
 	if on == nil {
 		return
 	}
 	now := is.App + ": " + is.Title + ". " + is.Says
-	began := time.Now()
-	told := on.Stirs(ctx, session.Stir{App: is.App, Title: is.Title, Screen: "In front of them now: " + Clean(is.App) + ", “" + Clean(is.Title) + "”\n" + cutTo(Clean(is.Says), 2000), Picture: picture}, func(ctx context.Context, asked string) bool {
-		return s.o.Matters(ctx, asked, cutTo(was, 600), cutTo(now, 600))
-	})
-	if told {
+	on.Stirs(team, session.Stir{At: is.At, Told: func() {
 		s.change(func() {
-			s.enter(Entry{Kind: Step, Who: s.named("This computer"), Text: "Told your agent what is new on the screen", MS: time.Since(began).Milliseconds()})
+			s.enter(Entry{Kind: Step, Who: s.named("This computer"), Text: "Told your agent that something is new on the screen", MS: time.Since(is.At).Milliseconds()})
 		})
-	}
+	}}, func(ctx context.Context, asked string) bool {
+		return s.o.Matters(ctx, asked, cutTo(was, 600), cutTo(now, 600)) && s.listening() && s.maySee(act.App{Name: is.App})
+	})
 }

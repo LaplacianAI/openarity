@@ -6,6 +6,8 @@ import (
 	"errors"
 	"image/jpeg"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -163,5 +165,134 @@ func TestMutedInBetween(t *testing.T) {
 	}
 	if n, _ := r.Has(); n != 0 || asked != 2 {
 		t.Errorf("%d are kept, and it asked %d times", n, asked)
+	}
+}
+
+// during is a computer where something happens as a window is looked at.
+type during struct {
+	act.Computer
+	does func()
+}
+
+func (d *during) See(ctx context.Context, app act.App) (act.Picture, error) {
+	if does := d.does; does != nil {
+		d.does = nil
+		defer does()
+	}
+	return d.Computer.See(ctx, app)
+}
+
+// What is being read as they have all of it forgotten, switch it off for a moment, or let agents see
+// an app no more, is not kept. The next one is, where they let it be.
+func TestForgottenInBetween(t *testing.T) {
+	t.Parallel()
+	for name, does := range map[string]func(r *Reel){
+		"it is forgotten":         func(r *Reel) { _ = r.Forget() },
+		"it was off for a moment": func(r *Reel) { _ = r.Keeps(0); _ = r.Keeps(time.Hour) },
+		"an app is seen no more":  func(r *Reel) { r.Stale() },
+	} {
+		d := pretend.NewDrawing()
+		r, _, _ := kept(t)
+		on := &during{pretend.New(&d.Program), func() { does(r) }}
+		w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }}
+		for i, want := range []int{0, 1, 1} {
+			if err := w.once(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if n, _ := r.Has(); n != want {
+				t.Errorf("%s: there are %d after %d looks, want %d", name, n, i+1, want)
+			}
+		}
+	}
+}
+
+// What stands on the screen is there as long as it stands, and so long after that as they chose. It
+// goes by itself then, also while nothing is looked at.
+func TestWhatStandsStays(t *testing.T) {
+	t.Parallel()
+	d := pretend.NewDrawing()
+	r, passes, folder := kept(t)
+	began, listens := 0, true
+	w := &Watch{Reel: r, On: pretend.New(&d.Program), Sees: func(act.App) bool { return true }, While: func() bool { return listens }, Began: func() { began++ }}
+	looks := func() {
+		t.Helper()
+		if err := w.once(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		looks()
+		passes(50 * time.Minute)
+	}
+	if n, _ := r.Has(); n != 1 || began != 1 {
+		t.Errorf("there are %d after two hours of the same, and it began %d times", n, began)
+	}
+	if some := r.Around("", r.now().Add(-100*time.Minute), 1); len(some) != 1 || some[0].from(r.now().Add(-100*time.Minute)) != 0 || some[0].from(r.now()) != 50*time.Minute {
+		t.Errorf("it was there as %+v", some)
+	}
+	listens = false
+	passes(20 * time.Minute)
+	looks()
+	if n := files(t, folder); n != 0 {
+		t.Errorf("%d are left an hour after it", n)
+	}
+	listens = true
+	looks()
+	if err := r.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	if looks(); files(t, folder) != 1 {
+		t.Error("what stands there still is not kept again")
+	}
+	if began != 1 {
+		t.Errorf("it is told %d times that it began", began)
+	}
+}
+
+// Where the system lets nobody take pictures they are told, as they take it that this is kept.
+func TestTheSystemLetsNobody(t *testing.T) {
+	t.Parallel()
+	d := pretend.NewDrawing()
+	on := pretend.New(&d.Program)
+	on.Leave(false)
+	r, _, _ := kept(t)
+	w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }}
+	if err := w.once(t.Context()); !errors.Is(err, act.ErrNoLeave) {
+		t.Errorf("it is told %v", err)
+	}
+}
+
+// What was there before is told of the same app alone, and not after a while in which nothing was
+// to be seen.
+func TestWhatWasThereBefore(t *testing.T) {
+	t.Parallel()
+	d, other := pretend.NewDrawing(), pretend.NewDrawing()
+	d.Title, other.Title, other.Name = "Plans", "Secrets", "Sketches"
+	on := pretend.New(&d.Program, &other.Program)
+	r, _, _ := kept(t)
+	listens := true
+	var got []string
+	w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return listens }, New: func(is Shot, was string) {
+		title, _, _ := strings.Cut(was, ".")
+		got = append(got, is.Title+" after "+title)
+	}}
+	looks := func(change func()) {
+		t.Helper()
+		change()
+		if err := w.once(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	looks(func() {})
+	looks(func() { on.Change(func() { d.Title, d.Shapes[0].X = "Error", 200 }) })
+	looks(func() { on.Switch(&other.Program) })
+	looks(func() { on.Switch(&d.Program) })
+	listens = false
+	looks(func() {})
+	listens = true
+	looks(func() { on.Change(func() { d.Shapes[0].X = 40 }) })
+	want := []string{"Plans after ", "Error after Blender: Plans", "Secrets after ", "Error after ", "Error after "}
+	if !slices.Equal(got, want) {
+		t.Errorf("it is told\n%q\nwant\n%q", got, want)
 	}
 }

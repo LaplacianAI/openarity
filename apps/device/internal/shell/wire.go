@@ -4,6 +4,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
@@ -326,6 +327,8 @@ type Does struct {
 	By  string      `json:"by,omitempty"`
 	For string      `json:"for,omitempty"`
 	Key keys.Secret `json:"key,omitempty"`
+
+	ready *session.Ready // the window read as they began to say it aloud, or none
 }
 
 // What they can do.
@@ -337,6 +340,7 @@ const (
 	DoLink   = "link"   // this computer, to the server Text
 	DoUnlink = "unlink"
 	DoForget = "forget" // the link, though the server cannot be told
+	DoTold   = "told"   // they put away what they are told once, which stays until then
 	DoAllow  = "allow"  // they are shown where the system lets this app work others
 	DoMay    = "may"    // agents may use this computer, or not
 	DoApp    = "app"    // agents may use the app Text, or not

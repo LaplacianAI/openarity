@@ -1,6 +1,6 @@
 /**
  * What is a channel's own, rather than a bot's: where its webhooks go, its
- * number, whether strangers are told they wait, how replies show their work,
+ * number, the model for quick steps, whether strangers are told they wait, how replies show their work,
  * where a custom channel's replies go, and disconnecting it.
  */
 import { useMutation } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import { deleteChannel, updateChannel } from "@/api";
 import { CHANNEL_WRITE } from "@/api/permissions";
 import type { ListedChannel, ReplyMode } from "@/api/types";
 import { AnsweredBy } from "@/components/channel-agent";
+import { FastModel } from "@/components/channels/fast-model";
 import { RenameChannel } from "@/components/channels/rename-channel";
 import { KeyValue, KeyValues } from "@/components/facts";
 import { LinkNumber } from "@/components/link-number";
@@ -105,6 +106,16 @@ export function SettingsTab({
         {channel.provider === SLACK && channel.can_reply ? (
           <KeyValue label="Replies to">
             A direct message in place, and a channel in a thread under the message that asked.
+          </KeyValue>
+        ) : null}
+        {channel.takes_fast_model ? (
+          <KeyValue label="Fast model">
+            <FastModel
+              teamId={teamId}
+              channel={channel}
+              canWrite={canWrite}
+              onChanged={onChanged}
+            />
           </KeyValue>
         ) : null}
         {channel.can_notify ? (

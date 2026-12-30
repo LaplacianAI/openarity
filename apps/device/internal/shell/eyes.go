@@ -83,6 +83,9 @@ func (s *Shell) showsIt(app string, yes bool) {
 		return
 	}
 	err := s.choices.setSees(app, yes)
+	if !yes && s.o.Reel != nil {
+		s.o.Reel.Stale()
+	}
 	s.change(func() { s.now.Apps = s.choices.apps() })
 	s.kept(err)
 }

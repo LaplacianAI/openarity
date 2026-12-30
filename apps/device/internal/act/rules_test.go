@@ -398,15 +398,37 @@ func TestPrivateWindowsAreKnownByTheirTitle(t *testing.T) {
 	t.Parallel()
 
 	for title, want := range map[string]bool{
-		"New Tab - Google Chrome (Incognito)": true,
-		"Private Browsing":                    true,
-		"Bank — Private Browsing":             true,
-		"Shop - [InPrivate] - Microsoft Edge": true,
-		"Private Browsing on the Mac":         true, // it cannot tell, so it keeps out
-		"Private equity explained":            false,
-		"How incognito mode works - Chrome":   false,
-		"Inbox":                               false,
-		"":                                    false,
+		"New Tab - Google Chrome (Incognito)":                 true,
+		"Private Browsing":                                    true,
+		"Bank — Private Browsing":                             true,
+		"Shop - [InPrivate] - Microsoft Edge":                 true,
+		"Private Browsing on the Mac":                         true, // it cannot tell, so it keeps out
+		"Neuer Tab - Google Chrome (Inkognito)":               true,
+		"Boutique — Navigation privée":                        true,
+		"Bank — Mozilla Firefox Private Browsing":             true,
+		"银行 - Google Chrome (无痕模式)":                           true,
+		"新しいタブ - Google Chrome (シークレット モード)":                  true,
+		"Nuova scheda - Google Chrome (in incognito)":         true,
+		"银行 - Google Chrome（无痕模式）":                            true,
+		"새 탭 - Chrome (시크릿)":                                  true,
+		"Navigation privée - Google Chrome":                   true,
+		"은행 — Mozilla Firefox 사생활 보호 모드":                      true,
+		"Banco — Mozilla Firefox Navegação privativa":         true,
+		"Bank — Mozilla Firefox (Tryb prywatny)":              true,
+		"Banque — Navigation privée de Mozilla Firefox":       true,
+		"Navigazione privata - Google Chrome":                 true,
+		"Bank - Privater Modus von Mozilla Firefox":           true,
+		"Navigation privée - Wikipédia - Google Chrome":       false,
+		"Navigazione privata: la guida - Google Chrome":       false,
+		"Privater Modus von Mozilla Firefox erklärt - Chrome": false,
+		"シークレット モードとは - Google Chrome":                        false,
+		"What people do in incognito - Google Chrome":         false,
+
+		"Was ist Inkognito? - Chrome":       false,
+		"Private equity explained":          false,
+		"How incognito mode works - Chrome": false,
+		"Inbox":                             false,
+		"":                                  false,
 	} {
 		if got := private(screen.View{{Kind: screen.Window, Name: title}}); got != want {
 			t.Errorf("window %q private: %v, want %v", title, got, want)

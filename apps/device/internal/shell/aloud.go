@@ -23,7 +23,8 @@ type readOut struct {
 	id    string    // what it writes at the moment, as far as it did, and when that began
 	text  string
 	from  time.Time
-	over  bool // nothing more comes of it
+	over  bool  // nothing more comes of it
+	shown []int // the entries of what it said
 }
 
 // early is how long some of a run may be there before it is known what it answers: that comes

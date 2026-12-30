@@ -272,7 +272,7 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
 	as := &Ask{
 		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
-		Body:  []Part{{Text: who + " wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you."}},
+		Body:  []Part{{Text: who + " wants to work there. Its window then goes to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
 	}
 	if bare {
@@ -383,7 +383,7 @@ func (s *Shell) hears(e agents.Event) {
 	switch is := e.Event.(type) {
 	case stream.TextMessageChunk:
 		if theirs {
-			s.writes(is.MessageID, who, is.Delta)
+			s.writes(e.RunID, is.MessageID, who, is.Delta)
 			s.read(e.RunID, is.MessageID, is.Delta, false)
 		}
 	case stream.RunFinished:
@@ -398,7 +398,7 @@ func (s *Shell) hears(e agents.Event) {
 	case stream.Said:
 		s.speaks(e.RunID, Clean(is.Agent), is.Text)
 	case stream.Asked:
-		s.speaks(e.RunID, Clean(is.Agent), is.Question)
+		s.asks[s.speaks(e.RunID, Clean(is.Agent), is.Question)] = time.Now() // with a mark at its end or without
 	case stream.FileSent:
 		s.notes(Entry{Who: who, Title: "Here is " + Clean(is.File.Filename), Text: strings.TrimSpace(Tame(is.Caption) + "\nOpen it on the dashboard.")})
 	case stream.ApprovalRequested:
@@ -427,27 +427,45 @@ func (s *Shell) hears(e agents.Event) {
 }
 
 // writes adds to what an agent writes, or begins it. The lock is held.
-func (s *Shell) writes(message, who, text string) {
-	s.wrote = time.Now()
+func (s *Shell) writes(run, message, who, text string) {
 	at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[message] })
 	if text = Tame(text); at >= 0 {
 		s.now.Talk[at].Text += text
+		s.mayAsk(s.now.Talk[at])
 		return
 	}
 	// Some begin with a blank, or say nothing else before they work.
 	if text = strings.TrimLeftFunc(text, unicode.IsSpace); text != "" {
-		s.begun[message] = s.enter(Entry{Kind: Agent, Who: who, Text: text})
+		s.begun[message] = s.agentSays(run, Entry{Who: who, Text: text})
 		s.answered("the first word")
 	}
 }
 
 // speaks is something that an agent says at once, on show and read out. The lock is held.
-func (s *Shell) speaks(run, who, text string) {
-	s.wrote = time.Now()
-	at := s.enter(Entry{Kind: Agent, Who: who, Text: strings.TrimSpace(Tame(text))})
+func (s *Shell) speaks(run, who, text string) (at int) {
+	at = s.agentSays(run, Entry{Who: who, Text: strings.TrimSpace(Tame(text))})
 	message := strconv.Itoa(at)
 	s.begun[message] = at
 	s.read(run, message, text, true)
+	return at
+}
+
+// agentSays adds what an agent says, or begins to, to what is on show. The lock is held.
+func (s *Shell) agentSays(run string, e Entry) int {
+	e.Kind = Agent
+	e.ID = s.enter(e)
+	s.out(run).shown = append(s.out(run).shown, e.ID)
+	s.mayAsk(e)
+	return e.ID
+}
+
+// mayAsk notes whether what an agent said so far asks them something. The lock is held.
+func (s *Shell) mayAsk(e Entry) {
+	if strings.HasSuffix(strings.TrimSpace(e.Text), "?") {
+		s.asks[e.ID] = time.Now()
+		return
+	}
+	delete(s.asks, e.ID)
 }
 
 // finished says how a run ended, where what it wrote does not. The lock is held.
@@ -458,8 +476,8 @@ func (s *Shell) finished(run, who string, is stream.RunFinished) {
 	case stream.StatusFailed:
 		s.notes(Entry{Who: who, Title: who + " could not finish", Text: Clean(is.Error)})
 	case stream.StatusSucceeded:
-		out := strings.TrimSpace(Tame(is.Output))
-		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && ends(out, strings.TrimSpace(e.Text)) }) {
+		out, its := strings.TrimSpace(Tame(is.Output)), s.out(run).shown
+		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return slices.Contains(its, e.ID) && ends(out, strings.TrimSpace(e.Text)) }) {
 			return
 		}
 		s.speaks(run, who, out)

@@ -12,6 +12,8 @@ type Homes interface {
 	// For is that place, one that they were at before, and what that is called, or that it opens
 	// nothing.
 	For(ctx context.Context, said string) (home act.Home, called string, is bool)
+	// Went is that it was opened for that, which of all they said that was.
+	Went(home act.Home, said string, turn int)
 }
 
 // OpensFirst has what they say open such places from now on.
@@ -50,30 +52,52 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 		return
 	}
 	front, _ := s.on.Front(ctx)
-	by := &opener{Person: s.who, began: time.Now()}
+	by := &opener{Person: s.who, began: time.Now(), still: func(ctx context.Context) error {
+		if !s.allowed() || s.atWork(ctx, w) {
+			return act.Held(noLeave)
+		}
+		return ctx.Err()
+	}}
 	hands := act.New(s.on, by, nil, front, w.theirs)
 	s.who.Does(Step{Agent: ThisComputer, Own: true, App: home.App, What: "Opens " + called})
 	err := hands.GoesHome(ctx, home)
+	s.steps()
 	s.who.Does(Step{})
 	if err != nil {
 		return // the agent does it, as if this had not been tried
 	}
 	w.app, w.opened = hands.App(), called
+	homes.Went(home, w.theirs, w.turn())
 }
+
+// ErrStopped is that they stopped something before it was done.
+var ErrStopped error = act.Held("they stopped it")
 
 // OpensApp brings an app to the front, or opens it, as they said that and nothing more: no agent
 // has to hear of it. None is while an agent works here, whose app that may be.
 func (s *Session) OpensApp(ctx context.Context, name, said string) error {
 	s.mu.Lock()
-	idle := s.leave && len(s.jobs) == 0
+	stop := s.order.stop
 	s.mu.Unlock()
-	if !idle {
-		return act.Held(noLeave)
+	still := func(ctx context.Context) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		switch {
+		case s.order.stop != stop:
+			return ErrStopped
+		case !s.leave || len(s.jobs) > 0:
+			return act.Held(noLeave)
+		}
+		return ctx.Err()
+	}
+	if err := still(ctx); err != nil {
+		return err
 	}
 	front, _ := s.on.Front(ctx)
 	s.who.Does(Step{Agent: ThisComputer, Own: true, App: name, What: "Opens " + name})
 	defer s.who.Does(Step{})
-	if err := act.New(s.on, &opener{Person: s.who, began: time.Now()}, nil, front, said).GoesHome(ctx, act.Home{App: name}); err != nil {
+	defer s.steps()
+	if err := act.New(s.on, &opener{Person: s.who, began: time.Now(), still: still}, nil, front, said).GoesHome(ctx, act.Home{App: name}); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -127,13 +151,14 @@ func isOpen(called string) string {
 type opener struct {
 	Person
 	began time.Time
+	still func(context.Context) error // whether it may go on
 }
 
 func (o *opener) MayUse(_ context.Context, app act.App, _ bool) (bool, error) {
 	return o.Uses(app), nil
 }
 func (o *opener) MaySee(context.Context, act.App, bool) (bool, error) { return false, nil }
-func (o *opener) Still(ctx context.Context) error                     { return ctx.Err() }
+func (o *opener) Still(ctx context.Context) error                     { return o.still(ctx) }
 func (o *opener) Waits(act.App, bool)                                 {}
 func (o *opener) Did(what string) {
 	o.Person.Did(Step{Agent: ThisComputer, Own: true, What: what, Took: time.Since(o.began)})

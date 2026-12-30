@@ -178,6 +178,7 @@ type talk struct {
 	first  string        // the words that went out already, if any did
 	on     *session.Talk // which are in there
 	rest   chan bool     // told whether more goes out, once they are done
+	taken  int           // and how often all was taken back by then (Shell.taken)
 	app    string        // the app that they had opened by their first words, if they did
 	opened chan bool     // and whether it was
 }
@@ -239,7 +240,7 @@ func (t *talk) theirs() {
 	s.holds(true)
 	if on, team, _ := s.session(); on != nil {
 		go s.looksAtApps(team, appsLately)
-		on.Readies(team)
+		t.d.ready = on.Readies(team)
 	}
 	s.change(func() {
 		s.talking = make(chan struct{})
@@ -264,14 +265,15 @@ func (t *talk) pauses(said string) {
 	if app := s.appIn(said); app != "" { // which takes no agent, unless they say more
 		if t.app == "" {
 			t.app, t.opened = app, make(chan bool, 1)
+			s.change(func() { s.begins(said) })
 			go func(opened chan<- bool) { opened <- s.opensApp(team, on, app, said) }(t.opened)
 		}
 		return
 	}
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
-	t.on, sends = on.Begin(t.first)
-	s.change(func() { s.begins(t.first) })
+	t.on, sends = on.Begin(t.first, t.d.ready)
+	s.change(func() { s.begins(t.first); t.taken = s.taken })
 	go func(rest <-chan bool) {
 		err := sends(team)
 		if more := <-rest; more && errors.As(err, new(*session.UnsaidError)) {
@@ -306,7 +308,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 	}
 	s.holds(false)
 	quick := understand.Quickly(rest)
-	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute
+	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute && !s.took(t.taken)
 	if t.on != nil {
 		defer func() { t.rest <- goes }()
 	}
@@ -318,11 +320,11 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		}
 		s.note(Entry{Title: "Not all of that was heard", Text: text})
 	case t.on == nil && t.app != "" && act.AppOf([]string{t.app}, understand.App(whole)) != "":
-		go func(opened <-chan bool) {
+		go func(opened <-chan bool, d Does) {
 			if !<-opened { // an agent may know another way
-				s.does(ctx, Does{Do: DoSay, Text: whole}, true)
+				s.does(ctx, d, true)
 			}
-		}(t.opened)
+		}(t.opened, Does{Do: DoSay, Text: whole, ready: t.d.ready})
 	case t.on == nil:
 		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
 			return

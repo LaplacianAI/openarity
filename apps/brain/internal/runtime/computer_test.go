@@ -506,3 +506,15 @@ func TestASideAnswerReadsWhatWasDoneOnTheirComputer(t *testing.T) {
 		t.Errorf("a look reads %q, beside its call", line)
 	}
 }
+
+// People use any app, so what an agent is told of their computer names none: with an example of one
+// it went to that one also where they use another.
+func TestTheRulesOfAComputerNameNoApp(t *testing.T) {
+	t.Parallel()
+	named := regexp.MustCompile(`(?i)\b(?:e-?mails?|mails?|inbox|calendar|safari|chrome|firefox|slack|gmail|outlook|finder)\b`)
+	for name, rules := range map[string]string{"computerRules": computerRules, "pointingRules": pointingRules} {
+		if got := named.FindAllString(rules, -1); len(got) > 0 {
+			t.Errorf("%s names %q", name, got)
+		}
+	}
+}

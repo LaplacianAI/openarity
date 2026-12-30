@@ -193,6 +193,7 @@ type Channel struct {
 	ReplyMode       string
 	AccountRef      *string
 	DefaultAgentID  *uuid.UUID
+	FastModel       *string
 }
 
 type ChannelSender struct {
@@ -832,6 +833,19 @@ type Run struct {
 	ChainID           *uuid.UUID
 	ChainHop          *int32
 	DeviceID          *uuid.UUID
+}
+
+type RunBehind struct {
+	RunID   uuid.UUID
+	N       int32
+	CallID  string
+	Tool    string
+	BeganAt time.Time
+	StopAt  *time.Time
+	EndedAt *time.Time
+	State   *string
+	Output  string
+	ToldAt  *time.Time
 }
 
 type RunDigest struct {

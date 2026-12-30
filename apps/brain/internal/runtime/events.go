@@ -84,7 +84,10 @@ type note struct {
 	kind    string
 	payload any
 	usage   *agent.UsageEvent
-	done    chan noteWritten
+	// turned is that a turn is over and the run may stay for another: what it
+	// wrote last is whole. With steps it does, and they are what that turn took.
+	turned *int
+	done   chan noteWritten
 }
 
 // busyCalls is what a run is busy in, for a side answer to know: each tool
@@ -297,6 +300,13 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, l Lineage, lines
 						r.failed(err)
 					}
 					n.done <- noteWritten{err: err}
+					continue
+				}
+				if n.turned != nil {
+					r.lineEnded()
+					r.flush()
+					lines.turned(*n.turned)
+					n.done <- noteWritten{}
 					continue
 				}
 				// A run this worker lost refuses the write itself, with ErrLostRun.
