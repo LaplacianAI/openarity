@@ -128,7 +128,7 @@ Who does these two jobs, and who reads out, is yours to choose, in Settings unde
 
 | | Hearing | Voice | Small decisions |
 | --- | --- | --- | --- |
-| On your Mac | Qwen3-ASR 0.6B, Whisper small, or another from Hugging Face | those of macOS | qev 0.8B, Kev 4B, another from Hugging Face, or rules alone |
+| On your Mac | Qwen3-ASR 0.6B, Whisper small, or another from Hugging Face | those of macOS, or Pocket TTS with an Indian voice | qev 0.8B, Kev 4B, another from Hugging Face, or rules alone |
 | Elsewhere | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together | Sarvam AI, Deepgram, ElevenLabs, Groq, Together | TypeSafe, Ollama, Cloudflare |
 | Where you say | your gateway, such as LiteLLM or OmniRoute | your gateway | your gateway |
 | What it gets to know | the sound while you talk, and if you allow that names from your window, your own as your Mac has it, and those of your agents | the sentences that are read out | what you said, the app, its window's title and eight names in it, or a button's name |
@@ -150,6 +150,15 @@ first cannot be had. One comes once, goes on where it stopped, and has to match 
 that Hugging Face gives. An engine of its own opens it, and never the app itself. You try it
 before you use it, as a bigger one takes longer: on an M1 Qwen3-ASR 1.7B took three times as
 long as the one of 0.6B, and heard no more.
+
+**The Indian voice** is Pocket TTS, 129 MB, under Models, Voice. It speaks English with the voice of
+speaker p248 of the [VCTK corpus](https://doi.org/10.7488/ds/2645), recorded for this at the University
+of Edinburgh by Yamagishi, Veaux and MacDonald. The model is by
+[Kyutai](https://huggingface.co/kyutai/pocket-tts). Both are under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). On an M1 it begins after less than 0.1 s.
+Each time the app starts it takes a while to be there. Until then, for any other language, and where
+it does not begin within 2 seconds, a voice of macOS says it. No voice is made of anybody's recording
+here but this one.
 
 The same without a window, in a terminal:
 

@@ -43,6 +43,11 @@ func TestMain(m *testing.M) {
 				engine(os.Args[4], "late")
 			}
 			engine(os.Args[4], "ready")
+		case "--model": // as audio.cpp's server is started (reads)
+			if !strings.HasPrefix(os.Args[4], "unix:") {
+				os.Exit(3)
+			}
+			engine(strings.TrimPrefix(os.Args[4], "unix:"), "ready")
 		case "app":
 			e := start(context.Background(), "ready")
 			_, err := e.Client(context.Background())
@@ -99,6 +104,35 @@ func engine(socket, how string) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
+	})
+	http.HandleFunc("/v1/audio/speech", func(w http.ResponseWriter, r *http.Request) { // as audio.cpp's server is asked
+		var is map[string]string
+		if json.NewDecoder(r.Body).Decode(&is) != nil || is["model"] != "pocket_tts" || is["response_format"] != "pcm" || is["stream_format"] != "audio" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if b, err := os.ReadFile(is["voice_ref"]); err != nil || string(b) != "abc" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch is["input"] {
+		case "broken":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, "what went wrong")
+		case "nothing":
+		case "late":
+			time.Sleep(2 * time.Second)
+			_, _ = io.WriteString(w, "too late")
+		default:
+			for _, piece := range []string{"abc", "d", "efgh"} { // a sample may come in two parts
+				_, _ = io.WriteString(w, piece)
+				_ = http.NewResponseController(w).Flush()
+				time.Sleep(20 * time.Millisecond)
+			}
+			if is["input"] == "half" {
+				panic(http.ErrAbortHandler)
+			}
+		}
 	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(1) })
 	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)

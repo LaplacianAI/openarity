@@ -75,6 +75,10 @@ func (s *Shell) triesTheirs(ctx context.Context, t Try, f hub.File) {
 		s.tried(ctx, t)
 	case job == providers.Decides:
 		s.asksOnce(ctx, one, t)
+	case job == providers.Says:
+		if s.reads != nil {
+			s.speaksOnce(ctx, one, t, s.o.Who.Chosen().Speaks)
+		}
 	case s.o.Microphone != nil:
 		heard := make(chan struct{})
 		select {
