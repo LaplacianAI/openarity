@@ -3,6 +3,7 @@ package understand
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,25 +39,46 @@ func Corrects(said string) bool {
 	return corrects.MatchString(sighs.ReplaceAllString(words.Plain(said), ""))
 }
 
-// otherPlace is what is left of that where all they say is another place.
-var otherPlace = regexp.MustCompile(`(?i)^(?:(?:(?:open|show|do|use|try|put) (?:it|that|this|them) )?(?:in|on|from|with|using|at)(?: [\pL\pN'’.-]+){1,4}|(?:i meant? )?(?:the|my)(?: [\pL\pN'’.-]+){1,2})$`)
+var (
+	// notThere is how they say so before they say where.
+	notThere = regexp.MustCompile(`(?i)^not (?:there|here|that one|that)\b`)
+	// otherPlace is what is left of a correction where all of it is a place: "use it in the browser".
+	otherPlace = regexp.MustCompile(`(?i)^(i meant? )?((?:open|show|do|use|try|put) (?:(?:it|that|this|them) )?)?((?:in|on|from|with|using|at) )?((?:the|my) )?(.+?)(?: (?:app|site|website))?(?: (?:instead|please))*$`)
+)
 
-// Elsewhere is whether they turn it round and name another place for it, and nothing more: "No, in
-// the browser". "Actually, show me the report" is a wish of its own.
-func Elsewhere(said string) bool {
+// Elsewhere is whether they turn it round and all they name is where it was opened then: "No, in the
+// browser", or "No, Notes" where that is one of its names. site is that it is one. "Actually, show me
+// the report" is a wish of its own, and "Actually, in two days" is no place.
+func Elsewhere(said string, site bool, names ...string) bool {
+	if !Corrects(said) {
+		return false
+	}
 	rest := words.Plain(said)
 	for {
-		less := strings.TrimLeft(corrects.ReplaceAllString(sighs.ReplaceAllString(rest, ""), ""), " ,.!")
-		if less == rest {
+		less := sighs.ReplaceAllString(rest, "")
+		if at := notThere.FindString(less); at != "" {
+			less = less[len(at):]
+		} else {
+			less = corrects.ReplaceAllString(less, "")
+		}
+		if less = strings.TrimLeft(less, " ,.!"); less == rest {
 			break
 		}
 		rest = less
 	}
-	return Corrects(said) && otherPlace.MatchString(rest) && !further.MatchString(rest)
+	is := otherPlace.FindStringSubmatch(strings.TrimRight(rest, " ,.!?"))
+	if is == nil {
+		return false
+	}
+	led, the, called := is[1]+is[2]+is[3] != "", is[4] != "", is[5]
+	switch strings.ToLower(called) {
+	case "other one", "other":
+		return the
+	case "browser", "site", "website":
+		return site && (led || the)
+	}
+	return (led || !the) && slices.ContainsFunc(names, func(n string) bool { return words.Calls(n, called) >= words.Ending })
 }
-
-// further is that something else is said with it.
-var further = regexp.MustCompile(`(?i)\b(?:and|then|but|to)\b`)
 
 // Is is whether it is. Rules look first, so that what is clearly asked for waits for nobody. busy
 // is that an agent is at work, which they may correct. Where nobody can tell, it is.

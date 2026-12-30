@@ -24,6 +24,7 @@ SET name = COALESCE(sqlc.narg('name')::text, name),
     notify_strangers = COALESCE(sqlc.narg('notify_strangers')::bool, notify_strangers),
     reply_mode = COALESCE(sqlc.narg('reply_mode')::text, reply_mode),
     default_agent_id = COALESCE(sqlc.narg('default_agent_id')::uuid, default_agent_id),
+    fast_model = CASE WHEN sqlc.arg('set_fast_model')::bool THEN sqlc.narg('fast_model') ELSE fast_model END,
     updated_at = now()
 WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
 RETURNING *;

@@ -53,8 +53,8 @@ and nothing of what you said or saw.
 Say where you want to be, in your own words, and an agent opens it. The next time you say the like it
 opens by itself, before your agent does its first step, in any app and on any site. "No, in the
 browser" changes that. The settings show each place with what you said last for it, to be changed or
-forgotten, and another team's agents have none of them. Of an address only what says where something is
-is kept, and never what may be a key to it. Which place you mean is told by whoever decides small things:
+forgotten, and another team's agents have none of them. Of an address the site is kept, and what comes
+after it only where that is your own words. Which place you mean is told by whoever decides small things:
 with a model that is not on your Mac, what you said for a few of these places goes there as well.
 "Open" and the name of an app opens that with no agent at all, also an app that agents may not use.
 
@@ -67,7 +67,8 @@ lock your screen, your Mac goes to sleep, or somebody else uses it, until you un
 sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
 A small model in the app tells a voice from a fan, a key or a door, so those start nothing.
 What it hears and does not take for a request, such as a greeting or your talk with somebody else,
-goes to no agent. It stands there as “Not sent”, with a button to send it.
+goes to no agent. It stands there as “Not sent”, with a button to send it. While the small
+model is missing, or takes too long, all you say goes out.
 Somebody else in the room, or a television, is a voice to it as well.
 
 Once it is linked, three small models come in the background, once, from Hugging Face into

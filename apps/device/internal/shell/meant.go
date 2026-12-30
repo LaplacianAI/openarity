@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -21,7 +20,7 @@ func (s *Shell) weighs(ctx context.Context, d Does) {
 	}
 	known := make(chan struct{})
 	s.mu.Lock()
-	before, busy, asked := s.weighed, s.busy(), s.asked()
+	before, busy, asked, taken := s.weighed, s.underWay(), s.asked(), s.taken
 	s.weighed = known
 	s.mu.Unlock()
 	go func() {
@@ -29,6 +28,11 @@ func (s *Shell) weighs(ctx context.Context, d Does) {
 		meant := asked || s.o.Meant(ctx, d.Text, busy)
 		if before != nil {
 			<-before
+		}
+		s.goes.Lock()
+		defer s.goes.Unlock()
+		if s.took(taken) {
+			return
 		}
 		if meant {
 			s.next(ctx, d)
@@ -48,19 +52,53 @@ func (s *Shell) next(ctx context.Context, d Does) {
 		s.does(ctx, d, true)
 		return
 	}
-	if s.tooSoon(d.Text, d) || s.answers(d.Text, d, true) {
-		return
-	}
 	s.change(func() { s.begins(d.Text) })
 	_, sends := on.Begin(d.Text, d.ready)
 	go func() { s.wentWrong(team, sends(team)) }()
 }
 
-// asked is whether an agent asked them something a moment ago. The lock is held.
+// takesBack has nothing go out that is still being weighed. What went out before this returns is
+// with the session, where a stop finds it.
+func (s *Shell) takesBack() {
+	s.goes.Lock()
+	defer s.goes.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taken++
+}
+
+// took is whether that happened since it had happened so often.
+func (s *Shell) took(taken int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.taken != taken
+}
+
+// underWay is whether there is something they may turn round: what is still being weighed, what
+// went out a moment ago, whose agent may not have been heard of yet, or a run, also one that
+// waits. The lock is held.
+func (s *Shell) underWay() bool {
+	if s.weighed != nil {
+		select {
+		case <-s.weighed:
+		default:
+			return true
+		}
+	}
+	for _, r := range s.runs {
+		if r.on {
+			return true
+		}
+	}
+	return time.Since(s.said) < answersIn
+}
+
+// asked is whether an agent asked them something a moment ago, whatever was said after it. The
+// lock is held.
 func (s *Shell) asked() bool {
-	for _, e := range slices.Backward(s.now.Talk) {
-		if e.Kind == Agent {
-			return strings.HasSuffix(strings.TrimSpace(e.Text), "?") && time.Since(s.wrote) < answersIn
+	for _, at := range s.asks {
+		if time.Since(at) < answersIn {
+			return true
 		}
 	}
 	return false
