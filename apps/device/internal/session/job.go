@@ -363,7 +363,9 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	var sight act.Sight
 	var err error
 	if j.s.allowed() {
+		began := time.Now()
 		sight, err = j.worker(ctx).Look(ctx, sees)
+		j.s.took("a look", began)
 	}
 	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read

@@ -269,7 +269,7 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
 	as := &Ask{
 		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
-		Body:  []Part{{Text: who + " wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you."}},
+		Body:  []Part{{Text: who + " wants to work there. Its window then goes to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
 	}
 	if bare {
@@ -310,6 +310,10 @@ func (p person) Did(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
 		p.enter(Entry{Kind: Step, Who: p.by(st), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
+		p.answered("the first step")
+		if p.o.Took != nil {
+			p.o.Took("a step", st.Took)
+		}
 	})
 	p.learnsHome(st)
 }
@@ -430,6 +434,7 @@ func (s *Shell) writes(run, message, who, text string) {
 	// Some begin with a blank, or say nothing else before they work.
 	if text = strings.TrimLeftFunc(text, unicode.IsSpace); text != "" {
 		s.begun[message] = s.agentSays(run, Entry{Who: who, Text: text})
+		s.answered("the first word")
 	}
 }
 

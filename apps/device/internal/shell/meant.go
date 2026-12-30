@@ -53,7 +53,7 @@ func (s *Shell) next(ctx context.Context, d Does) {
 		return
 	}
 	s.change(func() { s.begins(d.Text) })
-	_, sends := on.Begin(d.Text)
+	_, sends := on.Begin(d.Text, d.ready)
 	go func() { s.wentWrong(team, sends(team)) }()
 }
 
