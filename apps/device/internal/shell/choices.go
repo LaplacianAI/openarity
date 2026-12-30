@@ -32,6 +32,8 @@ type choices struct {
 
 	// Spots are the places they were at, those they were at last first.
 	Spots []spot `json:"spots,omitempty"`
+	// Keeps is how many minutes of the screen are kept, or none before they chose.
+	Keeps *int `json:"keeps,omitempty"`
 }
 
 type choice struct {

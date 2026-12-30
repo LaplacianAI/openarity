@@ -49,6 +49,9 @@ apps/device/
       themselves.go what they have done to the app in front by a word of their own: scroll, back
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
       handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
+    reel/        the last while of the screen, on this computer alone: locked, and the oldest goes as a new one comes
+      reel.go      what is kept, how it is locked, and how one is found by what somebody says
+      watch.go     adds the window in front, where something changed in it
     understand/  what the app makes by itself of something said, while they still talk
       place.go     at which of the places they were at something begins that they ask for, or at none. It knows no app by name
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
@@ -104,6 +107,7 @@ apps/device/
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
       homes.go     the places they were at, in any app: kept with what they said as an agent opened them, and opened by itself from then on
+      hour.go      how much of the screen is kept, and which of it they speak of
       choices.go   what they chose, in a file of this app's folder
       besides.go   what they are at is the app they came from, and never this one
       words.go     what others wrote, tamed; who answers them
@@ -443,6 +447,9 @@ compiler, and `depguard` refuses the import.
   no other way in that keeps how the rest is set. So its line breaks become spaces,
   and Chrome has to be in front: behind another app it makes no text of keys. The
   agent is told to open it first.
+- **What was on the screen is the person's.** It is kept while they are not muted, of apps that agents
+  may see, never of a private window, and with passwords painted over. The key is in memory alone, and
+  none of it leaves the computer but the one picture they speak of.
 - **It knows no app and no site by name.** It does what a person can do, in every app, also in one
   that nobody here has seen. So there is no list of apps or services, no rule and no question for one
   of them: what there is comes from the computer at that moment, and from what the person did and

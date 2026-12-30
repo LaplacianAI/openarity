@@ -20,12 +20,13 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var kept = ""
 	public var apps: [App] = []
 	public var homes: [Home] = []
+	public var hour: Hour?
 	public var aim: Aim?
 	public var waits: Waits?
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, homes, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, apps, homes, hour, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,6 +47,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		kept = try c.decodeIfPresent(String.self, forKey: .kept) ?? ""
 		apps = try c.decode([App].self, forKey: .apps)
 		homes = try c.decodeIfPresent([Home].self, forKey: .homes) ?? []
+		hour = try c.decodeIfPresent(Hour.self, forKey: .hour)
 		aim = try c.decodeIfPresent(Aim.self, forKey: .aim)
 		waits = try c.decodeIfPresent(Waits.self, forKey: .waits)
 	}
@@ -464,9 +466,25 @@ public struct Home: Decodable, Equatable, Identifiable, Sendable {
 	}
 }
 
+/// Hour is how many minutes of what was on the screen are kept, on this Mac alone.
+public struct Hour: Decodable, Equatable, Sendable {
+	public var minutes: Int
+
+	public init(minutes: Int) { self.minutes = minutes }
+
+	/// So much, in words.
+	static func says(_ minutes: Int) -> String {
+		switch minutes {
+		case 0: "Nothing"
+		case 60: "The last hour"
+		default: "The last \(minutes) minutes"
+		}
+	}
+}
+
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told }
 
 	public var `do`: Deed
 	public var text: String?

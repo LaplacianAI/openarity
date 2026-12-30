@@ -43,6 +43,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 		out.append(.separator())
 		out.append(entry(now.voice == nil ? "Type to them" : "Type instead", "keyboard", #selector(types), " ", .option, enabled: now.linked != nil))
 		if now.linked == nil { out.append(entry("Link this Mac…", "link", #selector(starts))) } else { out.append(entry("The chat on the dashboard", "arrow.up.forward.square", #selector(dashboard))) }
+		if let hour = now.hour, hour.minutes > 0 { out.append(entry("Forget \(Hour.says(hour.minutes).lowercased()) of my screen", "clock.badge.xmark", #selector(forgets))) }
 		out.append(entry("Settings…", "gearshape", #selector(settings), ",", .command))
 		out.append(entry("Quit Openarity", "xmark", #selector(quits), "q", .command))
 		return out
@@ -71,6 +72,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 	@objc private func starts() { model.opensStart() }
 	@objc private func settings() { model.opensSettings() }
 	@objc private func quits() { quit() }
+	@objc private func forgets() { model.core.does(Does(.forgets)) }
 	@objc private func dashboard() {
 		if let server = model.core.shows.linked?.server, let url = URL(string: server + "/ui") { NSWorkspace.shared.open(url) }
 	}
