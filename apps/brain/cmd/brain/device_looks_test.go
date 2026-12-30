@@ -120,8 +120,8 @@ var markIs = regexp.MustCompile(`starts with ([a-z][0-9][a-z][0-9])(?:>|\\u003e)
 // with the words, works it, waits for the computer, and answers from the window
 // that follows. The connection goes in the middle, and no step is lost or
 // numbered anew, so none is done twice. Only the computer the words were said
-// on is asked, and only it can answer. At the end no table holds a word of
-// either window.
+// on is asked, and only it can answer. At the end the last look at the window is
+// there for what they say next, in its own table alone, and nothing of the one before.
 func TestAnAgentWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 	const before, after = "the gate code is 5521", "sent to Dana at 9:41"
 	var last atomic.Value // the last request the model got
@@ -144,7 +144,7 @@ func TestAnAgentWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 	startWorker(t)
 
 	atLook := func(a asked) bool { return a.Look != "" }
-	first, words := m.works(t, "k-1", "Answer Dana.", "App: Mail. "+before, atLook)
+	first, words := m.works(t, "k-1", "Answer Dana.", "App: Mail.\n"+before, atLook)
 	if words != "On it.\n" || len(first) != 3 || first[0].Do != "press 1" || first[1].Do != `press "Send"` || first[2].Look == "" {
 		t.Fatalf("it said %q and asked for %+v; want two steps and a look", words, first)
 	}
@@ -158,9 +158,9 @@ func TestAnAgentWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 
 	// The connection went. The app says the same again and goes on after what
 	// it did already.
-	all, words := m.works(t, "k-1", "Answer Dana.", "App: Mail. "+before, func(a asked) bool {
+	all, words := m.works(t, "k-1", "Answer Dana.", "App: Mail.\n"+before, func(a asked) bool {
 		if a.Look != "" {
-			for _, body := range []map[string]any{{"still": "asking"}, {"done": []string{"They said yes. Pressed “Send”"}, "screen": "App: Mail. " + after}} {
+			for _, body := range []map[string]any{{"still": "asking"}, {"done": []string{"They said yes. Pressed “Send”"}, "screen": "App: Mail.\n" + after}} {
 				if status := m.answers(t, a, body); status != 204 {
 					t.Errorf("%v: %d, want 204", body, status)
 				}
@@ -176,12 +176,12 @@ func TestAnAgentWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 			t.Errorf("%+v names another computer than %s", a, m.id)
 		}
 	}
-	if status := m.answers(t, look, map[string]any{"screen": "App: Mail. " + after}); status != 404 {
-		t.Errorf("an answer after the end: %d, want 404", status)
+	if status := m.answers(t, look, map[string]any{"screen": "App: Mail.\n" + after}); status != 204 {
+		t.Errorf("the same answer after the end: %d, want 204, as it was taken", status)
 	}
-	for _, window := range []string{before, after} {
-		if got := m.holding(t, window); got != nil {
-			t.Errorf("%q is still in %v", window, got)
+	for window, want := range map[string][]string{before: nil, after: {"public.looks"}} {
+		if got := m.holding(t, window); !slices.Equal(got, want) {
+			t.Errorf("%q is in %v, want %v", window, got, want)
 		}
 	}
 	if n := m.count(t, `SELECT count(*) FROM runs WHERE status = 'succeeded' AND output = 'Dana has your reply.'`); n != 1 {
@@ -198,6 +198,9 @@ func TestAnAgentWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 		} `json:"tools"`
 	}
 	request, _ := last.Load().(string)
+	if strings.Contains(request, after) {
+		t.Error("without leave it is still shown what was on their screen before")
+	}
 	if err := json.Unmarshal([]byte(request), &sent); err != nil || len(sent.Tools) == 0 {
 		t.Fatalf("the tools of its request: %v in %.200s", err, request)
 	}

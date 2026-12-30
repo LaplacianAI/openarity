@@ -340,7 +340,8 @@ func TestARequestHasTheNewestWindowAlone(t *testing.T) {
 	}{
 		"both kept":       {map[uuid.UUID]string{first: wrote + "\nthe first", second: wrote}, false, []string{older, fenced(wrote)}},
 		"the newest gone": {map[uuid.UUID]string{}, false, []string{older, gone}},
-		"one after them":  {map[uuid.UUID]string{second: wrote}, true, []string{older, was(second, wrote)}},
+		"one after them":  {map[uuid.UUID]string{second: wrote}, true, []string{older, "[an earlier look at their window. It is not as it was: look again to see it.]"}},
+		"none of now":     {map[uuid.UUID]string{first: "App: Notes.", second: wrote}, true, []string{older, "[an earlier look at their window. It is not as it was: look again to see it.]"}},
 		"another window":  {map[uuid.UUID]string{first: "App: Notes.\n" + strings.Repeat("é", earlierMost), second: wrote}, false, []string{was(first, "App: Notes.\n"+strings.Repeat("é", earlierMost-len("App: Notes.\n"))+"\n(it said more)"), fenced(wrote)}},
 	} {
 		f := newResolveFixture(t)

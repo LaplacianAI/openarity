@@ -190,11 +190,8 @@ func (f *fakeStore) EarlierWindows(_ context.Context, arg db.EarlierWindowsParam
 		line, _, _ := strings.Cut(s, "\n")
 		return line, ok
 	}
-	had := map[string]bool{}
-	if arg.Front != nil {
-		line, _ := first(*arg.Front)
-		had[line] = true
-	}
+	front, _ := first(arg.Front)
+	had := map[string]bool{front: true}
 	var out []db.EarlierWindowsRow
 	for _, id := range slices.Backward(arg.Ids) {
 		line, ok := first(id)

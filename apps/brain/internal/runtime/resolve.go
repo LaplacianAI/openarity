@@ -410,7 +410,8 @@ func (w earlierWindow) told(withPicture bool) string {
 
 // earlier is the last look at each of the last other windows of those that a
 // request names, by its reference, and what the newest of all said, which is
-// the one in front.
+// the one in front. Where that is none of now the agent is shown no window, and
+// so none of those before: its person may have taken the leave back.
 func (r *resolving) earlier(ctx context.Context, session uuid.UUID, msgs []agent.Message, screens []place) (map[string]earlierWindow, string, error) {
 	if len(screens) == 0 || agent.IsSummaryCall(ctx) {
 		return nil, "", nil
@@ -429,11 +430,12 @@ func (r *resolving) earlier(ctx context.Context, session uuid.UUID, msgs []agent
 	if err != nil {
 		return nil, "", err
 	}
-	arg := db.EarlierWindowsParams{SessionID: session, Ids: ids, After: time.Now().Add(-WindowsKept), Most: windowsEarlier}
-	if now {
-		arg.Front = &newest
+	if !now {
+		return nil, front, nil
 	}
-	rows, err := r.store.EarlierWindows(ctx, arg)
+	rows, err := r.store.EarlierWindows(ctx, db.EarlierWindowsParams{
+		SessionID: session, Ids: ids, Front: newest, After: time.Now().Add(-WindowsKept), Most: windowsEarlier,
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("reading the windows they had before: %w", err)
 	}

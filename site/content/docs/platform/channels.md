@@ -377,7 +377,8 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
 - **The window is deleted soon after the run ends.** The last look at each of the
   last three windows, with its picture if it has one, stays for ten minutes: the
   next thing they say is often about one of these. After that a job deletes them,
-  every five minutes. All of it is in one table. The model is given the window in
+  every five minutes. Signing a computer out deletes its windows at once, and an
+  agent that may not use the computer any more is shown none of them. All of it is in one table. The model is given the window in
   front, and the last two others, with each request but one that writes a summary. What
   the agent writes about it stays, as anything it writes does. So do the steps,
   with the text they typed, and what was done: whoever may read the conversation

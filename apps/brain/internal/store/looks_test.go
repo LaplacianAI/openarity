@@ -531,7 +531,7 @@ func TestTheLastWindowsStayForAWhile(t *testing.T) {
 		all = append(all, took[0].ID)
 	}
 	const windows = 2
-	had := func(session uuid.UUID, front *uuid.UUID, after time.Duration) (said []string) {
+	had := func(session, front uuid.UUID, after time.Duration) (said []string) {
 		t.Helper()
 		rows, err := a.s.EarlierWindows(t.Context(), db.EarlierWindowsParams{SessionID: session, Ids: all, After: time.Now().Add(-after), Front: front, Most: windows})
 		if err != nil {
@@ -551,9 +551,9 @@ func TestTheLastWindowsStayForAWhile(t *testing.T) {
 			t.Errorf("%s they had %q, want %q", what, got, want)
 		}
 	}
-	is("with D in front", had(run.SessionID, &all[4], time.Minute), "App: A.\ntwo", "App: C.\none")
-	is("while it works, however long ago", had(run.SessionID, &all[4], -time.Minute), "App: A.\ntwo", "App: C.\none")
-	is("in another chat", had(a.chat(t, a.member(t, "member")).ID, nil, time.Minute))
+	is("with D in front", had(run.SessionID, all[4], time.Minute), "App: A.\ntwo", "App: C.\none")
+	is("while it works, however long ago", had(run.SessionID, all[4], -time.Minute), "App: A.\ntwo", "App: C.\none")
+	is("in another chat", had(a.chat(t, a.member(t, "member")).ID, all[4], time.Minute))
 
 	if n, err := a.s.FinishRun(t.Context(), db.FinishRunParams{ID: run.ID, Worker: "w1", Status: "succeeded"}); err != nil || n != 1 {
 		t.Fatalf("FinishRun: %d, %v", n, err)
@@ -561,8 +561,8 @@ func TestTheLastWindowsStayForAWhile(t *testing.T) {
 	if n := scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run.ID); n != 3 {
 		t.Errorf("%d looks are left of a run that is over, want the last at each of three windows", n)
 	}
-	is("in the next run", had(run.SessionID, nil, time.Minute), "App: D.\none", "App: A.\ntwo")
-	is("later on", had(run.SessionID, nil, -time.Minute))
+	is("in the next run", had(run.SessionID, uuid.New(), time.Minute), "App: D.\none", "App: A.\ntwo")
+	is("later on", had(run.SessionID, uuid.New(), -time.Minute))
 	screen, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: all[4], SessionID: run.SessionID})
 	if err != nil || screen.Newest {
 		t.Errorf("a window of a run that is over is one of now: %+v, %v", screen, err)
@@ -581,5 +581,45 @@ func TestTheLastWindowsStayForAWhile(t *testing.T) {
 	}
 	if n, err := a.s.ForgetLooks(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 3 {
 		t.Errorf("%d went once they were old (%v), want all three, and none of the run at work", n, err)
+	}
+}
+
+// Whoever signs a computer out wants nothing of it left behind, whether a run was over by then or not.
+func TestSigningAComputerOutDeletesItsWindows(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "signed-out")
+	mac, _ := a.link(t, a.person, "Mac")
+	other, _ := a.link(t, a.person, "MacBook")
+	shown := func(device uuid.UUID, ends bool) uuid.UUID {
+		t.Helper()
+		run := a.works(t, a.person, device)
+		if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "the gate code is 5521"}); err != nil {
+			t.Fatal(err)
+		}
+		if ends {
+			if _, err := a.s.FinishRun(t.Context(), db.FinishRunParams{ID: run.ID, Worker: "w1", Status: "succeeded"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return run.ID
+	}
+	left := func(run uuid.UUID) int {
+		return scalar[int](t, a.s, `SELECT count(*) FROM looks WHERE run_id = $1`, run)
+	}
+	over, elsewhere := shown(mac, true), shown(other, true)
+	working := shown(mac, false)
+	if left(over) != 1 || left(elsewhere) != 1 {
+		t.Fatal("nothing is kept of a run that is over")
+	}
+	exec(t, a.s, `UPDATE devices SET signed_out_at = now(), spent_key_hash = key_hash, key_hash = NULL WHERE id = $1`, mac)
+	if left(over) != 0 || left(elsewhere) != 1 {
+		t.Errorf("%d looks are left of the computer that was signed out, and %d of the other", left(over), left(elsewhere))
+	}
+	if _, err := a.s.FinishRun(t.Context(), db.FinishRunParams{ID: working, Worker: "w1", Status: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := left(working); n != 0 {
+		t.Errorf("%d looks are left of a run that ended after that", n)
 	}
 }

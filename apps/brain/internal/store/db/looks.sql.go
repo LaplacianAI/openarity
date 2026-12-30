@@ -107,7 +107,7 @@ type EarlierWindowsParams struct {
 	SessionID uuid.UUID
 	Ids       []uuid.UUID
 	After     time.Time
-	Front     *uuid.UUID
+	Front     uuid.UUID
 	Most      int32
 }
 
@@ -118,8 +118,8 @@ type EarlierWindowsRow struct {
 }
 
 // The last look at each of the last windows of a conversation, among those a
-// request names, but for the window that is in front now, if one is. What they
-// hold may be needed in another one.
+// request names, but for the window that is in front now. What they hold may be
+// needed in that one.
 func (q *Queries) EarlierWindows(ctx context.Context, arg EarlierWindowsParams) ([]EarlierWindowsRow, error) {
 	rows, err := q.db.Query(ctx, earlierWindows,
 		arg.SessionID,
