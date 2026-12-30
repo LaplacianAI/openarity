@@ -259,6 +259,8 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 			over() // and with it what they said over this link
 			return s.signedOut(l, err)
 		case force := <-s.toUnlink:
+			// The server may take a while to be told, and nothing goes out meanwhile.
+			s.takesBack()
 			if err := c.SignOut(ctx); err != nil && !force { // a key that is only forgotten here still opens the chat
 				s.note(Entry{Text: Clean(l.Team) + " was not told, so this computer is still linked: " + Clean(err.Error()), Do: DoForget})
 				continue
@@ -512,6 +514,8 @@ func (s *Shell) stops(ctx context.Context) {
 	s.quiet()
 	s.takesBack()
 	s.mu.Lock()
+	s.said = time.Time{} // there is nothing to turn round any more, or to answer
+	clear(s.asks)
 	on, runs := s.s, []string(nil)
 	for id, r := range s.runs {
 		if r.on && !r.part { // a part ends with the whole

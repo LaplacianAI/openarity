@@ -124,6 +124,63 @@ func TestAStopTakesBackWhatIsNotOutYet(t *testing.T) {
 	}
 }
 
+// After a stop there is nothing they could turn round, and no question that waits.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAfterAStopNothingIsUnderWay(t *testing.T) {
+	s := newTeam(t, func(r *run) { r.writes("1", "Which day?") })
+	a := starts(t, s, nil)
+	a.does(Does{Do: DoSay, Text: "book a table"})
+	a.until("it is asked back, and done", func(now Shows) bool { return !now.Busy && says("Which day?")(now) })
+	a.change(func() {
+		if !a.underWay() || !a.Shell.asked() {
+			t.Error("nothing is under way before the stop")
+		}
+	})
+	a.stops(t.Context())
+	a.change(func() {
+		if a.underWay() || a.Shell.asked() {
+			t.Error("something is still under way after the stop")
+		}
+	})
+}
+
+// They stop it while they still talk. The rest of that goes nowhere.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAStopHoldsForTheRestOfWhatTheySay(t *testing.T) {
+	s, m := newTeam(t, func(r *run) { r.writes("1", "Yes.") }), &mic{}
+	a := hears(t, s, m)
+	m.says("|400 open the report |300")
+	s.until(t, "the first words are out", func() bool { return len(s.said) == 1 })
+	a.stops(t.Context())
+	m.says("and send it to Priya |2000")
+	a.until("they are done", func(now Shows) bool { return !talks(now) })
+	time.Sleep(200 * time.Millisecond) // in which it would go out
+	equal(t, "they hear", s.heard(), []string{"open the report…"})
+}
+
+// The server may take a while to sign them out. What they said before that does not go out meanwhile.
+//
+//nolint:paralleltest // the key store is the process's
+func TestNothingGoesOutWhileTheySignOut(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	asked, signed := make(chan struct{}), make(chan struct{})
+	s.signsOut = func() { close(asked); <-signed }
+	a, tells, busy := weighing(t, s, m)
+	m.says("|400 delete the draft |1500")
+	<-busy
+	a.does(Does{Do: DoUnlink})
+	<-asked
+	close(tells)
+	time.Sleep(200 * time.Millisecond) // in which it would go out
+	if got := s.heard(); len(got) != 0 {
+		t.Errorf("they hear %q", got)
+	}
+	close(signed)
+	a.until("it is signed out", func(now Shows) bool { return now.Linked == nil })
+}
+
 // What they say after a stop goes out as ever.
 //
 //nolint:paralleltest // the key store is the process's
