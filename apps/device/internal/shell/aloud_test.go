@@ -674,7 +674,7 @@ func TestItDoesNotAnswerItself(t *testing.T) {
 	shown := a.shown()
 	m.says("reply to Priya |300 that Friday works |2000")
 	m.says("free a tab |2000")
-	m.says("and tell Max so |2000")
+	m.says("and tell Max so |3000") // longer than is waited after "so"
 	n := a.shown() - shown
 	equal(t, "they hear", s.heard(), []string{"what is new"})
 	if !a.reads.On() || n != 0 {
@@ -683,7 +683,7 @@ func TestItDoesNotAnswerItself(t *testing.T) {
 
 	m.says("reply to Prya that") // and it ends while that is heard
 	a.reads.Silent()
-	m.says("Friday works and tell Max so |2000")
+	m.says("Friday works and tell Max so |3000")
 	s.until(t, "they say more", func() bool { return len(s.said) == 2 })
 	equal(t, "they hear", s.heard(), []string{"what is new", "and tell Max so"})
 	v.until(t, "en-IN: Reply to Priya that Friday works.…", "en-IN: Reply to Priya that Friday works.…")

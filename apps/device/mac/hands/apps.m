@@ -37,17 +37,17 @@ static NSRunningApplication *inside(NSRunningApplication *only) {
 		pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
 		if (only ? pid != only.processIdentifier : 0) continue;
 		NSRunningApplication *a = only ?: [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-		if (only || a.activationPolicy == NSApplicationActivationPolicyRegular) return a;
+		if (only || (a && a.activationPolicy == NSApplicationActivationPolicyRegular)) return a;
 	}
 	return nil;
 }
 
-// What macOS calls in front may be a helper that shows a note or an alert. Nobody works in that:
-// it is the app behind it, unless the helper has a window of its own.
-apps_app apps_front(void) {
+// passing is that a helper which shows a note or an alert does not count: it is the app behind it,
+// unless the helper has a window of its own.
+apps_app apps_front(int passing) {
 	@autoreleasepool {
 		NSRunningApplication *a = NSWorkspace.sharedWorkspace.frontmostApplication;
-		if (a && a.activationPolicy != NSApplicationActivationPolicyRegular && !inside(a)) a = inside(nil) ?: a;
+		if (a && passing && a.activationPolicy != NSApplicationActivationPolicyRegular && !inside(a)) a = inside(nil) ?: a;
 		return told(a);
 	}
 }

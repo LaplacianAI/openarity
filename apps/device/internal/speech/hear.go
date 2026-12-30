@@ -274,7 +274,7 @@ var (
 	goesOn = regexp.MustCompile(`(?i)\b(?:and|or|but|to|the|a|an|that|this|with|for|from|by|of|in|into|on|onto|at|as|than|is|are|my|your|if|because|so|then|like|called|named|tell|say|um|uh)$`)
 	// breaksOff is how an ear marks that they stopped on the way.
 	breaksOff = regexp.MustCompile(`(?:[,;:\x{2026}\x{2013}\x{2014}-]|\.\.\.)$`)
-	whole     = regexp.MustCompile(`(?i)^(?:yes|no|stop|cancel|send it|scroll (?:up|down)|go back|undo that|mute)$`)
+	whole     = regexp.MustCompile(`(?i)^(?:yes|no|stop|cancel|send it|scroll (?:up|down)|go back|undo (?:it|that|this)|(?:zoom|log|sign) in|(?:turn|switch) (?:it|this|that) on|(?:do|open|close|delete|copy|try|read) (?:that|this)|mute)$`)
 )
 
 // waits is how long a silence means that they are done. It goes by how they pause, and by
@@ -288,10 +288,10 @@ func (t *talk) waits() time.Duration {
 		return wait // it is not known yet what they said last
 	}
 	switch said := words.Plain(t.words); {
+	case t.parts == "" && whole.MatchString(said): // "undo that" too, though it ends as what goes on does
+		return between(300*time.Millisecond, wait*2/3, 700*time.Millisecond)
 	case goesOn.MatchString(said), breaksOff.MatchString(strings.TrimSpace(t.words)):
 		return unsaid
-	case t.parts == "" && whole.MatchString(said):
-		return between(300*time.Millisecond, wait*2/3, 700*time.Millisecond)
 	}
 	return wait
 }

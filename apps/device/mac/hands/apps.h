@@ -18,7 +18,7 @@ typedef struct {
 	char *name, *id, *path; // NULL for one that is no app of its own
 } apps_app;
 
-apps_app apps_front(void);
+apps_app apps_front(int passing);
 apps_app apps_of(int pid);
 
 int apps_browses(const char *path); // whether it opens web addresses

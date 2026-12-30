@@ -25,6 +25,13 @@ type List struct {
 	names []string // of all that could be meant, with a number or greyed out
 }
 
+// Told is whether a field was in the list with all it holds now.
+func (l List) Told(t Item) bool {
+	return slices.ContainsFunc(l.items, func(o Item) bool {
+		return o.Kind == t.Kind && o.Name == t.Name && o.Hint == t.Hint && o.Of == t.Of && o.text() == t.text()
+	})
+}
+
 // Len is how many items have a number.
 func (l List) Len() int { return len(l.items) }
 

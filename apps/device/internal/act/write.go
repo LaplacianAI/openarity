@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -69,7 +70,7 @@ func (w *Worker) write(ctx context.Context, v screen.View, field screen.Item, s 
 		return nil
 	}
 	keep := ""
-	if field.Kind == screen.Document && !inForm(v, field) {
+	if field.Kind == screen.Document && (!inForm(v, field) || !w.told(field)) {
 		keep = w.theirs(field)
 		s = onlyNew(keep, s)
 	}
@@ -80,11 +81,23 @@ func (w *Worker) write(ctx context.Context, v screen.View, field screen.Item, s 
 // shown of it, so that it knows all that goes.
 const formMost = 400
 
-// inForm is whether a box for longer text is one of several to fill in, and holds little. The one
-// for a message is none: what they began to write in that stays.
+// aboutOneself is the name of a box for the few lines a profile has, which are written anew. Of any
+// other box nobody can tell that what it holds is not their draft.
+var aboutOneself = regexp.MustCompile(`(?i)^(?:(?:your |short )?(?:bio|biography)|about(?: (?:me|you|yourself))?|(?:profile )?(?:headline|tagline|summary)|profile description) ?:?$`)
+
+// told is whether what a field holds is what its agent was last shown there, so that it knows what
+// goes. What was typed for the request it knows too.
+func (w *Worker) told(field screen.Item) bool {
+	if w.theirs(field) == "" {
+		return true
+	}
+	return w.list.Told(field)
+}
+
+// inForm is whether a box about oneself is one of several to fill in, and holds little.
 func inForm(v screen.View, field screen.Item) bool {
 	at := v.Place(field)
-	if at < 0 || boxFor.MatchString(field.Label()) || aMessage.MatchString(field.Label()) || utf8.RuneCountInString(text(field)) > formMost {
+	if at < 0 || !aboutOneself.MatchString(named(field.Label())) || utf8.RuneCountInString(text(field)) > formMost {
 		return false
 	}
 	form := false
@@ -152,8 +165,9 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, kee
 // besides is what a window shows beside a field.
 func besides(v screen.View, field screen.Item) []string {
 	var out []string
+	at := v.Place(field)
 	for i, t := range v {
-		if i != v.Place(field) && t.Label() != "" && !t.Kind.TakesText() {
+		if i != at && t.Label() != "" && !t.Kind.TakesText() {
 			out = append(out, t.Label())
 		}
 	}

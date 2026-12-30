@@ -2133,20 +2133,20 @@ func TestLeaveIsLookedAtLast(t *testing.T) {
 // agent as ever, and it is no word of theirs that something is done for unasked.
 func TestWhatOnlyNamesTheWindow(t *testing.T) {
 	t.Parallel()
-	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "Send", "Priya Nair")), &person{}, nil, nil)
-	if s.echoes("Send") {
+	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "Archive", "Priya Nair")), &person{}, nil, nil)
+	if s.echoes("Archive") {
 		t.Error("nobody was told a name, and it echoes one")
 	}
 	s.Allow(true)
 	_ = s.Names(t.Context(), 9)
 	for said, want := range map[string]bool{
-		"Send.": true, "send": true, "Send, Priya Nair.": true, "Send it.": false, "Priya Nair, send it": false, "Send. Thanks": false, "Priya": false, "": false, " . ": false,
+		"Archive.": true, "archive": true, "Archive, Priya Nair.": true, "Archive it.": false, "Priya Nair, send it": false, "Archive. Thanks": false, "Priya": false, "": false, " . ": false,
 	} {
 		if s.echoes(said) != want {
 			t.Errorf("%q only names the window: %v", said, !want)
 		}
 	}
-	first, _ := s.Begin("Send")
+	first, _ := s.Begin("Archive")
 	if !first.first.echo {
 		t.Error("their first words are taken for theirs")
 	}
@@ -2156,30 +2156,30 @@ func TestWhatOnlyNamesTheWindow(t *testing.T) {
 // have not had yet, whichever way it came to the agent.
 func TestWhatADeedIsDoneFor(t *testing.T) {
 	t.Parallel()
-	press := `press "Delete"`
+	press := `press "Archive"`
 	for name, c := range map[string]struct {
 		says func(t *testing.T, s *Session)
 		run  func(r *run)
 		want []string
 	}{
 		"they said it": {
-			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "delete it", true) },
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
 			func(r *run) { r.does(press) },
-			[]string{"delete it"},
+			[]string{"archive it"},
 		},
 		"it is a name in the window": {
-			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Delete", true) },
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", true) },
 			func(r *run) { r.does(press) },
 			[]string{""},
 		},
 		"they typed that name": {
-			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Delete", false) },
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", false) },
 			func(r *run) { r.does(press) },
-			[]string{"Delete"},
+			[]string{"Archive"},
 		},
 		"it came while the agent was at work": {
 			func(t *testing.T, s *Session) {
-				defer later(time.Second, func() { _, _ = s.Heard(t.Context(), "Delete", true) })()
+				defer later(time.Second, func() { _, _ = s.Heard(t.Context(), "Archive", true) })()
 				_, _ = s.Heard(t.Context(), "look at this", true)
 			},
 			func(r *run) { r.does(`press "one"`); r.awaits(); r.does(press) },
@@ -2187,15 +2187,15 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 		},
 		"all of it is a name, first words and rest": {
 			func(t *testing.T, s *Session) {
-				on, begins := s.Begin("Delete")
-				defer later(time.Second, func() { _ = on.End(t.Context(), "one", "Delete, one") })()
+				on, begins := s.Begin("Archive")
+				defer later(time.Second, func() { _ = on.End(t.Context(), "one", "Archive, one") })()
 				_ = begins(t.Context())
 			},
 			func(r *run) { r.does(`press "one"`); r.awaits(); r.does(press) },
 			[]string{"", ""},
 		},
 		"another agent was handed the work": {
-			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Delete", true) },
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "Archive", true) },
 			func(r *run) {
 				if r.id == "run1" {
 					r.b.mu.Lock()
@@ -2209,7 +2209,7 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 			[]string{""},
 		},
 		"and that after some of it was done": {
-			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "delete it", true) },
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
 			func(r *run) {
 				switch r.id {
 				case "run1":
@@ -2224,10 +2224,10 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 					r.does(press)
 				}
 			},
-			[]string{"delete it", ""},
+			[]string{"archive it", ""},
 		},
 		"it was done, and this computer says what was not": {
-			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "delete it", true) },
+			func(t *testing.T, s *Session) { _, _ = s.Heard(t.Context(), "archive it", true) },
 			func(r *run) {
 				if r.id == "run2" {
 					r.told(t) // it looks first
@@ -2236,7 +2236,7 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 					r.does(`press "No such thing"`)
 				}
 			},
-			[]string{"delete it", ""},
+			[]string{"archive it", ""},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -2251,7 +2251,7 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 				if strings.HasPrefix(name, "it came") || strings.HasPrefix(name, "all of it") {
 					b.steers()
 				}
-				s := New(b, mac, pretend.New(board("Board", "one", "Delete")), &person{answers: []func(context.Context, act.Question) act.Answer{asked, asked, asked}}, nil, nil)
+				s := New(b, mac, pretend.New(board("Board", "one", "Archive")), &person{answers: []func(context.Context, act.Question) act.Answer{asked, asked, asked}}, nil, nil)
 				s.Allow(true)
 				_ = s.Names(t.Context(), 9)
 				c.says(t, s)
