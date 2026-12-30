@@ -111,6 +111,9 @@ func SameThing(was, now screen.Item) bool {
 	case was.Kind == screen.Command:
 		return screen.SameName(was.Name, now.Name)
 	}
+	if (was.Kind == screen.Text || was.Kind == screen.Heading) && !words.Same(was.Value, now.Value) { // a list shows another there by now
+		return false
+	}
 	return screen.SameName(was.Name, now.Name) && screen.SameName(was.Hint, now.Hint)
 }
 

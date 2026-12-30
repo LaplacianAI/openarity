@@ -39,7 +39,7 @@ func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error
 	if w.goes(v, d).sends() {
 		return w.agree(ctx, d)
 	}
-	if w.asks(ctx, pressing(it, w.allSaid()), it.Label()) {
+	if w.asksAbout(ctx, it) {
 		d.what += where(v, it)
 		return w.agree(ctx, d)
 	}
@@ -50,6 +50,16 @@ func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error
 	w.opened(it, got.view)
 	w.did(d.what + got.unseen())
 	return got.then
+}
+
+// asksAbout is asks for an item. Of one that only shows something the judge is
+// told everything it goes by, and any of that may be what it does.
+func (w *Worker) asksAbout(ctx context.Context, it screen.Item) bool {
+	r := pressing(it, w.allSaid())
+	if !it.Kind.Shows() {
+		return w.asks(ctx, r, it.Label())
+	}
+	return slices.ContainsFunc(it.Words(), func(name string) bool { return w.asks(ctx, r, name) })
 }
 
 // asks is whether to ask about pressing something. The rules decide first.
@@ -67,6 +77,9 @@ func (w *Worker) asks(ctx context.Context, r rule, button string) bool {
 // as v has it to the last moment is in stays: after a yes, all it was given to.
 func (w *Worker) carry(ctx context.Context, v screen.View, d deed, most time.Duration, stays []screen.Item) (brought, error) {
 	inField := d.byKeys() && d.inWindow()
+	if !d.byKeys() {
+		stays = append(stays, d.it.With...) // all of the words it was called by
+	}
 	return w.act(ctx, v, wait{most: most, leads: !inField}, func() error {
 		switch {
 		case inField:

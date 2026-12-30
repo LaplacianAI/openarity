@@ -34,7 +34,7 @@ const wakesIn = 4 * time.Second
 
 // never are the apps that are not touched, by the name macOS has for them, which
 // no language changes: what holds passwords, and the system's own settings.
-var never = regexp.MustCompile(`(?i)^(?:com\.apple\.(?:passwords|keychainaccess|systempreferences|systemsettings.*|securityagent|authenticationservices.*|loginwindow)|com\.(?:1password|agilebits)\..*|com\.bitwarden\..*|com\.lastpass\..*|com\.dashlane\..*|org\.keepassxc\..*|me\.proton\.pass.*|in\.sinew\.enpass.*|com\.callpod\.keeper.*|com\.nordpass\..*|com\.markmcguill\.strongbox.*|com\.hicknhacksoftware\.macpass|net\.antelle\.keeweb|com\.outercorner\..*|com\.siber\.roboform.*|pw\.buttercup\..*)$`)
+var never = regexp.MustCompile(`(?i)^(?:com\.apple\.(?:passwords|keychainaccess|systempreferences|systemsettings.*|securityagent|authenticationservices.*|localauthentication.*|coreauth.*|loginwindow)|com\.(?:1password|agilebits)\..*|com\.bitwarden\..*|com\.lastpass\..*|com\.dashlane\..*|org\.keepassxc\..*|me\.proton\.pass.*|in\.sinew\.enpass.*|com\.callpod\.keeper.*|com\.nordpass\..*|com\.markmcguill\.strongbox.*|com\.hicknhacksoftware\.macpass|net\.antelle\.keeweb|com\.outercorner\..*|com\.siber\.roboform.*|pw\.buttercup\..*)$`)
 
 // ours is this app. An agent that could press in it could say yes to itself.
 const ours = "io.github.laplacianai.openarity"
@@ -52,14 +52,33 @@ type traits struct {
 
 // Front is the app in front of the person.
 func (h *Hands) Front(ctx context.Context) (act.App, error) {
-	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })
+	return look(ctx, func() act.App { app, _ := h.app(front()); return app })
 }
 
-func inFront(app act.App) bool {
-	a := C.apps_front()
+// front is what macOS says is in front. That may be a helper of its own that shows a note or an
+// alert, which nobody works in: it is the app behind it then.
+func front() C.apps_app {
+	a := C.apps_front(0)
+	if !passes(C.GoString(a.id)) {
+		return a
+	}
+	frees(a)
+	return C.apps_front(1)
+}
+
+// passes is whether what is in front may be passed over. Who asks for a password is not, and nor is
+// an app of somebody else, as a launcher that lies over all windows: keys would go there.
+func passes(id string) bool { return strings.HasPrefix(id, "com.apple.") && !barred(id) }
+
+func frees(a C.apps_app) {
 	for _, s := range []*C.char{a.name, a.id, a.path} {
 		C.free(unsafe.Pointer(s))
 	}
+}
+
+func inFront(app act.App) bool {
+	a := front()
+	frees(a)
 	return int(a.pid) == app.PID
 }
 

@@ -163,7 +163,7 @@ func TestAnswersAreReadOut(t *testing.T) {
 	a.does(Does{Do: DoRead})
 	a.until("nothing is read out", func(now Shows) bool { return !now.Models.Reads })
 	leaves := m.leaves.Load()
-	m.says("nor this |2000")
+	m.says("nor this |3000")
 	s.until(t, "it is said", func() bool { return len(s.said) == 4 })
 	a.until("all is over", func(now Shows) bool { return !now.Busy && !talks(now) })
 	time.Sleep(100 * time.Millisecond)
@@ -382,7 +382,7 @@ func TestAnAnswerWithNothingToSay(t *testing.T) {
 	if now := a.until("", func(Shows) bool { return true }); aloud("make test")(now) {
 		t.Error("code counts as read out")
 	}
-	m.says("and then |2000")
+	m.says("and then |3000")
 	a.until("the end of an answer counts as read out", aloud("Push it"))
 	v.until(t, "en-IN: Push it")
 }
@@ -401,7 +401,7 @@ func TestAnAnswerByItsOwnWords(t *testing.T) {
 	a := readsOut(t, s, m, v, nil)
 	m.says("ask me |2000")
 	v.until(t, "en-IN: Would you like the morning or the afternoon?…")
-	m.says("would you like the morning or the |2000") // its first words may be an answer yet
+	m.says("would you like the morning or the |3000") // its first words may be an answer yet
 	a.until("nobody talks", func(now Shows) bool { return !talks(now) })
 	if !a.reads.On() {
 		t.Error("an echo of the question ends it")
@@ -674,7 +674,7 @@ func TestItDoesNotAnswerItself(t *testing.T) {
 	shown := a.shown()
 	m.says("reply to Priya |300 that Friday works |2000")
 	m.says("free a tab |2000")
-	m.says("and tell Max so |2000")
+	m.says("and tell Max so |3000") // longer than is waited after "so"
 	n := a.shown() - shown
 	equal(t, "they hear", s.heard(), []string{"what is new"})
 	if !a.reads.On() || n != 0 {
@@ -683,7 +683,7 @@ func TestItDoesNotAnswerItself(t *testing.T) {
 
 	m.says("reply to Prya that") // and it ends while that is heard
 	a.reads.Silent()
-	m.says("Friday works and tell Max so |2000")
+	m.says("Friday works and tell Max so |3000")
 	s.until(t, "they say more", func() bool { return len(s.said) == 2 })
 	equal(t, "they hear", s.heard(), []string{"what is new", "and tell Max so"})
 	v.until(t, "en-IN: Reply to Priya that Friday works.…", "en-IN: Reply to Priya that Friday works.…")

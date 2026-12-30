@@ -72,8 +72,9 @@ type Worker struct {
 	asked []string        // the words they agreed to have looked up on the web
 	whose *whose
 	done  []string
-	shown *pictured // the last picture its agent has, if any
-	opens Home      // that the step now told of opened
+	shown *pictured   // the last picture its agent has, if any
+	list  screen.List // what its agent was last shown of a window
+	opens Home        // that the step now told of opened
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -172,7 +173,7 @@ func (w *Worker) App() App { return w.app }
 // which comes before the next step. When a step ends the run, the lines after
 // it are left unread: whoever writes them stops then.
 func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan string) Report {
-	w.done = nil
+	w.done, w.list = nil, list
 	var talk []string
 	end := func(n Next, text string) Report {
 		return Report{Next: n, Text: text, Aloud: w.aloud, Done: w.done, Words: strings.Join(talk, "\n"), List: list}
@@ -433,6 +434,9 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			if slices.ContainsFunc(v, func(t screen.Item) bool { return !t.Enabled && t.Kind.Usable() && strings.EqualFold(t.Label(), name) }) {
 				return nil, was, fmt.Errorf("%s is greyed out", quote(name))
 			}
+			if !toType && w.shown != nil && w.shown.app == w.app {
+				return nil, was, fmt.Errorf("%s goes by no such name: look again, and click it where you see it in the picture", quote(name))
+			}
 			return nil, was, fmt.Errorf("%s is not on the screen, or not as it was: look again", quote(name))
 		}
 		if err := pause(ctx, 5*lookEvery); err != nil {
@@ -483,22 +487,40 @@ func picked(list screen.List, on steps.Target) (screen.Item, error) {
 // something: who says archive does not mean “Send and archive”.
 func (w *Worker) goesBy(v screen.View, name string, toType bool) (screen.Item, bool, error) {
 	got, fit := v.Named(name, toType)
+	if !toType && fit != screen.Whole {
+		if shown, better := v.Shown(name); better > fit {
+			got, fit = shown, better
+		}
+	}
 	if len(got) == 0 {
 		return screen.Item{}, false, nil
 	}
 	loses := !toType && pressing(got[0], w.allSaid()) != free
+	if got[0].Kind.Shows() { // of words no rule knows the whole is asked about, so a part may name them
+		loses = !toType && pressing(got[0], w.allSaid()) == ask
+	}
 	if len(got) == 1 {
 		if fit == screen.Within && loses {
 			return screen.Item{}, false, fmt.Errorf("%s is only a part of %s: look, and give its number if you mean it", quote(name), quote(got[0].Label()))
 		}
 		return got[0], true, nil
 	}
-	alike := !toType && !loses
+	alike := true
 	for _, t := range got {
-		alike = alike && t.Of == "" && t.Label() == got[0].Label()
+		alike = alike && t.Label() == got[0].Label()
 	}
-	if alike {
+	switch {
+	case alike && got[0].Kind.Shows(): // "Open" beneath each of two bills
+		return screen.Item{}, false, fmt.Errorf("%s stands there %d times: look with picture, and click the one you mean", quote(name), len(got))
+	case alike && !toType && !loses && !slices.ContainsFunc(got, func(t screen.Item) bool { return t.Of != "" }):
 		return got[0], true, nil
+	}
+	if !got[0].Kind.Usable() { // these have no number
+		var all []string
+		for _, t := range got[:min(len(got), severalMost)] {
+			all = append(all, quote(t.Label()))
+		}
+		return screen.Item{}, false, fmt.Errorf("%s may be %d things here: %s. Say all the words of the one you mean", quote(name), len(got), strings.Join(all, ", "))
 	}
 	return screen.Item{}, false, fmt.Errorf("%s may be %d things here: look, and give the number of the one you mean", quote(name), len(got))
 }
@@ -509,6 +531,19 @@ func (w *Worker) goesBy(v screen.View, name string, toType bool) (screen.Item, b
 // sends what was typed, since the question then shows all of it, or one no rule
 // knows that was the only one of its name before, as the Save of a form is.
 func (w *Worker) now(v screen.View, it screen.Item) (screen.Item, bool) {
+	if len(it.With) > 0 { // each of its words has to be there, as it was
+		var all []screen.Item
+		for _, p := range append([]screen.Item{it}, it.With...) {
+			at := v.Place(p, w.wrote()...)
+			if at < 0 || !SameThing(p, v[at]) {
+				return screen.Item{}, false
+			}
+			all = append(all, v[at])
+		}
+		now := all[0]
+		now.With = all[1:]
+		return now, true
+	}
 	if now, ok := v.Again(it, w.wrote()...); ok {
 		return now, true
 	}
@@ -684,13 +719,13 @@ func (w *Worker) Glance(ctx context.Context) (Sight, error) {
 	return out, err
 }
 
-// Names are what stands in the window the work is in, so many at most.
+// Names are what somebody may say of the window the work is in, so many at most.
 func (w *Worker) Names(ctx context.Context, most int) ([]string, error) {
 	v, err := w.look(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return v.Names(most), nil
+	return slices.DeleteFunc(v.Spoken(most), func(name string) bool { return code.MatchString(name) || answers.MatchString(name) }), nil
 }
 
 func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {
@@ -726,7 +761,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 // String is the sight in an agent's words.
 func (s Sight) String() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "App: %s. Window: %q.\nOn the screen:\n", s.App.Name, words.Cut(s.Title, 160))
+	fmt.Fprintf(&b, "App: %s. Window: %q.\nOn the screen (what has no number is pressed by its words):\n", s.App.Name, words.Cut(s.Title, 160))
 	if s.List.Text == "" {
 		b.WriteString("(no window is open)\n")
 	}

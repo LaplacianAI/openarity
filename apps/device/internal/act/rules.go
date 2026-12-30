@@ -135,6 +135,14 @@ func sending(name string) way {
 // this name.
 func handsOver(name string) bool { return sending(name) != none || gives.MatchString(name) }
 
+// calls is all that a deed may be called by: of what only shows something that is each of its words.
+func calls(t screen.Item) []string {
+	if t.Kind.Shows() {
+		return t.Words()
+	}
+	return []string{t.Label()}
+}
+
 // listed is whether a name is that of an item of a list, which only opens: who
 // or what it is, and somewhere after it when. "Dana Kim, Lunch?, 11:10" is one,
 // "Erase everything, today" is not. A button takes more than that (entry).
@@ -175,8 +183,29 @@ func does(part string) bool {
 }
 
 // pressing is the rule for pressing an item. said is what the person has said.
-// Its name is read whole: what comes after a comma may be what it does.
+// What only shows something is found by its words, its name or its hint, so
+// each of them is judged, and the strictest counts.
 func pressing(t screen.Item, said string) rule {
+	if !t.Kind.Shows() {
+		return judged(t, said)
+	}
+	// Pressing it does what pressing a button does.
+	r := free
+	for _, s := range t.Words() {
+		switch judged(screen.Item{Kind: screen.Button, Name: s}, said) {
+		case ask:
+			return ask
+		case unsure:
+			r = unsure
+		case free:
+		}
+	}
+	return r
+}
+
+// judged is the rule for an item by its label.
+// Its name is read whole: what comes after a comma may be what it does.
+func judged(t screen.Item, said string) rule {
 	if t.Kind == screen.Row || t.Kind.TakesText() {
 		return free // a row is picked, and a field gets the cursor
 	}
@@ -578,6 +607,13 @@ const (
 	// to whoever else is there.
 	firm    = `yes|go ahead|go for it|do it|do that|please do`
 	passing = `y|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
+)
+
+var (
+	// code is a number that whoever listens is not told, as it may open something or pay.
+	code = regexp.MustCompile(`\d[\d -]{2,}\d`)
+	// answers is what a yes or a no to a question may be: whoever is told that may hear it.
+	answers = regexp.MustCompile(`(?i)^(?:` + firm + `|` + passing + `|no|nope|stop|cancel|send(?: it)?|delete(?: it)?|confirm)$`)
 )
 
 // daily is what people say all day, whatever a button is called.

@@ -368,6 +368,13 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 			t.Errorf("an app with the number %d is %d, want %d", pid, got, want)
 		}
 	}
+	for id, want := range map[string]bool{
+		"com.apple.UserNotificationCenter": true, "com.apple.SecurityAgent": false, "com.apple.LocalAuthentication.UIAgent": false, "com.apple.loginwindow": false, "com.example.launcher": false, "": false,
+	} {
+		if hands.Passes(id) != want {
+			t.Errorf("%q in front is passed over: %v", id, !want)
+		}
+	}
 	app, err := hands.New().Front(t.Context())
 	if err != nil || app.PID == 0 || app.Name == "" {
 		t.Errorf("in front is %+v, %v", app, err)

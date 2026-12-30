@@ -403,7 +403,7 @@ func TestAnEarThatIsLost(t *testing.T) {
 	m.says("tell Priya that")
 	a.until("some of it is there", func(now Shows) bool { return now.Voice.Words != "" })
 	m.fails.Store(true)
-	m.says("Friday works |2000")
+	m.says("Friday works |3000") // it may wait for more, after "that"
 	now := a.until("they are told", says("Say it again."))
 	if e := now.Talk[len(now.Talk)-1]; e.Title != "Not all of that was heard" || !strings.HasPrefix(e.Text, "It heard “") {
 		t.Errorf("they are told %+v", e)

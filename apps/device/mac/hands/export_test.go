@@ -38,6 +38,9 @@ func Kind(id, path string) act.AppKind { return New().kind(id, path) }
 // Front is what an app in front with this number and name for macOS is taken for.
 func Front(pid int, id string) act.AppKind { return New().kindOf(pid, id, "") }
 
+// Passes is whether what is in front may be passed over for the app behind it.
+func Passes(id string) bool { return passes(id) }
+
 // CutShort is what is said of a reading that is not all of a window.
 func CutShort() error {
 	r := &reading{}
