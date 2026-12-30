@@ -77,7 +77,7 @@ func (s *Session) takesReady(ctx context.Context, r *Ready, app act.App, said st
 		r.stop()
 		return act.Sight{}, nil
 	}
-	if r.taken != taken || r.app != app || time.Since(r.at) > readyFor || !s.who.Uses(app) {
+	if r.taken != taken || r.app != app || time.Since(r.at) > readyFor {
 		r.stop()
 		return act.Sight{}, nil
 	}
@@ -87,7 +87,7 @@ func (s *Session) takesReady(ctx context.Context, r *Ready, app act.App, said st
 		r.stop()
 		return act.Sight{}, nil
 	}
-	if r.by == nil {
+	if r.by == nil || !s.who.Uses(app) { // or no more, by the time it was read
 		return act.Sight{}, nil
 	}
 	sight := r.sight.For(said)
