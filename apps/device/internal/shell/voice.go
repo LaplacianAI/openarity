@@ -165,6 +165,7 @@ type talk struct {
 
 	itself itself
 	stops  bool              // a first look heard a stop as it was read to them
+	front  *inFront          // or none, while that is not settled
 	mends  []understand.Mend // the names in all of it so far that are written otherwise than they were heard
 	first  string            // the words that went out already, if any did
 	on     *session.Talk     // which are in there
@@ -214,6 +215,12 @@ func (t *talk) hears(ctx context.Context, h speech.Heard) {
 	}
 }
 
+// inFront is what the window in front says, and whether that was known in time.
+type inFront struct {
+	says  string
+	known bool
+}
+
 // spells is what they said with their names as they write them (Shell.spells). Whether one stands in the
 // window in front has to be known for that, so it is as heard until then. goes is that it may go out
 // now: only then, and only where there is a name to mend, is that waited for.
@@ -221,15 +228,20 @@ func (t *talk) spells(said string, goes bool) (string, []understand.Mend) {
 	if _, some := t.s.spells(said, ""); len(some) == 0 {
 		return strings.TrimSpace(said), nil
 	}
-	within := time.Duration(0)
-	if goes {
-		within = frontIn
+	if t.front == nil {
+		within := time.Duration(0)
+		if goes {
+			within = frontIn
+		}
+		is := inFront{}
+		if is.says, is.known = t.d.ready.Says(within); is.known || goes { // it stays so, as some of it goes out by that
+			t.front = &is
+		}
 	}
-	front, known := t.d.ready.Says(within)
-	if !known {
+	if t.front == nil || !t.front.known {
 		return strings.TrimSpace(said), nil
 	}
-	return t.s.spells(said, front)
+	return t.s.spells(said, t.front.says)
 }
 
 // begins is that they began to talk, unless it is this computer that is heard.

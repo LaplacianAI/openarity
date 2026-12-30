@@ -345,3 +345,19 @@ func TestAReadyWindowIsTakenBackAsItIsRead(t *testing.T) {
 		})
 	}
 }
+
+// Asked with no time to wait, a window that was read is known each time, and not now and then.
+func TestWhatAWindowSaysIsKnownOnceItIsRead(t *testing.T) {
+	t.Parallel()
+	over := make(chan struct{})
+	r := &Ready{over: over}
+	if _, known := r.Says(0); known {
+		t.Error("it is known before it is read")
+	}
+	close(over)
+	for range 100 {
+		if _, known := r.Says(0); !known {
+			t.Fatal("it was read, and is not known")
+		}
+	}
+}

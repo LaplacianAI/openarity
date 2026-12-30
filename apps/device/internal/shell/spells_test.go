@@ -279,6 +279,10 @@ func TestANameStaysWhereTheWindowIsNotRead(t *testing.T) {
 	if got, mends := slow.spells("ask Minakshi", true); got != "ask Minakshi" || mends != nil || time.Since(began) < frontIn || time.Since(began) > 5*frontIn {
 		t.Errorf("after %s it is %q with %+v", time.Since(began), got, mends)
 	}
+	began = time.Now()
+	if got, _ := slow.spells("ask Minakshi today", true); got != "ask Minakshi today" || time.Since(began) > frontIn/2 {
+		t.Errorf("after %s more it is %q: that was settled", time.Since(began), got)
+	}
 	if got, _ := (&talk{s: a.Shell}).spells("ask Minakshi", true); got != "ask Meenakshi" {
 		t.Errorf("with no window it is %q", got)
 	}

@@ -69,9 +69,13 @@ func (r *Ready) Says(within time.Duration) (says string, known bool) {
 		return "", true
 	}
 	select {
-	case <-r.over:
-	case <-time.After(within):
-		return "", false
+	case <-r.over: // else one that is over may be taken for one that is not
+	default:
+		select {
+		case <-r.over:
+		case <-time.After(within):
+			return "", false
+		}
 	}
 	if r.by == nil {
 		return "", true

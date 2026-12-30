@@ -1,6 +1,7 @@
 package words
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -36,6 +37,9 @@ var alike = [][2]string{
 	{"x", "ks"},
 }
 
+// silent is what ends a name in writing alone.
+var silent = regexp.MustCompile(`([aeo])h$|(l)le$`)
+
 // Sound is a name as it is said aloud, more or less: "Meenakshi" and "Minakshi" are one, and so are
 // "Prabhakaran" and "Prabakaran". It is for comparing alone. There is none for a name with a digit in
 // it, or a letter that is not Latin.
@@ -53,6 +57,7 @@ func Sound(name string) string {
 	if short, is := strings.CutSuffix(s, "ea"); is { // two sounds, at the end of a name: "Andrea"
 		s = short + "ia"
 	}
+	s = silent.ReplaceAllString(s, "$1$2") // Sarah is Sara to an ear, and Isabelle is Isabel
 	for _, a := range alike {
 		s = strings.ReplaceAll(s, a[0], a[1])
 	}

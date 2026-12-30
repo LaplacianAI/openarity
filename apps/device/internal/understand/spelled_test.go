@@ -37,6 +37,8 @@ func TestNamesAreWrittenAsTheyWriteThem(t *testing.T) {
 		{"Ask Haripria and Harin", "Ask Haripriya and Harin", []Mend{{4, "Haripriya", "Haripria"}}}, // Harin may be another one
 		{"Write to Minakshi@example.com, x_Minakshi", "Write to Minakshi@example.com, x_Minakshi", nil},
 		{"Open Minakshi.pdf and example.Minakshi", "Open Minakshi.pdf and example.Minakshi", nil},
+		{"Write to Minakshi-rao@example.com", "Write to Minakshi-rao@example.com", nil},
+		{"Open Minakshi-notes.txt and #Minakshi", "Open Minakshi-notes.txt and #Minakshi", nil},
 		{"Ask A. G. Minakshi.", "Ask A. G. Meenakshi.", []Mend{{10, "Meenakshi", "Minakshi"}}},
 		{"Ask Sivakumar", "Ask Sivakumar", nil}, // nobody they know
 		{"Ask Dana", "Ask Dana", nil},           // some of a name
@@ -106,9 +108,11 @@ func TestWhatWasHeardOfAMendedLine(t *testing.T) {
 	}
 	for wrote, heard := range map[string]string{
 		"é Please ask Meenakshi and Prabhakaran today": "é Please ask Minakshi and Prabakaran today",
-		"ask Prabhakaran":   "ask Prabakaran",
-		"ask Minakshi":      "ask Minakshi",
-		"ask nobody at all": "ask nobody at all",
+		"ask Prabhakaran":                   "ask Prabakaran",
+		"ask Minakshi":                      "ask Minakshi",
+		"ask nobody at all":                 "ask nobody at all",
+		"ask Prabhakaran and Meenakshi":     "ask Prabakaran and Minakshi",
+		"ask Meenakshiamma, then Meenakshi": "ask Meenakshiamma, then Minakshi",
 	} {
 		if got := Heard(wrote, Still(wrote, mends)); got != heard {
 			t.Errorf("%q stands for %q, want %q", wrote, got, heard)

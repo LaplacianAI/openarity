@@ -17,6 +17,10 @@ func TestWhichNamesSoundAlike(t *testing.T) {
 		{"Lakshmi", "Laxmi", true},
 		{"Suresh", "Sure", false},
 		{"Andrea", "Andria", true},
+		{"Sarah", "Sara", true},
+		{"Isabelle", "Isabel", true},
+		{"Deborah", "Debora", true},
+		{"Julie", "Jules", false},
 		{"Andrea", "Andri", false},
 		{"Harini", "Harish", false},
 	} {

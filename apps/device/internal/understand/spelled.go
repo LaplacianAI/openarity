@@ -83,21 +83,33 @@ func Heard(text string, mends []Mend) string {
 	return string(letters)
 }
 
-// Still is what is mended in a line that they wrote on: the names that still stand in it, one after the
-// other.
+// Still is what is mended in a line that they wrote on: the names that still stand in it, wherever that
+// is by now, each as a word of its own.
 func Still(text string, mends []Mend) (still []Mend) {
-	from := 0
+	taken := map[int]bool{}
 	for _, m := range mends {
-		at := strings.Index(text[from:], m.Name)
-		if at < 0 {
-			continue
+		for from := 0; ; {
+			at := strings.Index(text[from:], m.Name)
+			if at < 0 {
+				break
+			}
+			at += from
+			from = at + len(m.Name)
+			before, _ := utf8.DecodeLastRuneInString(text[:at])
+			after, _ := utf8.DecodeRuneInString(text[from:])
+			if !taken[at] && !ofWord(before) && !ofWord(after) {
+				taken[at] = true
+				still = append(still, Mend{utf8.RuneCountInString(text[:at]), m.Name, m.Heard})
+				break
+			}
 		}
-		at += from
-		still = append(still, Mend{utf8.RuneCountInString(text[:at]), m.Name, m.Heard})
-		from = at + len(m.Name)
 	}
+	slices.SortFunc(still, func(a, b Mend) int { return cmp.Compare(a.At, b.At) })
 	return still
 }
+
+// ofWord is whether a sign is a part of a word.
+func ofWord(r rune) bool { return unicode.In(r, unicode.L, unicode.M, unicode.N) }
 
 // ofTheirs is a name of theirs, how it sounds, and how many words it has.
 type ofTheirs struct {
@@ -123,17 +135,25 @@ func heardAt(said string, at []int, first bool) spokenWord {
 	w.begins = first || ends(said[:at[0]])
 	letters := []rune(is)
 	w.large = unicode.IsUpper(letters[0])
-	last, _ := utf8.DecodeLastRuneInString(said[:at[0]])
-	next, _ := utf8.DecodeRuneInString(said[at[1]:])
-	after, _ := utf8.DecodeRuneInString(strings.TrimPrefix(said[at[1]:], "."))
-	w.never = ofAddress(last) || last == '.' && !strings.HasSuffix(said[:at[0]], ". ") && len(letters) > 1 || ofAddress(next) || next == '.' && unicode.IsLetter(after) && len(letters) > 1 ||
+	w.never = ofAddress(token(said, at)) ||
 		myself.MatchString(strings.ReplaceAll(said[at[0]:at[1]], "’", "'")) || days.MatchString(is) || len(letters) > 1 && !strings.ContainsFunc(is, unicode.IsLower)
 	return w
 }
 
-// ofAddress is whether a sign has the word beside it be a part of something longer, as in an address or
-// the name of a file.
-func ofAddress(r rune) bool { return strings.ContainsRune("@_/\\", r) || unicode.IsDigit(r) }
+// token is all that stands around a word with no space in between.
+func token(said string, at []int) string {
+	from := strings.LastIndexFunc(said[:at[0]], unicode.IsSpace) + 1
+	to := strings.IndexFunc(said[at[1]:], unicode.IsSpace)
+	if to < 0 {
+		return said[from:]
+	}
+	return said[from : at[1]+to]
+}
+
+// addressed is a part of an address, of the name of a file, or of a tag: in one no name is mended.
+var addressed = regexp.MustCompile(`[@_/\\#\d]|\pL\pL\.\pL`)
+
+func ofAddress(token string) bool { return addressed.MatchString(token) }
 
 // ends is whether a sentence, or a line, is over with this, and not only a "Dr.".
 func ends(before string) bool {
