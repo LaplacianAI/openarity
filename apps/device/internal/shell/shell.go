@@ -251,6 +251,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	s.choices.goFor(l.Server + " " + l.Team)
 	s.change(func() {
 		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()
+		s.now.Homes, s.went = s.homesNow(), ledTo{}
 	})
 	var err error
 	done := make(chan struct{})
@@ -458,11 +459,11 @@ func (s *Shell) says(ctx context.Context, text string, aloud bool) {
 	case on == nil && quick == understand.None:
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:
-		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
-			return
-		}
 		if quick == understand.None {
 			s.change(func() { s.begins(text) })
+		}
+		if app := s.appIn(text); app != "" && s.opensApp(team, on, app, text) {
+			return
 		}
 		_, err := on.Heard(team, text, aloud)
 		s.wentWrong(team, err)

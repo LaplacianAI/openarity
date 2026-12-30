@@ -263,6 +263,7 @@ func (t *talk) pauses(said string) {
 	if app := s.appIn(said); app != "" { // which takes no agent, unless they say more
 		if t.app == "" {
 			t.app, t.opened = app, make(chan bool, 1)
+			s.change(func() { s.begins(said) })
 			go func(opened chan<- bool) { opened <- s.opensApp(team, on, app, said) }(t.opened)
 		}
 		return
