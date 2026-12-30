@@ -61,6 +61,7 @@ func (s *Session) opensFirst(ctx context.Context, w *words) {
 	hands := act.New(s.on, by, nil, front, w.theirs)
 	s.who.Does(Step{Agent: ThisComputer, Own: true, App: home.App, What: "Opens " + called})
 	err := hands.GoesHome(ctx, home)
+	s.steps()
 	s.who.Does(Step{})
 	if err != nil {
 		return // the agent does it, as if this had not been tried
@@ -95,6 +96,7 @@ func (s *Session) OpensApp(ctx context.Context, name, said string) error {
 	front, _ := s.on.Front(ctx)
 	s.who.Does(Step{Agent: ThisComputer, Own: true, App: name, What: "Opens " + name})
 	defer s.who.Does(Step{})
+	defer s.steps()
 	if err := act.New(s.on, &opener{Person: s.who, began: time.Now(), still: still}, nil, front, said).GoesHome(ctx, act.Home{App: name}); err != nil {
 		return err
 	}

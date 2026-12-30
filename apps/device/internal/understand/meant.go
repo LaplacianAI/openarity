@@ -96,3 +96,35 @@ func (m Meant) Is(ctx context.Context, said string, busy bool) bool {
 	how, told := likely[Yes]
 	return err != nil || !told || how >= .5
 }
+
+// Matters is whether something new on the screen matters for what an agent does for them. With no
+// model nobody can tell, and the agent looks by itself when it needs to.
+type Matters struct{ Model Model }
+
+const (
+	// surelyNew is how likely it has to be: a clock or an advert is on every screen.
+	surelyNew = .6
+	inTheWay  = "in the way"
+	isOver    = "finished"
+)
+
+// Is tells it by what they asked for, and by the window as it was and as it is, in words.
+func (m Matters) Is(ctx context.Context, asked, was, is string) bool {
+	if m.Model == nil {
+		return false
+	}
+	if c, comes := m.Model.(comes); comes && !c.There() {
+		return false
+	}
+	ctx, done := context.WithTimeout(ctx, placeIn)
+	defer done()
+	likely, err := m.Model.Ask(ctx, Facts{{"the assistant is doing", asked}, {"the screen was", was}, {"the screen is now", is}}, Question{
+		Text: "Something changed on the screen by itself. What is it for the assistant?",
+		Answers: Facts{
+			{inTheWay, "it stops the work or asks something first: an error, a warning, a question with buttons, a sign-in, something that did not work"},
+			{isOver, "what was started is done: complete, successful, finished, passed, ready"},
+			{"nothing", "it changes nothing for the work: a clock, a counter or a percentage that goes on, an advert, saved, seen, somebody else, news"},
+		},
+	})
+	return err == nil && likely[inTheWay]+likely[isOver] >= surelyNew
+}

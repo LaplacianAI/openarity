@@ -51,8 +51,10 @@ type Words struct {
 	With  string `json:"with,omitempty"`
 	// Notice is that no person says them: this computer tells BotID something. They
 	// answer nothing that it asked, and give up nothing that it waits for.
-	Notice   bool      `json:"notice,omitempty"`
-	Computer *Computer `json:"computer,omitempty"`
+	Notice bool `json:"notice,omitempty"`
+	// OnlyAtWork is that it is for a run at work alone: nobody begins one for it.
+	OnlyAtWork bool      `json:"only_at_work,omitempty"`
+	Computer   *Computer `json:"computer,omitempty"`
 }
 
 // Say says something to the team's agents, and gives what comes of it until

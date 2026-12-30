@@ -96,7 +96,10 @@ type Session struct {
 	homes Homes // or none
 	alone alone // what was opened last with no agent
 	past  Past  // or none
-	times func(what string, took time.Duration)
+	// stepped is when an agent did something here last, and stirred when one was told of something
+	// new (Stirs).
+	stepped, stirred time.Time
+	times            func(what string, took time.Duration)
 
 	hearing sync.Mutex // one event is heard at a time
 
@@ -173,6 +176,7 @@ type words struct {
 	saw    *act.Worker // and who took its picture, if one did
 	ready  *Ready      // the window read as they began to say it, or none
 	opened string      // what of theirs this computer opened for it, as they call it
+	stir   *Stir       // that something is new on the screen, where this computer says that
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
@@ -206,8 +210,10 @@ func (s *Session) Heard(ctx context.Context, text string, aloud bool, with ...*R
 	case understand.Stop:
 		return quick, s.Stop(ctx)
 	case understand.Back:
+		defer s.steps()
 		return quick, act.Back(ctx, s.on)
 	case understand.Down, understand.Up:
+		defer s.steps()
 		return quick, act.Scroll(ctx, s.on, quick == understand.Up)
 	case understand.Mute, understand.Wait:
 	}
@@ -344,6 +350,7 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 	s.took("a place to open", began)
 	began = time.Now()
 	window, picture := s.shows(ctx, w)
+	out.OnlyAtWork = w.stir != nil
 	s.took("its window goes along", began)
 	if s.allowed() {
 		window = s.openedAlone(w) + window
@@ -645,8 +652,13 @@ func (s *Session) hear(ctx context.Context, e agents.Event, w *words, did *doing
 	s.hearing.Lock()
 	defer s.hearing.Unlock()
 	if s.takes(ctx, e, w, did) {
-		if is, custom := e.Event.(stream.Custom); custom && e.Own && is.Name == agents.Delivered && w != nil && !w.ours {
-			s.who.Reaches(w.runs, w.said)
+		if is, custom := e.Event.(stream.Custom); custom && e.Own && is.Name == agents.Delivered && w != nil {
+			if w.stir != nil {
+				return // that nobody was at work any more by then is no news for them
+			}
+			if !w.ours {
+				s.who.Reaches(w.runs, w.said)
+			}
 		}
 		s.who.Hears(e)
 	}
@@ -740,6 +752,7 @@ func (s *Session) hearsOf(run string, now early) {
 func (s *Session) begin(run, agent string, from words) *job {
 	j := &job{s: s, run: run, agent: agent, app: from.app}
 	j.begins(&from)
+	j.wishes(&from)
 	j.first(func(context.Context) { j.learns() })
 	s.jobs[run] = j
 	return j
@@ -853,12 +866,14 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		switch t := mine[run]; {
 		case t.Answers:
 			j.first(func(ctx context.Context) { j.answered(ctx, w) })
+		case t.Steered && w.stir != nil: // nothing waits for it to be read
 		case t.Steered && w.ours: // they said nothing, and are asked what they are asked
 			j.first(func(ctx context.Context) { j.hears(ctx, w, message) })
 		case t.Steered:
 			j.interrupt(func(ctx context.Context) { j.hears(ctx, w, message) })
 		case t.RunID != "":
 			j.app = w.app
+			j.wishes(w)
 			j.news = slices.Insert(j.news, 0, func(context.Context) { j.begins(w) }) // whatever else is known by now came after it
 		case unclear && !w.ours: // it may be for this one
 			j.interrupt(func(context.Context) { j.fails(theySpoke) })
@@ -866,6 +881,9 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 			again := whose[j.agent]
 			j.first(func(context.Context) { j.passed(w, again) })
 		}
+	}
+	if w.stir != nil && w.stir.Told != nil && len(w.runs) > 0 {
+		did.goes(func() error { w.stir.Told(); return nil })
 	}
 	s.settles(ctx, did)
 }

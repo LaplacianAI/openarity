@@ -522,9 +522,11 @@ type person struct {
 	lost  []string
 	// untold is what no agent was told of, that was not done.
 	untold []string
-	does   func(Step) // as each begins and is over, if set
-	sees   []string   // the apps they let agents see
-	aloud  []string   // the runs that have something they said aloud, and "not r1" those that they typed to
+	// reached is how often they heard whom something reached.
+	reached int
+	does    func(Step) // as each begins and is over, if set
+	sees    []string   // the apps they let agents see
+	aloud   []string   // the runs that have something they said aloud, and "not r1" those that they typed to
 }
 
 func (p *person) Reaches(runs []string, said time.Time) {
@@ -615,6 +617,8 @@ func (p *person) Hears(e agents.Event) {
 	case stream.Custom:
 		if !e.Own {
 			p.heard = append(p.heard, is.Name)
+		} else if is.Name == agents.Delivered {
+			p.reached++
 		}
 	case stream.RunFinished:
 		p.heard = append(p.heard, e.RunID+" "+string(is.Status))

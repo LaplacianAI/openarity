@@ -120,6 +120,45 @@ func TestTheModelItself(t *testing.T) {
 	}
 }
 
+// What is new on the screen, and whether it matters for what an agent does: as TestTheModelItself.
+func TestTheModelOnWhatIsNew(t *testing.T) {
+	engine, model := os.Getenv("DEVICE_TEST_ENGINE"), os.Getenv("DEVICE_TEST_MODEL")
+	if engine == "" || model == "" {
+		t.Skip("DEVICE_TEST_ENGINE and DEVICE_TEST_MODEL are not set")
+	}
+	self, _ := os.Executable()
+	m := &patient{Model: &Model{Engine: Start(t.Context(), []string{self, "guard"}, serves(engine, model), "/health")}}
+	client(t, m.Engine)
+	f, err := os.Open("../understand/testdata/stirs.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	told, forNothing := 0, 0
+	for lines := bufio.NewScanner(f); lines.Scan(); {
+		var r struct {
+			Asked, Was, Now string
+			Matters         bool
+		}
+		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		switch is := (understand.Matters{Model: m}).Is(t.Context(), r.Asked, r.Was, r.Now); {
+		case is && r.Matters:
+			told++
+		case is:
+			forNothing++
+		}
+		if likely, err := json.Marshal(m.likely); err == nil && os.Getenv("DEVICE_TEST_TELLS") != "" {
+			t.Logf("TOLD %q %s", r.Now, likely)
+		}
+	}
+	t.Logf("%d of 22 are told, and %d of 18 for nothing, %s each", told, forNothing, (m.took / time.Duration(max(1, m.asked))).Round(time.Millisecond))
+	if told < 18 || forNothing > 3 {
+		t.Errorf("%d of 22 are told, and %d of 18 for nothing; it was 20 and 1", told, forNothing)
+	}
+}
+
 // patient is a model that is waited for: how long it takes is told by itself.
 type patient struct {
 	*Model

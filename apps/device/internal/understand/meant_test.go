@@ -82,3 +82,39 @@ func TestWhatTurnsItRound(t *testing.T) {
 		}
 	}
 }
+
+// Whether something new on the screen matters, as it was measured: 40 changes, and what qev-0.8b
+// said to each. An agent that is told of a clock is held up for nothing.
+func TestWhatMattersOnTheScreen(t *testing.T) {
+	t.Parallel()
+	told, forNothing, all := 0, 0, 0
+	for _, r := range rows[struct {
+		Asked, Was, Now string
+		Matters         bool
+		Likely          map[string]float64
+	}](t, "stirs.jsonl") {
+		all++
+		m := &says{likely: r.Likely}
+		is := Matters{m}.Is(t.Context(), r.Asked, r.Was, r.Now)
+		for _, a := range m.q.Answers {
+			if _, said := r.Likely[a.Name]; !said {
+				t.Fatalf("it is not written down what the model says of %q (TestTheModelOnWhatIsNew)", a.Name)
+			}
+		}
+		switch {
+		case is && r.Matters:
+			told++
+		case is:
+			forNothing++
+		}
+	}
+	if all != 40 || told < 20 || forNothing > 1 {
+		t.Errorf("%d of %d are told, and %d for nothing; it was 20 of 40, and 1", told, all, forNothing)
+	}
+	sure := map[string]float64{inTheWay: 1}
+	for name, m := range map[string]Model{"none": nil, "one that fails": &says{likely: sure, err: errors.New("away")}, "one that is not there": &says{likely: sure, away: true}} {
+		if (Matters{m}).Is(t.Context(), "a", "b", "c") {
+			t.Errorf("with %s it matters", name)
+		}
+	}
+}

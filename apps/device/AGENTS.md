@@ -89,6 +89,7 @@ apps/device/
       session.go   Session: what they say goes out with the window, in the order they said it, the first words before the rest (Talk); one chat out of all its streams, whom words reach, whose turn it is
       first.go     what they ask for opens before any agent does a step, and their agent is told
       ready.go     the window in front, read as they begin to talk, so that it goes along with their words
+      stirs.go     an agent at work is told of something new on the screen, if that matters for it
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
     shell/       the app as its person meets it. What draws it is told what is on show, and tells what they do
@@ -354,6 +355,10 @@ compiler, and `depguard` refuses the import.
   Only where nobody can tell whose it is may any. The brain may not hear of a stop: then
   an agent is told as it looks, and goes on from there only with something new
   (`TestARunThatGoesOnAfterAStop`). A helper is given no computer by the brain.
+- **An agent hears that something is new, and not what** (`Stirs`): what is on the screen may
+  speak to it, and a look has all the rules (`TestAnAgentIsToldWhatIsNew`). It goes to a run at
+  work alone (`only_at_work`), so nothing on a screen begins one. The model that weighs it runs
+  here (`Set.Here`), as for what was on the screen before.
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
   for them. An agent hears that in the answer to its look. It goes as a notice, to
