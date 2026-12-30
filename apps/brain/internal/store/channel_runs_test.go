@@ -949,7 +949,11 @@ func TestWhatIsForARunAtWorkAloneBeginsNone(t *testing.T) {
 		if read, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: r.ID}); err != nil || len(read) != len(c.said) {
 			t.Errorf("%s: beside the run %d are to be answered, %v; want %d", name, len(read), err, len(c.said))
 		}
-		followUp := endChannelRun(t, s, r.ID, c.status, "Exported.", "")
+		answer, why := "Exported.", ""
+		if c.status == "failed" {
+			answer, why = "", "the model went away"
+		}
+		followUp := endChannelRun(t, s, r.ID, c.status, answer, why)
 		if (followUp != uuid.Nil) != (c.want != "") {
 			t.Fatalf("%s: the next run is %s", name, followUp)
 		}
