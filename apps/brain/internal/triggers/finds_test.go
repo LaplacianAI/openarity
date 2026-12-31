@@ -172,7 +172,8 @@ func TestAWatcherOnADeviceRestsBetweenRuns(t *testing.T) {
 	if got, err := d.finds(t, v.ID, "k2"); err != nil || got.Run == uuid.Nil {
 		t.Errorf("once it is free: %+v, %v", got, err)
 	}
-	if got := d.checks(t, v.ID); !slices.Equal(got, []string{"silent", "held", "changed"}) {
+	// What was held led to nothing and is found again, so it is not in the history.
+	if got := d.checks(t, v.ID); !slices.Equal(got, []string{"silent", "changed"}) {
 		t.Errorf("recorded %q", got)
 	}
 }
