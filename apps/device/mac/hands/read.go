@@ -76,24 +76,25 @@ func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 // idle behind others, so its first answer may come too late: asked again, it is
 // awake.
 func (h *Hands) window(ctx context.Context, app act.App) (r *reading, err error) {
-	for range 2 {
+	for try := range 2 {
+		known := false
 		if r, err = look(ctx, func() *reading {
 			within, was := windowIn, h.slow[app.PID]
-			known := !was.IsZero() && time.Since(was) < againIn
+			known = !was.IsZero() && time.Since(was) < againIn
 			if known {
 				within = min(within, glancesIn)
 			}
 			r := newReading(C.ax_window(C.int(app.PID), C.double(within.Seconds())))
 			if stuck := errors.Is(r.whole(), errStuck); !stuck {
 				delete(h.slow, app.PID)
-			} else if !known && r.of.n > 0 {
+			} else if !known && (try > 0 || r.of.n >= awake) {
 				h.slow[app.PID] = time.Now()
 			}
 			return r
 		}); err != nil {
 			return nil, err
 		}
-		if err = r.whole(); !errors.Is(err, errStuck) || r.of.n >= awake {
+		if err = r.whole(); !errors.Is(err, errStuck) || r.of.n >= awake || known {
 			break
 		}
 	}

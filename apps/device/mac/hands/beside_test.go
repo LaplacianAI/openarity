@@ -217,7 +217,6 @@ func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
 	holds := ""
 	p := program(func() []screen.Item {
 		out := []screen.Item{thing(0, screen.Field, "Ask", holds)}
-		out[0].Focused = true
 		for i := range 1500 {
 			out = append(out, thing(0, screen.Button, fmt.Sprintf("Button %d", i), ""))
 		}
@@ -225,7 +224,13 @@ func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
 	})
 	p.Write = func(_ screen.Item, s string) { holds = s }
 	on := show(t, p)
-	item(t, on, p.App, "Ask")
+	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Ask"), 0, "hello"); err != nil { // which puts the cursor there
+		t.Fatal(err)
+	}
+	soon(t, "the cursor is there", func() bool {
+		v, _ := on.Read(t.Context(), p.App)
+		return slices.ContainsFunc(v, func(t screen.Item) bool { return t.Focused && t.Label() == "Ask" })
+	})
 	defer hands.WindowIn(5 * time.Millisecond)()
 	v, err := on.Read(t.Context(), p.App)
 	if err != nil || v.Title() != "A window" || !act.Bare(v) {
@@ -318,8 +323,8 @@ func TestAnAppThatHangs(t *testing.T) {
 	const hangs = 8 * time.Second
 	on.Hang(hangs)
 	began := time.Now()
-	if _, err := on.Read(t.Context(), p.App); err == nil {
-		t.Error("it was read while it hangs")
+	if v, err := on.Read(t.Context(), p.App); err == nil && (len(v) != 1 || v.Title() != "A window") { // that alone macOS knows
+		t.Errorf("it was read while it hangs:\n%s", v.List().Text)
 	}
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("that was known after %s", took)
