@@ -214,9 +214,10 @@ type takerScope struct {
 // never changes the answer, as Handover says. A custom channel
 // is left out: what it is sent is mostly an automation's, which wants one
 // finished answer, so its agents hand over only when they name one
-// themselves.
+// themselves. A run with no agent, the built-in orchestrator's, hands to none
+// (refusal).
 func (h *HandoverDecider) takersOf(ctx context.Context, c db.HandoverContextRow) (takerScope, error) {
-	if !c.TopLevel {
+	if !c.TopLevel || c.AgentID == nil {
 		return takerScope{}, nil
 	}
 	if ok, err := handsOver(ctx, h.store, c); err != nil || !ok {

@@ -45,7 +45,9 @@ func newReads(names ...string) *reads {
 
 func (r *reads) HandoverContext(context.Context, db.HandoverContextParams) (db.HandoverContextRow, error) {
 	provider, conversation, channel := "slack", "C1:1.1", uuid.New()
+	asking := uuid.New()
 	c := db.HandoverContextRow{
+		AgentID:     &asking,
 		SessionKind: string(gateway.SessionThread), Conversation: &conversation, Provider: &provider,
 		ChannelID: &channel, Handovers: true, TopLevel: true,
 	}
@@ -169,6 +171,7 @@ func TestARunThatHandsNothingOverAsksNothing(t *testing.T) {
 		"a chain that is spent":   func(c *db.HandoverContextRow) { inChain(c); c.ChainBudget = 50 },
 		"hand-overs off":          func(c *db.HandoverContextRow) { c.Handovers = false },
 		"a direct chat":           func(c *db.HandoverContextRow) { c.SessionKind = string(gateway.SessionDirect) },
+		"the orchestrator":        func(c *db.HandoverContextRow) { c.AgentID = nil },
 		"no channel":              func(c *db.HandoverContextRow) { c.ChannelID = nil },
 	} {
 		r := newReads("a")
