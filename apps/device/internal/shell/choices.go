@@ -43,6 +43,8 @@ type choices struct {
 	Before Way       `json:"before,omitempty"`
 	// Keeps is how many minutes of the screen are kept, or none before they chose.
 	Keeps *int `json:"keeps,omitempty"`
+	// Moments is that agents are told what came and went between two looks.
+	Moments bool `json:"moments,omitempty"`
 }
 
 type choice struct {

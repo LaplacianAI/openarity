@@ -318,6 +318,9 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 	if s.o.Reel != nil && s.o.Which != nil {
 		on.Remembers(past{s})
 	}
+	if s.o.Reel != nil {
+		on.Hears(moments{s})
+	}
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
 		s.now.Lost, s.s, s.team, s.called = false, on, ctx, nil
@@ -459,6 +462,9 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 		s.asksBy(d.Text, d.Yes)
 	case DoKeeps:
 		go s.keepsFor(d.Text)
+	case DoMoments:
+		s.kept(s.choices.setMoments(d.Yes))
+		s.change(func() { s.now.Hour = s.hourNow() })
 	case DoTold:
 		go s.putsAway()
 	case DoForgets:

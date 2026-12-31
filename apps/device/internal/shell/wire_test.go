@@ -66,7 +66,7 @@ var all = Shows{
 	},
 	Kept: "Hello", Apps: []App{{Name: "Mail", May: true, Since: "2026-12-24", Sees: true, Seen: true}},
 	Asks:  Asks{Way: WayFull, Until: 1798536000000},
-	Hour:  &Hour{Minutes: 60},
+	Hour:  &Hour{Minutes: 60, Moments: true},
 	Homes: []Home{{ID: "2", Is: "Acme, in Chrome", Said: []string{"open my tasks", "what is due today"}}},
 	Aim:   &Aim{ID: 9, X: 412, Y: 300, ToX: 690, ToY: 360}, Waits: &Waits{Who: "Max", App: "Blender"},
 }
@@ -135,6 +135,7 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoAsks, Text: "full", Yes: true},
 		{Do: DoKeeps, Text: "60"},
 		{Do: DoForgets},
+		{Do: DoMoments, Yes: true},
 		{Do: DoPictures},
 		{Do: DoHear, Yes: true},
 		{Do: DoHear},

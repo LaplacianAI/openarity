@@ -537,8 +537,13 @@ public struct Asks: Decodable, Equatable, Sendable {
 /// Hour is how many minutes of what was on the screen are kept, on this Mac alone.
 public struct Hour: Decodable, Equatable, Sendable {
 	public var minutes: Int
+	/// Agents are told what came and went between two looks.
+	public var moments: Bool
 
-	public init(minutes: Int) { self.minutes = minutes }
+	public init(minutes: Int, moments: Bool = false) {
+		self.minutes = minutes
+		self.moments = moments
+	}
 
 	/// So much, in words.
 	static func says(_ minutes: Int) -> String {
@@ -552,7 +557,7 @@ public struct Hour: Decodable, Equatable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, moments, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
 
 	public var `do`: Deed
 	public var text: String?

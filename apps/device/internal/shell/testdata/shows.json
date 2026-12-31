@@ -337,7 +337,8 @@
     "until": 1798536000000
   },
   "hour": {
-    "minutes": 60
+    "minutes": 60,
+    "moments": true
   },
   "aim": {
     "id": 9,
