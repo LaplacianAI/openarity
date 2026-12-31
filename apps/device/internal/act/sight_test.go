@@ -387,6 +387,7 @@ func TestWhatAClickBySightAsks(t *testing.T) {
 		"it is dragged where it is deleted": {`drag 200,200 600,400 "onto the trash"`, &judge{}, nil, []string{"Drag it “onto the trash” in Blender?"}, 0},
 		"it is dragged from what deletes":   {`drag 600,400 200,200 "onto the ball"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 340, Y: 230, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 1},  // and its end is looked at too
 		"a button is at the end":            {`drag 200,200 400,300 500,300 "a line"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 290, Y: 180, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 1}, // and its start is looked at too
+		"a dot is on a button":              {`drag 200,200 210,210 / 600,400 "a brow and an eye"`, &judge{}, []screen.Item{{Kind: screen.Button, Name: "Delete all", X: 340, Y: 230, W: 20, H: 20, Enabled: true}}, []string{"Drag it “Delete all” in Blender?"}, 1},
 		"nobody knows what is on the way":   {`drag 200,200 210,200 220,220 "a line"`, nil, nil, []string{"Drag it “a line” in Blender?"}, 0},
 		"it is harmless along there":        {`drag 200,210 210,220 / 215,230 220,240 "two lines"`, &judge{}, nil, nil, 1}, // one look tells for all that is near
 		"a menu loses nothing":              {`right click 200,200 "Publish"`, &judge{risky: true}, nil, nil, 0},
