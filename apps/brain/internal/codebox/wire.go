@@ -85,9 +85,20 @@ func encode(m message) ([]byte, error) {
 	return b.Bytes(), nil // Encode ends it with the newline
 }
 
-// newScanner reads lines up to maxMessage.
+// newScanner reads whole lines up to maxMessage.
 func newScanner(r io.Reader) *bufio.Scanner {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxMessage+1)
+	sc.Split(wholeLines)
 	return sc
+}
+
+// wholeLines is bufio.ScanLines without a last line that no newline ends:
+// what a peer was writing as it died is no message, and does not break the
+// wire.
+func wholeLines(data []byte, atEOF bool) (int, []byte, error) {
+	if atEOF && bytes.IndexByte(data, '\n') < 0 {
+		return len(data), nil, nil
+	}
+	return bufio.ScanLines(data, atEOF)
 }
