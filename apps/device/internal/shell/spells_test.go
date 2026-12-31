@@ -31,7 +31,7 @@ func TestANameIsWrittenAsTheyWriteIt(t *testing.T) {
 		want []string // that their agents hear
 		at   int
 	}{
-		"all at once":        {[]string{"ask Minakshi whether the build is green |2000"}, []string{"ask Meenakshi whether the build is green"}, 4},
+		"all at once":        {[]string{"ask Minakshi about the build |2000"}, []string{"ask Meenakshi about the build"}, 4},
 		"the first words go": {[]string{"open Minakshi |300", "today |2000"}, []string{"open Meenakshi…", "…today"}, 5},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -99,9 +99,9 @@ func TestNamesAreLeftAsHeard(t *testing.T) {
 	a.does(Does{Do: DoKnow, Text: "Meenakshi", Yes: true})
 	a.does(Does{Do: DoSpell})
 	a.until("it is switched off", func(now Shows) bool { return !now.Models.Spells })
-	m.says("ask Minakshi whether the build is green |2000")
+	m.says("ask Minakshi about the build |2000")
 	s.until(t, "it goes out", func() bool { return len(s.said) == 1 })
-	if got, want := s.heard()[0], "ask Minakshi whether the build is green"; got != want {
+	if got, want := s.heard()[0], "ask Minakshi about the build"; got != want {
 		t.Errorf("they hear %q, want %q", got, want)
 	}
 	if !loadChoices(folder).asHeard() {
@@ -118,9 +118,9 @@ func TestANameInTheWindowInFrontStays(t *testing.T) {
 	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
 	a.does(Does{Do: DoKnow, Text: "Preeya Nair", Yes: true})
 	a.until("agents may use Mail", func(now Shows) bool { return len(now.Apps) == 1 && now.Apps[0].May })
-	m.says("ask Priya Nair whether friday works |2000")
+	m.says("ask Priya Nair about friday |2000")
 	s.until(t, "it goes out", func() bool { return len(s.said) == 1 })
-	if got, want := s.heard()[0], "ask Priya Nair whether friday works"; got != want {
+	if got, want := s.heard()[0], "ask Priya Nair about friday"; got != want {
 		t.Errorf("they hear %q, want %q", got, want)
 	}
 }
