@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -43,6 +44,11 @@ func TestMain(m *testing.M) {
 				engine(os.Args[4], "late")
 			}
 			engine(os.Args[4], "ready")
+		case "--model": // as audio.cpp's server is started (reads)
+			if !strings.HasPrefix(os.Args[4], "unix:") {
+				os.Exit(3)
+			}
+			engine(strings.TrimPrefix(os.Args[4], "unix:"), "ready")
 		case "app":
 			e := start(context.Background(), "ready")
 			_, err := e.Client(context.Background())
@@ -99,6 +105,59 @@ func engine(socket, how string) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
+	})
+	var speaks sync.Mutex
+	http.HandleFunc("/v1/audio/speech", func(w http.ResponseWriter, r *http.Request) { // as audio.cpp's server is asked
+		var is map[string]string
+		if json.NewDecoder(r.Body).Decode(&is) != nil || is["model"] != "pocket_tts" || is["response_format"] != "pcm" || is["stream_format"] != "audio" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if b, err := os.ReadFile(is["voice_ref"]); err != nil || string(b) != "abc" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// It makes one at a time, and whoever comes meanwhile waits for long. Not behind "late": who
+		// asked for it has left, and this server may hear of that only after it is asked again.
+		if is["input"] != "late" {
+			if !speaks.TryLock() {
+				time.Sleep(2 * time.Second)
+				return
+			}
+			defer speaks.Unlock()
+		}
+		if _, err := os.Stat(is["voice_ref"] + ".mute"); err == nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		switch is["input"] {
+		case "stalls":
+			_, _ = io.WriteString(w, "abcd")
+			_ = http.NewResponseController(w).Flush()
+			select {
+			case <-time.After(5 * time.Second):
+			case <-r.Context().Done():
+			}
+		case "broken":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, "what went wrong")
+		case "nothing":
+		case "late":
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
+			_, _ = io.WriteString(w, "too late")
+		default:
+			for _, piece := range []string{"abc", "d", "efgh"} { // a sample may come in two parts
+				_, _ = io.WriteString(w, piece)
+				_ = http.NewResponseController(w).Flush()
+				time.Sleep(20 * time.Millisecond)
+			}
+			if is["input"] == "half" {
+				panic(http.ErrAbortHandler)
+			}
+		}
 	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(1) })
 	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)

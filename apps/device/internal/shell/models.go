@@ -12,9 +12,11 @@ import (
 
 // Model is one that comes to this computer once, and runs here from then on.
 type Model struct {
-	Job  providers.Job
-	Name string // "Whisper small"
-	Size int64  // in bytes
+	Job providers.Job
+	// Name is "Whisper small", or none where only one that they got themselves is run: the job is done
+	// without it, as by the voices of the system.
+	Name string
+	Size int64 // in bytes
 	// Run has it come, and runs it, until ctx ends. It tells how many bytes of how many are
 	// there, and why it waits, if it does. An error is why it does not come.
 	Run func(ctx context.Context, told func(at, of int64, waits error)) error

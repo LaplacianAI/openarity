@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,7 +38,8 @@ func (l *late) There() bool { return l.there.Load() }
 // shelf stands in for Hugging Face and for the disk.
 type shelf struct {
 	finds map[string]local.Found
-	ear   *late // what a model of theirs hears with
+	ear   *late            // what a model of theirs hears with
+	voice providers.Voices // and what it speaks with
 
 	mu   sync.Mutex
 	log  []string
@@ -132,7 +134,11 @@ func (s *shelf) Runs(ctx context.Context, _ providers.Job, f hub.File) (own prov
 		s.runs--
 		s.mu.Unlock()
 	}()
-	return providers.Own{Ear: s.ear, Model: small{yes: .9}}, ended
+	own = providers.Own{Model: small{yes: .9}, Voice: s.voice}
+	if s.ear != nil {
+		own.Ear = s.ear
+	}
+	return own, ended
 }
 
 func (s *shelf) running() int {
@@ -458,4 +464,64 @@ func TestATryOfTheirs(t *testing.T) {
 	if l.running() != 0 {
 		t.Error("a second one is started")
 	}
+}
+
+// another is a voice that is not the system's.
+type another struct{ there *atomic.Bool }
+
+func (a another) There() bool { return a.there.Load() }
+
+func (another) For(string) string { return "Pocket TTS" }
+
+func (another) Say(_ context.Context, words, _ string) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) { yield([]byte("the model: "+words), nil) }
+}
+
+// A voice of theirs is got, tried and chosen as an ear is. It stands beside the voices of the system,
+// and nothing has to come for these.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAVoiceOfTheirs(t *testing.T) {
+	pocket := hub.File{Repo: "a/pocket", Name: "pocket.gguf", Size: 127_867_968, Sum: strings.Repeat("d", 64)}
+	var there atomic.Bool
+	system := &aloud{} // and the loudspeaker of both
+	l := &shelf{voice: another{&there}}
+	a := starts(t, newTeam(t, func(*run) {}), func(o *Options) {
+		reads(&mic{}, system, "")(o)
+		o.Shelf, o.Others = l, []Other{{providers.Says, "Pocket TTS, Indian English", pocket, "cc-by-4.0"}}
+		o.Models = append(o.Models, Model{Job: providers.Says, Run: func(ctx context.Context, _ func(int64, int64, error)) error { <-ctx.Done(); return nil }})
+	})
+	names := func(now Shows) (all []string) {
+		if now.Models != nil && now.Models.Says != nil {
+			for _, w := range now.Models.Says.Who {
+				if w.Here {
+					all = append(all, w.Name)
+				}
+			}
+		}
+		return all
+	}
+	a.until("both are there", func(now Shows) bool {
+		return slices.Equal(names(now), []string{"Pocket TTS, Indian English", "Voices of macOS"}) && now.Models.Says.Who[0].Gets
+	})
+	a.does(Does{Do: DoGet, For: "says", Text: pocket.ID()})
+	a.until("it is there", func(now Shows) bool { return !now.Models.Says.Who[0].Gets && !now.Models.Says.Who[0].Comes })
+	a.does(Does{Do: DoTry, For: "says", By: "here", Text: pocket.ID(), Yes: true})
+	a.until("it starts", went(WentOn))
+	time.Sleep(100 * time.Millisecond)
+	if got := system.words(); len(got) != 0 {
+		t.Errorf("before its model is there they hear %q", got)
+	}
+	there.Store(true)
+	a.until("it speaks", went(WentWell))
+	if got := system.words(); len(got) != 1 || !strings.HasPrefix(got[0], "the model: ") {
+		t.Errorf("they hear %q", got)
+	}
+	for began := time.Now(); l.running() != 0; time.Sleep(time.Millisecond) {
+		if time.Since(began) > 5*time.Second {
+			t.Fatal("its engine runs on after the try")
+		}
+	}
+	a.does(Does{Do: DoPick, For: "says", By: "here", Text: pocket.ID()})
+	a.until("it reads out", func(now Shows) bool { return now.Models.Says.Model == pocket.ID() })
 }

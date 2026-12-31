@@ -726,6 +726,11 @@ import Testing
 		#expect(Names.has(all, "Dr. aruvi") && !Names.has(all, "Meena") && !Names.has(all, "Meenakshi") && !Names.has(all, nil) && !Names.has([], "Aruvi"))
 	}
 
+	@Test func whosePageItIs() {
+		let all = [Who(id: "here", name: "Pocket TTS", says: "129 MB", here: true, of: "a/b.gguf"), Who(id: "here", name: "Voices of macOS", says: "Rishi", here: true), Self.sarvam]
+		#expect(One.of(all, "here")?.name == "Voices of macOS" && One.of(all, "sarvam") == Self.sarvam && One.of(all, "none") == nil)
+	}
+
 	@Test func whatOpensOne() {
 		#expect(!Draft().opens(Self.sarvam) && Draft(key: "k").opens(Self.sarvam))
 		#expect(!Draft().opens(Self.cloudflare) && Draft(place: "a1").opens(Self.cloudflare)) // its key is kept

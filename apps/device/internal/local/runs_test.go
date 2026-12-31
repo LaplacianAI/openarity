@@ -26,6 +26,7 @@ func TestWhatRuns(t *testing.T) {
 		want []string
 		why  string
 	}{
+		"a voice":                    {providers.Says, hub.Repo{Decides: "nimble", Files: holds("qev-0.8b-Q8_0.gguf")}, nil, "on the list already"},
 		"Whisper files":              {providers.Hears, hub.Repo{Files: holds("ggml-base-encoder.mlmodelc.zip", "ggml-small-q8_0.bin", "in/ggml-large.bin", "ggml-silero-v6.2.0.bin", "for-tests-ggml-base.bin")}, []string{"in/ggml-large.bin", "ggml-small-q8_0.bin"}, ""},
 		"PyTorch":                    {providers.Hears, hub.Repo{Files: holds("pytorch_model.bin")}, nil, "PyTorch"},
 		"nothing of it":              {providers.Hears, hub.Repo{Files: holds("model.onnx", "ggml-silero-v6.2.0.bin")}, nil, "no GGUF file that hears"},

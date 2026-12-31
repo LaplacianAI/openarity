@@ -220,3 +220,28 @@ func TestAVoiceIsChosen(t *testing.T) {
 		}
 	}
 }
+
+// both is a voice by a model, and that of the system beside it.
+type both struct {
+	*speaker
+	system Voices
+}
+
+func (b both) Plain() Voices { return b.system }
+
+// At a try they hear whom they try, and in a language that one speaks.
+func TestWhoIsTried(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Own{Voice: both{&speaker{name: "model", speaks: "en"}, &speaker{name: "system", speaks: "en hi"}}}, keys.Of)
+		for model, want := range map[string]string{"": "system", "a/b/c.gguf": "model"} {
+			one, _ := s.Once(Chosen{Says: Choice{By: Here, Model: model}}, s.Own())
+			if got, _, err := heard(t, one.Voice(), "en-IN"); got != want || err != nil {
+				t.Errorf("with the model %q they hear %q, %v", model, got, err)
+			}
+			if hi, ta := one.CanSay("hi-IN"), one.CanSay("ta-IN"); hi != (model == "") || ta {
+				t.Errorf("with the model %q it can say Hindi: %v, Tamil: %v", model, hi, ta)
+			}
+		}
+	})
+}

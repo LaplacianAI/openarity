@@ -175,7 +175,8 @@ func (s *Shelf) Runs(ctx context.Context, job providers.Job, f hub.File) (own pr
 		return own, ended
 	}
 	var run func(context.Context, hub.File, func(at int64, waits error)) error
-	if job == providers.Hears {
+	switch job {
+	case providers.Hears:
 		e := &Ears{}
 		if listened(f) {
 			e.Listener = &Listener{Kept: by}
@@ -183,7 +184,10 @@ func (s *Shelf) Runs(ctx context.Context, job providers.Job, f hub.File) (own pr
 			e.Whisper = &Whisper{Kept: by}
 		}
 		own.Ear, run = e, e.Run
-	} else {
+	case providers.Says:
+		m := &Mouth{Kept: by} // alone, so that nobody steps in
+		own.Voice, run = m, m.Run
+	case providers.Decides:
 		m := &Small{Kept: by}
 		own.Model, run = m, m.Run
 	}
