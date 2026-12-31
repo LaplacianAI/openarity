@@ -997,6 +997,137 @@ func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
 	}
 }
 
+// The wheel may bring up a window of its own. It is not turned over that as well: nobody has seen it.
+func TestTheWheelStopsAtANewWindow(t *testing.T) {
+	t.Parallel()
+	for name, other := range map[string]bool{"a window of the same app": false, "another app": true} {
+		synctest.Test(t, func(t *testing.T) {
+			wheels := 0
+			mail := pretend.NewMail()
+			d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+			d.Shapes, d.Scroll = nil, func(bool) {}
+			d.on = pretend.New(&d.Program, &mail.Program)
+			mouse := d.Mouse
+			d.Mouse = func(m act.Mouse) {
+				if m.Do != askeys.Scroll {
+					mouse(m)
+					return
+				}
+				if wheels++; other {
+					go d.on.Switch(&mail.Program)
+				} else {
+					d.Window++
+				}
+			}
+			d.w = act.New(d.on, d.sam, &judge{}, d.App, "scroll down")
+			if _, err := d.w.Look(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			d.does(t, `click 100,500 "the list"`)
+			d.does(t, "scroll down")
+			if wheels != 1 {
+				t.Errorf("%s: the wheel was turned %d times", name, wheels)
+			}
+		})
+	}
+}
+
+// Many pages scroll in a part of their own, or in a box over them, and stand still where the window is scrolled. The
+// wheel is turned there then, as a hand does: where the last step was done, and else in the middle.
+func TestAPartThatScrollsOnItsOwn(t *testing.T) {
+	t.Parallel()
+	type at = func(m act.Mouse) bool
+	left, right, any := func(m act.Mouse) bool { return m.X < 150 }, func(m act.Mouse) bool { return m.X > 150 }, func(act.Mouse) bool { return true }
+	middle := func(k screen.Kind, turns bool) []screen.Item {
+		return []screen.Item{{Kind: k, Name: "How many", X: 200, Y: 150, W: 100, H: 80, Enabled: true, Turns: turns}}
+	}
+	const list = `click 100,500 "the list"`
+	for name, c := range map[string]struct {
+		before string        // the step before it
+		where  at            // where the wheel moves something, nil for nowhere
+		itself bool          // whether the window scrolls by itself, though no name tells of it
+		items  []screen.Item // what stands in the middle
+		unseen bool          // whether they let nobody see the app
+		under  bool          // whether another window lies over it
+		alive  bool          // whether a sign turns that something loads
+		theirs bool          // whether they are at the mouse by then
+		behind bool          // whether another app is in front
+		wheels int
+		told   string
+	}{
+		"where it works":              {before: list, where: left, wheels: 1, told: "Scrolled"},
+		"in the middle":               {before: list, where: right, wheels: 2, told: "Scrolled"},
+		"with no step before it":      {where: any, wheels: 1, told: "Scrolled"},
+		"the window itself":           {where: any, itself: true, told: "Scrolled"},
+		"nowhere":                     {before: list, wheels: 2, told: "Scrolled, and it goes no further"},
+		"not where a slider was":      {before: `drag 100,500 160,500 "the slider"`, where: left, wheels: 1, told: "Scrolled, and it goes no further"},
+		"not over a number":           {where: any, items: middle(screen.Field, false), told: "Scrolled, and it goes no further"},
+		"not over a slider":           {where: any, items: middle(screen.Group, true), told: "Scrolled, and it goes no further"},
+		"over a text":                 {where: any, items: middle(screen.Document, false), wheels: 1, told: "Scrolled"},
+		"that nobody may see":         {where: any, unseen: true, told: "Scrolled, and it goes no further"},
+		"under another window":        {where: any, under: true, told: "Scrolled, and it goes no further"},
+		"while something loads":       {where: any, alive: true, wheels: 1, told: "Scrolled"},
+		"while it loads, and nowhere": {alive: true, wheels: 1, told: "Scrolled, and it goes no further"},
+		"as they use the mouse":       {where: any, theirs: true, told: "Scrolled, and it goes no further"},
+		"behind another app":          {where: any, behind: true, told: "Scrolled, and it goes no further"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			down, wheels := 0, 0
+			app := &drawn{Drawing: pretend.NewDrawing(), sam: &person{unseen: c.unseen}}
+			app.Shapes, app.Items = nil, c.items
+			if c.under {
+				app.Over = 99
+			}
+			look, mouse := app.Look, app.Mouse
+			app.Look = func() act.Picture {
+				p := look()
+				draw.Draw(p.Image, image.Rect(300, 20+40*down, 500, 50+40*down), image.Black, image.Point{}, draw.Src)
+				if c.alive {
+					turn := int(time.Now().UnixMilli() / 10 % 4)
+					draw.Draw(p.Image, image.Rect(700+10*turn, 500, 720+10*turn, 520), image.Black, image.Point{}, draw.Src)
+				}
+				return p
+			}
+			app.Mouse = func(m act.Mouse) {
+				if m.Do != askeys.Scroll {
+					mouse(m)
+					return
+				}
+				if wheels++; c.where != nil && c.where(m) {
+					down++
+				}
+			}
+			mail := pretend.NewMail()
+			app.on = pretend.New(&app.Program, &mail.Program)
+			app.Scroll = func(bool) {
+				if c.itself {
+					down++
+				}
+				if c.theirs {
+					go app.on.Touch()
+				}
+			}
+			app.w = act.New(app.on, app.sam, &judge{}, app.App, "scroll down")
+			if c.before != "" {
+				if _, err := app.w.Look(t.Context(), true); err != nil {
+					t.Fatal(err)
+				}
+				if got := app.does(t, c.before); got.Next != act.More {
+					t.Fatalf("%s: %q", name, got.Text)
+				}
+			}
+			if c.behind {
+				app.on.Switch(&mail.Program)
+			}
+			began := time.Now()
+			got := app.does(t, "scroll down")
+			if len(got.Done) != 1 || got.Done[0] != c.told || wheels != c.wheels || time.Since(began) > 10*time.Second {
+				t.Errorf("%s: it tells %q (%s) after %d turns of the wheel and %s, want %q after %d", name, got.Done, got.Text, wheels, time.Since(began), c.told, c.wheels)
+			}
+		})
+	}
+}
+
 // Black that turns blue is a change as any other: an agent that is told of none takes the colour again.
 func TestAChangeOfBlueAloneIsSeen(t *testing.T) {
 	t.Parallel()

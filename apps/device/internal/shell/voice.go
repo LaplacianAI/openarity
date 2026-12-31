@@ -425,9 +425,9 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		s.weighs(ctx, t.d)
 	case goes:
 		s.change(func() { s.saidOn(t.first, whole, t.mends) })
-		on := t.on
+		on, heard := t.on, heardAs(whole, t.mends) // t is of what they say next by the time that it is sent
 		if _, team, _ := s.session(); team != nil {
-			go func() { s.wentWrong(team, on.End(team, before+rest, whole, heardAs(whole, t.mends))) }()
+			go func() { s.wentWrong(team, on.End(team, before+rest, whole, heard)) }()
 		}
 	case quick == understand.Stop && t.on != nil:
 		s.stops(ctx) // before anybody goes on with the first words

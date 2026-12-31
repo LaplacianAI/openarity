@@ -266,9 +266,31 @@ func (w *Worker) scroll(ctx context.Context, up bool) error {
 	if err != nil {
 		return err
 	}
-	got, err := w.act(ctx, v, wait{most: scrollsIn}, func() error { return w.on.Scroll(ctx, w.app, up) })
+	began, most := time.Now(), scrollsIn
+	var before *Picture
+	var byItself alive
+	if w.on.Pictures() && w.who.Sees(w.app) {
+		first, err := w.picture(ctx)
+		if errors.Is(err, ErrNoLeave) {
+			w.who.NoPictures()
+		}
+		if err := pause(ctx, 10*lookEvery); err != nil { // a sign that turns is to be seen in another place
+			return err
+		}
+		if p, err2 := w.picture(ctx); err == nil && err2 == nil {
+			before, byItself, most = &p, lives(first, p), showsIn // it tells sooner than names, which a page may tell late or never
+		}
+	}
+	got, err := w.act(ctx, v, wait{most: most}, func() error { return w.on.Scroll(ctx, w.app, up) })
 	if err != nil {
 		return err
+	}
+	if !got.changed && got.then == nil && before != nil {
+		if w.otherThan(ctx, *before, byItself) {
+			got.changed = true
+		} else if got.changed, got.then, err = w.wheels(ctx, v, up, byItself, began); err != nil {
+			return err
+		}
 	}
 	if !got.changed && got.then == nil {
 		w.did("Scrolled, and it goes no further")
