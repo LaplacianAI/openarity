@@ -75,6 +75,10 @@ func (s *Shell) triesTheirs(ctx context.Context, t Try, f hub.File) {
 		s.tried(ctx, t)
 	case job == providers.Decides:
 		s.asksOnce(ctx, one, t)
+	case job == providers.Says:
+		if s.reads != nil {
+			s.speaksOnce(ctx, one, t, s.o.Who.Chosen().Speaks)
+		}
 	case s.o.Microphone != nil:
 		heard := make(chan struct{})
 		select {
@@ -144,9 +148,9 @@ var samples = map[string]string{
 
 // speaksOnce has one say something in a language that they speak, and it has a voice for.
 func (s *Shell) speaksOnce(ctx context.Context, by *providers.Set, t Try, speaks []string) {
-	in := "en-US"
+	in := "en-IN"
 	for _, l := range speaks {
-		if samples[speech.Base([]string{l})] != "" {
+		if samples[speech.Base([]string{l})] != "" && by.CanSay(l) {
 			in = l
 			break
 		}

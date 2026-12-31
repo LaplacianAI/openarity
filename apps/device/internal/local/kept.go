@@ -16,6 +16,7 @@ type Kept struct {
 	Folder string   // where models are kept
 	Engine string   // the program that runs it
 	Guard  []string // how this program is started as the guard of another (Guard)
+	By     []string // what else audio.cpp is told on this system, as what it computes with
 
 	by atomic.Pointer[Engine]
 }

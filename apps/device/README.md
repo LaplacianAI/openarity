@@ -55,10 +55,15 @@ under Settings, Models:
 | | On your Mac | In the cloud, with your key |
 | --- | --- | --- |
 | **Hearing** | Qwen3-ASR, Whisper, or one from Hugging Face | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together |
-| **Voice** | the voices of macOS | Sarvam AI, Deepgram, ElevenLabs, Groq, Together |
+| **Voice** | the voices of macOS, or an Indian English voice (129 MB) | Sarvam AI, Deepgram, ElevenLabs, Groq, Together |
 | **Small decisions** | qev, Kev, or one from Hugging Face | TypeSafe, Ollama, Cloudflare |
 
 Your own gateway, such as LiteLLM, works for all three. Your keys stay in the Keychain.
+
+**The Indian voice** is speaker p248 of the [VCTK corpus](https://doi.org/10.7488/ds/2645) by Yamagishi,
+Veaux and MacDonald (University of Edinburgh), spoken by [Pocket TTS](https://huggingface.co/kyutai/pocket-tts)
+of Kyutai. Both are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Kyutai cleaned the recording, and
+[audio.cpp](https://huggingface.co/audio-cpp/audio.cpp-gguf) made the model smaller.
 
 ## If something goes wrong
 
