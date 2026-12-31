@@ -121,6 +121,8 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
 
   // Without an agent nothing starts it, so what would is not offered, but the way to choose one.
   const runnable = Boolean(s.agent_id);
+  // One on a device is begun there alone.
+  const onDevice = s.target.kind === "device";
   const edit = () => setEditing(scheduleDraftOf(s));
   const actions = (
     <TriggerActions
@@ -137,7 +139,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
         ) : null
       }
       whileActive={
-        may.drive && runnable ? (
+        may.drive && runnable && !onDevice ? (
           <Button size="sm" variant="outline" loading={run.isPending} onClick={() => run.mutate()}>
             Run now
           </Button>
@@ -254,7 +256,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
               ) : null}
               {s.last_fired_at ? (
                 <KeyValue label="Last">
-                  {s.last_outcome ? `${fireSays(s.last_outcome, inChat).says}, ` : ""}
+                  {s.last_outcome ? `${fireSays(s.last_outcome, inChat, onDevice).says}, ` : ""}
                   <Time iso={s.last_fired_at} />
                 </KeyValue>
               ) : null}
@@ -301,7 +303,7 @@ function Fires({ teamId, s, inChat }: { teamId: string; s: Schedule; inChat: boo
         <>
           <ul className="divide-y divide-rule">
             {rows.map((f) => {
-              const o = fireSays(f.outcome, inChat);
+              const o = fireSays(f.outcome, inChat, s.target.kind === "device");
               const { here, there } = timeBoth(f.scheduled_for, s.timezone);
               return (
                 <li

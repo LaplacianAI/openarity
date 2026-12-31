@@ -600,6 +600,29 @@ describe("a schedule's page", () => {
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
   });
 
+  it("leaves one on a device to that device, and says so of a time that passed", async () => {
+    const fire = { scheduled_for: "2026-11-28T09:00:00Z", fired_at: "2026-11-29T09:00:00Z" };
+    page(
+      schedule({ target: { kind: "device", label: "Dana's laptop", device_id: "d1" } as never }),
+      ALL,
+      {
+        "GET /teams/{id}/schedules/{sid}/fires": {
+          body: {
+            items: [
+              { ...fire, outcome: "missed" },
+              { ...fire, scheduled_for: "2026-11-27T09:00:00Z", outcome: "skipped_person" },
+            ],
+          },
+        },
+      },
+    );
+    at("/ui/schedules/s1");
+    expect(await screen.findByText("Missed: its device was asleep or off")).toBeInTheDocument();
+    expect(screen.getByText("Skipped: not wanted that time")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run now" })).not.toBeInTheDocument();
+  });
+
   it("says the chat was busy in the list as on its page", async () => {
     brain({
       ...signedIn(ALL),
@@ -1318,6 +1341,22 @@ describe("the line over a schedule's own conversation", () => {
     brain({
       ...signedIn(MANAGER),
       "GET /teams/{id}/schedules/{sid}": { body: schedule({ created_by: "someone-else" }) },
+      "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+    });
+    strip({ schedule_id: "s1" });
+    await userEvent.click(await screen.findByRole("button", { name: "What to do with standup" }));
+    expect(await screen.findByRole("menuitem", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Run now" })).not.toBeInTheDocument();
+  });
+
+  it("offers Pause of one on a device, and not Run now, which only that device does", async () => {
+    brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/schedules/{sid}": {
+        body: schedule({
+          target: { kind: "device", label: "Dana's laptop", device_id: "d1" } as never,
+        }),
+      },
       "POST /teams/{id}/scheduled/news/seen": { status: 204 },
     });
     strip({ schedule_id: "s1" });

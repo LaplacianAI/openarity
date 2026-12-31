@@ -178,6 +178,10 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 		}
 		if at != nil {
 			row.Target, row.TargetLabel, row.DeviceID = at.target, at.label, at.device
+			// Held now, as a schedule's: it may have been signed out since it was found.
+			if err := deviceLinked(ctx, q, trigger{noun: "watcher", target: at.target, device: at.device}); err != nil {
+				return err
+			}
 		}
 		if _, err := q.CreateWatcher(ctx, row); err != nil {
 			return watcherNameTaken(err, name)

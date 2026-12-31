@@ -109,7 +109,7 @@ func TestADeviceSaysThatItIsTime(t *testing.T) {
 		if got.status != c.status || !strings.Contains(got.body, c.says) || (len(f.due) == 1) != c.asked {
 			t.Errorf("%s: %d %.120q, asked %d times; want %d saying %q", name, got.status, got.body, len(f.due), c.status, c.says)
 		}
-		if (got.header.Get("Retry-After") == "60") != (c.status == 503) {
+		if (got.header.Get("Retry-After") == "60") != (c.status == 503 || c.status == 409) {
 			t.Errorf("%s: it is told to say it again after %q", name, got.header.Get("Retry-After"))
 		}
 		if name == "it begins" && (f.due[0].Device != f.row.Device.ID || f.due[0].Team != f.row.Device.TeamID || f.due[0].Schedule != id ||

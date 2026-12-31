@@ -603,6 +603,35 @@ func (q *Queries) ExpireProposedSchedules(ctx context.Context, before time.Time)
 	return result.RowsAffected(), nil
 }
 
+const fireOfTime = `-- name: FireOfTime :one
+SELECT f.outcome, f.run_id, c.run_id AS caught_up
+FROM schedule_fires f
+LEFT JOIN schedule_fires c ON c.schedule_id = f.schedule_id AND c.fired_at = f.fired_at
+    AND c.scheduled_for > f.scheduled_for AND c.run_id IS NOT NULL
+WHERE f.schedule_id = $1::uuid AND f.scheduled_for = $2::timestamptz
+LIMIT 1
+`
+
+type FireOfTimeParams struct {
+	ScheduleID   uuid.UUID
+	ScheduledFor time.Time
+}
+
+type FireOfTimeRow struct {
+	Outcome  string
+	RunID    *uuid.UUID
+	CaughtUp *uuid.UUID
+}
+
+// What a time led to: its outcome and its run, or that of a later time which was
+// caught up with it, recorded in the same moment. No row: nothing yet.
+func (q *Queries) FireOfTime(ctx context.Context, arg FireOfTimeParams) (FireOfTimeRow, error) {
+	row := q.db.QueryRow(ctx, fireOfTime, arg.ScheduleID, arg.ScheduledFor)
+	var i FireOfTimeRow
+	err := row.Scan(&i.Outcome, &i.RunID, &i.CaughtUp)
+	return i, err
+}
+
 const getScheduleView = `-- name: GetScheduleView :one
 SELECT s.id, s.team_id, s.created_by, s.agent_id, s.hub, s.name, s.objective, s.kind, s.rule, s.anchor, s.timezone, s.status, s.paused_reason, s.deleted_at, s.next_fire_at, s.retry_at, s.last_fired_at, s.last_local, s.consecutive_failures, s.proposed_run, s.proposed_in, s.created_at, s.updated_at, s.target, s.target_label, s.proposed_at, s.pending, s.pending_run, s.pending_in, s.pending_at, s.yes_code, s.device_id, coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name,
        coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
@@ -1227,27 +1256,6 @@ func (q *Queries) RunFired(ctx context.Context, runID uuid.UUID) (bool, error) {
 	var fired bool
 	err := row.Scan(&fired)
 	return fired, err
-}
-
-const runOfTime = `-- name: RunOfTime :one
-SELECT run_id::uuid AS run_id FROM schedule_fires
-WHERE schedule_id = $1::uuid AND scheduled_for >= $2::timestamptz
-  AND run_id IS NOT NULL
-ORDER BY scheduled_for LIMIT 1
-`
-
-type RunOfTimeParams struct {
-	ScheduleID   uuid.UUID
-	ScheduledFor time.Time
-}
-
-// The run that a time led to: its own, or that of a later one it was caught up
-// with. No row: none did.
-func (q *Queries) RunOfTime(ctx context.Context, arg RunOfTimeParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, runOfTime, arg.ScheduleID, arg.ScheduledFor)
-	var run_id uuid.UUID
-	err := row.Scan(&run_id)
-	return run_id, err
 }
 
 const runTriggers = `-- name: RunTriggers :many

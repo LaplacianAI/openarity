@@ -150,6 +150,7 @@ func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, err error) {
 	case triggers.NotFound:
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case triggers.Conflict:
+		w.Header().Set("Retry-After", "60") // a list that says the same is asked about no sooner
 		http.Error(w, err.Error(), http.StatusConflict)
 	case triggers.Unavailable:
 		w.Header().Set("Retry-After", "60")

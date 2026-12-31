@@ -29,7 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useMediaQuery } from "@/lib/media";
-import { looksOnDevice, needsAgent, statusWord } from "@/lib/schedules";
+import { needsAgent, statusWord } from "@/lib/schedules";
 import { useMarkSeen, useTriggerRights, whoseOf } from "@/lib/trigger-actions";
 import { timeBoth } from "@/lib/when";
 
@@ -119,7 +119,8 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
     may.drive &&
     Boolean(x.agent_id) &&
     x.status === "active" &&
-    !(kind === "watcher" && "source" in x && (x.source === "webhook" || looksOnDevice(x)));
+    x.target.kind !== "device" &&
+    !(kind === "watcher" && "source" in x && x.source === "webhook");
 
   return (
     <div

@@ -40,7 +40,7 @@ export function pausedSays(
     case "found":
       return "Paused: it found what it was looking for. Resume it to have it look again.";
     case "device_gone":
-      return "Paused: the device it runs on was signed out. Delete it, and make another on one that is linked.";
+      return "Paused: the device it runs on was signed out. Delete it, and ask your agent for another on one that is linked.";
     default:
       return "Paused.";
   }
@@ -57,11 +57,12 @@ const FIRES: Record<string, Outcome> = {
   started: { look: "running", says: "Started" },
   late: { look: "waiting", says: "Started late" },
   catch_up: { look: "waiting", says: "Ran once for the times it missed" },
-  missed: { look: "missed", says: "Missed: the brain, or the device it runs on, was off" },
+  missed: { look: "missed", says: "Missed: the brain was down; one catch-up ran for it" },
   skipped_busy: { look: "skipped", says: "Skipped: its conversation was busy" },
   skipped_cap: { look: "skipped", says: "Skipped: the team's runs an hour were used" },
   skipped_maker: { look: "skipped", says: "Skipped: its maker may not run it now" },
   skipped_target: { look: "skipped", says: "Skipped: it had no agent to run it" },
+  skipped_person: { look: "skipped", says: "Skipped: not wanted that time" },
   silent: { look: "succeeded", says: "Ran, with nothing to say" },
   answered: { look: "answered", says: "Answered" },
   failed: { look: "failed", says: "Failed" },
@@ -86,14 +87,20 @@ const CHECKS: Record<string, Outcome> = {
  * one asks its conversation (useInChat); a list says no more than this.
  */
 export function answersInChat(t: Pick<ScheduleTarget, "kind">): boolean {
-  return t.kind === "chat" || t.kind === "direct";
+  return t.kind === "chat" || t.kind === "direct" || t.kind === "device";
 }
 
 const CHAT_BUSY: Outcome = { look: "skipped", says: "Skipped: the chat stayed busy" };
 
-/** `inChat` is whether its runs are in a chat, which is then what was busy. */
-export function fireSays(outcome: string, inChat = false): Outcome {
+const DEVICE_OFF: Outcome = { look: "missed", says: "Missed: its device was asleep or off" };
+
+/**
+ * `inChat` is whether its runs are in a chat, which is then what was busy, and `onDevice` whether
+ * a device begins it, which is then what was off.
+ */
+export function fireSays(outcome: string, inChat = false, onDevice = false): Outcome {
   if (inChat && outcome === "skipped_busy") return CHAT_BUSY;
+  if (onDevice && outcome === "missed") return DEVICE_OFF;
   return FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };
 }
 

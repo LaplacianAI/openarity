@@ -1622,7 +1622,7 @@ const watcherLooksAgain = `-- name: WatcherLooksAgain :execrows
 WITH there AS (
     SELECT d.id FROM devices d
     WHERE d.id = (SELECT w.device_id FROM watchers w WHERE w.id = $1) AND d.key_hash IS NOT NULL
-    FOR KEY SHARE
+    FOR SHARE
 )
 UPDATE watchers SET status = 'active', paused_reason = NULL, updated_at = now()
 WHERE watchers.id = $1 AND status = 'paused' AND paused_reason = 'found'

@@ -30,9 +30,16 @@ LANGUAGE sql STABLE AS $$
 $$;
 -- +goose StatementEnd
 
--- A device signed out, whoever does it, says no more when it is time. A fire
--- takes the device before its schedule (HoldLinkedDevice), so this waits for
--- none that waits for it.
+-- A time that its person did not want, which they said on the device.
+ALTER TABLE schedule_fires DROP CONSTRAINT schedule_fires_outcome_known;
+ALTER TABLE schedule_fires ADD CONSTRAINT schedule_fires_outcome_known CHECK (outcome IN (
+    'started', 'late', 'catch_up', 'missed', 'skipped_busy', 'skipped_cap', 'skipped_maker',
+    'skipped_target', 'skipped_person', 'silent', 'answered', 'failed', 'cancelled')) NOT VALID;
+
+-- A device signed out, whoever does it, says no more when it is time. What makes
+-- a schedule active, or begins one, holds the device first (HoldLinkedDevice), so
+-- this waits for it and then sees it. What holds a schedule first holds one that
+-- is not active, which this passes by.
 -- +goose StatementBegin
 CREATE FUNCTION devices_pause_schedules() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -72,6 +79,11 @@ SET target = 'own', target_label = '', device_id = NULL,
     status = CASE WHEN status = 'active' THEN 'paused' ELSE status END,
     next_fire_at = NULL, retry_at = NULL
 WHERE target = 'device';
+UPDATE schedule_fires SET outcome = 'missed' WHERE outcome = 'skipped_person';
+ALTER TABLE schedule_fires DROP CONSTRAINT schedule_fires_outcome_known;
+ALTER TABLE schedule_fires ADD CONSTRAINT schedule_fires_outcome_known CHECK (outcome IN (
+    'started', 'late', 'catch_up', 'missed', 'skipped_busy', 'skipped_cap', 'skipped_maker',
+    'skipped_target', 'silent', 'answered', 'failed', 'cancelled')) NOT VALID;
 ALTER TABLE schedules DROP CONSTRAINT schedules_paused_reason_known;
 ALTER TABLE schedules ADD CONSTRAINT schedules_paused_reason_known CHECK (paused_reason IN
     ('by_person', 'failing', 'maker_cannot_run', 'maker_gone', 'no_agent')) NOT VALID;

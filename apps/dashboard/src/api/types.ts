@@ -1998,6 +1998,7 @@ export type ScheduleFireOutcome =
   | "skipped_cap"
   | "skipped_maker"
   | "skipped_target"
+  | "skipped_person"
   | "silent"
   | "answered"
   | "failed"

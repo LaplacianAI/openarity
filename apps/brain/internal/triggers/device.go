@@ -62,7 +62,7 @@ type Begun struct {
 }
 
 // ItIsTime begins the run of a schedule on the device that says so. The same
-// time said again, after a lost connection, is answered with the run it led to.
+// time said again, after a lost connection, is answered with what it led to.
 // One that its agent, or its maker, is not free for yet is refused as Unavailable:
 // the device says it again, until it lapses.
 func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
@@ -87,15 +87,8 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 			return refuse(NotFound, "no such schedule on this device")
 		}
 		if row.Status != Active || !row.NextFireAt.Equal(c.For) {
-			run, err := q.RunOfTime(ctx, db.RunOfTimeParams{ScheduleID: row.ID, ScheduledFor: c.For})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return refuse(Conflict, "this schedule is not due at that time; read the list again")
-			}
-			if err != nil {
-				return fmt.Errorf("read what that time led to: %w", err)
-			}
-			out = Begun{Run: run, Outcome: string(when.Started)}
-			return nil
+			out, err = ledTo(ctx, q, row.ID, c.For)
+			return err
 		}
 		now := s.now()
 		if early := c.For.Sub(now); early > clockSkew {
@@ -105,8 +98,12 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 		}
 		out = Begun{Outcome: string(when.Missed)}
 		if _, err := advance(ctx, q, s.logger, row, now, func(row *db.Schedule, _ when.Rule, slot when.Slot) (started, error) {
-			if c.Skip {
-				return lapse(ctx, q, row, slot, now)
+			switch {
+			case c.Skip:
+				out.Outcome = skippedPerson
+				return passes(ctx, q, row, slot, now, skippedPerson)
+			case now.Sub(slot.ScheduledFor) > lapsesAfter: // the clock here did not come to it yet
+				return passes(ctx, q, row, slot, now, string(when.Missed))
 			}
 			row.LastFiredAt = &now
 			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: c.For.Add(lapsesAfter)})
@@ -164,15 +161,37 @@ func (s *Service) SwitchOnDevice(ctx context.Context, team, user, device, schedu
 	return err
 }
 
-// lapse records the time of a schedule that its device did not begin.
-func lapse(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time) (started, error) {
+// ledTo is what a time led to that a schedule is past already.
+func ledTo(ctx context.Context, q *db.Queries, schedule uuid.UUID, at time.Time) (Begun, error) {
+	is, err := q.FireOfTime(ctx, db.FireOfTimeParams{ScheduleID: schedule, ScheduledFor: at})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Begun{}, refuse(Conflict, "this schedule is not due at that time; read the list again")
+	case err != nil:
+		return Begun{}, fmt.Errorf("read what that time led to: %w", err)
+	case is.RunID != nil: // which may be over by now
+		return Begun{Run: *is.RunID, Outcome: string(when.Started)}, nil
+	case is.CaughtUp != nil:
+		return Begun{Run: *is.CaughtUp, Outcome: string(when.CatchUp)}, nil
+	}
+	return Begun{Outcome: is.Outcome}, nil
+}
+
+// passes records a time of a schedule that its device did not begin, and why.
+func passes(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time, outcome string) (started, error) {
 	if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
-		ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: slot.ScheduledFor, FiredAt: now, Outcome: string(when.Missed),
+		ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: slot.ScheduledFor, FiredAt: now, Outcome: outcome,
 	}); err != nil {
 		return started{}, fmt.Errorf("record a time its device let pass: %w", err)
 	}
-	st := started{outcome: string(when.Missed)}
-	if row.DeviceID == nil { // its row is gone, and nothing will ever begin it
+	st, linked := started{outcome: outcome}, false
+	if row.DeviceID != nil {
+		var err error
+		if linked, err = q.DeviceIsLinked(ctx, *row.DeviceID); err != nil {
+			return started{}, fmt.Errorf("check the device of a time that passed: %w", err)
+		}
+	}
+	if !linked { // signed out, or its row is gone: nothing will ever begin it
 		st.pause = DeviceGone
 	}
 	return st, nil

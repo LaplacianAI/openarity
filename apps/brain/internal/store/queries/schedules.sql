@@ -177,13 +177,15 @@ VALUES (sqlc.arg('schedule_id'), sqlc.arg('team_id'), sqlc.arg('scheduled_for'),
         sqlc.arg('outcome'), sqlc.narg('run_id'))
 ON CONFLICT (schedule_id, scheduled_for) DO NOTHING;
 
--- The run that a time led to: its own, or that of a later one it was caught up
--- with. No row: none did.
--- name: RunOfTime :one
-SELECT run_id::uuid AS run_id FROM schedule_fires
-WHERE schedule_id = sqlc.arg('schedule_id')::uuid AND scheduled_for >= sqlc.arg('scheduled_for')::timestamptz
-  AND run_id IS NOT NULL
-ORDER BY scheduled_for LIMIT 1;
+-- What a time led to: its outcome and its run, or that of a later time which was
+-- caught up with it, recorded in the same moment. No row: nothing yet.
+-- name: FireOfTime :one
+SELECT f.outcome, f.run_id, c.run_id AS caught_up
+FROM schedule_fires f
+LEFT JOIN schedule_fires c ON c.schedule_id = f.schedule_id AND c.fired_at = f.fired_at
+    AND c.scheduled_for > f.scheduled_for AND c.run_id IS NOT NULL
+WHERE f.schedule_id = sqlc.arg('schedule_id')::uuid AND f.scheduled_for = sqlc.arg('scheduled_for')::timestamptz
+LIMIT 1;
 
 -- What is done on a device: the active ones, which it begins when it is time, the
 -- next first, and then those that are paused, which have no next time.
