@@ -349,9 +349,6 @@ type Talk struct {
 func (s *Session) Begin(first string, with ...With) (*Talk, func(context.Context) error) {
 	w := (&words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), echo: s.echoes(first)}).along(with)
 	s.lifts(w, nil)
-	s.mu.Lock()
-	s.halves[w.key] = true
-	s.mu.Unlock()
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
 
@@ -362,6 +359,13 @@ func (t *Talk) End(ctx context.Context, rest, whole string, with ...With) error 
 	t.s.lifts(w, nil)
 	t.Over()
 	return t.s.goesOut(ctx, w)
+}
+
+// GoesOn is that they still talk: whoever works on the first words looks again only once that is over.
+func (t *Talk) GoesOn() {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.s.halves[t.first.key] = true
 }
 
 // Over is that they are done, and nothing more goes out than the first words, or that the rest is on

@@ -354,6 +354,7 @@ func (t *talk) starts(said string, mends []understand.Mend) {
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
 	mends = standing(t.first, mends)
 	t.on, sends = on.Begin(t.first, t.d.ready, heardAs(t.first, mends))
+	t.on.GoesOn()
 	s.change(func() { s.begins(t.first, true, mends...); t.taken = s.taken })
 	go func(rest <-chan bool) {
 		err := sends(team)

@@ -235,6 +235,33 @@ func TestItBeginsWhileTheyTalk(t *testing.T) {
 	}
 }
 
+// What they say in one go is weighed, and goes out whole. Whoever works on it has each look at once: nobody
+// is waited for.
+//
+//nolint:paralleltest // the key store is the process's
+func TestALookOnAWholeSentenceIsAnsweredAtOnce(t *testing.T) {
+	for _, weighed := range []bool{true, false} {
+		s := newTeam(t, func(r *run) {
+			_ = r.sees()
+			_ = r.sees()
+			r.writes("1", "It is painted.")
+		})
+		a := starts(t, s, func(o *Options) {
+			if weighed {
+				o.Meant = func(context.Context, string, bool) bool { return true }
+			}
+		})
+		a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+		began := time.Now()
+		a.hearing("draw myself| in", "draw myself in the paint shop/")
+		a.until("it is answered", says("It is painted."))
+		if took := time.Since(began); took > 6*time.Second { // the second look waits for something new
+			t.Errorf("weighed %v: after %s", weighed, took)
+		}
+		equal(t, "they hear", s.heard(), []string{"draw myself in the paint shop"})
+	}
+}
+
 // They paused after it, and that was all. Whoever began on it and looks is not kept waiting for more.
 //
 //nolint:paralleltest // the key store is the process's

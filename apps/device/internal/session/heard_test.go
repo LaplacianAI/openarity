@@ -330,6 +330,7 @@ func TestALookWaitsUntilTheyAreDone(t *testing.T) {
 		took time.Duration
 		said int
 	}{
+		"it was all they said": {nil, 0, 1},
 		"they go on": {func(t *testing.T, _ *Session, talk *Talk) {
 			t.Helper()
 			if err := talk.End(t.Context(), "…in the other tab", "Paint this photo in the other tab"); err != nil {
@@ -355,6 +356,11 @@ func TestALookWaitsUntilTheyAreDone(t *testing.T) {
 			s := New(b, mac, pretend.New(&d.Program), &person{sees: []string{"Blender"}}, calm{}, m)
 			s.Allow(true)
 			talk, sends := s.Begin("Paint this photo…")
+			if c.ends == nil {
+				c.ends = func(*testing.T, *Session, *Talk) {}
+			} else {
+				talk.GoesOn()
+			}
 			wait := later(4*time.Second, func() { c.ends(t, s, talk) })
 			if err := sends(t.Context()); err != nil {
 				t.Fatal(err)
