@@ -17,7 +17,10 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
-var errUnder = errors.New("something else lies on top of it")
+var (
+	errUnder = errors.New("something else lies on top of it")
+	errTurns = errors.New("the wheel may change what stands in the middle of that window, so it was not turned")
+)
 
 // Press does by its name what a click on an item does.
 func (h *Hands) Press(ctx context.Context, app act.App, it screen.Item) error {
@@ -131,10 +134,12 @@ func orClick(app act.App, it screen.Item, el C.AXUIElementRef, err error, times 
 	return nil
 }
 
-// Scroll moves by a page the largest part of the window that scrolls.
 // Scrolls is as act.Computer says.
 func (h *Hands) Scrolls(ctx context.Context, app act.App) (bool, error) {
 	r, err := h.window(ctx, app)
+	if errors.Is(err, errStuck) { // nobody can tell what comes up as it goes down
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -157,9 +162,11 @@ func (r *reading) scrolls(v screen.View) (at int, area bool) {
 	return max(0, v.First(screen.Page)), false
 }
 
+// Scroll moves by a page the largest part of the window that scrolls. Where not all of a window was read, the
+// wheel is turned only over what is asked of there and then: it may be a slider.
 func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
 	r, err := h.window(ctx, app)
-	if err != nil {
+	if err != nil && (!errors.Is(err, errStuck) || r.of.n == 0) {
 		return err
 	}
 	v := r.view()
@@ -173,7 +180,11 @@ func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
 		if !up {
 			by = -by
 		}
-		C.ax_wheel(C.int(app.PID), C.double(it.X+it.W/2), C.double(it.Y+it.H/2), C.int(by))
+		x, y := C.double(it.X+it.W/2), C.double(it.Y+it.H/2)
+		if r.of.cut != 0 && C.ax_turns(C.int(app.PID), x, y) != 0 {
+			return errTurns
+		}
+		C.ax_wheel(C.int(app.PID), x, y, C.int(by))
 		return nil
 	})
 }

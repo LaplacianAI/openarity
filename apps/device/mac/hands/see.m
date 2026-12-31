@@ -34,6 +34,17 @@ static CGWindowID front(int pid, uintptr_t wanted, CGRect *where, bool *bars) {
 	return ids[at];
 }
 
+char *see_title(int pid, CGRect *at) {
+	@autoreleasepool {
+		bool bars = false;
+		CGWindowID is = front(pid, 0, at, &bars);
+		if (!is) return NULL;
+		NSArray *one = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, is));
+		NSString *title = [one.firstObject objectForKey:(id)kCGWindowName];
+		return title.length ? strdup(title.UTF8String) : NULL;
+	}
+}
+
 // What only shows something, as our own ring, lets the mouse through, and is passed over by macOS.
 uint32_t see_whose(CGPoint at) {
 	@autoreleasepool {

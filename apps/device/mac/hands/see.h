@@ -23,6 +23,7 @@ enum { see_no_leave = -1, see_no_window = -2, see_too_late = -3 };
 // for macOS, for so many seconds at most, and is no call for the first thread.
 see_picture see_window(int pid, double seconds, uintptr_t wanted); // which of them seePick knows by that
 int see_allowed(void);
+char *see_title(int pid, CGRect *at); // of that window, or NULL where macOS tells none without leave
 uint32_t see_whose(CGPoint at); // the window that a click there is for, or 0
 void see_ask(void);
 

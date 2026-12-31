@@ -59,7 +59,10 @@ func seePick(all *C.CGRect, n C.int, wanted C.uintptr_t) C.int {
 	for i, r := range unsafe.Slice(all, int(n)) {
 		frames[i] = frame{float64(r.origin.x), float64(r.origin.y), float64(r.size.width), float64(r.size.height)}
 	}
-	of, _ := cgo.Handle(wanted).Value().(func(act.Picture) bool)
+	var of func(act.Picture) bool
+	if wanted != 0 {
+		of, _ = cgo.Handle(wanted).Value().(func(act.Picture) bool)
+	}
 	return C.int(pick(frames, of))
 }
 
@@ -90,10 +93,11 @@ func (f frame) goesOn(below frame) bool {
 		below.y >= f.y && f.y+f.h >= below.y-2 && below.y+below.h > f.y+f.h
 }
 
-// Bare is whether an app's window tells nothing. What it does tell goes no further.
+// Bare is whether an app's window tells nothing. What it does tell goes no further. One that is only slow has
+// names, and may tell them the next time.
 func (h *Hands) Bare(ctx context.Context, app act.App) (bool, error) {
 	v, err := h.Read(ctx, app)
-	return act.Bare(v), err
+	return act.Bare(v) && !v.Cut(), err
 }
 
 // See is the front window of an app, taken alone: what lies on it is not in the picture, nor what is

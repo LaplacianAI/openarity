@@ -506,6 +506,16 @@ func TestAPlaceOfNoPicture(t *testing.T) {
 	}
 }
 
+// cut is that a program's window has more in it than can be read in time.
+func cut(p *pretend.Program) {
+	all := p.Draw
+	p.Draw = func() []screen.Item {
+		items := all()
+		items[0].Cut = true
+		return items
+	}
+}
+
 // Where no menu says what a key does the agent does, and the rules judge that. In a window with
 // names nobody takes its word for it.
 func TestAKeyInADrawing(t *testing.T) {
@@ -515,6 +525,7 @@ func TestAKeyInADrawing(t *testing.T) {
 		items []screen.Item
 		asked []string
 	}{
+		"not all of it was read":          {`key "g" "zoom in"`, nil, []string{"Press g to “zoom in” in Blender?"}},
 		"harmless":                        {`key "g" "zoom in"`, nil, nil},
 		"nobody knows":                    {`key "g" "move it"`, nil, nil},
 		"it deletes":                      {`key "x" "delete it"`, nil, []string{"Press x to “delete it” in Blender?"}},
@@ -522,10 +533,15 @@ func TestAKeyInADrawing(t *testing.T) {
 		"return, and so on":               {`key "return" "cancel"`, nil, []string{"Press return to “cancel” in Blender?"}},
 		"a shortcut":                      {`key "shift+x" "zoom in"`, nil, []string{"Press shift+x to “zoom in” in Blender?"}},
 		"it does not say":                 {`key "g"`, nil, []string{"Press g in Blender?"}},
+		"where the cursor is in a field":  {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Document, Name: "Notes", X: 60, Y: 60, W: 90, H: 90, Enabled: true, Focused: true}}, []string{"Press g in Blender?"}},
 		"it has names":                    {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Button, Name: "a"}, {Kind: screen.Button, Name: "b"}, {Kind: screen.Button, Name: "c"}}, []string{"Press g in Blender?"}},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			d := drawing(t, &judge{}, func(d *drawn) { d.Items = c.items })
+			d := drawing(t, &judge{}, func(d *drawn) {
+				if d.Items = c.items; name == "not all of it was read" {
+					cut(&d.Program)
+				}
+			})
 			got := d.does(t, c.line)
 			if equal(t, name, d.sam.asked, c.asked); len(d.on.Did()) != 1 || got.Next == act.Failed {
 				t.Errorf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, d.on.Did())
@@ -1052,6 +1068,7 @@ func TestAPartThatScrollsOnItsOwn(t *testing.T) {
 		alive  bool          // whether a sign turns that something loads
 		theirs bool          // whether they are at the mouse by then
 		behind bool          // whether another app is in front
+		cut    bool          // whether not all of its names were read
 		wheels int
 		told   string
 	}{
@@ -1066,6 +1083,7 @@ func TestAPartThatScrollsOnItsOwn(t *testing.T) {
 		"over a text":                 {where: any, items: middle(screen.Document, false), wheels: 1, told: "Scrolled"},
 		"that nobody may see":         {where: any, unseen: true, told: "Scrolled, and it goes no further"},
 		"under another window":        {where: any, under: true, told: "Scrolled, and it goes no further"},
+		"of which not all was read":   {before: list, where: any, cut: true, told: "Scrolled, and nothing moved that can be seen"},
 		"while something loads":       {where: any, alive: true, wheels: 1, told: "Scrolled"},
 		"while it loads, and nowhere": {alive: true, wheels: 1, told: "Scrolled, and it goes no further"},
 		"as they use the mouse":       {where: any, theirs: true, told: "Scrolled, and it goes no further"},
@@ -1077,6 +1095,9 @@ func TestAPartThatScrollsOnItsOwn(t *testing.T) {
 			app.Shapes, app.Items = nil, c.items
 			if c.under {
 				app.Over = 99
+			}
+			if c.cut {
+				cut(&app.Program)
 			}
 			look, mouse := app.Look, app.Mouse
 			app.Look = func() act.Picture {

@@ -193,7 +193,8 @@ var sameEverywhere = []steps.Keys{
 //
 // Where a window tells nothing, and no menu says what keys do, the agent does. Its words are shown in
 // the question. They free a letter alone from it, as a drawing has one for each tool: what a letter
-// does there can be undone. A key such as delete, or a shortcut, they never free.
+// does there can be undone. A key such as delete, or a shortcut, they never free, nor any key where the window
+// has names that were not read in time: a page may send with a letter.
 func (w *Worker) keys(ctx context.Context, s, why string) error {
 	k, ok := steps.ParseKeys(s)
 	if !ok {
@@ -218,9 +219,9 @@ func (w *Worker) keys(ctx context.Context, s, why string) error {
 		return w.enter(ctx, v[at], k)
 	}
 	d, r := deed{keys: k, what: "Pressed " + k.String()}, pressingKeys(k, "", w.allSaid())
-	if why != "" && r != free && Bare(v) && w.who.Sees(w.app) {
+	if why != "" && r != free && Bare(v) && w.cursor(v) < 0 && w.who.Sees(w.app) { // in a field a letter is one
 		d.why, d.what = why, d.what+", "+quote(why)
-		if k.Mods == 0 && utf8.RuneCountInString(k.Key) == 1 && !w.asks(ctx, pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()), why) {
+		if !v.Cut() && k.Mods == 0 && utf8.RuneCountInString(k.Key) == 1 && !w.asks(ctx, pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()), why) {
 			r = free
 		}
 	}
@@ -293,6 +294,10 @@ func (w *Worker) scroll(ctx context.Context, up bool) error {
 		}
 	}
 	if !got.changed && got.then == nil {
+		if v.Cut() {
+			w.did("Scrolled, and nothing moved that can be seen")
+			return nil
+		}
 		w.did("Scrolled, and it goes no further")
 		return nil
 	}

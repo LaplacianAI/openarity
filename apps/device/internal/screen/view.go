@@ -79,6 +79,8 @@ type Item struct {
 	State State
 
 	Enabled, Focused bool
+	// Cut is said of a window: that not all of it was read, and nobody knows what is missing.
+	Cut bool
 	// Turns is that the wheel of the mouse changes what it holds, as of a slider.
 	Turns bool
 
@@ -198,6 +200,9 @@ func (v View) Title() string {
 	}
 	return v[0].Name
 }
+
+// Cut is whether there is more in the window than was read.
+func (v View) Cut() bool { return len(v) > 0 && v[0].Cut }
 
 // Mark differs between two views when what they show does. Where the cursor is
 // makes no difference: it moves before what is typed there arrives.
