@@ -16,7 +16,8 @@
 // A key pressed in the app's frame never reaches the dashboard, so an Escape
 // the app did not use is told to it, to leave full screen. Used means: the
 // app called preventDefault (as it should), or the browser spends the key on a
-// modal dialog, a popover, a filled search field or an IME composition. Not
+// dialog, a popover, a filled search field or an IME composition. It is heard
+// as it reaches the app's window, so stopPropagation does not hide it. Not
 // heard: frames nested in the app, or the app's page before it loads. Not
 // seen: a popover or dialog in a closed shadow root, or in an open one that
 // does not hold the focus.
@@ -39,9 +40,13 @@
     const path = e.composedPath();
     const t = path[0];
     if (t.localName === "input" && t.type === "search" && t.value !== "" && !t.readOnly && !t.disabled) return true;
+    // A browser without closedby closes every modal dialog and no other one.
+    const dialogs = "closedBy" in HTMLDialogElement.prototype
+      ? 'dialog:modal:not([closedby="none" i]), dialog[open][closedby="any" i], dialog[open][closedby="closerequest" i]'
+      : "dialog:modal";
     // The document, and each open shadow root around the target.
     return path.some((root) => (root.nodeType === 9 || root.nodeType === 11) &&
-      (all(root, 'dialog:modal:not([closedby="none" i])').length > 0 ||
+      (all(root, dialogs).length > 0 ||
         all(root, ":popover-open").some((p) => p.popover !== "manual")));
   };
   const escape = (e) => {
@@ -64,7 +69,7 @@
           // Each document the frame loads has a window of its own to listen on.
           app.addEventListener("load", () => {
             try {
-              app.contentWindow.addEventListener("keydown", escape);
+              app.contentWindow.addEventListener("keydown", escape, true);
             } catch {} // A page from another origin cannot be listened to.
           });
           document.body.appendChild(app);
