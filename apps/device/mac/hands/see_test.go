@@ -258,18 +258,30 @@ func TestWhichWindowIsSeen(t *testing.T) {
 }
 
 // A field has what it suggests open in a window of its own, over the one that was read. That one is seen,
-// and the front one still where the window is not among them, for act to refuse.
+// and the front one still where the window is not among them, for act to refuse. What lies over the window and
+// begins a little lower looks like the page under its bars: the window itself comes before it.
 func TestTheWindowThatWasReadIsSeen(t *testing.T) {
 	t.Parallel()
-	suggests, page := [4]float64{120, 90, 900, 320}, [4]float64{0, 41, 1440, 859}
+	suggests, over, page := [4]float64{120, 90, 900, 320}, [4]float64{0, 100, 1440, 800}, [4]float64{0, 41, 1440, 859}
 	of := func(want [4]float64) func(act.Picture) bool {
-		return func(p act.Picture) bool { return [4]float64{p.X, p.Y, p.W, p.H} == want && p.Bars }
+		return func(p act.Picture) bool {
+			low := p.Y - want[1]
+			return p.X == want[0] && p.W == want[2] && p.Y+p.H == want[1]+want[3] && (low == 0 || p.Bars && low > 0 && low <= act.BarsMost)
+		}
 	}
 	for name, c := range map[string]struct {
 		of   func(act.Picture) bool
+		all  [][4]float64
 		want int
-	}{"the page was read": {of(page), 1}, "what it suggests was": {of(suggests), 0}, "another one was": {of([4]float64{1, 2, 3, 4}), 0}, "nobody says": {nil, 0}} {
-		if got := hands.Pick(c.of, suggests, page, page); got != c.want {
+	}{
+		"the page was read":         {of(page), [][4]float64{suggests, page, page}, 1},
+		"with a sheet over it":      {of(page), [][4]float64{over, page}, 1},
+		"the page under its bars":   {of([4]float64{0, 0, 1440, 900}), [][4]float64{suggests, over}, 1},
+		"what it suggests was read": {of(suggests), [][4]float64{suggests, page, page}, 0},
+		"another one was":           {of([4]float64{1, 2, 3, 4}), [][4]float64{suggests, page, page}, 0},
+		"nobody says":               {nil, [][4]float64{suggests, page, page}, 0},
+	} {
+		if got := hands.Pick(c.of, c.all...); got != c.want {
 			t.Errorf("%s: it is number %d, want %d", name, got, c.want)
 		}
 	}

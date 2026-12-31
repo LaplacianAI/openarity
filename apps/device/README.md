@@ -43,8 +43,9 @@ it is yours again.
 
 - Your voice becomes text on your Mac. No sound is kept, and none leaves unless you choose a cloud
   model.
-- The text of the window in front goes to your team's agent, only for apps you allowed. A picture goes along
-  where you let agents see the app, with password boxes painted over. Auto and Full access don't ask first.
+- The text of the window in front goes to your team's agent, only for apps you allowed, or in Auto and Full
+  access every app you haven't refused. A picture goes along where you let agents see the app, with password
+  boxes painted over. Auto and Full access don't ask first.
 - To answer “what was that a minute ago?”, it remembers the last 10 minutes of your screen: on your
   Mac only, locked, and gone when you quit. You can make it an hour, or switch it off.
 

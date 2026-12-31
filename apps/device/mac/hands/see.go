@@ -71,8 +71,11 @@ type frame struct{ x, y, w, h float64 }
 // one with the page. Where of is given and true of one, it is that: a field may have what it suggests open
 // over its window.
 func pick(all []frame, of func(act.Picture) bool) int {
-	if of != nil {
-		if at := slices.IndexFunc(all, func(f frame) bool { return of(act.Picture{X: f.x, Y: f.y, W: f.w, H: f.h, Bars: true}) }); at >= 0 {
+	for _, bars := range []bool{false, true} { // exactly that one first: one that lies over it may begin as low as one under bars
+		if of == nil {
+			break
+		}
+		if at := slices.IndexFunc(all, func(f frame) bool { return of(act.Picture{X: f.x, Y: f.y, W: f.w, H: f.h, Bars: bars}) }); at >= 0 {
 			return at
 		}
 	}

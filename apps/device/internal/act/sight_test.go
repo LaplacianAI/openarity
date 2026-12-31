@@ -824,3 +824,47 @@ func TestAWayNeedsNoName(t *testing.T) {
 		})
 	}
 }
+
+// What turned into something else under its own click is not clicked again: the agent has not seen it.
+func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
+	t.Parallel()
+	faint := color.RGBA{0xE0, 0xE0, 0xE0, 0xFF}
+	for name, c := range map[string]struct {
+		becomes color.Color // nil is that the click changes nothing
+		again   string
+		next    act.Next
+		did     int
+	}{
+		"another control":          {color.Black, `click 200,200 "the bin"`, act.Failed, 1},
+		"a little beside it":       {color.Black, `click 210,206 "the bin"`, act.Failed, 1},
+		"with the other button":    {color.Black, `right-click 200,200 "the bin"`, act.Failed, 1},
+		"a button that stays":      {nil, `click 200,200 "plus"`, act.More, 2},
+		"a faint mark of pressing": {faint, `click 200,200 "plus"`, act.More, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+				look, pressed := d.Look, false
+				d.Look = func() act.Picture {
+					p := look()
+					is := color.Color(color.White)
+					if pressed && c.becomes != nil {
+						is = c.becomes
+					}
+					draw.Draw(p.Image, image.Rect(190, 190, 210, 210), image.NewUniform(is), image.Point{}, draw.Src)
+					return p
+				}
+				mouse := d.Mouse
+				d.Mouse = func(m act.Mouse) { mouse(m); pressed = true }
+				if _, err := d.w.Look(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				got := d.does(t, `click 200,200 "the bin"`, c.again)
+				if got.Next != c.next || len(d.on.Did()) != c.did {
+					t.Errorf("it ended %d with %q, and did %q", got.Next, got.Text, d.on.Did())
+				}
+			})
+		})
+	}
+}
