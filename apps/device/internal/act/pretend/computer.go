@@ -56,6 +56,7 @@ type Computer struct {
 	seen     map[string]int
 	touched  time.Time
 	along    time.Duration // how long a drag along a way takes
+	paints   time.Duration // how long a picture takes
 	unleft   bool
 }
 
@@ -110,6 +111,9 @@ func (c *Computer) Touch() { c.Change(func() { c.touched = time.Now() }) }
 // Slow has whatever is dragged along a way take so long.
 func (c *Computer) Slow(along time.Duration) { c.Change(func() { c.along = along }) }
 
+// Paints has a picture take so long.
+func (c *Computer) Paints(within time.Duration) { c.Change(func() { c.paints = within }) }
+
 // Leave is whether the system lets this app take pictures. It does unless it was told not to.
 func (c *Computer) Leave(yes bool) { c.Change(func() { c.unleft = !yes }) }
 
@@ -135,6 +139,15 @@ func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
 		return act.Picture{}, act.ErrNoPicture
 	case c.unleft:
 		return act.Picture{}, act.ErrNoLeave
+	}
+	if c.paints > 0 {
+		wait := time.NewTimer(c.paints)
+		defer wait.Stop()
+		select {
+		case <-ctx.Done():
+			return act.Picture{}, ctx.Err()
+		case <-wait.C:
+		}
 	}
 	c.seen[app.Name]++
 	return p.Look(), nil

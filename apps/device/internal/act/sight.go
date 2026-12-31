@@ -77,6 +77,8 @@ const (
 	spotWide = 320             // and that they, or the small model, are shown of it
 	spotHigh = 200
 	fewNames = 3 // a window with fewer tells nothing
+	// besideIn is how long a picture may take that nobody asked for: the names do not wait longer for it.
+	besideIn = 700 * time.Millisecond
 )
 
 // Fits is how many dots a picture of a window has, that is so wide and high. A model's provider
@@ -145,11 +147,21 @@ func differ(a, b color.RGBA) int {
 	return max(of(a.R, b.R), of(a.G, b.G), of(a.B, b.B))
 }
 
-// sees takes a picture for the agent, where the window tells nothing or it asked for one, and
-// they let agents see it. A no is told in its words.
+// sees takes a picture for the agent, wherever they let agents see the app: names tell nothing of a photo,
+// and an agent without a picture says that it cannot see. They are asked only where the window tells
+// nothing, or the agent asked for one. A no is told in its words.
 func (w *Worker) sees(ctx context.Context, v screen.View, wants bool) (*Picture, string) {
-	if len(v) == 0 || !wants && !Bare(v) {
+	if len(v) == 0 {
 		return nil, ""
+	}
+	beside := !wants && !Bare(v)
+	if beside {
+		if !w.who.Sees(w.app) || !w.on.Pictures() {
+			return nil, ""
+		}
+		soon, done := context.WithTimeout(ctx, besideIn)
+		defer done()
+		ctx = soon
 	}
 	if !w.on.Pictures() {
 		if !wants {
@@ -166,7 +178,12 @@ func (w *Worker) sees(ctx context.Context, v screen.View, wants bool) (*Picture,
 	}
 	at := time.Now()
 	p, err := w.picture(ctx)
-	if err != nil {
+	switch {
+	case beside && errors.Is(err, ErrNoPicture):
+		return nil, ""
+	case beside && ctx.Err() != nil:
+		return nil, "No picture: it took too long. Look with picture true for one."
+	case err != nil:
 		return nil, "No picture: " + err.Error() + "."
 	}
 	w.shown = &pictured{Picture: p, app: w.app, at: at}

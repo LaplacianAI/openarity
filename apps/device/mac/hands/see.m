@@ -12,13 +12,13 @@ void see_ask(void) { CGRequestScreenCaptureAccess(); }
 
 enum { windowsMost = 64 };
 
-// front is the front window of a program: macOS lists them from the front, and tells that much with
-// no leave. Menus, tips and the like are in layers of their own.
-static CGWindowID front(int pid, CGRect *where, bool *bars) {
+// listed is the front window of a program in one of macOS's lists: it lists them from the front, and tells
+// that much with no leave. Menus, tips and the like are in layers of their own.
+static CGWindowID listed(CGWindowListOption which, int pid, CGRect *where, bool *bars) {
 	CGRect rects[windowsMost];
 	CGWindowID ids[windowsMost];
 	int n = 0;
-	NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+	NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(which | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
 	for (NSDictionary *w in all) {
 		if ([w[(id)kCGWindowOwnerPID] intValue] != pid || [w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] == 0) continue;
 		CGRect r;
@@ -32,6 +32,13 @@ static CGWindowID front(int pid, CGRect *where, bool *bars) {
 	*where = rects[at];
 	*bars = at > 0;
 	return ids[at];
+}
+
+// front is the front window of a program. One that is in front may have none on the screen, as its window
+// is on another space: then it is that one, and act looks whether it is the window that was read.
+static CGWindowID front(int pid, CGRect *where, bool *bars) {
+	CGWindowID id = listed(kCGWindowListOptionOnScreenOnly, pid, where, bars);
+	return id ? id : listed(kCGWindowListOptionAll, pid, where, bars);
 }
 
 // What only shows something, as our own ring, lets the mouse through, and is passed over by macOS.
@@ -83,7 +90,7 @@ see_picture see_window(int pid, double seconds) {
 			seen->picture.error = e.code == SCStreamErrorUserDeclined ? see_no_leave : e ? (int)e.code : see_no_window;
 			dispatch_semaphore_signal(seen->over);
 		};
-		[SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *all, NSError *e) {
+		[SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO completionHandler:^(SCShareableContent *all, NSError *e) {
 			SCWindow *window = nil;
 			for (SCWindow *w in all.windows)
 				if (w.windowID == id) window = w;

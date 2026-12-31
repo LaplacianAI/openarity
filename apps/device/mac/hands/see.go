@@ -91,7 +91,11 @@ func (*Hands) See(ctx context.Context, app act.App) (act.Picture, error) {
 	if err := ctx.Err(); err != nil {
 		return act.Picture{}, err
 	}
-	p := C.see_window(C.int(app.PID), C.double(seesIn.Seconds()))
+	within := seesIn
+	if ends, is := ctx.Deadline(); is {
+		within = min(within, time.Until(ends))
+	}
+	p := C.see_window(C.int(app.PID), C.double(max(0, within.Seconds())))
 	defer C.free(unsafe.Pointer(p.dots))
 	switch p.error {
 	case 0:

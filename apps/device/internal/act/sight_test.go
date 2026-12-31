@@ -79,8 +79,9 @@ func TestADrawingIsWorkedBySight(t *testing.T) {
 	})
 }
 
-// An app with names has no picture, but where its agent asks for one and they let it.
-func TestAPictureOnlyWhereItIsNeeded(t *testing.T) {
+// A window has its picture wherever they let agents see the app, also where it has names. They are asked
+// of that only where it has none, or its agent wants one.
+func TestAPictureWhereTheyLetIt(t *testing.T) {
 	t.Parallel()
 	named := []screen.Item{
 		{Kind: screen.Button, Name: "Layers", Enabled: true}, {Kind: screen.Button, Name: "Zoom in", Enabled: true}, {Kind: screen.Text, Value: "100 %"},
@@ -92,7 +93,9 @@ func TestAPictureOnlyWhereItIsNeeded(t *testing.T) {
 		says   string
 	}{
 		"it has no names":                 {nil, false, true, ""},
-		"it has some":                     {func(d *drawn) { d.Items = named }, false, false, ""},
+		"it has some":                     {func(d *drawn) { d.Items = named }, false, true, ""},
+		"it has some, and they do not":    {func(d *drawn) { d.Items, d.sam.unseen = named, true }, false, false, ""},
+		"it has some, and none is taken":  {func(d *drawn) { d.Items, d.Look = named, nil }, false, false, ""},
 		"it has some, and that is asked":  {func(d *drawn) { d.Items = named }, true, true, ""},
 		"they do not want that":           {func(d *drawn) { d.sam.unseen = true }, true, false, "No picture: they do not let agents see Blender."},
 		"the system takes none":           {func(d *drawn) { d.Look = nil }, true, false, "No picture: no picture can be taken on this computer."},
@@ -113,6 +116,24 @@ func TestAPictureOnlyWhereItIsNeeded(t *testing.T) {
 		if told := name == "the system has to allow it"; (d.sam.unleft == 1) != told {
 			t.Errorf("%s: they are told %d times that the system has to allow it", name, d.sam.unleft)
 		}
+	}
+}
+
+// A picture that nobody asked for does not hold up the words, and one that was asked for may take its time.
+func TestAPictureDoesNotHoldUpTheWords(t *testing.T) {
+	t.Parallel()
+	for wants, seen := range map[bool]bool{false: false, true: true} {
+		synctest.Test(t, func(t *testing.T) {
+			d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+			d.Items = []screen.Item{{Kind: screen.Button, Name: "Layers", Enabled: true}, {Kind: screen.Button, Name: "Zoom in", Enabled: true}, {Kind: screen.Text, Value: "100 %"}}
+			d.on = pretend.New(&d.Program)
+			d.on.Paints(2 * time.Second)
+			began := time.Now()
+			sight, err := act.New(d.on, d.sam, nil, d.App, "").Look(t.Context(), wants)
+			if err != nil || !strings.Contains(sight.String(), "100 %") || (sight.Picture != nil) != seen || !seen && (time.Since(began) > time.Second || !strings.Contains(sight.NoPicture, "Look with picture true")) {
+				t.Errorf("asked for one: %v: after %s there is one: %v, and it says %q (%v)", wants, time.Since(began), sight.Picture != nil, sight.String(), err)
+			}
+		})
 	}
 }
 
