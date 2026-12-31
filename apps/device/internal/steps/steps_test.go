@@ -73,9 +73,12 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`key "g" "move it"`:                    {Verb: Key, Text: "g", Why: "move it"},
 		`drag 200,300 to 480,300 "the slider"`: {Verb: Drag, On: at(200, 300), To: at(480, 300), Text: "the slider"},
 
-		`drag 10,20 30,40 50,20 "a hill"`:       {Verb: Drag, On: at(10, 20), To: at(50, 20), Way: "10,20 30,40 50,20", Text: "a hill"},
-		`drag 10,20 30,40 / 50,20 60,10 "ears"`: {Verb: Drag, On: at(10, 20), To: at(60, 10), Way: "10,20 30,40 / 50,20 60,10", Text: "ears"},
-		`Drag 10,20 30,40|50,20 60,20.`:         {Verb: Drag, On: at(10, 20), To: at(60, 20), Way: "10,20 30,40 / 50,20 60,20"},
+		`drag 10,20 30,40 50,20 "a hill"`:                    {Verb: Drag, On: at(10, 20), To: at(50, 20), Way: "10,20 30,40 50,20", Text: "a hill"},
+		`drag 10,20 30,40 / 50,20 60,10 "ears"`:              {Verb: Drag, On: at(10, 20), To: at(60, 10), Way: "10,20 30,40 / 50,20 60,10", Text: "ears"},
+		`drag 10,20 30,40 / 50,20 "a brow and an eye"`:       {Verb: Drag, On: at(10, 20), To: at(50, 20), Way: "10,20 30,40 / 50,20 50,20", Text: "a brow and an eye"},
+		`drag 50,20 / 10,20 30,40 "an eye and a brow"`:       {Verb: Drag, On: at(50, 20), To: at(30, 40), Way: "50,20 50,20 / 10,20 30,40", Text: "an eye and a brow"},
+		`drag 10,20 30,40 / 50,20 50,20 "a brow and an eye"`: {Verb: Drag, On: at(10, 20), To: at(50, 20), Way: "10,20 30,40 / 50,20 50,20", Text: "a brow and an eye"},
+		`Drag 10,20 30,40|50,20 60,20.`:                      {Verb: Drag, On: at(10, 20), To: at(60, 20), Way: "10,20 30,40 / 50,20 60,20"},
 
 		`scroll down`:                       {Verb: Scroll, Text: "down"},
 		`scroll down.`:                      {Verb: Scroll, Text: "down"},
@@ -130,7 +133,7 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			`enter 3 twice`, `type 14`, `type 14 Friday works`, `type "Message"`, `type 3 "Yes" no wait`, `type 3 "Yes`,
 			`open`, `open questions remain`, `Open questions remain about this`, `open 3 or 4`, `open "Safari" or not`, `open the mail`,
 			`scroll left`, `scroll`, `scroll down a bit`, `drag 12`, `drag 12 to`, `drag 12 to 15 maybe`, `click somewhere`, `click 640,380 - do not`, `click 12 hard`,
-			`drag 10,20 30`, `drag 10,20 "a dot"`, `drag 10,20 10,20 "a dot"`, `drag 10,20 10,20 10,20 "a dot"`, `drag 10,20 30,40 / 50,20 "x"`, `drag 50,20 / 10,20 30,40 "x"`, `drag 10,20 30,40 / 50,20 50,20 "x"`, `drag 10,20 30,40,50 60,70 "x"`, `drag 10,20 30,40 50,60 not yet`, `drag 10,20 / / 30,40 "x"`, `drag 10,20 30,40 / "x"`, `drag 10,20 30,40 -5,3 "x"`, `Then drag 10,20 30,40`,
+			`drag 10,20 30`, `drag 10,20 "a dot"`, `drag 10,20 10,20 "a dot"`, `drag 10,20 10,20 10,20 "a dot"`, `drag 10,20 30,40,50 60,70 "x"`, `drag 10,20 30,40 50,60 not yet`, `drag 10,20 / 30,40 "two dots"`, `drag 10,20 / / 30,40 "x"`, `drag 10,20 30,40 / "x"`, `drag 10,20 30,40 -5,3 "x"`, `Then drag 10,20 30,40`,
 			// A remark may say not to.
 			`press 3  # do NOT, wait for them`, `press 4   # open it`, `type 3 "Yes"  # not yet`, `open Safari  # or not`, `look # at the list`, `look (again)`,
 			// To pass over a step and do the next is worse than to stop.

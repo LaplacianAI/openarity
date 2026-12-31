@@ -340,18 +340,26 @@ var (
 	after = regexp.MustCompile(`^(?:\s|[/|.;]|$)`)
 )
 
-// along reads lines, a place after the other, and what they are.
+// along reads lines, a place after the other, and what they are. One of them may be a dot, as an eye is in
+// a face, with its place once or more often. Dots alone would be clicks.
 func along(rest string) (Step, error) {
-	out, n, open := Step{}, 0, true
-	var begins Target // of this line
-	moves := false    // it does: else it would be a click
+	out, n, here := Step{}, 0, 0 // places in all, and in this line
+	var begins Target            // of this line
+	moves := false               // one of them does
 	var way []string
+	ends := func() {
+		if here == 1 {
+			way = append(way, out.To.String())
+		}
+		here = 0
+	}
 	for {
 		if at := between.FindString(rest); at != "" {
-			if open || !moves { // a line with no place in it, or one alone
+			if here == 0 {
 				return Step{}, ErrUnclear
 			}
-			way, rest, open, moves = append(way, "/"), rest[len(at):], true, false
+			ends()
+			way, rest = append(way, "/"), rest[len(at):]
 			continue
 		}
 		at := next.FindString(rest)
@@ -365,14 +373,18 @@ func along(rest string) (Step, error) {
 		if n == 1 {
 			out.On = on
 		}
-		if open {
+		if here++; here == 1 {
 			begins = on
 		}
 		moves = moves || on != begins
-		way, out.To, rest, open = append(way, on.String()), on, strings.TrimSpace(rest[len(at):]), false
+		way, out.To, rest = append(way, on.String()), on, strings.TrimSpace(rest[len(at):])
 	}
+	if here == 0 || !moves {
+		return Step{}, ErrUnclear
+	}
+	ends()
 	out.Text, rest, _ = quotedOr(rest)
-	if out.Way = strings.Join(way, " "); open || !moves || !period.MatchString(rest) {
+	if out.Way = strings.Join(way, " "); !period.MatchString(rest) {
 		return Step{}, ErrUnclear
 	}
 	return out, nil
