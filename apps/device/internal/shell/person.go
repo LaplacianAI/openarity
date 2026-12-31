@@ -273,7 +273,7 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
 	as := &Ask{
 		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
-		Body:  []Part{{Text: who + " wants to work there. Its window then goes to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
+		Body:  []Part{{Text: who + " wants to work there. The words in its window then go to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
 	}
 	if bare {

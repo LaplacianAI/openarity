@@ -96,6 +96,7 @@ func TestAPictureWhereTheyLetIt(t *testing.T) {
 		"it has some":                     {func(d *drawn) { d.Items = named }, false, true, ""},
 		"it has some, and they do not":    {func(d *drawn) { d.Items, d.sam.unseen = named, true }, false, false, ""},
 		"it has some, and none is taken":  {func(d *drawn) { d.Items, d.Look = named, nil }, false, false, ""},
+		"it has some, and has no leave":   {func(d *drawn) { d.Items = named; d.on.Leave(false) }, false, false, ""}, // nobody asked for it
 		"it has some, and that is asked":  {func(d *drawn) { d.Items = named }, true, true, ""},
 		"they do not want that":           {func(d *drawn) { d.sam.unseen = true }, true, false, "No picture: they do not let agents see Blender."},
 		"the system takes none":           {func(d *drawn) { d.Look = nil }, true, false, "No picture: no picture can be taken on this computer."},
@@ -116,6 +117,20 @@ func TestAPictureWhereTheyLetIt(t *testing.T) {
 		if told := name == "the system has to allow it"; (d.sam.unleft == 1) != told {
 			t.Errorf("%s: they are told %d times that the system has to allow it", name, d.sam.unleft)
 		}
+	}
+}
+
+// What an agent points in is the picture of its last look. With none in that, it is told to look with one,
+// though there was one before.
+func TestAnOlderPictureIsNoneOfThisLook(t *testing.T) {
+	t.Parallel()
+	d := drawing(t, &judge{}, nil)
+	d.sam.unseen = true
+	if _, err := d.w.Look(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.does(t, `click 200,200 "the red ball"`); got.Next != act.Failed || !strings.Contains(got.Text, "you were shown no picture") {
+		t.Errorf("it ended %d with %q", got.Next, got.Text)
 	}
 }
 

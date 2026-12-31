@@ -130,6 +130,18 @@ func (c *Computer) Bare(ctx context.Context, app act.App) (bool, error) {
 
 func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
 	c.mu.Lock()
+	paints := c.paints
+	c.mu.Unlock()
+	if paints > 0 { // all else goes on meanwhile
+		wait := time.NewTimer(paints)
+		defer wait.Stop()
+		select {
+		case <-ctx.Done():
+			return act.Picture{}, ctx.Err()
+		case <-wait.C:
+		}
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	p, err := c.program(ctx, app)
 	switch {
@@ -139,15 +151,6 @@ func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
 		return act.Picture{}, act.ErrNoPicture
 	case c.unleft:
 		return act.Picture{}, act.ErrNoLeave
-	}
-	if c.paints > 0 {
-		wait := time.NewTimer(c.paints)
-		defer wait.Stop()
-		select {
-		case <-ctx.Done():
-			return act.Picture{}, ctx.Err()
-		case <-wait.C:
-		}
 	}
 	c.seen[app.Name]++
 	return p.Look(), nil
