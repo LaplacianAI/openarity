@@ -77,7 +77,9 @@ const (
 	spotWide = 320             // and that they, or the small model, are shown of it
 	spotHigh = 200
 	fewNames = 3 // a window with fewer tells nothing
-	fewDots  = 5 // of a thousand: a button that is marked changes no more of a window, and what comes up does
+	// viewsMost is how many pictures from before are kept to compare with, of about 5 MB each.
+	viewsMost = 6
+	fewDots   = 5 // of a thousand: a button that is marked changes no more of a window, and what comes up does
 	// besideIn is how long a picture may take that nobody asked for: the names do not wait longer for it.
 	besideIn = 700 * time.Millisecond
 )
@@ -497,6 +499,24 @@ func ring(m *image.RGBA, in image.Rectangle, at image.Point) {
 	}
 }
 
+// turnsOver puts the picture that its agent has by, as it was shown, for a new one.
+func (w *Worker) turnsOver() {
+	if w.shown != nil {
+		was := w.shown.Picture
+		if w.shown.saw != nil {
+			was.Image = w.shown.saw
+		}
+		w.views = append(w.views[max(0, len(w.views)+1-viewsMost):], was)
+	}
+	w.shown, w.moved = nil, false
+}
+
+// knows is whether a place that a step of the agent changed looks as it was shown it before: what one tool
+// offers comes up again with it, and a page as it goes back there. What comes up by itself is looked at anew.
+func (w *Worker) knows(now Picture, at steps.Target) bool {
+	return w.moved && slices.ContainsFunc(w.views, func(was Picture) bool { return was.Window == now.Window && same(was, now, at) })
+}
+
 // ready is the window and how it looks, once they leave the mouse and the keys alone and the place
 // looks as it did in the picture. What they did before since is of no matter.
 func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since time.Time) (screen.View, Picture, error) {
@@ -514,7 +534,7 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 			return nil, now, err
 		case now.Window != was.Window:
 			return nil, now, errOther
-		case slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }), was.turned(s, now):
+		case slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) && !w.knows(now, at) }), was.turned(s, now):
 			return nil, now, errDifferent
 		}
 		v, err := w.look(ctx)

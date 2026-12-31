@@ -194,8 +194,11 @@ func (w *Worker) keys(ctx context.Context, s, why string) error {
 	case err != nil && !k.Moves():
 		return fmt.Errorf("nobody can tell what %s does there, so it was not pressed: %w", k, err)
 	case ok:
-		r := pressingKeys(k, command.Name, w.allSaid())
-		return w.either(ctx, v, r, deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)})
+		r, d := pressingKeys(k, command.Name, w.allSaid()), deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)}
+		if r == free { // a page or a drawing may take them before the menu does, as an undo of its own
+			d.it, d.keys = screen.Item{}, k
+		}
+		return w.either(ctx, v, r, d)
 	}
 	if at := w.cursor(v); k.Key == "return" && at >= 0 {
 		return w.enter(ctx, v[at], k)

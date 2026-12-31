@@ -81,6 +81,8 @@ type Worker struct {
 	done  []string
 	seen  uint64      // what the window showed that its agent has (Told), 0 before that
 	shown *pictured   // the last picture its agent has, if any
+	views []Picture   // what its agent was shown before that, the last one last
+	moved bool        // whether a step was done since the last one
 	list  screen.List // what its agent was last shown of a window
 	opens Home        // that the step now told of opened
 	names bool        // the step now done names no field, so what is told of it does
@@ -350,7 +352,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 // did notes what was done, for the agent and for the person. It is noted
 // whatever comes after it: what they are not told of may be done twice.
 func (w *Worker) did(what string) {
-	w.done = append(w.done, what)
+	w.done, w.moved = append(w.done, what), true
 	w.who.Did(what)
 }
 
@@ -977,7 +979,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 // LookThen is Look, and tells read what the window says before a picture is taken that nobody asked for.
 func (w *Worker) LookThen(ctx context.Context, sees bool, read func(Sight)) (Sight, error) {
 	out, v, err := w.glance(ctx)
-	w.shown = nil // what it points in is of this look, or none
+	w.turnsOver() // what it points in is of this look, or none
 	if err != nil {
 		return out, err
 	}

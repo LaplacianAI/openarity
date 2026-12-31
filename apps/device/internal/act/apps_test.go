@@ -730,6 +730,28 @@ func TestKeysReachTheApp(t *testing.T) {
 	})
 }
 
+// A page and a drawing have an undo of their own, which the menu of the app around them knows nothing of. So the keys
+// themselves are pressed, as a hand does. What they are asked about is the command that they said yes to.
+func TestAShortcutIsPressedAsKeys(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		command     string
+		keys, press int
+	}{"one that loses nothing": {"Undo", 1, 0}, "one that they are asked about": {"Send", 0, 1}} {
+		synctest.Test(t, func(t *testing.T) {
+			keys, pressed := 0, 0
+			app := window(act.App{Name: "Slides"}, "Talk", func() []screen.Item { return []screen.Item{item(0, screen.Text, strings.Repeat("x", keys+pressed+1))} })
+			app.Menus = screen.Menus{{Kind: screen.MenuName, Name: "Edit", Parent: -1, Enabled: true}, {Kind: screen.Command, Name: c.command, Hint: "cmd+z", Enabled: true}}
+			app.Keys = func(askeys.Keys) { keys++ }
+			app.Press = func(screen.Item) { pressed++ }
+			run(t, pretend.New(app), &person{}, nil, app.App, "take that back", `key "cmd+z"`)
+			if keys != c.keys || pressed != c.press {
+				t.Errorf("%s: the keys were pressed %d times and the command %d, want %d and %d", name, keys, pressed, c.keys, c.press)
+			}
+		})
+	}
+}
+
 // Any app opens by whatever they call it, and of several versions the newest. What only
 // sounds like one is not guessed, and what the window has by that name comes first.
 func TestAnyAppOpensByWhatItIsCalled(t *testing.T) {

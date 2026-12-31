@@ -195,6 +195,21 @@ func TestKeysGoWhereTheyAreMeant(t *testing.T) {
 	mu.Unlock()
 }
 
+// A shortcut that the window does nothing with is the menu's, as when a hand presses it.
+func TestKeysThatNobodyTakesAreTheMenus(t *testing.T) {
+	besides(t)
+	chosen := ""
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hello")} })
+	p.Menus = screen.Menus{{Kind: screen.MenuName, Name: "Edit", Parent: -1, Enabled: true}, {Kind: screen.Command, Name: "Undo", Hint: "cmd+z", Parent: 0, Enabled: true}}
+	p.Press = func(it screen.Item) { chosen = it.Name }
+	on := show(t, p)
+	item(t, on, p.App, "A window")
+	if err := on.Keys(t.Context(), p.App, steps.Keys{Key: "z", Mods: steps.Main}); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "the command is chosen", func() (ok bool) { on.Change(func() { ok = chosen == "Undo" }); return ok })
+}
+
 // Some apps draw what they show themselves, and it offers nothing by its name. It is
 // clicked where it stands, and typed in. The pointer is the person's, and goes back.
 func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {

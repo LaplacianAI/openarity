@@ -811,6 +811,63 @@ func TestItsOwnClickDoesNotStopIt(t *testing.T) {
 	}
 }
 
+// Each tool has its own choices at the same place, and the agent knows them from before: it goes on there without
+// a look in between. What it never saw, or what came up by itself, it looks at first.
+func TestAPlaceThatItKnowsDoesNotStopIt(t *testing.T) {
+	t.Parallel()
+	const tool, other = `click 22,53 "the brush"`, `click 22,75 "the shapes"`
+	for name, c := range map[string]struct {
+		before []string // each with a look after it
+		itself bool     // whether the choices change with no step
+		do     []string
+		next   act.Next
+		did    int
+	}{
+		"it saw them":              {[]string{tool, other}, false, []string{tool, `click 200,300 "the thick one"`}, act.More, 4},
+		"it never did":             {nil, false, []string{tool, `click 200,300 "the thick one"`}, act.Failed, 1},
+		"it saw those of another":  {[]string{other}, false, []string{tool, `click 200,300 "the thick one"`}, act.Failed, 2},
+		"they came up by themself": {[]string{tool, other}, true, []string{`click 200,300 "the thick one"`}, act.Failed, 2},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+			look, has := d.Look, color.Color(color.White)
+			d.Look = func() act.Picture {
+				p := look()
+				draw.Draw(p.Image, image.Rect(100, 200, 300, 400), image.NewUniform(has), image.Point{}, draw.Src)
+				return p
+			}
+			brush, shapes := color.RGBA{0x10, 0x10, 0x80, 0xFF}, color.RGBA{0x80, 0x10, 0x10, 0xFF}
+			mouse := d.Mouse
+			d.Mouse = func(m act.Mouse) {
+				mouse(m)
+				if m.Y < 70 {
+					has = brush
+				} else if m.Y < 90 {
+					has = shapes
+				}
+			}
+			see := func() {
+				if _, err := d.w.Look(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			see()
+			for _, step := range c.before {
+				if got := d.does(t, step); got.Next != act.More {
+					t.Fatalf("%s: %q ended with %q", name, step, got.Text)
+				}
+				see()
+			}
+			if c.itself {
+				has = brush
+			}
+			if got := d.does(t, c.do...); got.Next != c.next || len(d.on.Did()) != c.did {
+				t.Errorf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, d.on.Did())
+			}
+		})
+	}
+}
+
 // An agent forgets to say what a line is for. Its ends are looked at in any case, so it is drawn.
 func TestAWayNeedsNoName(t *testing.T) {
 	t.Parallel()
