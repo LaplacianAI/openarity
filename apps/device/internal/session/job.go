@@ -396,6 +396,10 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		began := time.Now()
 		sight, err = j.worker(ctx).Look(ctx, sees)
 		j.s.took("a look", began)
+		if sees && sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
+			why := strings.ReplaceAll(strings.TrimSuffix(sight.NoPicture, "."), sight.App.Name, "the app")
+			j.s.took(strings.ToLower(why[:1])+why[1:], began)
+		}
 	}
 	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read
@@ -489,6 +493,11 @@ func (a asker) Still(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slept := s.sleeps()
+	defer context.AfterFunc(ctx, func() { // whoever waits here hears of it
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.turn.Broadcast()
+	})()
 	for len(s.aloft) > 0 && ctx.Err() == nil {
 		s.turn.Wait()
 	}

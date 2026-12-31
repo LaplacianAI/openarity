@@ -40,12 +40,13 @@ type Speaking struct {
 	plays sync.Mutex // one thing at a time: what is over may take a moment to be silent
 
 	mu    sync.Mutex
-	said  []message // those of late, the oldest first
-	line  []line    // what is said next
-	on    *speaks   // what says it, while it does
-	now   string    // the message that is said, by its id
-	holds bool      // nothing more is begun for now
-	own   []*aloud  // the sentences of late
+	said  []message       // those of late, the oldest first
+	line  []line          // what is said next
+	on    *speaks         // what says it, while it does
+	now   string          // the message that is said, by its id
+	holds bool            // nothing more is begun for now
+	own   []*aloud        // the sentences of late
+	made  <-chan struct{} // closed once the sound of all that was written so far is there, or none was
 }
 
 // message is one, as far as it was written.
@@ -236,15 +237,36 @@ func (s *Speaking) Once(ctx context.Context, words string, sound iter.Seq2[[]byt
 	return err
 }
 
-// makes is the sound of a sentence, which is made from now on, whoever waits for it.
+type before struct{}
+
+// Before is closed once the sound of what is said before this is made. A voice that makes one
+// after the other waits for that: sentences come while others are still made. There may be none.
+func Before(ctx context.Context) <-chan struct{} {
+	is, _ := ctx.Value(before{}).(<-chan struct{})
+	return is
+}
+
+// makes is the sound of a sentence, which is made from now on, whoever waits for it (Before). The
+// lock is held.
 func (s *Speaking) makes(ctx context.Context, sentence string) iter.Seq2[[]byte, error] {
 	type piece struct {
 		sound []byte
 		err   error
 	}
 	made := make(chan piece, 1<<12) // more than a sentence has
+	earlier, all := s.made, make(chan struct{})
+	s.made = all
+	if earlier != nil {
+		ctx = context.WithValue(ctx, before{}, earlier)
+	}
 	go func() {
-		defer close(made)
+		defer func() {
+			close(made)
+			if earlier != nil { // one that did not wait for it may be done first
+				<-earlier
+			}
+			close(all)
+		}()
 		for sound, err := range s.Voice.Say(ctx, sentence, Written(sentence, s.Speaks())) {
 			select {
 			case made <- piece{sound, err}:

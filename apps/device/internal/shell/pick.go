@@ -361,7 +361,7 @@ func (s *Shell) offers() {
 func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 	by := c.Of(job)
 	w := Work{By: by.By, Model: by.Model, MS: s.o.Who.Took(job).Milliseconds(), Why: s.picks.whys[job]}
-	if i := s.comes(job); i >= 0 {
+	if i := s.comes(job); i >= 0 && s.o.Models[i].Name != "" {
 		w.By = cmp.Or(w.By, providers.Here)
 		is := s.coming[i]
 		if by.By == providers.Here && by.Model != "" { // that is how theirs comes

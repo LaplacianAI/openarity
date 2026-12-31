@@ -84,7 +84,7 @@ apps/device/
       offer/       what one offers (Provider), how it is asked, and the six things that can go wrong. Whatever they share is here
       openai/ …    a folder for each. Another one is a folder and a line in All
       check/       what each of them has to do, whatever its request looks like. Only tests import it
-    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). Some decide (model.go, small.go), and some hear (whisper.go)
+    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). Some decide (model.go, small.go), some hear (whisper.go, ear.go), and one reads out (mouth.go)
       runs.go      whether a model from Hugging Face runs here, by the names of its files and how one begins
       shelf.go     Shelf: looking for one, getting it, taking it away, and running it beside the one that does the job, for a try
     hub/         Hugging Face: what there is under a name, before anything of it comes (look.go), and a file, got once: it goes on where it stopped, and has its name only once its sum was right (fetch.go)
@@ -142,7 +142,7 @@ apps/device/
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
       Drawn           every screen as a picture, with no window: for a look at it, and for the icon
-    scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp and whisper.cpp: build/Openarity.app
+    scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp, whisper.cpp and audio.cpp: build/Openarity.app
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```

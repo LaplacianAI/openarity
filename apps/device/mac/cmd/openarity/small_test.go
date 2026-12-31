@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,3 +153,45 @@ func TestWhichEarComesFirst(t *testing.T) {
 		}
 	}
 }
+
+// A voice comes only once they got it, as macOS has its own.
+func TestAVoiceNeedsItsEngine(t *testing.T) {
+	t.Parallel()
+	place := t.TempDir()
+	self := filepath.Join(place, "openarity")
+	mute := struct{ speech.Speaker }{}
+	if err := os.Mkdir(filepath.Join(place, "engine"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if o := helped(shell.Options{Folder: place, Speaker: mute}, aVoice{}, self); len(o.Models) != 0 || len(o.Others) != 0 || o.Who.VoiceFor("en-IN") != "Rishi" {
+		t.Errorf("with no engine: %+v", o)
+	}
+	if err := os.WriteFile(filepath.Join(place, "engine", "audiocpp-server"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := helped(shell.Options{Folder: place, Speaker: mute}, aVoice{}, self)
+	if len(o.Models) != 1 || o.Models[0].Job != providers.Says || o.Models[0].Name != "" || len(o.Others) != 1 || o.Others[0].File.ID() != local.Pocket.ID() || o.Who.VoiceFor("en-IN") != "Rishi" {
+		t.Fatalf("with one: %+v", o)
+	}
+	if s, is := o.Shelf.(*local.Shelf); !is || s.By(providers.Says, local.Pocket) == nil || s.By(providers.Hears, local.WhisperSmall) != nil {
+		t.Error("the wrong ones may be got")
+	} else if by := s.By(providers.Says, local.Pocket).By; !slices.Equal(by, []string{"--backend", "metal"}) {
+		t.Errorf("it computes with %q", by)
+	}
+	rests, over := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer over()
+	if err := o.Models[0].Run(rests, func(at, of int64, _ error) {
+		if at < of {
+			t.Error("something comes for the voices of the system")
+		}
+	}); err != nil {
+		t.Error(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(place, "models")); len(entries) != 0 {
+		t.Errorf("it got %v", entries)
+	}
+}
+
+type aVoice struct{ speech.Voice }
+
+func (aVoice) For(string) string { return "Rishi" }

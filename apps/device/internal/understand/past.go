@@ -15,7 +15,7 @@ var (
 	// ago is how long back something was, as people say it.
 	ago = regexp.MustCompile(`(?i)\b(\d+(?:\.\d+)?|half an|a few|a couple(?: of)?|some|(?:(?:twenty|thirty|forty|fifty)[ -])?(?:one|two|three|four|five|six|seven|eight|nine)|an?|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty)(?: (?:more|or so))? (seconds?|minutes?|mins?|hours?) (?:ago|back|earlier|before)\b`)
 	// before is that it was, and not when.
-	before = regexp.MustCompile(`(?i)\b(?:just now|a (?:moment|while|bit) ago|earlier|previously|the previous (?:one|screen|window|message)|(?:go|going) back to|i (?:just )?(?:saw|had|was (?:at|on|in|looking at|reading))|(?:what|which) was (?:that|it|the)|where was (?:that|it|the))\b`)
+	before = regexp.MustCompile(`(?i)\b(?:just now|a (?:moment|while|bit) ago|earlier|previously|the previous (?:one|screen|window|message|part)|(?:go|going) back to|i (?:just )?(?:saw|had|was (?:at|on|in|looking at|reading))|(?:what|which) was (?:that|it|the)|where was (?:that|it|the))\b`)
 
 	many = map[string]int{
 		"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "a few": 3, "a couple": 2, "a couple of": 2, "some": 5,

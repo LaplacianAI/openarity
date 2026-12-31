@@ -168,6 +168,9 @@ func (s *Set) Once(c Chosen, own Own) (*Set, error) {
 	}
 	if _, away := Find(c.Says.By); !away {
 		one.own.Voice = own.Voice
+		if m, is := own.Voice.(interface{ Plain() Voices }); is && c.Says.Model == "" {
+			one.own.Voice = m.Plain() // it is the voices of the system that they try
+		}
 	}
 	not := one.Choose(c)
 	return one, cmp.Or(not[Hears], not[Decides], not[Says])

@@ -93,10 +93,11 @@ struct StopButton: View {
 	}
 }
 
-/// What a question is about, where this Mac knows it by a picture alone. The place is in the
-/// middle of it.
+/// What a question is about, where this Mac knows it by a picture alone. It has a ring at each
+/// place. One of a whole window is wider, and stands above the question.
 struct Pictured: View {
 	let image: NSImage
+	var whole: Bool { image.size.width > image.size.height && image.size.width > 400 }
 
 	init?(_ data: Data?) {
 		guard let data, let image = NSImage(data: data) else { return nil }
@@ -104,10 +105,9 @@ struct Pictured: View {
 	}
 
 	var body: some View {
-		Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: 128)
-			.overlay { Circle().strokeBorder(Look.glow, lineWidth: 1.5).frame(width: 56, height: 56) }
+		Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: whole ? 296 : 128)
 			.clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 			.overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.lift))
-			.accessibilityLabel("A picture of the place")
+			.accessibilityLabel("A picture of where it is, with a ring at each place")
 	}
 }

@@ -308,6 +308,18 @@ func TestAStepOfWhatIsOverIsNotDone(t *testing.T) {
 		t.Errorf("a step is held by %v, and nothing came before it", err)
 	}
 	s.lifts(&words{key: "k"}, nil)
+	soon, end := context.WithTimeout(t.Context(), 50*time.Millisecond) // it ends as it waits for what they say
+	defer end()
+	held := make(chan error, 1)
+	go func() { held <- still(soon) }()
+	select {
+	case err := <-held:
+		if !errors.Is(err, act.Held(cutOff)) {
+			t.Errorf("a step that ends as they speak is held by %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a step that is over waits for what they say")
+	}
 	if err := still(ctx); !errors.Is(err, act.Held(cutOff)) {
 		t.Errorf("a step of what is over is held by %v, want that it was broken off", err)
 	}

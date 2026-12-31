@@ -119,6 +119,8 @@ func TestADrawingIsSeenAndWorkedWithTheMouse(t *testing.T) {
 		{act.Mouse{Do: steps.DoubleClick}, "click 2 320,220"},
 		{act.Mouse{Do: steps.RightClick}, "right 320,220"},
 		{act.Mouse{Do: steps.Drag, ToX: x - 200, ToY: y + 100}, "drag 320,220 120,320"},
+		{act.Mouse{Do: steps.Drag, Lines: [][]act.Spot{{{X: x, Y: y}, {X: x + 60, Y: y + 40}, {X: x - 200, Y: y + 100}}}}, "drag 320,220 120,320"},
+		{act.Mouse{Do: steps.Drag, Lines: [][]act.Spot{{{X: x, Y: y}, {X: x + 20, Y: y}}, {{X: x + 60, Y: y + 40}, {X: x + 60, Y: y + 90}}}}, "drag 380,260 380,310"},
 		{act.Mouse{Do: steps.Scroll}, "down"},
 		{act.Mouse{Do: steps.Scroll, Up: true}, "up"},
 	} {
@@ -225,5 +227,32 @@ func TestNoPictureOfNoWindow(t *testing.T) {
 	defer h.Close()
 	if p, err := h.See(t.Context(), act.App{Name: "Gone", PID: 999999}); !errors.Is(err, act.ErrNoWindow) || p.Image != nil {
 		t.Errorf("%v", err)
+	}
+}
+
+// In full screen the tabs of a browser are a window of their own, and in front. A picture of these alone
+// is of no use, and is not the window that was read.
+func TestWhichWindowIsSeen(t *testing.T) {
+	t.Parallel()
+	page, tabs, address, both := [4]float64{0, 88, 1440, 812}, [4]float64{0, 0, 1440, 41}, [4]float64{0, 41, 1440, 47}, [4]float64{0, 0, 1440, 132}
+	for name, c := range map[string]struct {
+		all  [][4]float64
+		want int
+	}{
+		"a browser in full screen": {[][4]float64{tabs, address, both, page}, 3},
+		"in another order":         {[][4]float64{both, page, tabs, address}, 1},
+		"one window":               {[][4]float64{{40, 60, 900, 600}}, 0},
+		"two, the one in front":    {[][4]float64{{40, 60, 900, 600}, {0, 0, 1440, 900}}, 0},
+		"a small one in front":     {[][4]float64{{500, 300, 400, 120}, {0, 0, 1440, 900}}, 0},
+		"one below the other":      {[][4]float64{{0, 0, 1440, 100}, {0, 140, 1440, 700}}, 0}, // with room between them
+		"one that is no bar":       {[][4]float64{{0, 0, 1440, 300}, {0, 200, 1440, 700}}, 0},
+		"a lower one below it":     {[][4]float64{{0, 0, 1440, 100}, {0, 100, 1440, 60}}, 0},
+		"a palette as wide":        {[][4]float64{{0, 700, 1440, 100}, {0, 0, 1440, 900}}, 0}, // at its bottom
+		"a bar alone":              {[][4]float64{tabs}, 0},
+		"none":                     {nil, -1},
+	} {
+		if got := hands.Pick(c.all...); got != c.want {
+			t.Errorf("%s: it is number %d, want %d", name, got, c.want)
+		}
 	}
 }

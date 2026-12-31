@@ -10,8 +10,9 @@ struct Question: View {
 	var body: some View {
 		Card(model: model) {
 			let picture = Pictured(ask.spot)
+			if picture?.whole == true { picture }
 			HStack(spacing: 11) {
-				picture
+				if picture?.whole == false { picture }
 				VStack(alignment: .leading, spacing: 4) {
 					if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
 					Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)

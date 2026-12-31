@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,13 +32,21 @@ type person struct {
 	unleft  int      // how often they were told that the system has to allow it
 	waits   []bool
 	aims    []act.Mouse
-	spots   int    // how many questions had a picture of the place
-	touches func() // what they do as they are told that they have the mouse
+	spots   int                   // how many questions had a picture of the place
+	spot    []byte                // that of the last of them
+	ends    atomic.Pointer[error] // why it is to stop, once they said so
+	touches func()                // what they do as they are told that they have the mouse
 
 	still []func() error // what is said right before each thing is done, nothing once they run out
 }
 
+// stop is that they stop it, whatever is being done.
+func (p *person) stop(why error) { p.ends.Store(&why) }
+
 func (p *person) Still(context.Context) error {
+	if why := p.ends.Load(); why != nil {
+		return *why
+	}
 	if len(p.still) == 0 {
 		return nil
 	}
@@ -86,6 +95,7 @@ func (p *person) off(app string) {
 func (p *person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
 	if p.asked = append(p.asked, q.Text); len(q.Spot) > 0 {
 		p.spots++
+		p.spot = q.Spot
 	}
 	if len(p.answers) == 0 {
 		return act.Answer{Yes: true, Of: q}, ctx.Err()

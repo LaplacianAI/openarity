@@ -264,7 +264,7 @@ func ready(ctx context.Context, own providers.Own, over <-chan error) error {
 	}
 	late := time.After(readyIn)
 	for {
-		if there(own.Ear) && there(own.Model) {
+		if there(own.Ear) && there(own.Model) && there(own.Voice) {
 			return nil
 		}
 		select {

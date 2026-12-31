@@ -67,7 +67,7 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 }
 
 // aPicture is what they are told of a picture before they say yes to it.
-const aPicture = "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it when they are done. Deleting, sending and paying ask you each time."
+const aPicture = "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it some minutes after they are done. Deleting, sending and paying ask you each time."
 
 func (p person) Sees(app act.App) bool {
 	if may, asked := p.choices.of(Clean(app.Name)); asked && !may {

@@ -69,6 +69,10 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	if whispers || decides {
 		own = hearing
 	}
+	mouth, reads := kept("audiocpp-server", o.Folder, self)
+	if reads = reads && voices != nil; reads {
+		voices = &local.Mouth{Kept: mouth, System: voices}
+	}
 	who := providers.New(providers.Own{Ear: own, Model: model, Voice: voices}, keys.Of)
 	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model(), Changed: who.Changed}, understand.Window{Model: who.Model()}
 	o.Meant = understand.Meant{Model: who.Model()}.Is
@@ -81,6 +85,10 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	}
 	if o.Speaker != nil {
 		o.Voice, o.Voices = who.Voice(), "Voices of macOS"
+		if m, is := voices.(*local.Mouth); is {
+			o.Models = append(o.Models, comes(who, providers.Says, "", hub.File{}, "", hub.File.Whole, m.Run))
+			o.Others = append(o.Others, shell.Other{Job: providers.Says, Name: "Pocket TTS, Indian English", File: local.Pocket, Licence: "cc-by-4.0"})
+		}
 	}
 	come := []hub.File{local.WhisperSmall, local.Qev, local.QevEyes} // with this app, and stay
 	if o.Microphone != nil {
@@ -98,10 +106,11 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 		o.Shelf = &local.Shelf{
 			Folder: llama.Folder, Memory: memory(), Own: come,
 			By: func(job providers.Job, f hub.File) *local.Kept {
+				engine := local.Engines(f)
 				if job == providers.Says {
-					return nil
+					engine = "audiocpp-server"
 				}
-				if k, is := kept(local.Engines(f), o.Folder, self); is {
+				if k, is := kept(engine, o.Folder, self); is {
 					return k
 				}
 				return nil
@@ -115,7 +124,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 func kept(engine, folder, self string) (*local.Kept, bool) {
 	engine = filepath.Join(filepath.Dir(self), "engine", engine)
 	_, err := os.Stat(engine)
-	return &local.Kept{Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}}, err == nil && folder != ""
+	return &local.Kept{Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}, By: []string{"--backend", "metal"}}, err == nil && folder != ""
 }
 
 // comes is the model of this Mac that does a job: this one, or another that they got and chose.
@@ -126,6 +135,9 @@ func comes(who *providers.Set, job providers.Job, name string, usual hub.File, w
 			of := usual
 			if theirs, is := who.Chosen().File(job, model); is {
 				of = theirs
+			} else if name == "" { // nothing comes for it by itself
+				<-ctx.Done()
+				return nil
 			}
 			all := takes(of)
 			defer told(all, all, nil) // nobody waits for the rest of it while it is not wanted

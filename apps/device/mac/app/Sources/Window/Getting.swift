@@ -150,7 +150,7 @@ struct Mine: View {
 				TryCard(job: job, try: ours, ready: true, uses: who.does(work) ? nil : "it", begins: { model.core.does(Does(.try, text: of, yes: true, by: "here", for: job)) }, ends: ends, allows: { model.core.does(Does(.mic)) }, use: use)
 				Rows {
 					if asks {
-						Row(title: "Remove it?", text: who.does(work) ? "The one that comes with Openarity does this again." : "You can get it again.") {
+						Row(title: "Remove it?", text: who.does(work) ? (job == .says ? "The voices of macOS read out again." : "The one that comes with Openarity does this again.") : "You can get it again.") {
 							Button("Cancel") { asks = false }.buttonStyle(WindowButton())
 							Button("Remove it", action: drops).buttonStyle(WindowButton(main: true))
 						}
