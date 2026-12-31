@@ -552,7 +552,7 @@ func TestTheRulesOfAComputerNameNoApp(t *testing.T) {
 // how to is told with a picture alone. So the rules that it always has say that there is one to ask for.
 func TestTheRulesTellOfAPictureWithoutOne(t *testing.T) {
 	t.Parallel()
-	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Do not ask whether to begin", "whatever you said of it earlier"} {
+	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Never end with what is still missing", "seen in a look", "three different ways", "do in full and with care", "whatever you said of it earlier"} {
 		if !strings.Contains(computerRules, says) {
 			t.Errorf("an agent is not told %q", says)
 		}
@@ -618,5 +618,18 @@ func TestARequestHasTheOtherWindowsToo(t *testing.T) {
 	f.store.earlierErr = errors.New("connection refused")
 	if _, err := f.client.Complete(withSession(t.Context(), session), asking(with...)); err == nil {
 		t.Error("windows that cannot be read are left out in silence")
+	}
+}
+
+// Told to go on until all is done and to try another way, an agent may take a no for a way that failed.
+func TestTheRulesOfGoingOnEndAtANo(t *testing.T) {
+	t.Parallel()
+	for _, says := range []string{
+		"unless one of the next three rules says to stop", "Their no ends that work at once", "never reach what they refused in another way",
+		"their computer tells you to stop", "find no way around it", "is not done twice: look first", "ask that one thing", "write no more steps and say what is left",
+	} {
+		if !strings.Contains(computerRules, says) {
+			t.Errorf("an agent is not told %q", says)
+		}
 	}
 }
