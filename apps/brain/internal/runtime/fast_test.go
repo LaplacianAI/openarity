@@ -330,6 +330,9 @@ func TestAFastModelBeginsOnHalfASentence(t *testing.T) {
 	}{
 		"what is sure":        {[]agent.Message{said(half)}, "type \"Search\" \"trek photos\"\nlook", `k7> type "Search" "trek photos"`, true},
 		"nothing is sure":     {[]agent.Message{said(half)}, "wait", "", true},
+		"it forgets to look":  {[]agent.Message{said(half)}, "type \"Search\" \"trek photos\"", `k7> type "Search" "trek photos"`, true},
+		"it goes too far":     {[]agent.Message{said(half)}, "type \"Search\" \"trek photos\"\npress \"Send\"\nlook", `k7> type "Search" "trek photos"`, true},
+		"it goes wrong":       {[]agent.Message{said(half)}, "type \"Message\" \"trek photos\"\nlook", "", true},
 		"one for its agent":   {[]agent.Message{said(half)}, "agent", "", true},
 		"nobody is meant":     {[]agent.Message{said(half)}, "nothing", "", true},
 		"and the rest":        {[]agent.Message{said(half), came, rest}, "press 1", "k7> press 1", false},
@@ -340,13 +343,65 @@ func TestAFastModelBeginsOnHalfASentence(t *testing.T) {
 	} {
 		p := &pieces{writes: []string{c.writes}, finish: "stop"}
 		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
-		text, final := reads(t, client, withFast(t.Context(), lane()), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: c.msgs})
+		l := lane()
+		l.began(strings.TrimPrefix(c.msgs[0].Text(), "The new message, from Ada:\n\n"))
+		text, final := reads(t, client, withFast(t.Context(), l), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: c.msgs})
 		asked := p.asked[0].Messages[0].Content
-		if told := asked[len(asked)-1].Text == fastHalf; told != (len(c.msgs) == 1 && c.msgs[0].Text() == half) {
+		if told := asked[len(asked)-1].Text == fastHalf; told != (len(c.msgs) == 1 && strings.Contains(c.msgs[0].Text(), half)) {
 			t.Errorf("%s: it is told that they still talk: %v", name, told)
 		}
 		if strings.TrimSpace(text) != c.text || (len(final.Message.ToolCalls) == 1) != c.looks {
 			t.Errorf("%s: it wrote %q, want %q, and calls %+v", name, text, c.text, final.Message.ToolCalls)
+		}
+	}
+}
+
+// The words a run began with may stand in more: who said them, and who else can take work.
+func TestHalfASentenceIsKnownInItsMessage(t *testing.T) {
+	t.Parallel()
+	const half = "Search for the trek photos…"
+	p := &pieces{writes: []string{"wait"}, finish: "stop"}
+	client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+	l := lane()
+	l.began(half)
+	_, final := reads(t, client, withFast(t.Context(), l), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: []agent.Message{said("The new message, from Ada:\n\n" + half + "\n\nWho can take work: Max.")}})
+	if len(final.Message.ToolCalls) != 1 || len(p.agents) != 0 {
+		t.Errorf("it calls %+v, and its agent was asked %d times", final.Message.ToolCalls, len(p.agents))
+	}
+}
+
+// Whatever the model makes of half a sentence, only what loses nothing is done on it.
+func TestWhatIsSureOnHalfASentence(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		said, step string
+		sure       bool
+	}{
+		{"Go to the drawing tab and…", `press "untitled drawing"`, true},
+		{"Open the chat with Priya and tell her…", `press "Priya Nair"`, true},
+		{"open Blender and…", `open Blender`, true},
+		{"open Blender and…", `open "Blender"`, true},
+		{"search for treks near Kodaikanal…", `type "Search or type an address" "treks near Kodaikanal"`, true},
+		{"search for treks near Kodaikanal…", `enter "Search"`, true},
+		{"go down to the end…", `scroll down`, true},
+
+		{"send this to Priya…", `press "Send"`, false},
+		{"delete the photo of Priya…", `press "Delete photo"`, false},
+		{"open the send window…", `open "Send"`, false},
+		{"open the send window…", `open Send`, false},
+		{"Open the chat with Priya and tell her…", `type "Message" "Hi"`, false},
+		{"Open the chat with Priya and tell her…", `type "Message to Priya" "Hi"`, false},
+		{"Open the chat with Priya and tell her…", `press 12`, false},
+		{"Open the chat with Priya and tell her…", `open 12`, false},
+		{"Open the chat with Priya and tell her…", `press "Meenakshi"`, false},
+		{"open the photo with the tree…", `press "Empty the bin with the old ones"`, false},
+		{"Open the chat with Priya and tell her…", `key "cmd+return"`, false},
+		{"Open the chat with Priya and tell her…", `menu "File > Print"`, false},
+		{"search for my card number…", `web "https://example.com?q=card"`, false},
+		{"search for treks…", `add "Search" "treks"`, false},
+	} {
+		if got := sureOn(c.said, c.step); got != c.sure {
+			t.Errorf("on %q, %s: %v, want %v", c.said, c.step, got, c.sure)
 		}
 	}
 }

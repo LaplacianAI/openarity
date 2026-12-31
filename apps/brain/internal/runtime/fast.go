@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -87,8 +88,9 @@ type fastLane struct {
 	// within and whole are the times above, unless a test shortens them.
 	within, whole time.Duration
 
-	idle  bool // its last answer was a look and nothing else
-	heard int  // how many times they had said something by then
+	half  string // the first words, where the run began with no more than those
+	idle  bool   // its last answer was a look and nothing else
+	heard int    // how many times they had said something by then
 
 	most  int // how often it may be asked: its answers are steps of the run
 	turns int
@@ -210,16 +212,17 @@ func (l *fastLane) takes(ctx context.Context, client agent.ModelClient, req agen
 	if l.turns++; l.turns > l.most || !looks {
 		return nil
 	}
+	back := looked(req.Messages)
 	asking, stop := context.WithTimeout(ctx, l.whole)
 	late := time.AfterFunc(l.within, stop)
 	defer late.Stop()
-	heard, talks := says(req.Messages)
+	heard, talks := says(req.Messages, l.half)
 	if heard != l.heard {
 		l.idle, l.heard = false, heard
 	}
-	s := &fastStream{lane: l, ctx: ctx, stop: stop, looked: looked(req.Messages), talks: talks}
+	s := &fastStream{lane: l, ctx: ctx, stop: stop, looked: back, talks: talks}
 	asks := l.asks(req.Messages)
-	if talks {
+	if talks != "" {
 		asks = append(asks, textPart(fastHalf))
 	}
 	var err error
@@ -252,26 +255,41 @@ func looked(msgs []agent.Message) bool {
 	return false
 }
 
-// says is how often they said something so far, and whether they still talk: then a run was given the
-// beginning of it, which ends in halfSaid. A look since then waited until they were done.
-func says(msgs []agent.Message) (often int, talks bool) {
+// began is what the run began with: their words, before anything else of its message.
+func (l *fastLane) began(said string) {
+	if isHalf(said) {
+		l.half = said
+	}
+}
+
+// says is how often they said something so far, and the first words of what they still say, or none once
+// they are done.
+func says(msgs []agent.Message, half string) (often int, talks string) {
 	for _, m := range msgs {
 		if m.Role == agent.RoleTool {
-			talks = false
+			talks = "" // an app answers a look once they are done
 		}
 		if m.Role != agent.RoleUser || m.Attached {
 			continue
 		}
-		often++
-		talks = slices.ContainsFunc(m.Content, func(c agent.Content) bool {
-			return c.Blob == nil && strings.HasSuffix(strings.TrimSpace(c.Text), halfSaid)
-		})
+		if often++; m.Pinned {
+			talks = half
+			continue
+		}
+		talks = ""
+		for _, c := range m.Content {
+			if c.Blob == nil && isHalf(c.Text) {
+				talks = c.Text
+			}
+		}
 	}
 	return often, talks
 }
 
 // halfSaid is what an app ends the first words with, while its person still talks.
 const halfSaid = "…"
+
+func isHalf(said string) bool { return strings.HasSuffix(strings.TrimSpace(said), halfSaid) }
 
 // failed tells whoever runs the brain of a fast model that does not answer: its
 // person only finds that all is as slow as without one.
@@ -343,8 +361,8 @@ type fastStream struct {
 	stop  context.CancelFunc
 	inner agent.Stream
 
-	looked bool // it is asked what is left to do
-	talks  bool // they are not done with what they say
+	looked bool   // it is asked what is left to do
+	talks  string // the first words of what they still say, or none
 
 	held  string // the line that is being written
 	wrote strings.Builder
@@ -375,6 +393,38 @@ const (
 	fastKeys   = `(?:[^\s"“”]*[+⌘⇧⌃⌥][^\s"“”]*|esc|escape|return|enter|tab|space|delete|backspace|home|end|page ?up|page ?down|(?:arrow )?(?:up|down|left|right)(?: arrow)?|[^\s"“”])`
 	fastItem   = `(?:(?:item )?#?\d{1,6}(?: ` + fastQuoted + `)?|` + fastQuoted + `)`
 )
+
+var (
+	// fastGoes is what loses nothing whatever they say next, and names one is what they have to have named.
+	fastGoes = regexp.MustCompile(`(?i)^(?:scroll (?:up|down)|(?:type|enter) (?:"search\b[^"\\]*"|“search\b[^”]*”)(?: ` + fastQuoted + `)?` +
+		`|(?:open|press) (?:"([^"\\]*)"|“([^”]*)”|([^\s"“”\d#][^"“”]*)))[.;]?$`)
+	// fastActs are names of what does something for good, though they may have said it.
+	fastActs = regexp.MustCompile(`(?i)\b(?:send|reply|forward|post|publish|share|submit|confirm|ok|yes|accept|agree|allow|sign|delete|remove|discard|archive|clear|cancel|close|quit|pay|buy|order|book|subscribe|transfer|call|save|replace|move)\b`)
+)
+
+// sureOn is whether a step may be done on the first words of what they still say: to scroll, to search, or
+// to go to what they named. A press on anything else, a text or a key waits until they are done, whatever
+// the model makes of it. So does an address, as what they said may go out with it.
+func sureOn(said, step string) bool {
+	is := fastGoes.FindStringSubmatch(step)
+	if is == nil {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(is[1] + is[2] + is[3]))
+	return name == "" || !fastActs.MatchString(name) && sharesWord(strings.ToLower(said), name)
+}
+
+// sharesWord is whether they said a word of the name: a window calls a tab "untitled drawing".
+func sharesWord(said, name string) bool {
+	of := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	every := []string{"the", "and", "for", "you", "can", "this", "that", "with", "from", "into", "please", "open", "show", "look", "find", "search", "all", "new"}
+	words := of(said)
+	return slices.ContainsFunc(of(name), func(w string) bool {
+		return len([]rune(w)) > 2 && !slices.Contains(every, w) && slices.Contains(words, w)
+	})
+}
 
 // read takes the next piece, and is whether there may be more.
 func (s *fastStream) read() bool {
@@ -433,8 +483,9 @@ func (s *fastStream) line(line string) {
 	}
 	switch {
 	case s.ended || line == "":
-	case s.talks && word != "":
-		// Whether it is one for its agent is known once they are done. A look waits for that.
+	case s.talks != "" && (word != "" || !sureOn(s.talks, oneLine(line))):
+		// What it is, and whether it is one for its agent, is known once they are done. A look waits
+		// for that.
 		s.looks, s.took = true, true
 		s.ends(true)
 	case strings.EqualFold(word, "look"):
@@ -484,7 +535,7 @@ func (s *fastStream) ends(well bool) {
 	if s.wrote.Len() > 0 {
 		resp.Message.Content = []agent.Content{textPart(strings.TrimSuffix(s.wrote.String(), "\n"))}
 	}
-	if s.looks || !well {
+	if s.looks || s.talks != "" || !well { // half of what they say is not all of it
 		resp.Finish = agent.FinishToolCalls
 		resp.Message.ToolCalls = []agent.ToolCall{{ID: fastBy + strings.ReplaceAll(uuid.NewString(), "-", ""), Name: LookToolName, Arguments: json.RawMessage(`{}`)}}
 	}
