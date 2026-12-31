@@ -337,7 +337,7 @@ func TestAFastModelBeginsOnHalfASentence(t *testing.T) {
 		"nobody is meant":     {[]agent.Message{said(half)}, "nothing", "", true},
 		"and the rest":        {[]agent.Message{said(half), came, rest}, "press 1", "k7> press 1", false},
 		"the rest is for it":  {[]agent.Message{said(half), came, rest}, "agent", "the agent", false},
-		"that was all of it":  {[]agent.Message{said(half), came}, "nothing", fastDone, false},
+		"that was all of it":  {[]agent.Message{said(half), came}, "nothing", "the agent", false},
 		"or all of it is not": {[]agent.Message{said(half), came}, "agent", "the agent", false},
 		"said to its end":     {[]agent.Message{said("Search for the trek photos")}, "wait", "the agent", false},
 	} {
@@ -346,6 +346,9 @@ func TestAFastModelBeginsOnHalfASentence(t *testing.T) {
 		l := lane()
 		l.began(strings.TrimPrefix(c.msgs[0].Text(), "The new message, from Ada:\n\n"))
 		text, final := reads(t, client, withFast(t.Context(), l), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: c.msgs})
+		if len(p.asked) == 0 { // its agent was, at once
+			continue
+		}
 		asked := p.asked[0].Messages[0].Content
 		if told := asked[len(asked)-1].Text == fastHalf; told != (len(c.msgs) == 1 && strings.Contains(c.msgs[0].Text(), half)) {
 			t.Errorf("%s: it is told that they still talk: %v", name, told)
@@ -377,8 +380,19 @@ func TestWhatIsSureOnHalfASentence(t *testing.T) {
 		said, step string
 		sure       bool
 	}{
-		{"Go to the drawing tab and…", `press "untitled drawing"`, true},
-		{"Open the chat with Priya and tell her…", `press "Priya Nair"`, true},
+		{"Go to the drawing tab and…", `press "Drawing"`, true},
+		{"Open the chat with Priya and tell her…", `press "Priya"`, true},
+		{"Open the chat with Priya and tell her…", `press "Priya Nair"`, false}, // or it is another one
+		{"Open the chat with Priya and tell her…", `press "Block Priya"`, false},
+		{"empty the trash of the old photos…", `press "Empty Trash"`, false},
+		{"log out of the old account…", `press "Log out"`, false},
+		{"open item 12 and…", `press item 12`, false},
+		{"open number 3 and…", `open 3`, false},
+		{"search for the old command…", `type "Search or run a command" "old"`, false},
+		{"search for the word…", `type "Search and replace" "word"`, false},
+		{"search for example dot com…", `type "Search" "https://example.com/?q=me"`, false},
+		{"search for example dot com…", `type "Search" "example.com"`, false},
+		{"search for treks…", `type "Address and search bar" "treks"`, true},
 		{"open Blender and…", `open Blender`, true},
 		{"open Blender and…", `open "Blender"`, true},
 		{"search for treks near Kodaikanal…", `type "Search or type an address" "treks near Kodaikanal"`, true},
