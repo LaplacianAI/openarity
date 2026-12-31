@@ -184,8 +184,11 @@ func TestReplysHandToComesBeforeDelegate(t *testing.T) {
 	t.Parallel()
 	schema := string(tool(t, handingFixture(&decider{}).build(t), ReplyToolName).Schema)
 	for _, want := range []string{
-		"This is how to give work to an agent in this chat, before delegate, also when you lead the work and need what it finds",
-		"if you need it back, to hand it back to you. Then end your turn: being handed it back starts you again",
+		"before delegate if you have it, unless the work is private, or a small check you need before you can go on",
+		"Do so also when you lead the work and need what it finds",
+		"if you need it back, to hand it back to you",
+		"Once you are told it was handed over, end your turn: being handed it back starts you again",
+		"If it was not, delegate it or do it yourself",
 	} {
 		if !strings.Contains(schema, want) {
 			t.Errorf("hand_to does not say %q:\n%s", want, schema)

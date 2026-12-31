@@ -347,7 +347,7 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().StringVar(&f.handovers, "handovers", "",
 		"on or off: whether agents may hand work to each other in a conversation; off, a tag is a mention")
 	cmd.Flags().Int32Var(&f.maxHandovers, "max-handovers", 0,
-		"how many hand-overs one chain takes, 1 to 20; a chain keeps the limit it began with")
+		"how many hand-overs one chain takes, 1 to 20; 10 until set; a chain keeps the limit it began with")
 	return cmd
 }
 

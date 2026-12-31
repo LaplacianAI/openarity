@@ -49,7 +49,7 @@ const rootDelegateDescription = "Give a task to another agent in your team in pr
 	"with background, carry on while it works and read its report when it comes. " +
 	"When your input or graph says the agent can take work in this chat, hand it the work with reply's hand_to " +
 	"instead, also when you need what it finds: it can hand it back to you. There, delegate only what is " +
-	"private, or a small check you need before you can go on. " + delegateHow
+	keptPrivate + ". " + delegateHow
 
 var delegateSchema = json.RawMessage(`{
   "type": "object",

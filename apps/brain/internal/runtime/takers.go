@@ -38,9 +38,12 @@ const (
 	// takersMarkBefore is how a list started before people were in it: one in
 	// a transcript is still found, and the new one said after it.
 	takersMarkBefore = "[Who can take work in this chat"
+	// keptPrivate is the work still delegated where it could be handed over:
+	// one wording for the list, both tools and the hub, so they never differ.
+	keptPrivate = "private, or a small check you need before you can go on"
 	// takersPrefer is said wherever an agent can take work, beside the names,
 	// as the tools' own words are far from them.
-	takersPrefer = "Give an agent here its work that way rather than with delegate, unless it is private."
+	takersPrefer = "Give an agent here its work that way rather than with delegate, if you have it, unless it is " + keptPrivate + "."
 	// takersNobody follows a list that no longer holds: there is nobody to
 	// call on here any more.
 	takersNobody = takersMark + ": nobody you can call on, for now.]"
@@ -57,9 +60,11 @@ type takerSource struct {
 
 // takersFor is who can take work from a run: only one that can hand it over,
 // a top-level run with a reply of its own. The builder is told of nobody: it
-// designs the team, and proposes rather than handing its work to an agent.
+// designs the team, and proposes rather than handing its work to an agent. Nor
+// is the built-in orchestrator: it is no agent of the team's, so none could
+// hand it back what it needs, and it delegates.
 func (b *Builder) takersFor(run db.Run, saying *replying) takerSource {
-	if saying == nil || saying.hand == nil || !isTopLevel(run) || run.Builder {
+	if saying == nil || saying.hand == nil || !isTopLevel(run) || run.Builder || run.AgentID == nil {
 		return takerSource{}
 	}
 	return takerSource{hand: saying.hand, run: run.ID, graph: b.graph != nil}

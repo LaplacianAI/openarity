@@ -113,9 +113,11 @@ func (r *replying) tool() agent.Tool {
 			`"hand_to":{"type":"array","maxItems":%d,"items":{"type":"string","maxLength":200},`+
 			`"description":"who in this chat to call on, by name. An agent of your team is handed this work: `+
 			`it takes it up here, as itself, where everyone can follow it and step in. This is how to `+
-			`give work to an agent in this chat, before delegate, also when you lead the work and need `+
-			`what it finds: say in text what each is to do and, if you need it back, to hand it back to `+
-			`you. Then end your turn: being handed it back starts you again. Name several at once when `+
+			`give work to an agent in this chat, before delegate if you have it, unless the work is `+
+			keptPrivate+`. Do so also when you lead the work and need what it finds: say in text what each `+
+			`is to do and, if you need it back, to hand it back to you. Once you are told it was handed `+
+			`over, end your turn: being handed it back starts you again. If it was not, delegate it or do it `+
+			`yourself. Name several at once when `+
 			`their parts do not wait on each other. A person, or a bot that is not your team's, is notified `+
 			`with a real @mention: use it to ask them something, and do not wait for the answer. Write `+
 			`each as @Name in text too. You are told what became of each name. Leave it out to only name `+
