@@ -374,11 +374,16 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
   computer says that it is still at work (`"still": "working"`). Where the
   person is asked something there first (`"still": "asking"`) it waits 5 minutes.
   With no answer it is told so, and says it.
-- **The window is deleted as the run ends.** Until then it is in one table, and
-  is given to the model for each request, but for one that writes a summary. What
-  the agent writes about it stays, as anything it writes does. So do the steps,
-  with the text they typed, and what was done: whoever may read the conversation
-  sees them.
+- **The window is deleted soon after the run ends.** The last look at each of
+  the last three windows, and the last with a picture of it, stays for ten minutes:
+  the next thing they say is often about one of these. After that a job
+  deletes them, every five minutes. Signing a computer out deletes its windows
+  at once, and an agent that may not use the computer any more is shown none
+  of them. All of it is in one table. The model is given the window in front,
+  and the last two others, with each request but one that writes a summary.
+  What the agent writes about it stays, as anything it writes does. So do the
+  steps, with the text they typed, and what was done: whoever may read the
+  conversation sees them.
 - **One computer for a run:** the one its first words were said on. Said something
   on another one, the agent is told that it cannot see that screen. An agent that
   is handed the work has the same computer. A delegate, a schedule and a watcher
