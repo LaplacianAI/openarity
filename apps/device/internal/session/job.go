@@ -473,7 +473,10 @@ func (j *job) hearsOut(ctx context.Context) (over, more bool) {
 // half is the first words it goes by, where they still go on with them or the rest is on its way, or none.
 // The lock is held.
 func (j *job) half() *words {
-	mine := func(w *words) bool { return w != nil && (w.key == j.from.key || slices.Contains(w.runs, j.run)) }
+	mine := func(w *words) bool {
+		return w != nil && (w.key == j.from.key || slices.Contains(w.runs, j.run) || // or one that was handed the work
+			len(w.uttered) > 0 && len(j.from.uttered) > 0 && w.uttered[0] == j.from.uttered[0])
+	}
 	for _, w := range j.s.halves {
 		if mine(w) {
 			return w
@@ -540,8 +543,15 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 		return err
 	})
 	a.j.since = time.Now()
-	if err != nil {
-		return act.Answer{}, err
+	if err != nil || !out.Yes {
+		return out, err
+	}
+	// They may be done talking while the rest of it is not on its way yet: "… but only as a draft".
+	switch done, more := a.j.hearsOut(ctx); {
+	case !done:
+		return act.Answer{}, act.Held(stillTalk)
+	case more:
+		return act.Answer{}, act.Held(theySpoke)
 	}
 	return out, nil
 }
