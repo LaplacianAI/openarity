@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -49,20 +50,20 @@ func TestWhatCameAndWent(t *testing.T) {
 		"17:00:05.5, for 3.0 s, in “Plans”: it looked different",
 		"17:00:08.5, and still so, in “Done”: it looked different",
 	}
-	if got := lines(r.Moments("Board", began, 9)); !slices.Equal(got, want) {
+	if got := lines(r.Moments("Board", began)); !slices.Equal(got, want) {
 		t.Errorf("it is told\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	shows("Board", "Done", time.Second, "two", "three")
-	if got := lines(r.Moments("Board", r.now().Add(-time.Second), 9)); !slices.Equal(got, []string{"17:00:09.5, and still so, in “Done”: came “three”; went “a”, “b”, “c”, and 1 more"}) {
+	if got := lines(r.Moments("Board", r.now().Add(-time.Second))); !slices.Equal(got, []string{"17:00:09.5, and still so, in “Done”: came “three”; went “a”, “b”, “c”, and 1 more"}) {
 		t.Errorf("since the last look it is told %q", got)
 	}
-	if got := r.Moments("Board", began, 2); len(got) != 2 || !got[0].Gone || !got[1].Now {
+	if got := Telling(r.Moments("Board", began), 2); len(got) != 2 || !got[0].Gone || !got[1].Now {
 		t.Errorf("of all of it, two are %+v", got)
 	}
-	if got := r.Moments("Notes", began, 9); got != nil {
+	if got := r.Moments("Notes", began); got != nil {
 		t.Errorf("of an app that was not there it is told %+v", got)
 	}
-	if got := r.Moments("Mail", began, 9); len(got) != 0 {
+	if got := r.Moments("Mail", began); len(got) != 0 {
 		t.Errorf("of the first of one it is told %+v", got)
 	}
 }
@@ -85,7 +86,7 @@ func TestItLooksOftenWhereThatIsWanted(t *testing.T) {
 			_ = r.Keeps(time.Hour)
 			var heard []time.Time
 			var last string
-			w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }, Failed: func(err error) { t.Error(err) }}
+			w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }, Failed: func(err error) { t.Error(err) }, Tells: func() bool { return true }}
 			w.New = func(is Shot, _ string) { heard, last = append(heard, time.Now()), is.Says }
 			if quick {
 				w.Quick = func(bool) bool { return true }
@@ -101,7 +102,7 @@ func TestItLooksOftenWhereThatIsWanted(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			stop()
 			<-over
-			got := strings.Join(lines(r.Moments("Blender", began, 9)), "\n")
+			got := strings.Join(lines(r.Moments("Blender", began)), "\n")
 			if strings.Contains(got, "came “No space left”") != quick {
 				t.Errorf("%s: it is told\n%s", name, got)
 			}
@@ -163,5 +164,197 @@ func TestHowLongItRests(t *testing.T) {
 		if got := (&Watch{quick: c.quick}).rests(c.pace, c.took); got != c.want {
 			t.Errorf("after %s, often %v: %s, want %s", c.took, c.quick, got, c.want)
 		}
+	}
+}
+
+// A window of an app is told of by itself. To go from one to another and back changes neither, and one that was
+// not there before, such as a box with an error, is new with all that it says.
+func TestTwoWindowsOfAnApp(t *testing.T) {
+	t.Parallel()
+	r, passes, _ := kept(t)
+	shows := func(window uint64, title string, texts ...string) {
+		t.Helper()
+		if err := r.Add(Shot{App: "Mail", Window: window, Title: title, Texts: texts}, []byte("a picture")); err != nil {
+			t.Fatal(err)
+		}
+		passes(time.Second)
+		r.still(r.next)
+	}
+	began := r.now()
+	shows(1, "Inbox", "the rent is due", "two")
+	shows(2, "Error", "No space left", "OK")
+	shows(1, "Inbox", "the rent is due", "two")
+	shows(2, "Error", "No space left", "OK")
+	shows(1, "Inbox", "the rent is due", "three")
+	want := []string{
+		"17:00:01.0, for 1.0 s, in “Error”: came “No space left”, “OK”",
+		"17:00:04.0, and still so, in “Inbox”: came “three”; went “two”",
+	}
+	if got := lines(r.Moments("Mail", began)); !slices.Equal(got, want) {
+		t.Errorf("it is told\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if all := r.Moments("Mail", began); !all[0].Gone {
+		t.Error("the error is not taken to be gone")
+	}
+	// They went to another app: nobody knows whether it still looks like that.
+	passes(lately + time.Second)
+	if got := r.Moments("Mail", began)[1].String(); strings.Contains(got, "still") {
+		t.Errorf("long after it was seen it is told %q", got)
+	}
+}
+
+// A count that goes on is not something that is gone. Else each second of it would come before the one error
+// that is.
+func TestAnErrorBesideACount(t *testing.T) {
+	t.Parallel()
+	r, passes, _ := kept(t)
+	shows := func(texts ...string) {
+		t.Helper()
+		if err := r.Add(Shot{App: "Copy", Title: "Copying", Texts: texts}, []byte("a picture")); err != nil {
+			t.Fatal(err)
+		}
+		passes(time.Second)
+	}
+	began := r.now()
+	shows("0 of 90 files")
+	shows("1 of 90 files", "Error 5")
+	for i := range 20 {
+		shows(strconv.Itoa(i+2) + " of 90 files")
+	}
+	all := r.Moments("Copy", began)
+	some := Telling(all, 8)
+	if len(all) != 21 || len(some) != 8 || !strings.Contains(some[0].String(), "Error 5") || some[7].ID != all[20].ID {
+		t.Errorf("of %d it is told\n%s", len(all), strings.Join(lines(some), "\n"))
+	}
+	if !strings.Contains(all[0].String(), ", briefly, in") {
+		t.Errorf("what was seen once is told as %q", all[0])
+	}
+}
+
+// A short line of text is a small part of a window. It is seen where an agent is told of it, and the texts of a
+// window are kept for that alone.
+func TestAFewWordsAreAChange(t *testing.T) {
+	t.Parallel()
+	for name, tells := range map[string]bool{"told": true, "not told": false} {
+		folder := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			d := pretend.NewDrawing()
+			d.Items = []screen.Item{{Kind: screen.Text, Value: "Saving", Enabled: true}}
+			d.Shapes = append(d.Shapes, &pretend.Shape{X: 200, Y: 100, R: 1, Color: pretend.Grey})
+			on := pretend.New(&d.Program)
+			r, err := New(filepath.Join(folder, "hour"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = r.Keeps(time.Hour)
+			w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }, Tells: func() bool { return tells }}
+			ctx, stop := context.WithCancel(t.Context())
+			over := make(chan struct{})
+			go func() { defer close(over); w.Run(ctx) }()
+			time.Sleep(2100 * time.Millisecond)
+			on.Change(func() {
+				d.Items = append(d.Items, screen.Item{Kind: screen.Text, Value: "No space left", Enabled: true})
+				d.Shapes[2].R, d.Shapes[2].Color = 5, pretend.Red
+			})
+			time.Sleep(2 * time.Second)
+			on.Change(func() { d.Window, d.Title = 8, "Another" }) // which looks the same
+			time.Sleep(2 * time.Second)
+			stop()
+			<-over
+			if last := r.shots[len(r.shots)-1]; last.Window != 8 || last.Title != "Another" {
+				t.Errorf("%s: another window that looks the same is taken for %q", name, last.Title)
+			}
+			got := strings.Join(lines(r.Moments("Blender", time.Time{})), "\n")
+			if strings.Contains(got, "came “No space left”") != tells {
+				t.Errorf("%s: it is told %q", name, got)
+			}
+			if texts := r.shots[0].Texts; (len(texts) > 0) != tells {
+				t.Errorf("%s: it keeps the texts %q", name, texts)
+			}
+		})
+	}
+}
+
+// A film moves for hours. After a while it is looked at as always, until it stood still.
+func TestAFilmIsNotLookedAtOftenForLong(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		d := pretend.NewDrawing()
+		d.W, d.H, d.Shapes = 100, 75, []*pretend.Shape{{X: 20, Y: 30, R: 10, Color: pretend.Red}}
+		on := pretend.New(&d.Program)
+		r, err := New(filepath.Join(folder, "hour"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Keeps(time.Hour)
+		w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }, Quick: func(moves bool) bool { return moves }}
+		ctx, stop := context.WithCancel(t.Context())
+		over := make(chan struct{})
+		go func() { defer close(over); w.Run(ctx) }()
+		plays := func(d2 time.Duration) int {
+			was := on.Sees("Blender")
+			for i := range int(d2 / (100 * time.Millisecond)) { // in seven places, or each second would look like the last
+				on.Change(func() { d.Shapes[0].X = 15 + 10*(i%7) })
+				time.Sleep(100 * time.Millisecond)
+			}
+			return on.Sees("Blender") - was
+		}
+		time.Sleep(5 * time.Second)
+		if n := plays(20 * time.Second); n < 60 {
+			t.Errorf("in its first 20 seconds it is looked at %d times", n)
+		}
+		plays(15 * time.Second)
+		if n := plays(20 * time.Second); n > 45 { // two for each second: the look, and its words
+			t.Errorf("later it is looked at %d times in 20 seconds", n)
+		}
+		time.Sleep(5 * time.Second)
+		if n := plays(10 * time.Second); n < 30 {
+			t.Errorf("once it stood still and moves again it is looked at %d times in 10 seconds", n)
+		}
+		stop()
+		<-over
+	})
+}
+
+// To look often does not shorten how far back it goes: what came fast goes first, but not what just did.
+func TestLookingOftenKeepsTheHour(t *testing.T) {
+	t.Parallel()
+	r, passes, _ := kept(t)
+	first := r.now()
+	add := func(n int, every time.Duration) {
+		t.Helper()
+		for range n {
+			if err := r.Add(Shot{App: "Board"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			passes(every)
+		}
+	}
+	add(10, time.Second)
+	add(most+1000, quickly) // a quarter of an hour
+	if n, _ := r.Has(); n != most {
+		t.Fatalf("it keeps %d", n)
+	}
+	if !r.shots[9].At.Equal(first.Add(9 * time.Second)) {
+		t.Errorf("the tenth is of %s, and what came slowly is gone", r.shots[9].At)
+	}
+	n := 0
+	for _, s := range r.shots {
+		if r.now().Sub(s.At) <= fresh {
+			n++
+		}
+	}
+	if n != int(fresh/quickly) {
+		t.Errorf("of the last %s it has %d, want all %d", fresh, n, fresh/quickly)
+	}
+	add(most, time.Second) // and then slowly: the oldest goes, as always
+	if n, _ := r.Has(); n > most || r.shots[0].At.Equal(first) {
+		t.Errorf("it keeps %d, from %s on", n, r.shots[0].At)
+	}
+	before := r.next
+	add(300, quickly) // what just happened is there whole, though all before it came slowly
+	if n := len(r.shots) - slices.IndexFunc(r.shots, func(s Shot) bool { return s.ID > before }); n != 300 {
+		t.Errorf("of the last minute it has %d, want all 300", n)
 	}
 }

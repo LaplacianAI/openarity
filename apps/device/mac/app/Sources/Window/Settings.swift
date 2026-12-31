@@ -209,7 +209,7 @@ struct Kept: View {
 	let hour: Hour
 
 	var body: some View {
-		Rows(title: "What was on your screen", small: "kept on this Mac alone") {
+		Rows(title: "What was on your screen", small: "kept on this Mac, and locked") {
 			Row(icon: "clock.arrow.circlepath", title: hour.minutes == 0 ? "Nothing is kept" : "It remembers \(Hour.says(hour.minutes).lowercased())", text: "So you can ask “what was that error a minute ago?” Only while it is not muted, of apps that agents may see, and never of a private window. It is locked, and gone once Openarity ends.") {
 				Picks(says: "Change") {
 					ForEach([60, 10, 0], id: \.self) { m in
@@ -222,7 +222,7 @@ struct Kept: View {
 			}
 			if hour.minutes > 0 {
 				Hair().padding(.leading, 54)
-				Row(icon: "film.stack", title: "Recent moments", text: "Your agent is also told, in words, what came and went in its window between two looks, such as an error that was there for two seconds. Your Mac looks up to 5 times a second for that, so it may cost some battery.") {
+				Row(icon: "film.stack", title: "Recent moments", text: "Your agent is also told what came and went in the app it works in, such as an error that was there for two seconds. Those words leave this Mac. It looks up to 5 times a second for that, so it may cost some battery.") {
 					Switch(on: hour.moments, label: "Recent moments") { model.core.does(Does(.moments, yes: $0)) }
 				}
 			}

@@ -404,12 +404,12 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	}
 	var sight act.Sight
 	var err error
-	at := time.Now()
+	began := time.Now()
 	if len(a.Done) == 0 && a.Problem == "" && !sees && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
 		a.Done = []string{nothingNew}
 	}
 	if j.s.allowed() {
-		began := time.Now()
+		began = time.Now()
 		sight, err = j.worker(ctx).Look(ctx, sees)
 		j.s.took("a look", began)
 		if sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
@@ -423,7 +423,10 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
-		window = j.s.between(sight.App, j.looked) + window
+		news := j.s.between(sight.App, j.looked)
+		if window = news + window; news != "" && slices.Equal(a.Done, []string{nothingNew}) {
+			a.Done = nil // something came, and is gone again
+		}
 		a.Screen, a.Picture = &window, picture
 	}
 	a.Problem = cut(a.Problem, lineMost)
@@ -432,7 +435,7 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	}
 	if a.Screen != nil {
 		j.worker(ctx).Told(sight)
-		j.looked = at
+		j.looked = began
 	}
 	j.list, j.done, j.failed, j.heard, j.unread = sight.List, nil, "", "", nil
 }

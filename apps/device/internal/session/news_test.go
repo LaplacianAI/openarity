@@ -58,7 +58,7 @@ func TestEachLookTellsSinceTheLast(t *testing.T) {
 					t.Errorf("it is shown %+v (%v)", got, err)
 					return
 				}
-				told = append(told, *got.Screen)
+				told = append(told, strings.Join(got.Done, " ")+*got.Screen)
 			}
 			r.writes("Done.")
 		})
@@ -73,6 +73,9 @@ func TestEachLookTellsSinceTheLast(t *testing.T) {
 			t.Fatalf("after two looks it was told %d times, and asked %d times", len(told), len(h.since))
 		}
 		for _, w := range told {
+			if strings.Contains(w, nothingNew) {
+				t.Errorf("beside what is new it is told %q", w)
+			}
 			if !strings.HasPrefix(w, "(What came and went there") || !strings.Contains(w, "came “Error”") || !strings.Contains(w, `"one"`) {
 				t.Errorf("a look shows %q", w)
 			}

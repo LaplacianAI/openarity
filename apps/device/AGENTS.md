@@ -465,8 +465,9 @@ compiler, and `depguard` refuses the import.
   known by its picture alone. Where nobody can tell, they are asked. What is off limits is so in full
   access too.
 - **What was on the screen is the person's.** It is kept while they are not muted, of apps that agents
-  may see, never of a private window, and with passwords painted over. The key is in memory alone, and
-  none of it leaves the computer but the one picture they speak of.
+  may see, never of a private window, and with passwords painted over. The key is in memory alone. What
+  leaves the computer is the one picture they speak of, and with Recent moments on the words that came and
+  went in the windows of the app that their agent works in.
 - **It knows no app and no site by name.** It does what a person can do, in every app, also in one
   that nobody here has seen. So there is no list of apps or services, no rule and no question for one
   of them: what there is comes from the computer at that moment, and from what the person did and

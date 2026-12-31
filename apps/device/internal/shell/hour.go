@@ -79,7 +79,7 @@ func (s *Shell) watches(ctx context.Context) {
 	if err := s.o.Reel.Keeps(time.Duration(s.choices.keeps()) * time.Minute); err != nil {
 		s.notKept(err)
 	}
-	w := reel.Watch{Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour, Sees: s.maySee, While: s.listening, Quick: s.quickly}
+	w := reel.Watch{Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour, Sees: s.maySee, While: s.listening, Quick: s.quickly, Tells: s.choices.moments}
 	var telling sync.WaitGroup
 	defer telling.Wait()
 	if s.o.Matters != nil {
@@ -109,11 +109,16 @@ var _ session.News = moments{}
 const momentsMost = 8
 
 func (m moments) Since(app act.App, since time.Time) (lines []string) {
-	if !m.choices.moments() || !m.maySee(app) {
+	if !m.choices.moments() || !m.listening() || !m.maySee(app) {
 		return nil
 	}
-	for _, is := range m.o.Reel.Moments(app.Name, since, momentsMost) {
+	all := m.o.Reel.Moments(app.Name, since)
+	some := reel.Telling(all, momentsMost)
+	for _, is := range some {
 		lines = append(lines, is.String())
+	}
+	if more := len(all) - len(some); more > 0 {
+		lines = append(lines, fmt.Sprintf("and %d changes more", more))
 	}
 	return lines
 }
@@ -122,7 +127,7 @@ func (m moments) Since(app act.App, since time.Time) (lines []string) {
 func (s *Shell) tellsOfHour() {
 	s.change(func() {
 		if s.choices.tellsKeeps() && !slices.ContainsFunc(s.now.Talk, onceNote) {
-			s.notes(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It stays on this computer, so that you can ask about it. The settings have less, more, or none of it.", Do: DoTold})
+			s.notes(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It is kept on this computer, so that you can ask about it. The settings have less, more, or none of it.", Do: DoTold})
 		}
 	})
 }

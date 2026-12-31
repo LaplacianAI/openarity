@@ -63,6 +63,13 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			if len(is.Since(app, time.Now().Add(-time.Minute))) == 0 {
 				t.Error("it knows of nothing")
 			}
+			a.does(Does{Do: DoHear})
+			a.until("it is muted", func(now Shows) bool { return !now.Voice.On })
+			if got := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
+				t.Errorf("while it is muted it tells %q", got)
+			}
+			a.does(Does{Do: DoHear, Yes: true})
+			a.until("it hears them again", func(now Shows) bool { return now.Voice.On })
 			a.does(Does{Do: DoSees, Text: "Blender"})
 			if got := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("of an app that agents may not see any more it tells %q", got)
