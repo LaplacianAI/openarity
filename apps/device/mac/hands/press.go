@@ -19,7 +19,7 @@ import (
 
 var (
 	errUnder = errors.New("something else lies on top of it")
-	errTurns = errors.New("the wheel may change something in the middle of that window. Scroll at a place in the picture")
+	errTurns = errors.New("the wheel may change what stands in the middle of that window, so it was not turned")
 )
 
 // Press does by its name what a click on an item does.

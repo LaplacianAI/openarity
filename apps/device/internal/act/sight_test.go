@@ -1083,7 +1083,7 @@ func TestAPartThatScrollsOnItsOwn(t *testing.T) {
 		"over a text":                 {where: any, items: middle(screen.Document, false), wheels: 1, told: "Scrolled"},
 		"that nobody may see":         {where: any, unseen: true, told: "Scrolled, and it goes no further"},
 		"under another window":        {where: any, under: true, told: "Scrolled, and it goes no further"},
-		"of which not all was read":   {before: list, where: any, cut: true, told: "Scrolled, and nothing moved that can be seen. A part of it scrolls at a place in the picture"},
+		"of which not all was read":   {before: list, where: any, cut: true, told: "Scrolled, and nothing moved that can be seen"},
 		"while something loads":       {where: any, alive: true, wheels: 1, told: "Scrolled"},
 		"while it loads, and nowhere": {alive: true, wheels: 1, told: "Scrolled, and it goes no further"},
 		"as they use the mouse":       {where: any, theirs: true, told: "Scrolled, and it goes no further"},

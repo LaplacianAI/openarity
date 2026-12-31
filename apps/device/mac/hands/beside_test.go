@@ -337,7 +337,7 @@ func TestAPageThatIsTooSlowIsTypedIn(t *testing.T) {
 	const styled = "Dear <b>Priya</b>, <i>hi</i>"
 	holds := ""
 	p := program(func() []screen.Item {
-		out := []screen.Item{thing(0, screen.Page, "Mail", "https://shop.example/mail")}
+		out := []screen.Item{thing(0, screen.Page, "A new one", "https://shop.example/mail")}
 		for i := range 60 {
 			out = append(out, thing(1, screen.Button, fmt.Sprintf("Button %d", i), ""))
 		}

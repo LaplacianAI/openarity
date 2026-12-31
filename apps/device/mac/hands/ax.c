@@ -254,7 +254,7 @@ static void cursorToo(ax_items *all) {
 			}
 			known = page >= 0;
 		}
-		up = known || web || ++far > deepest ? NULL : ask((AXUIElementRef)at, kAXParentAttribute);
+		up = known || web || ++far > deepest || CFAbsoluteTimeGetCurrent() > all->until + .5 ? NULL : ask((AXUIElementRef)at, kAXParentAttribute);
 		CFRelease(at);
 	}
 	if (known) all->list[me].page = page;
@@ -704,17 +704,24 @@ int ax_click(int pid, AXUIElementRef what, double x, double y, int times) {
 	return 0;
 }
 
-// ax_turns is whether the wheel would change something at a place of an app's window, or nobody can tell.
+// ax_turns is whether the wheel would change something at a place of an app's window, or nobody can tell. What
+// lies there may be a part of what turns, as the knob of a slider is, so all that holds it is asked too.
 int ax_turns(int pid, double x, double y) {
 	static const char *const turning[] = {"AXSlider", "AXIncrementor", "AXTextField", "AXComboBox", "AXPopUpButton", NULL};
+	static const char *const ends[] = {"AXWindow", "AXApplication", "AXWebArea", NULL};
 	AXUIElementRef app = AXUIElementCreateApplication(pid), there = NULL;
-	CFTypeRef role = NULL;
-	if (AXUIElementCopyElementAtPosition(app, x, y, &there) == kAXErrorSuccess && there) role = ask(there, kAXRoleAttribute);
-	char *is_ = text(role);
-	int yes = !is_ || is(is_, turning);
-	free(is_);
-	if (role) CFRelease(role);
-	if (there) CFRelease(there);
+	int yes = 1, far = 0;
+	if (AXUIElementCopyElementAtPosition(app, x, y, &there) != kAXErrorSuccess) there = NULL;
+	for (CFTypeRef at = there, up; at; at = up) {
+		CFTypeRef role = ask((AXUIElementRef)at, kAXRoleAttribute);
+		char *says = text(role);
+		int end = is(says, ends);
+		if (end) yes = 0;
+		up = !says || end || is(says, turning) || ++far > deepest ? NULL : ask((AXUIElementRef)at, kAXParentAttribute);
+		free(says);
+		if (role) CFRelease(role);
+		CFRelease(at);
+	}
 	CFRelease(app);
 	return yes;
 }

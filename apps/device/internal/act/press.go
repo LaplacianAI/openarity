@@ -295,7 +295,7 @@ func (w *Worker) scroll(ctx context.Context, up bool) error {
 	}
 	if !got.changed && got.then == nil {
 		if v.Cut() {
-			w.did("Scrolled, and nothing moved that can be seen. A part of it scrolls at a place in the picture")
+			w.did("Scrolled, and nothing moved that can be seen")
 			return nil
 		}
 		w.did("Scrolled, and it goes no further")
