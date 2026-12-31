@@ -113,6 +113,15 @@ func TestTheProxyPageHoldsItsChecks(t *testing.T) {
 		`app.setAttribute("allow", "");`,
 		`e.source === app.contentWindow`,
 		`window.parent.postMessage(m, dashboard)`,
+		`app.contentWindow.addEventListener("keydown", escape, true);`,
+		`if (e.key !== "Escape" || !e.isTrusted || e.repeat || e.isComposing || e.keyCode === 229 || spent(e)) return;`,
+		`t.localName === "input" && t.type === "search" && t.value !== ""`,
+		`"closedBy" in HTMLDialogElement.prototype`,
+		`'dialog:modal:not([closedby="none" i]), dialog[open][closedby="any" i], dialog[open][closedby="closerequest" i]'`,
+		`: "dialog:modal";`,
+		`all(root, ":popover-open").some((p) => p.popover !== "manual")`,
+		`if (!e.defaultPrevented) window.parent.postMessage(`,
+		`method: "ui/notifications/sandbox-escape", params: {} }, dashboard);`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the proxy page has no %q", want)

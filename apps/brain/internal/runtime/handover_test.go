@@ -46,7 +46,12 @@ func (d *decider) ChatOf(context.Context, uuid.UUID) (uuid.UUID, string, error) 
 
 func (d *decider) Takers(_ context.Context, run uuid.UUID, most, _ int32) (gateway.Takers, error) {
 	d.asked, d.most = append(d.asked, run), most
-	return d.takers, d.takersErr
+	t := d.takers
+	if most == 0 {
+		// Total is read off the rows, so none of either.
+		t.Agents, t.Total = nil, 0
+	}
+	return t, d.takersErr
 }
 
 func (d *decider) TakerIDs(_ context.Context, run uuid.UUID) ([]uuid.UUID, error) {

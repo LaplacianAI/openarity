@@ -448,17 +448,20 @@ func TestWhatIsSaidOfSomeoneIsQueued(t *testing.T) {
 		why    string
 		person uuid.UUID
 	}{
-		"of another":             {args: of("Raj", "", nil), person: raj},
-		"a guest of themselves":  {args: of("Priya", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.guest = true }, person: priya},
-		"a guest of another":     {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.guest = true }, why: "what they do themselves"},
-		"no one here":            {args: of("Zed", "", nil), why: "is called Zed"},
-		"with a scope":           {args: of("Raj", "scope", "team"), why: "takes no scope"},
-		"always":                 {args: of("Raj", "always", true), why: "takes no always"},
-		"a secret":               {args: of("Raj", "text", "password: hunter2!"), why: "a password"},
-		"the scope by its name":  {args: map[string]any{"text": "x", "scope": "about"}, why: "scope is user"},
-		"neither":                {args: map[string]any{"text": "x"}, why: "scope is user"},
-		"in a direct chat":       {args: of("Raj", "", nil), sess: (*rememberFixture).direct, why: "a group chat"},
-		"a delegate's":           {args: of("Raj", "", nil), sess: func(*rememberFixture) *db.GetMemorySessionRow { return nil }, why: "a group chat"},
+		"of another":            {args: of("Raj", "", nil), person: raj},
+		"a guest of themselves": {args: of("Priya", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.guest = true }, person: priya},
+		"a guest of another":    {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.guest = true }, why: "what they do themselves"},
+		"no one here":           {args: of("Zed", "", nil), why: "is called Zed"},
+		"with a scope":          {args: of("Raj", "scope", "team"), why: "takes no scope"},
+		"always":                {args: of("Raj", "always", true), why: "takes no always"},
+		"a secret":              {args: of("Raj", "text", "password: hunter2!"), why: "a password"},
+		"the scope by its name": {args: map[string]any{"text": "x", "scope": "about"}, why: "scope is user"},
+		"neither":               {args: map[string]any{"text": "x"}, why: "scope is user"},
+		"in a direct chat":      {args: of("Raj", "", nil), sess: (*rememberFixture).direct, why: "a group chat"},
+		"a delegate's":          {args: of("Raj", "", nil), sess: func(*rememberFixture) *db.GetMemorySessionRow { return nil }, why: "a group chat"},
+		"the orchestrator's": {args: of("Raj", "", nil), setup: func(f *rememberFixture, d *decider) {
+			f.agent, f.here = db.Agent{}, orchestrating(d)
+		}, person: raj},
 		"where nobody is listed": {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.here = takerSource{} }, why: "a group chat"},
 		"a schedule's": {args: of("Raj", "", nil), sess: func(f *rememberFixture) *db.GetMemorySessionRow {
 			return &db.GetMemorySessionRow{ID: f.run.SessionID, Kind: "group", Automated: true}
