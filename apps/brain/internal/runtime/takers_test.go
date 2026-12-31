@@ -281,16 +281,53 @@ func TestOnlyARunThatCanHandOverIsToldWhoCanTakeWork(t *testing.T) {
 	if got := builder.builder.takersFor(builder.run, &replying{hand: d}); got.hand != nil {
 		t.Error("the builder is told who can take work; it proposes, and hands nothing over")
 	}
-	// An agent chosen as the hub is one that can be handed work back; the
-	// built-in orchestrator is none.
+	// An agent chosen as the hub is one that can be handed work back.
 	hub := handingFixture(d)
 	hub.run.Hub = true
-	if got := hub.builder.takersFor(hub.run, &replying{hand: d}); got.hand == nil {
+	if got := hub.builder.takersFor(hub.run, &replying{hand: d}); got.hand == nil || got.noAgents {
 		t.Error("an agent that is the hub is told nobody can take work")
 	}
-	hub.run.AgentID = nil
-	if got := hub.builder.takersFor(hub.run, &replying{hand: d}); got.hand != nil {
-		t.Error("the orchestrator is told who can take work; nobody could hand it back")
+}
+
+// orchestrating is who the built-in orchestrator is told of, in the chat d is.
+func orchestrating(d *decider) takerSource {
+	return (&Builder{}).takersFor(db.Run{ID: uuid.New(), Hub: true}, &replying{hand: d})
+}
+
+// The built-in orchestrator is no agent, so none could hand work back to it
+// and none is named; the people in its chat are, as to any agent.
+func TestTheOrchestratorIsToldOfThePeopleAlone(t *testing.T) {
+	t.Parallel()
+	all := gateway.Takers{
+		Total: 1, Agents: []gateway.Taker{{Name: "ledger"}}, Anyone: true,
+		PeopleTotal: 1, People: []gateway.TakerPerson{{Name: "Raj", Title: "Finance lead", Wrote: true}},
+	}
+	people := gateway.Takers{Anyone: true, PeopleTotal: 1, People: all.People}
+	alone := gateway.Takers{Total: 1, Agents: all.Agents}
+	told := func(list string) []agent.Message {
+		return []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "hi\n\n" + list}}}}
+	}
+	for name, tc := range map[string]struct {
+		now     gateway.Takers
+		earlier []agent.Message
+		want    string
+	}{
+		"people and agents":         {all, nil, takersText(people, false)},
+		"told of the agents before": {all, told(takersText(all, false)), takersText(people, false)},
+		"agents alone":              {alone, nil, ""},
+		"agents alone, told before": {alone, told(takersText(alone, false)), takersNobody},
+	} {
+		got, err := orchestrating(&decider{takers: tc.now}).news(t.Context(), tc.earlier)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: news = %q, %v; want %q", name, got, err, tc.want)
+		}
+		if strings.Contains(got, "ledger") || strings.Contains(got, takersPrefer) {
+			t.Errorf("%s: told of an agent: %q", name, got)
+		}
+	}
+	d := &decider{takerIDs: []uuid.UUID{uuid.New()}}
+	if ids, err := orchestrating(d).ids(t.Context()); err != nil || ids != nil {
+		t.Errorf("graph finds %v, %v that can take its work, want none", ids, err)
 	}
 }
 

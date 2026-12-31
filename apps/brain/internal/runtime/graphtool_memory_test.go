@@ -87,6 +87,11 @@ func TestWhatIsKnownOfThoseHereIsFound(t *testing.T) {
 		t.Errorf("touched %v, want what was found", f.own.touched)
 	}
 
+	f.own.chats, f.takers = nil, orchestrating(d)
+	if got, err := f.invoke(t, `{"query":"who approves payouts","kinds":["memories"]}`); err != nil || !strings.Contains(got, `"text":"approves payouts"`) {
+		t.Errorf("the orchestrator found %s, %v; want what is known of those in its chat", got, err)
+	}
+
 	f.own.chats, d.chat = nil, ""
 	if _, err := f.invoke(t, `{"query":"x","kinds":["memories"]}`); err != nil || len(f.own.chats) != 0 {
 		t.Errorf("in no chat: %v, read %+v; want nothing read", err, f.own.chats)
