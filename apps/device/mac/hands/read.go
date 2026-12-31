@@ -170,6 +170,9 @@ func item(it C.ax_item) screen.Item {
 		Enabled: it.enabled != 0, Focused: it.focused != 0, Parent: int(it.parent),
 		X: float64(it.x), Y: float64(it.y), W: float64(it.w), H: float64(it.h),
 	}
+	if role := C.GoString(it.role); role == "AXSlider" || role == "AXIncrementor" {
+		t.Turns = true
+	}
 	switch {
 	case t.Kind.TakesText():
 		t.Lines = t.Value

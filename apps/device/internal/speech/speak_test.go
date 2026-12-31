@@ -237,6 +237,22 @@ func TestOneMessageAfterTheOther(t *testing.T) {
 	})
 }
 
+// What comes next may be nothing to say, such as code. What was written before it is still the newest then.
+func TestWhatIsNotSaidMakesNothingOld(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: 100 * time.Millisecond}
+		s, _ := speaking(l)
+		s.Writes("a", "One is said. Two is as well.\n")
+		s.Whole("nobody knows")
+		s.Writes("b", "```\ngo build\n```\n")
+		passes(20 * time.Second)
+		if want := []string{"One is said.", "Two is as well."}; !slices.Equal(l.words(), want) {
+			t.Errorf("it said %q, want %q", l.words(), want)
+		}
+	})
+}
+
 // An agent says something and goes to work. The last sentence of that is said all the same,
 // once nothing more comes.
 func TestAMessageThatRests(t *testing.T) {

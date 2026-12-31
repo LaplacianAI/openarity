@@ -115,9 +115,6 @@ func (s *Speaking) adds(id string, more func(*Sentences) []string) (some bool) {
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.said, func(m message) bool { return m.id == id })
 	if i < 0 {
-		// What was written before is outdated, also the rest of what is said now: the work went on, and
-		// words that come after it tell of what is long done. The sentence itself is said to its end.
-		s.quiets("")
 		s.said = append(s.said, message{id: id})
 		s.said = s.said[max(0, len(s.said)-remembers):]
 		i = len(s.said) - 1
@@ -127,7 +124,11 @@ func (s *Speaking) adds(id string, more func(*Sentences) []string) (some bool) {
 		if m.mute || m.n == saysMost {
 			continue
 		}
-		m.n++
+		if m.n++; m.n == 1 {
+			// What was written before is outdated, also the rest of what is said now: the work went on, and
+			// words that come after it tell of what is long done. The sentence itself is said to its end.
+			s.quiets(id)
+		}
 		ctx, drop := context.WithCancel(context.Background())
 		s.line = append(s.line, line{id, sentence, s.makes(ctx, sentence), drop})
 		s.goes()
