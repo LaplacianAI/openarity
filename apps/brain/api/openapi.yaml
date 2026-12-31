@@ -11240,7 +11240,7 @@ components:
           description: >-
             How many hand-overs one chain takes, a chain being what is handed
             on from one person's message. Past it a tag is a mention, and the
-            chat is told why. A chain keeps the limit it began with. 5 until
+            chat is told why. A chain keeps the limit it began with. 10 until
             set.
         improvement_since:
           type: string

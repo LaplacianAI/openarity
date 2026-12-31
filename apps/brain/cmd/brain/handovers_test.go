@@ -255,8 +255,8 @@ func TestATagInAGroupHandsTheWorkOver(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 
 	h := w.post(t, w.run, 3, "Found 4. @ledger please send the reminders.", "ledger")
-	if len(h.Outcomes) != 1 || h.Outcomes[0].State != gateway.OutcomePending || h.Outcomes[0].Hop != 1 || h.Outcomes[0].Limit != 5 {
-		t.Fatalf("handed = %+v, want ledger handed over, hop 1 of 5", h.Outcomes)
+	if len(h.Outcomes) != 1 || h.Outcomes[0].State != gateway.OutcomePending || h.Outcomes[0].Hop != 1 || h.Outcomes[0].Limit != db.DefaultMaxHandovers {
+		t.Fatalf("handed = %+v, want ledger handed over, hop 1 of %d", h.Outcomes, db.DefaultMaxHandovers)
 	}
 	if !strings.Contains(h.Text, "@acme_ledger_bot") {
 		t.Errorf("text = %q, want Ledger written as its Telegram bot", h.Text)
@@ -573,6 +573,37 @@ func TestAChainsBudgetCarriesOverAndRunsOut(t *testing.T) {
 	h := w.post(t, w.run, 4, "@ledger three", "ledger")
 	if h.Outcomes[0].State != gateway.OutcomeMentioned || !strings.Contains(h.Outcomes[0].Reason, "budget is spent") {
 		t.Errorf("a spent chain = %+v, want a mention for the budget", h.Outcomes)
+	}
+}
+
+// In a team that set no limit, an agent hands parts to three others in one post
+// and is handed each back: the last too, which starts or steers it.
+func TestAnAgentIsHandedBackWhatItGaveThreeOthers(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	for _, name := range []string{"courier", "clerk"} {
+		w.exec(t, `INSERT INTO session_bots (session_id, bot_id) SELECT $1, id FROM bots WHERE agent_id = $2`,
+			w.session, w.addAgent(t, w.team, name, true))
+	}
+	w.post(t, w.run, 2, "@ledger @courier @clerk each a part, then back to me", "ledger", "courier", "clerk")
+	helpers := w.deliver(t)
+	if len(helpers) != 3 {
+		t.Fatalf("started %v, want a run for each of three", helpers)
+	}
+	w.finish(t, w.run)
+
+	for i, run := range helpers {
+		back := w.post(t, run, 2, "@scout here is mine", "scout").Outcomes
+		if len(back) != 1 || back[0].State != gateway.OutcomePending || back[0].Hop != int32(4+i) || back[0].Limit != db.DefaultMaxHandovers {
+			t.Fatalf("handed back by the %d. = %+v, want hand-over %d of %d", i+1, back, 4+i, db.DefaultMaxHandovers)
+		}
+	}
+	if again := w.deliver(t); len(again) != 1 {
+		t.Errorf("handed back started %v, want one run of scout's", again)
+	}
+	for i, want := range []string{"started", "steered", "steered"} {
+		if state, reason := w.handover(t, helpers[i], 2); state != want {
+			t.Errorf("handed back by the %d. is %s (%s), want %s", i+1, state, reason, want)
+		}
 	}
 }
 

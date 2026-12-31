@@ -193,11 +193,13 @@ func TestDelegateToolIsNamedAndDescribed(t *testing.T) {
 	if tool.Description != want {
 		t.Errorf("description =\n%s\nwant\n%s", tool.Description, want)
 	}
-	// A root's says it may also hand the task to the background, and the rest
-	// is the same.
-	rootWant := strings.Replace(want, "wait for its report.", "wait for its report, or, with background, "+
-		"carry on while it works and read its report when it comes. When the agent should answer the person itself, "+
-		"and your input or graph says it can take work in this chat, hand it over with reply's hand_to instead.", 1)
+	// A root's says it may also give the task to the background, and to hand it
+	// over before it delegates; the rest is the same.
+	rootWant := strings.Replace(want, "Hand a task to another agent in your team and wait for its report.",
+		"Give a task to another agent in your team in private, and wait for its report, or, with background, "+
+			"carry on while it works and read its report when it comes. When your input or graph says the agent can "+
+			"take work in this chat, hand it the work with reply's hand_to instead, also when you need what it finds: "+
+			"it can hand it back to you. There, delegate only what is private, or a small check you need before you can go on.", 1)
 	if root.Description != rootWant {
 		t.Errorf("a root's description =\n%s\nwant\n%s", root.Description, rootWant)
 	}

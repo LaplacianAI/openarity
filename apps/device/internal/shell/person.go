@@ -186,6 +186,11 @@ func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 
 func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
 	if p.goesAhead(ctx, q) {
+		// They may be about to say "but only as a draft". Whoever asked looks after this whether they
+		// said something.
+		if err := p.silent(ctx); err != nil {
+			return act.Answer{}, err
+		}
 		return act.Answer{Yes: true, Of: q}, nil
 	}
 	over, err := p.turns(ctx)
@@ -273,11 +278,11 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool
 	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
 	as := &Ask{
 		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
-		Body:  []Part{{Text: who + " wants to work there. Its window then goes to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
+		Body:  []Part{{Text: who + " wants to work there. The words in its window then go to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
 	}
 	if bare {
-		as.Body[0].Text, as.Small = who+" wants to work there. "+name+" tells the system nothing of what is in its window, so your team’s agents work by a picture of it, and with your mouse.", aPicture
+		as.Body[0].Text, as.Small = who+" wants to work there. "+name+" tells the system nothing of what is in its window, so your team’s agents work by a picture of it, which goes along with what you say and with each look, and with your mouse.", aPicture
 	}
 	a, err := p.puts(ctx, as, q, nil)
 	if err != nil {

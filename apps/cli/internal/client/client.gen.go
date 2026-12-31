@@ -6770,7 +6770,7 @@ type TeamSettings struct {
 	// JudgeModel The model that judges and digests runs; null means the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
 
-	// MaxHandovers How many hand-overs one chain takes, a chain being what is handed on from one person's message. Past it a tag is a mention, and the chat is told why. A chain keeps the limit it began with. 5 until set.
+	// MaxHandovers How many hand-overs one chain takes, a chain being what is handed on from one person's message. Past it a tag is a mention, and the chat is told why. A chain keeps the limit it began with. 10 until set.
 	MaxHandovers *int32 `json:"max_handovers,omitempty" yaml:"max_handovers,omitempty"`
 
 	// Memory Whether the team's agents remember: memories written by hand go

@@ -114,7 +114,7 @@ export function draftOf(s: TeamSettings): SettingsDraft {
     tokensMax: grouped(s.compaction_tokens_max),
     // A brain from before hand-overs sends neither: as it sets them for a team that has not said.
     handovers: s.handovers ?? true,
-    maxHandovers: String(s.max_handovers ?? 5),
+    maxHandovers: String(s.max_handovers ?? 10),
     hub: s.hub,
   };
 }

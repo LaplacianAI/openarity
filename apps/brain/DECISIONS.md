@@ -884,6 +884,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   which wants one finished answer.
   Rejected: a required reason on every `delegate`, refused when the agent is
   in the chat, which takes the choice from the agent.
+- **An agent is told to hand work over before it delegates** (`hand_to` in
+  `reply.go`, `rootDelegateDescription`, `takersPrefer`, `HubPrompt`). The tools
+  first said to delegate "when you need what it finds for your own answer",
+  which an agent that leads others always does, and nothing said that work can
+  come back: on staging, one asked in a thread to work with its team delegated
+  all of it in private. Now they say that work is handed over also when it is
+  needed back, asked back in the post, and the turn ended once it was handed
+  over; one refused is delegated or done. Delegating is for `keptPrivate`, one
+  wording in all four. Replayed on the model that team runs, with stand-in
+  tools and shortened instructions (2026-12-31), that message was handed over in
+  0 of 9 trials with the old words and 8 of 8 with these; a private ask and a
+  webhook's run, which has no list, delegated in 3 of 3 each, and so did one
+  whose hand-over was refused. So change these words only with such a replay.
+  The built-in orchestrator is told of nobody: it is no agent of the team's, so
+  nobody could hand it back what it needs. A chain takes 10 hand-overs, not 5:
+  handing parts to three others and being handed each back is six.
 - **People and other bots in a chat are called on as agents are.** The same
   list names them, and `hand_to` takes them: a real @mention, which starts
   nothing, so it is no step in a chain and needs no hand-overs

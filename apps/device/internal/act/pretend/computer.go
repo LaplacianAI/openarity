@@ -43,6 +43,8 @@ type Program struct {
 	Mouse func(m act.Mouse)
 	// Over is a window that lies on top of it, also one of its own: that gets each click.
 	Over uint64
+	// Above is what a field of it has open over it, as a window of its own, if anything.
+	Above func() act.Picture
 }
 
 // Computer is a computer with some programs, the first of them in front.
@@ -56,6 +58,7 @@ type Computer struct {
 	seen     map[string]int
 	touched  time.Time
 	along    time.Duration // how long a drag along a way takes
+	paints   time.Duration // how long a picture takes
 	unleft   bool
 }
 
@@ -110,6 +113,9 @@ func (c *Computer) Touch() { c.Change(func() { c.touched = time.Now() }) }
 // Slow has whatever is dragged along a way take so long.
 func (c *Computer) Slow(along time.Duration) { c.Change(func() { c.along = along }) }
 
+// Paints has a picture take so long.
+func (c *Computer) Paints(within time.Duration) { c.Change(func() { c.paints = within }) }
+
 // Leave is whether the system lets this app take pictures. It does unless it was told not to.
 func (c *Computer) Leave(yes bool) { c.Change(func() { c.unleft = !yes }) }
 
@@ -124,7 +130,19 @@ func (c *Computer) Bare(ctx context.Context, app act.App) (bool, error) {
 	return act.Bare(v), err
 }
 
-func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
+func (c *Computer) See(ctx context.Context, app act.App, of func(act.Picture) bool) (act.Picture, error) {
+	c.mu.Lock()
+	paints := c.paints
+	c.mu.Unlock()
+	if paints > 0 { // all else goes on meanwhile
+		wait := time.NewTimer(paints)
+		defer wait.Stop()
+		select {
+		case <-ctx.Done():
+			return act.Picture{}, ctx.Err()
+		case <-wait.C:
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p, err := c.program(ctx, app)
@@ -137,6 +155,11 @@ func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
 		return act.Picture{}, act.ErrNoLeave
 	}
 	c.seen[app.Name]++
+	if p.Above != nil { // that lies on top
+		if above := p.Above(); of == nil || of(above) {
+			return above, nil
+		}
+	}
 	return p.Look(), nil
 }
 

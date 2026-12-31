@@ -100,9 +100,9 @@ struct Apps: View {
 					}
 					if app.may {
 						HStack {
-							Text(Self.sees(app)).font(.small12).foregroundStyle(Look.dim)
+							Text(Self.sees(app, now.asks.way)).font(.small12).foregroundStyle(Look.dim)
 							Spacer(minLength: 8)
-							Switch(on: app.sees == true, label: "Agents may see the window of \(app.name)") { model.core.does(Does(.sees, text: app.name, yes: $0)) }.controlSize(.mini)
+							Switch(on: Self.seen(app, now.asks.way), label: "Agents may see the window of \(app.name)") { model.core.does(Does(.sees, text: app.name, yes: $0)) }.controlSize(.mini)
 						}
 						.padding(EdgeInsets(top: 0, leading: 54, bottom: 10, trailing: 13))
 					}
@@ -116,8 +116,11 @@ struct Apps: View {
 		.opacity(now.may && now.allowed ? 1 : 0.55)
 	}
 
-	/// What the second switch is for: a picture of the window, where its names are not enough.
-	static func sees(_ app: App) -> String { "They may see its window" + (app.seen == true || app.sees == true ? "" : ". Not needed so far") }
+	/// What the second switch is for: a picture of the window goes along.
+	static func sees(_ app: App, _ way: Asks.Way) -> String { "They may see its window" + (app.seen == true || app.sees == true ? "" : way == .ask ? ". Not needed so far" : ", without a question") }
+
+	/// Whether they do see it. Where nothing is asked, that is every app but those with a no.
+	static func seen(_ app: App, _ way: Asks.Way) -> Bool { app.sees == true || app.seen != true && way != .ask }
 
 	/// A day has no hour, so it is the same one in each part of the world.
 	static func day(_ since: String) -> String {
@@ -154,9 +157,9 @@ struct Ways: View {
 		Rows(title: "How much it asks you", small: "also in the menu bar") {
 			way(.ask, "Ask first", "Once for each app, and each time before something is sent, deleted or paid.")
 			Hair().padding(.leading, 44)
-			way(.auto, "Auto", "No question for an app, or to see one. It does what you told it to, sending too. It asks where you did not say so yourself, with the full name of who gets it, and where it sees that something pays or deletes for good. What was on your screen is then kept of every app but those you said no to.")
+			way(.auto, "Auto", "No question for an app, or to see one: pictures of its window go along. It does what you told it to, sending too. It asks where you did not say so yourself, with the full name of who gets it, and where it sees that something pays or deletes for good. What was on your screen is then kept of every app but those you said no to.")
 			Hair().padding(.leading, 44)
-			way(.full, "Full access" + (now.way == .full ? now.ends.map { ", until \($0)" } ?? ", until you switch it off" : "…"), "It never asks, not even before it pays. A page or a mail can trick an agent, and nothing stops that then.")
+			way(.full, "Full access" + (now.way == .full ? now.ends.map { ", until \($0)" } ?? ", until you switch it off" : "…"), "It never asks, not even before it pays. Pictures of windows go along. A page or a mail can trick an agent, and nothing stops that then.")
 			if sure {
 				Hair()
 				Row(title: "Let agents do anything here, without a question?", text: "Sending, deleting and paying too, and what they type in a terminal. Password managers, Keychain, System Settings, private windows and the apps you said no to stay out of it. What was on your screen is kept of every other app. “Stop” ends what goes on at any time.") {

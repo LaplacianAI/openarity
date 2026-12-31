@@ -117,12 +117,12 @@ it("is left out of another section's Save", async () => {
   expect(most(section)).toHaveValue("6");
 });
 
-it("reads as five and on for a brain that sends neither, and is read-only without the permission", async () => {
+it("reads as ten and on for a brain that sends neither, and is read-only without the permission", async () => {
   const { handovers: _h, max_handovers: _m, ...before } = STORED;
   const { section } = await open(before, []);
   expect(section.getByRole("switch")).toBeChecked();
   expect(section.getByRole("switch")).toBeDisabled();
-  expect(most(section)).toHaveValue("5");
+  expect(most(section)).toHaveValue("10");
   expect(most(section)).toBeDisabled();
   expect(section.queryByRole("button", { name: "Save" })).toBeNull();
 });

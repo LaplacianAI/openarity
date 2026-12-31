@@ -108,7 +108,12 @@ func TestAnAppThatIsStoppedGoesToNoAgent(t *testing.T) {
 	apps := withApps("Desk", "Blender")
 	on := &atFront{apps, func() {}}
 	a := starts(t, s, func(o *Options) { o.Hands = on })
-	a.until("it knows the apps", func(Shows) bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.apps) == 2 })
+	knows := func() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.apps) == 2 }
+	for began := time.Now(); !knows(); time.Sleep(5 * time.Millisecond) { // nothing on show tells of it
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("it does not know the apps")
+		}
+	}
 	on.does = func() { a.stops(context.Background()) }
 	a.says(t.Context(), "open Blender", false, nil)
 	if heard := s.heard(); len(heard) != 0 || len(apps.Did()) != 0 {

@@ -687,8 +687,12 @@ import Testing
 			high.append(u.view.fittingSize.height)
 		}
 		#expect(high[1] > high[0] + 15)
-		#expect(Apps.sees(App(name: "Mail", may: true, since: "")) == "They may see its window. Not needed so far")
-		#expect(Apps.sees(App(name: "Mail", may: true, since: "", sees: false, seen: true)) == "They may see its window")
+		let new = App(name: "Mail", may: true, since: ""), no = App(name: "Mail", may: true, since: "", sees: false, seen: true)
+		#expect(Apps.sees(new, .ask) == "They may see its window. Not needed so far")
+		#expect(Apps.sees(new, .auto) == "They may see its window, without a question")
+		#expect(Apps.sees(no, .full) == "They may see its window")
+		#expect(!Apps.seen(new, .ask) && Apps.seen(new, .auto) && Apps.seen(new, .full))
+		#expect(!Apps.seen(no, .ask) && !Apps.seen(no, .auto) && !Apps.seen(no, .full))
 	}
 
 	/// One click asks, and another does it.

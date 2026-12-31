@@ -349,15 +349,85 @@ func TestAReadyWindowIsTakenBackAsItIsRead(t *testing.T) {
 // Asked with no time to wait, a window that was read is known each time, and not now and then.
 func TestWhatAWindowSaysIsKnownOnceItIsRead(t *testing.T) {
 	t.Parallel()
-	over := make(chan struct{})
-	r := &Ready{over: over}
+	read := make(chan struct{})
+	r := &Ready{read: read, over: make(chan struct{})} // its picture is not there yet
 	if _, known := r.Says(0); known {
 		t.Error("it is known before it is read")
 	}
-	close(over)
+	r.says = "App: Board."
+	close(read)
 	for range 100 {
-		if _, known := r.Says(0); !known {
+		if says, known := r.Says(0); !known || says != "App: Board." {
 			t.Fatal("it was read, and is not known")
 		}
+	}
+}
+
+// A picture may take longer than they talk. The words of the window are known by then, for the names in
+// it, and what they said waits a moment for the picture: to read all of it anew takes longer.
+func TestAPictureThatComesLater(t *testing.T) {
+	t.Parallel()
+	for paints, seen := range map[time.Duration]bool{300 * time.Millisecond: true, 5 * time.Second: false} {
+		synctest.Test(t, func(t *testing.T) {
+			d := pretend.NewDrawing()
+			d.Items = []screen.Item{{Kind: screen.Button, Name: "Back"}, {Kind: screen.Link, Name: "Images"}, {Kind: screen.Link, Name: "Visit"}, {Kind: screen.Text, Value: "A photo"}}
+			on := pretend.New(&d.Program)
+			on.Paints(paints)
+			b := newBrain(func(r *run) { r.told(t) })
+			s := New(b, mac, on, &person{sees: []string{"Blender"}}, calm{}, &minds{})
+			s.Allow(true)
+			ready := s.Readies(t.Context())
+			if says, known := ready.Says(50 * time.Millisecond); !known || !strings.Contains(says, "A photo") {
+				t.Errorf("with a picture after %s the window says %q, known: %v", paints, says, known)
+			}
+			began := time.Now()
+			if _, err := s.Heard(t.Context(), "what is on this photo", true, ready); err != nil {
+				t.Fatal(err)
+			}
+			got := b.said[0].Computer
+			if got == nil || !strings.Contains(got.Screen, "A photo") || (len(got.Picture) > 0) != seen {
+				t.Errorf("with a picture after %s the brain gets %+v", paints, got)
+			}
+			if took := time.Since(began); took > 2*time.Second {
+				t.Errorf("with a picture after %s it took %s", paints, took)
+			}
+		})
+	}
+}
+
+// Where the time is over and the picture alone is missing, it is waited for a moment: the window would
+// have to be read anew. One that is not read is not waited for, and nobody waits long.
+func TestTheLastOfAReadyWindowIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		read  bool
+		after time.Duration
+		got   bool
+		took  time.Duration
+	}{
+		"the picture is missing":  {true, 1300 * time.Millisecond, true, 1300 * time.Millisecond},
+		"and it does not come":    {true, time.Minute, false, time.Second + picturedIn},
+		"it is not read at all":   {false, 1300 * time.Millisecond, false, time.Second},
+		"all of it is there soon": {true, 200 * time.Millisecond, true, 200 * time.Millisecond},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			who, app := &person{}, act.App{Name: "Board", PID: 1}
+			front, read, over := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			close(front)
+			if c.read {
+				close(read)
+			}
+			r := &Ready{at: time.Now(), front: front, read: read, over: over, stop: func() {}, app: app, by: act.New(pretend.New(board("Board")), onlooker{who}, nil, app, "")}
+			time.AfterFunc(c.after, func() { close(over) })
+			s := New(newBrain(nil), mac, pretend.New(board("Board")), who, calm{}, &minds{})
+			ctx, done := context.WithTimeout(t.Context(), time.Second)
+			defer done()
+			began := time.Now()
+			_, by := s.takesReady(ctx, r, app, "what is that")
+			if took := time.Since(began); (by != nil) != c.got || took != c.took {
+				t.Errorf("%s: it is there: %v, after %s, want %v after %s", name, by != nil, took, c.got, c.took)
+			}
+			time.Sleep(time.Minute) // until all of it is over
+		})
 	}
 }

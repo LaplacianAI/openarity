@@ -139,7 +139,7 @@ func TestWhatWasHeardWrongIsPutRight(t *testing.T) {
 	for _, name := range []string{"Naxi", "Aruvi"} {
 		a.does(Does{Do: DoKnow, Text: name, Yes: true})
 	}
-	m.says("ask me naxi whether the build is green |2000")
+	m.says("ask me naxi about it |2000")
 	line := func(now Shows) int {
 		return slices.IndexFunc(now.Talk, func(e Entry) bool { return e.Kind == Said && e.Aloud })
 	}
@@ -167,7 +167,7 @@ func TestWhatWasHeardWrongIsPutRight(t *testing.T) {
 		t.Errorf("it knows %+v, want %+v", now.Models.Known, want)
 	}
 	s.until(t, "its agent is told", func() bool { return len(s.said) == 2 })
-	if got, want := s.heard()[1], "That was heard wrong: “ask me naxi whether the build is green”. I said: "+meant; got != want {
+	if got, want := s.heard()[1], "That was heard wrong: “ask me naxi about it”. I said: "+meant; got != want {
 		t.Errorf("it is told %q, want %q", got, want)
 	}
 }

@@ -60,8 +60,34 @@ func Rest(first, whole string) (rest string, same bool) {
 // most is how many words a name has.
 const most = 8
 
-// Begins is whether an agent may begin on the first words of what they still say: they
-// name what to open or whom to answer, and nothing more. "Open a ticket" makes something
+// least is how many words tell enough of a wish to begin on it, whatever it is, once they went on after
+// a pause, and enough where they talk without one.
+const (
+	least  = 3
+	enough = 6
+)
+
+// weighty are words of what may not be turned round, or is not to be at all. Those wait for the end.
+var weighty = regexp.MustCompile(`(?i)\b(?:do not|don['’]?t|can['’]?t|won['’]?t|never|not|no|without|unless|instead|only|just|e?mail|ping|reply|approve|accept|merge|trash|wipe|drop|revoke|draft|send|tell|say|text|message|post|publish|share|forward|submit|sign|delete|remove|erase|clear|cancel|close|quit|pay|buy|order|book|transfer|donate|subscribe|move|rename|replace)\b`)
+
+// GoesOn is whether an agent may begin on these words, as more came after them: enough of them, or some
+// that they paused after. It is told that they go on, and does what is sure: to open, to go somewhere, to
+// search. Not where they are in the middle of a name, nor on what cannot be turned round. Whoever said all
+// they had to say is no case of it: then the whole goes out, with nothing to wait for.
+func GoesOn(said string, paused bool) bool {
+	if Quickly(said) != None {
+		return false
+	}
+	all := strings.Fields(strings.ToLower(words.Plain(said)))
+	if len(all) == 0 {
+		return false
+	}
+	last := all[len(all)-1]
+	return (len(all) >= enough || paused && len(all) >= least) && !weighty.MatchString(said) && !slices.Contains(hang, last) && !slices.Contains(turns, last)
+}
+
+// Begins is whether an agent may begin on the first words of what they still say as soon as they pause:
+// they name what to open or whom to answer, and nothing more. "Open a ticket" makes something
 // new, and is none. Nor is what is done here with no agent: "go to sleep" (Quickly).
 func Begins(said string) bool {
 	plain := words.Plain(said)

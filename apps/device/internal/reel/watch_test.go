@@ -146,11 +146,11 @@ type busy struct {
 	looked int
 }
 
-func (b *busy) See(ctx context.Context, app act.App) (act.Picture, error) {
+func (b *busy) See(ctx context.Context, app act.App, of func(act.Picture) bool) (act.Picture, error) {
 	b.looked++
 	b.d.Shapes[0].X = 40 + 60*(b.looked%4)
 	time.Sleep(time.Second)
-	return b.Computer.See(ctx, app)
+	return b.Computer.See(ctx, app, of)
 }
 
 // They mute it in the moment that it reads the window. Then that is not kept.
@@ -174,12 +174,12 @@ type during struct {
 	does func()
 }
 
-func (d *during) See(ctx context.Context, app act.App) (act.Picture, error) {
+func (d *during) See(ctx context.Context, app act.App, of func(act.Picture) bool) (act.Picture, error) {
 	if does := d.does; does != nil {
 		d.does = nil
 		defer does()
 	}
-	return d.Computer.See(ctx, app)
+	return d.Computer.See(ctx, app, of)
 }
 
 // What is being read as they have all of it forgotten, switch it off for a moment, or let agents see
