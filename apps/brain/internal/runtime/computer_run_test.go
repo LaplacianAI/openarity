@@ -101,9 +101,9 @@ func ptr[T any](v T) *T { return &v }
 // Someone asks at their computer. The agent is shown the window, writes words
 // and steps in one go, looks what came of them, and says so. Its words go to the
 // person and its steps to the computer, each once. The window is in the requests
-// alone, the newest only, and gone with the run.
+// alone, and of that window the newest look only.
 func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
-	const before, after = `App: Mail. 1 row "Dana Kim, the gate code is 5521"`, `App: Mail. 1 text "Message sent to Dana"`
+	const before, after = "App: Mail.\n" + `1 row "Dana Kim, the gate code is 5521"`, "App: Mail.\n" + `1 text "Message sent to Dana"`
 	model := streaming{newScripted()}
 	f := newExecFixture(t, model.scripted)
 	device, mark := f.worksAComputer(t, model, before)
@@ -165,8 +165,8 @@ func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 		t.Errorf("want what was done and the newest window alone:\n%s", second)
 	}
 
-	if n := scalarOf[int](t, f, `SELECT count(*) FROM looks`); n != 0 {
-		t.Errorf("%d looks are left once the run is over", n)
+	if n, last := scalarOf[int](t, f, `SELECT count(*) FROM looks`), scalarOf[string](t, f, `SELECT max(screen) FROM looks`); n != 1 || !strings.Contains(last, "Message sent") {
+		t.Errorf("%d looks are left once the run is over, and %q; want the last at that window", n, last)
 	}
 	if kept := scalarOf[int](t, f, `SELECT count(*) FROM agent_messages WHERE body::text LIKE '%5521%' OR body::text LIKE '%Message sent%'`); kept != 0 {
 		t.Errorf("%d messages of its transcript keep what the window said", kept)
@@ -175,7 +175,7 @@ func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 
 // The ball has no name. The agent asks for a picture, is refused with it by a model
 // that takes none, and goes on without. The picture is in no transcript and no
-// event, and gone with the run.
+// event.
 func TestARunWithAPictureThatItsModelDoesNotTake(t *testing.T) {
 	const drawn = "\xff\xd8 a red ball"
 	model := streaming{newScripted()}
@@ -225,8 +225,8 @@ func TestARunWithAPictureThatItsModelDoesNotTake(t *testing.T) {
 	if !asked {
 		t.Error("their computer was not asked for a picture")
 	}
-	if n := scalarOf[int](t, f, `SELECT count(*) FROM looks`); n != 0 {
-		t.Errorf("%d looks are left once the run is over", n)
+	if n := scalarOf[int](t, f, `SELECT count(*) FROM looks`); n != 1 {
+		t.Errorf("%d looks are left once the run is over, want the last at that window", n)
 	}
 	drawn64 := base64.StdEncoding.EncodeToString([]byte(drawn))
 	if kept := scalarOf[int](t, f, `SELECT count(*) FROM agent_messages WHERE body::text LIKE '%red ball%' OR body::text LIKE $1`, "%"+drawn64[:12]+"%"); kept != 0 {
