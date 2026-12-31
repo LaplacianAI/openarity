@@ -974,9 +974,18 @@ func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {
 // Look is the window the work is in, for the agent to go on from. An app that
 // is open with no window has its menus alone. With sees it wants a picture, whatever that takes.
 func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
+	return w.LookThen(ctx, sees, func(Sight) {})
+}
+
+// LookThen is Look, and tells read what the window says before a picture is taken that nobody asked for.
+func (w *Worker) LookThen(ctx context.Context, sees bool, read func(Sight)) (Sight, error) {
 	out, v, err := w.glance(ctx)
+	w.shown = nil // what it points in is of this look, or none
 	if err != nil {
 		return out, err
+	}
+	if sees || Bare(v) { // it is what the window has to tell
+		out.Picture, out.NoPicture = w.sees(ctx, v, sees)
 	}
 	out.mark = v.Mark()
 	if m, err := w.on.Menus(ctx, w.app); err == nil {
@@ -988,8 +997,10 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 			out = out.For(w.allSaid())
 		}
 	}
-	// Last, as a time that ends with it is not to cost the words.
-	out.Picture, out.NoPicture = w.sees(ctx, v, sees)
+	read(out)
+	if !sees && !Bare(v) {
+		out.Picture, out.NoPicture = w.beside(ctx, v)
+	}
 	return out, nil
 }
 
