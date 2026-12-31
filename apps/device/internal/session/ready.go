@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -15,9 +16,11 @@ type Ready struct {
 	taken int                // how often leave had been taken back by then
 	stop  context.CancelFunc // of the reading
 	front chan struct{}      // closed once app is known
-	over  chan struct{}      // closed once it is read, or is not to be
+	read  chan struct{}      // closed once says is known
+	over  chan struct{}      // closed once it is read and has its picture, or is not to be
 
-	app act.App // set by the time front is closed
+	app  act.App // set by the time front is closed
+	says string  // set by the time read is closed
 
 	// These are set by the time over is closed.
 	sight act.Sight
@@ -29,6 +32,9 @@ const (
 	readiesIn = 5 * time.Second
 	// readyFor is how old it may be as it goes along. After that it is read anew.
 	readyFor = 6 * time.Second
+	// picturedIn is how much longer words wait for a window that is read, for its picture: to read it
+	// anew takes longer.
+	picturedIn = 800 * time.Millisecond
 )
 
 // Readies reads the window in front, as they begin to say something. It is one of an app that
@@ -42,10 +48,12 @@ func (s *Session) Readies(ctx context.Context) *Ready {
 		return nil
 	}
 	ctx, done := context.WithTimeout(ctx, readiesIn)
-	r := &Ready{at: time.Now(), taken: taken, stop: done, front: make(chan struct{}), over: make(chan struct{})}
+	r := &Ready{at: time.Now(), taken: taken, stop: done, front: make(chan struct{}), read: make(chan struct{}), over: make(chan struct{})}
 	go func() {
 		defer close(r.over)
 		defer done()
+		read := sync.OnceFunc(func() { close(r.read) })
+		defer read() // also where nothing was
 		app, err := s.on.Front(ctx)
 		r.app = app
 		close(r.front)
@@ -53,7 +61,10 @@ func (s *Session) Readies(ctx context.Context) *Ready {
 			return
 		}
 		by := act.New(s.on, onlooker{s.who}, s.judge, app, "")
-		sight, err := by.Look(ctx, false)
+		sight, err := by.LookThen(ctx, false, func(is act.Sight) {
+			r.says = is.String()
+			read()
+		})
 		s.took("window ready", r.at)
 		if err == nil {
 			r.sight, r.by = sight, by
@@ -69,18 +80,30 @@ func (r *Ready) Says(within time.Duration) (says string, known bool) {
 		return "", true
 	}
 	select {
-	case <-r.over: // else one that is over may be taken for one that is not
+	case <-r.read: // else one that is read may be taken for one that is not
 	default:
 		select {
-		case <-r.over:
+		case <-r.read:
 		case <-time.After(within):
 			return "", false
 		}
 	}
-	if r.by == nil {
-		return "", true
+	return r.says, true
+}
+
+// pictured waits a moment more, where the picture alone is missing, and is whether it is over by then.
+func (r *Ready) pictured() bool {
+	select {
+	case <-r.read:
+	default:
+		return false
 	}
-	return r.sight.String(), true
+	select {
+	case <-r.over:
+		return true
+	case <-time.After(picturedIn):
+		return false
+	}
 }
 
 // takesReady is the window that was read as they began to say this: they said it in app. It waits
@@ -105,8 +128,10 @@ func (s *Session) takesReady(ctx context.Context, r *Ready, app act.App, said st
 	select {
 	case <-r.over:
 	case <-ctx.Done():
-		r.stop()
-		return act.Sight{}, nil
+		if !r.pictured() {
+			r.stop()
+			return act.Sight{}, nil
+		}
 	}
 	if r.by == nil || !s.who.Uses(app) { // or no more, by the time it was read
 		return act.Sight{}, nil

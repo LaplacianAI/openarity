@@ -11,6 +11,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
@@ -382,9 +383,20 @@ func TestAPictureGoesToAnAgentAtWork(t *testing.T) {
 // agent points in that with no look before it.
 func TestAPictureGoesWithTheirWords(t *testing.T) {
 	t.Parallel()
-	for name, sees := range map[string][]string{"they let it be seen": {"Blender"}, "they do not": nil} {
+	for name, c := range map[string]struct {
+		sees  []string
+		names []screen.Item
+	}{
+		"they let it be seen": {[]string{"Blender"}, nil},
+		"it has names too, as a page with a photo": {[]string{"Blender"}, []screen.Item{
+			{Kind: screen.Button, Name: "Back"}, {Kind: screen.Link, Name: "Images"}, {Kind: screen.Text, Value: "The first of nine"}, {Kind: screen.Link, Name: "Visit"},
+		}},
+		"they do not": {},
+	} {
 		synctest.Test(t, func(t *testing.T) {
+			sees := c.sees
 			d, m := pretend.NewDrawing(), &minds{}
+			d.Items = c.names
 			m.Store("Click the red ball", true)
 			on := pretend.New(&d.Program)
 			b := newBrain(func(r *run) { r.does(`click 200,200 "the red ball"`); r.told(t) })
