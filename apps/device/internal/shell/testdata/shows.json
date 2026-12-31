@@ -180,13 +180,15 @@
     "known": [
       {
         "name": "Meenakshi",
-        "fixed": "2026-12-30"
+        "fixed": "2026-12-30",
+        "times": 12
       },
       {
         "name": "Aruvi"
       }
     ],
     "unknown": "“Yes” is an answer or a number.",
+    "spells": true,
     "try": {
       "for": "hears",
       "by": "sarvam",
@@ -231,7 +233,14 @@
       "id": 3,
       "kind": "said",
       "text": "Reply to Priya",
-      "aloud": true
+      "aloud": true,
+      "mends": [
+        {
+          "at": 9,
+          "name": "Priya",
+          "heard": "Prea"
+        }
+      ]
     },
     {
       "id": 4,

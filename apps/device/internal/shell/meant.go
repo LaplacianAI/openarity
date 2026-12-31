@@ -40,7 +40,7 @@ func (s *Shell) weighs(ctx context.Context, d Does) {
 		}
 		s.change(func() {
 			s.now.Talk = slices.DeleteFunc(s.now.Talk, func(e Entry) bool { return e.Do == DoSay })
-			s.notes(Entry{Title: "Not sent", Text: "“" + Clean(d.Text) + "” did not sound like it was for your agents.", Do: DoSay, Of: d.Text})
+			s.notes(Entry{Title: "Not sent", Text: "“" + Clean(d.Text) + "” did not sound like it was for your agents.", Do: DoSay, Of: d.Text, Mends: d.mends})
 		})
 	}()
 }
@@ -52,8 +52,8 @@ func (s *Shell) next(ctx context.Context, d Does) {
 		s.does(ctx, d, true)
 		return
 	}
-	s.change(func() { s.begins(d.Text, true) })
-	_, sends := on.Begin(d.Text, d.ready)
+	s.change(func() { s.begins(d.Text, true, d.mends...) })
+	_, sends := on.Begin(d.Text, d.ready, heardAs(d.Text, d.mends))
 	go func() { s.wentWrong(team, sends(team)) }()
 }
 

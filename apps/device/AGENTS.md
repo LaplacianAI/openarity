@@ -26,7 +26,7 @@ apps/device/
       looks.go     what an agent asks of a computer, the answer to its look, and stopping a run
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
     keys/        this computer's key, and those of the providers that people chose (secret.go), in the system's own safe place (the Keychain on a Mac)
-    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script; which app is meant by what someone calls it (called.go)
+    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script; which app is meant by what someone calls it (called.go), which names sound alike (sound.go)
     screen/      a window as items of the same kinds on every system
       view.go      Item, View: what can be used, and what a row is called
       identity.go  what an item is known by, so that it is found again after it moved: its row, or the names of its entry
@@ -57,6 +57,7 @@ apps/device/
       told.go      whether they said themselves that something is to be sent or done
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       names.go     the names in what they meant that were heard otherwise
+      spelled.go   names written as they write them, and what was heard of such a line, which is what they gave leave for
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       meant.go     Meant: is what was heard for an agent at all? Rules, then the small model

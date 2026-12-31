@@ -35,6 +35,8 @@ type choices struct {
 	// Names are those they want to be written right, that which came up last first. They are
 	// theirs, whichever team this computer is linked to.
 	Names []Known `json:"names,omitempty"`
+	// AsHeard is that a name is left as it was heard, also where it sounds like one of theirs.
+	AsHeard bool `json:"asHeard,omitempty"`
 	// Way is how much they are asked, Until when that holds if not for good, and Before what it was.
 	Way    Way       `json:"way,omitempty"`
 	Until  time.Time `json:"until,omitzero"`

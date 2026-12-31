@@ -345,7 +345,7 @@ func (s *Shell) offers() {
 		return
 	}
 	c := s.o.Who.Chosen()
-	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try, Look: s.picks.look, Shelf: s.o.Shelf != nil, Known: s.choices.names(), Unknown: s.unknown}
+	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try, Look: s.picks.look, Shelf: s.o.Shelf != nil, Known: s.choices.names(), Unknown: s.unknown, Spells: !s.choices.asHeard()}
 	if s.reads != nil {
 		says := s.work(providers.Says, c)
 		s.now.Models.Says, s.now.Models.Reads = &says, !c.Quiet

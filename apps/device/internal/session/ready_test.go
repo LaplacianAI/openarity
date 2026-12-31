@@ -120,9 +120,9 @@ func TestAReadyWindowIsForItsOwnWords(t *testing.T) {
 			if c.before != nil {
 				c.before(t, s, ready)
 			}
-			var with []*Ready
+			var with []With
 			if c.own {
-				with = []*Ready{ready}
+				with = []With{ready}
 			}
 			if _, err := s.Heard(t.Context(), c.then, c.aloud, with...); err != nil {
 				t.Fatal(err)
@@ -343,5 +343,21 @@ func TestAReadyWindowIsTakenBackAsItIsRead(t *testing.T) {
 				t.Errorf("%s: %q goes along", name, last.Screen)
 			}
 		})
+	}
+}
+
+// Asked with no time to wait, a window that was read is known each time, and not now and then.
+func TestWhatAWindowSaysIsKnownOnceItIsRead(t *testing.T) {
+	t.Parallel()
+	over := make(chan struct{})
+	r := &Ready{over: over}
+	if _, known := r.Says(0); known {
+		t.Error("it is known before it is read")
+	}
+	close(over)
+	for range 100 {
+		if _, known := r.Says(0); !known {
+			t.Fatal("it was read, and is not known")
+		}
 	}
 }

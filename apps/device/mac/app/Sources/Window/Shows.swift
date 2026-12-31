@@ -142,12 +142,13 @@ public struct Models: Decodable, Equatable, Sendable {
 	public var languages: [Language]
 	public var names: Bool
 	public var known: [Known]?
+	public var spells: Bool?
 	public var unknown: String?
 	public var `try`: Try?
 	public var shelf: Bool?
 	public var look: Search?
 
-	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, known: [Known]? = nil, unknown: String? = nil, try is: Try? = nil, shelf: Bool? = nil, look: Search? = nil) {
+	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, known: [Known]? = nil, spells: Bool? = nil, unknown: String? = nil, try is: Try? = nil, shelf: Bool? = nil, look: Search? = nil) {
 		self.hears = hears
 		self.decides = decides
 		self.says = says
@@ -156,6 +157,7 @@ public struct Models: Decodable, Equatable, Sendable {
 		self.languages = languages
 		self.names = names
 		self.known = known
+		self.spells = spells
 		self.unknown = unknown
 		self.try = `is`
 		self.shelf = shelf
@@ -172,15 +174,32 @@ public struct Models: Decodable, Equatable, Sendable {
 	}
 }
 
-/// Known is a name they want to be written right, and the day they put it right, if they did.
+/// Known is a name they want to be written right, the day they put it right, if they did, and how
+/// often it was written so where something that sounds the same was heard.
 public struct Known: Decodable, Equatable, Identifiable, Sendable {
 	public var name: String
 	public var fixed: String?
+	public var times: Int?
 	public var id: String { name }
 
-	public init(name: String, fixed: String? = nil) {
+	public init(name: String, fixed: String? = nil, times: Int? = nil) {
 		self.name = name
 		self.fixed = fixed
+		self.times = times
+	}
+}
+
+/// Mend is a name that is written as they write it, and what was heard instead. It stands so many
+/// letters from the start, as Unicode counts them.
+public struct Mend: Decodable, Equatable, Sendable {
+	public var at: Int
+	public var name: String
+	public var heard: String
+
+	public init(at: Int, name: String, heard: String) {
+		self.at = at
+		self.name = name
+		self.heard = heard
 	}
 }
 
@@ -385,8 +404,9 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 	public var `do`: String?
 	public var of: String?
 	public var aloud: Bool?
+	public var mends: [Mend]?
 
-	public init(id: Int, kind: Kind, who: String? = nil, in app: String? = nil, title: String? = nil, text: String, ms: Int? = nil, do offers: String? = nil, of: String? = nil, aloud: Bool? = nil) {
+	public init(id: Int, kind: Kind, who: String? = nil, in app: String? = nil, title: String? = nil, text: String, ms: Int? = nil, do offers: String? = nil, of: String? = nil, aloud: Bool? = nil, mends: [Mend]? = nil) {
 		self.id = id
 		self.kind = kind
 		self.who = who
@@ -397,6 +417,7 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
 		self.do = offers
 		self.of = of
 		self.aloud = aloud
+		self.mends = mends
 	}
 }
 
@@ -531,7 +552,7 @@ public struct Hour: Decodable, Equatable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, right }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
 
 	public var `do`: Deed
 	public var text: String?

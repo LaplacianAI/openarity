@@ -34,6 +34,8 @@
 {"do":"hush"}
 {"do":"know","text":"Meenakshi","yes":true}
 {"do":"know","text":"Meenakshi","yes":false}
+{"do":"spell","yes":true}
+{"do":"spell","yes":false}
 {"do":"right","text":"Ask Meenakshi","yes":false,"by":"3"}
 {"do":"right","text":"Ask Meenakshi","yes":true,"by":"3","names":["Meenakshi"]}
 {"do":"look","text":"whisper tamil","for":"hears"}

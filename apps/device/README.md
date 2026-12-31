@@ -70,7 +70,8 @@ of Kyutai. Both are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). K
 - **It can't click or type.** macOS forgets its permission after each new build. Remove Openarity under
   System Settings, Privacy & Security, Accessibility, and add it again.
 - **It heard you wrong.** Press “Not right?” and write what you said. A new name in it is remembered; you
-  can also add names yourself under Settings, Models, Hearing.
+  can also add names yourself under Settings, Models, Hearing. A name that only sounds like yours is written
+  your way, with dots under it.
 - **It hears you badly.** Try another model there.
 - **Anything else.** Look in `~/Library/Logs/Openarity/openarity.log`. It holds nothing you said.
 

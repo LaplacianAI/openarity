@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
@@ -52,12 +53,18 @@ func (c *choices) forgets(name string) error {
 	return c.keep()
 }
 
-// cameUp is that they said something: the names in it are those that came up last.
-func (c *choices) cameUp(said string) error {
+// cameUp is that they said something: the names in it are those that came up last. mends are those
+// that were heard otherwise.
+func (c *choices) cameUp(said string, mends ...understand.Mend) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var in, not []Known
 	for _, k := range c.Names {
+		for _, m := range mends {
+			if sameName(m.Name, k.Name) {
+				k.Times++
+			}
+		}
 		if understand.Has(said, k.Name) {
 			in = append(in, k)
 		} else {
@@ -69,6 +76,46 @@ func (c *choices) cameUp(said string) error {
 		return c.keep()
 	}
 	return nil
+}
+
+func (c *choices) asHeard() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.AsHeard
+}
+
+func (c *choices) setAsHeard(yes bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.AsHeard = yes
+	return c.keep()
+}
+
+// spells is what they said with their names as they write them (understand.Spell), and which of these
+// were heard otherwise: their own and each word of it, those they can turn to, and those on their
+// list. What stands in the window in front, or is an app of this computer, is a name as it is, and what
+// is quick to do is none.
+func (s *Shell) spells(said, front string) (string, []understand.Mend) {
+	said = strings.TrimSpace(said)
+	if said == "" || s.choices.asHeard() || understand.Quickly(said) != understand.None {
+		return said, nil
+	}
+	me := oneName(s.o.Me)
+	s.mu.Lock()
+	theirs, apps := slices.Concat([]string{me}, strings.Fields(me), s.called), slices.Clone(s.apps)
+	s.mu.Unlock()
+	for _, k := range s.choices.names() {
+		theirs = append(theirs, k.Name)
+	}
+	return understand.Spell(said, slices.DeleteFunc(theirs, noName), apps, front)
+}
+
+// standing are the mends that are at their place in a text, which may be a part of what was said.
+func standing(text string, mends []understand.Mend) []understand.Mend {
+	letters := []rune(text)
+	return slices.DeleteFunc(slices.Clone(mends), func(m understand.Mend) bool {
+		return m.At > len(letters) || !strings.HasPrefix(string(letters[m.At:]), m.Name)
+	})
 }
 
 // names are what may come up now: their own, those they can turn to, those they want to be written
@@ -138,7 +185,7 @@ func (s *Shell) learns(name string, fixed bool) (why string) {
 		return "The list is full. Take a name away that you don’t need."
 	}
 	if at >= 0 {
-		k.Fixed = all[at].Fixed
+		k.Fixed, k.Times = all[at].Fixed, all[at].Times
 	}
 	if fixed {
 		k.Fixed = time.Now().Format(time.DateOnly)
@@ -163,6 +210,7 @@ func (s *Shell) know(d Does) {
 type righting struct {
 	id    string
 	heard string
+	mends []understand.Mend // the names in it that were heard otherwise
 	went  bool
 }
 
@@ -173,7 +221,7 @@ func (s *Shell) rights(ctx context.Context, d Does) {
 	s.mu.Lock()
 	for _, e := range s.now.Talk {
 		if strconv.Itoa(e.ID) == d.By && (e.Kind == Said || e.Do == DoSay) {
-			s.righting = righting{id: d.By, heard: e.Text, went: e.Kind == Said}
+			s.righting = righting{id: d.By, heard: e.Text, mends: e.Mends, went: e.Kind == Said}
 			if e.Do == DoSay { // which is on show since it did not go out
 				s.righting.heard = e.Of
 			}
@@ -207,14 +255,36 @@ func (s *Shell) rights(ctx context.Context, d Does) {
 	if on != nil && is.went && text != "" && text != is.heard {
 		on.TakeBack(is.heard) // also where the correction is quick ("wait", "go back")
 	}
+	// A name that they left in it as it was written for them is still no name that they said.
+	mends := understand.Still(text, is.mends)
 	switch {
 	case text == "" || is.went && text == is.heard:
 	case is.went && on != nil && understand.Quickly(text) == understand.None:
-		s.change(func() { s.begins(text, false) })
-		go func() { s.wentWrong(team, on.Meant(team, text, is.heard)) }()
+		s.change(func() { s.begins(text, false, mends...) })
+		go func() { s.wentWrong(team, on.Meant(team, text, is.heard, heardAs(text, mends))) }()
 	default:
-		go s.says(ctx, text, false)
+		go s.says(ctx, text, false, mends)
 	}
+}
+
+// heardAs is how a line was heard, for whoever sends it.
+func heardAs(text string, mends []understand.Mend) session.HeardAs {
+	if len(mends) == 0 {
+		return ""
+	}
+	return session.HeardAs(understand.Heard(text, mends))
+}
+
+// mended is what is mended in a line that did not go out, and that they send all the same.
+func (s *Shell) mended(text string) []understand.Mend {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.now.Talk {
+		if e.Do == DoSay && e.Of == text {
+			return e.Mends
+		}
+	}
+	return nil
 }
 
 // newNames are the names in what they meant that were heard otherwise, and that nobody knows yet.

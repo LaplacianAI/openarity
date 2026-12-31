@@ -4,6 +4,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -169,6 +170,7 @@ type words struct {
 	// theirs is what of it the person said, which is what a job goes by. This
 	// computer tells an agent what went wrong in words of its own.
 	theirs  string
+	heard   string    // the same as it was heard, where a name in it is written otherwise (HeardAs)
 	said    time.Time // when they said it aloud, or none where they typed it
 	ours    bool
 	bot     string // whom this computer tells, or whose question they said it to
@@ -211,8 +213,8 @@ func (w *words) turn() int {
 // agent, and the rest is said to them. It gives which it was: to hear nothing any
 // more (understand.Mute) is for whoever listens. Agents at work are not waited for:
 // it is as if they had used the trackpad, which they may at any moment. aloud is that they did
-// not type it, and with is what Readies gave as they began to say it.
-func (s *Session) Heard(ctx context.Context, text string, aloud bool, with ...*Ready) (understand.Quick, error) {
+// not type it.
+func (s *Session) Heard(ctx context.Context, text string, aloud bool, with ...With) (understand.Quick, error) {
 	quick := understand.Quickly(text)
 	switch quick {
 	case understand.None:
@@ -229,6 +231,31 @@ func (s *Session) Heard(ctx context.Context, text string, aloud bool, with ...*R
 	}
 	return quick, nil
 }
+
+// With is what goes along with something they said: the window that Readies gave as they began, or
+// HeardAs.
+type With interface{ goesWith(w *words) }
+
+// HeardAs is that a line was heard as this, and a name in it is written as they write it. An agent is
+// told it as it reads. What they gave leave for is what was heard, and no more: it may have been
+// somebody else whose name sounds alike. So it stays with the line, however often that is sent.
+type HeardAs string
+
+func (h HeardAs) goesWith(w *words) { w.heard = string(h) }
+func (r *Ready) goesWith(w *words)  { w.ready = r }
+
+// along is something said, with what goes along with it.
+func (w *words) along(with []With) *words {
+	for _, is := range with {
+		if is != nil {
+			is.goesWith(w)
+		}
+	}
+	return w
+}
+
+// gave is what they gave leave for by it.
+func (w *words) gave() string { return cmp.Or(w.heard, w.theirs) }
 
 // saidIf is when they say something, which is now, or none where they do not say it aloud.
 func saidIf(aloud bool) time.Time {
@@ -247,8 +274,8 @@ func (s *Session) Say(ctx context.Context, text string) error {
 }
 
 // says is Say under a key, and in an app: the one in front, where it is none.
-func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool, with ...*Ready) error {
-	w := &words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in, ready: one(with), echo: aloud && s.echoes(text)}
+func (s *Session) says(ctx context.Context, text, key string, in act.App, aloud bool, with ...With) error {
+	w := (&words{key: key, text: text, theirs: text, said: saidIf(aloud), first: true, here: understand.Here(text), app: in, echo: aloud && s.echoes(text)}).along(with)
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -289,13 +316,13 @@ func (s *Session) TakeBack(heard string) {
 }
 
 // Meant is that they said something, and not what it was heard as, which is taken back.
-func (s *Session) Meant(ctx context.Context, text, heard string) error {
+func (s *Session) Meant(ctx context.Context, text, heard string, with ...With) error {
 	s.TakeBack(heard)
-	return s.instead(ctx, text, heard, agents.NewKey(), act.App{})
+	return s.instead(ctx, text, heard, agents.NewKey(), act.App{}, with...)
 }
 
-func (s *Session) instead(ctx context.Context, text, heard, key string, in act.App) error {
-	w := &words{key: key, text: fmt.Sprintf(heardWrong, screen.Quote(heard, lineMost), text), theirs: text, app: in, first: true, here: understand.Here(text), instead: true, wrong: heard}
+func (s *Session) instead(ctx context.Context, text, heard, key string, in act.App, with ...With) error {
+	w := (&words{key: key, text: fmt.Sprintf(heardWrong, screen.Quote(heard, lineMost), text), theirs: text, app: in, first: true, here: understand.Here(text), instead: true, wrong: heard}).along(with)
 	s.lifts(w, nil)
 	return s.goesOut(ctx, w)
 }
@@ -305,17 +332,9 @@ func (s *Session) goesOut(ctx context.Context, w *words) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil && w.lost {
-		return &UnsaidError{Text: w.theirs, key: w.key, in: w.app, wrong: w.wrong, err: err}
+		return &UnsaidError{Text: w.theirs, heard: HeardAs(w.heard), key: w.key, in: w.app, wrong: w.wrong, err: err}
 	}
 	return err
-}
-
-// one is the window that was readied for something said, or none.
-func one(with []*Ready) *Ready {
-	if len(with) == 0 {
-		return nil
-	}
-	return with[0]
 }
 
 // Talk is something they say aloud, whose first words go out while they still talk.
@@ -325,35 +344,35 @@ type Talk struct {
 }
 
 // Begin says the first words of something. What it gives sends them, and returns as Say
-// does. What they say from now on comes after that, whenever it is called. with is what
-// Readies gave as they began.
-func (s *Session) Begin(first string, with ...*Ready) (*Talk, func(context.Context) error) {
-	w := &words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), ready: one(with), echo: s.echoes(first)}
+// does. What they say from now on comes after that, whenever it is called.
+func (s *Session) Begin(first string, with ...With) (*Talk, func(context.Context) error) {
+	w := (&words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), echo: s.echoes(first)}).along(with)
 	s.lifts(w, nil)
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
 
 // End says the rest of it, now that the whole is known, and returns as Say does. The first
 // words may have reached nobody. Then all of it goes out, as the rest alone makes no sense.
-func (t *Talk) End(ctx context.Context, rest, whole string) error {
-	w := &words{key: agents.NewKey(), text: rest, theirs: whole, said: time.Now(), here: understand.Here(rest), on: t.first, echo: t.s.echoes(whole)}
+func (t *Talk) End(ctx context.Context, rest, whole string, with ...With) error {
+	w := (&words{key: agents.NewKey(), text: rest, theirs: whole, said: time.Now(), here: understand.Here(rest), on: t.first, echo: t.s.echoes(whole)}).along(with)
 	t.s.lifts(w, nil)
 	return t.s.goesOut(ctx, w)
 }
 
 // UnsaidError is that something they said is not known to have reached anyone.
 type UnsaidError struct {
-	Text string
-	key  string
-	in   act.App // where they were as they said it
+	Text  string
+	heard HeardAs
+	key   string
+	in    act.App // where they were as they said it
 	// wrong is the misheard line that it puts right, if it does.
 	wrong string
 	err   error
 }
 
 // Unsaid is that for something that was said to no session, as there was none yet.
-func Unsaid(text string, why error) *UnsaidError {
-	return &UnsaidError{Text: text, key: agents.NewKey(), err: why}
+func Unsaid(text string, heard HeardAs, why error) *UnsaidError {
+	return &UnsaidError{Text: text, heard: heard, key: agents.NewKey(), err: why}
 }
 
 func (e *UnsaidError) Error() string { return e.err.Error() }
@@ -363,9 +382,9 @@ func (e *UnsaidError) Unwrap() error { return e.err }
 // reach someone after all, it is not said twice.
 func (s *Session) Again(ctx context.Context, e *UnsaidError) error {
 	if e.wrong != "" {
-		return s.instead(ctx, e.Text, e.wrong, e.key, e.in)
+		return s.instead(ctx, e.Text, e.wrong, e.key, e.in, e.heard)
 	}
-	return s.says(ctx, e.Text, e.key, e.in, false)
+	return s.says(ctx, e.Text, e.key, e.in, false, e.heard)
 }
 
 // early is what was heard of a run before it was known that it has their words.
@@ -390,7 +409,7 @@ func (s *Session) lifts(w *words, j *job) bool {
 		if w.on != nil && len(w.on.uttered) > 0 {
 			first = w.on.uttered[0]
 		}
-		w.uttered = []*act.Said{act.NewSaid(w.theirs, w.echo, first)}
+		w.uttered = []*act.Said{act.NewSaid(w.gave(), w.echo, first)}
 	}
 	if !w.ours {
 		s.lines = append(s.lines, line{w.theirs, w.uttered})
