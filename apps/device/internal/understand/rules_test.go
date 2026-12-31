@@ -20,7 +20,7 @@ func TestWhatIsDoneAtOnce(t *testing.T) {
 			"stop", "Stop!", "stop it", "please stop that", "ok, stop everything now", "cancel", "cancel that please", "never mind", "nevermind", "forget it", "no, stop",
 			"stop stop", "Stop! Stop!", "wait, stop", "oh stop", "wait no stop", "stop, no, stop", "stop… stop!", "hold on, stop that",
 		},
-		Mute: {"mute", "Mute yourself.", "stop listening", "go to sleep", "goodbye", "bye bye", "okay, bye, thanks"},
+		Mute: {"mute", "Mutes.", "Mute yourself.", "stop listening", "go to sleep", "goodbye", "bye bye", "okay, bye, thanks"},
 		Down: {"scroll down", "scroll down a bit more", "can you scroll down please", "page down", "scroll down again", "scroll down a lot", "scroll down some more", "scroll down, scroll down"},
 		Up:   {"scroll up", "Scroll up a little", "page up"},
 		Back: {"go back", "take me back", "go back one", "um, go back please"},
@@ -45,7 +45,7 @@ func TestWhatIsSaidToAQuestion(t *testing.T) {
 	q := act.Question{Text: "“Friday works.” Send it to Dana?", Yes: "Send"}
 	for want, said := range map[string][]string{
 		"yes": {"yes", "Yeah, send it", "send", "go ahead", "sure", "ok"},
-		"no":  {"no", "Nope.", "no thanks", "don't", "don't send it", "do not send that yet", "not yet", "cancel", "no, cancel it", "never mind", "no, leave it"},
+		"no":  {"no", "n", "Nope.", "no thanks", "don't", "don't send it", "do not send that yet", "not yet", "cancel", "no, cancel it", "never mind", "no, leave it"},
 		"other": {
 			"no, make it Saturday", "yes, but make it Saturday", "make it Saturday", "who is Dana", "don't send it to Dana, send it to Lee",
 			"no no wait what does it say", "Coder, what is the time?", "wait for Lee", "let me see the other one", "stop the recording",

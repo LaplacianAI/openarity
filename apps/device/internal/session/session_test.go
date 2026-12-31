@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -267,4 +268,145 @@ func TestAnAgentThatLooksNoMoreIsTold(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Each step is told of as it begins, with whose it is and where, then as it is done, with
+// how long that took, and then that it is over. What they took to answer is no part of it.
+func TestEachStepIsToldOfAsItGoes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sam := &person{answers: []func(context.Context, act.Question) act.Answer{func(_ context.Context, q act.Question) act.Answer {
+			time.Sleep(time.Minute)
+			return act.Answer{Yes: true, Of: q}
+		}}}
+		s, _, _, _ := atWork(t, sam, func(r *run) {
+			r.does(append(answersPriya("Friday works."), `press "Nothing"`)...)
+			_ = r.told(t)
+		})
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, step := range sam.steps {
+			if step.What != "" && (step.Agent != "Max" || step.App != "Mail") {
+				t.Errorf("%q is by %q in %q", step.What, step.Agent, step.App)
+			}
+			if step.Took > 5*time.Second {
+				t.Errorf("%q took %s", step.What, step.Took)
+			}
+			got = append(got, step.What)
+		}
+		equal(t, "they see", got, []string{
+			"Presses “Priya Nair, Friday, 10:12”", "Pressed “Priya Nair, Friday, 10:12”", "",
+			"Presses “Reply”", "Pressed “Reply”", "",
+			"Writes “Friday works.”", "Typed “Friday works.”", "",
+			"Presses “Send”", "Pressed “Send”: “Friday works.” has gone out to Priya Nair", "",
+			"Presses “Nothing”", "",
+		})
+	})
+}
+
+// What reached nobody can be said again as it was, and is the same words to the brain:
+// it may have got there, and only the answer was lost. It is about the app they said it
+// in, wherever they are by then.
+func TestWhatReachedNobodyIsSaidAgainAsItWas(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail, notes, b := inbox(), &pretend.Program{App: act.App{Name: "Notes"}}, newBrain(func(r *run) {
+			r.does(append([]string{`press "Priya Nair"`}, answersPriya("Friday works.")[1:]...)...)
+		})
+		on := pretend.New(&mail.Program, notes)
+		s := New(b, mac, on, &person{}, nil, &minds{})
+		s.Allow(true)
+		b.lost["Tell Priya Friday works"] = errors.New("no way through")
+		err := s.Say(t.Context(), "Tell Priya Friday works")
+		unsaid := new(UnsaidError)
+		if !errors.As(err, &unsaid) || unsaid.Text != "Tell Priya Friday works" || unsaid.Error() != "no way through" {
+			t.Fatalf("it is told %v", err)
+		}
+		unsent(t, mail)
+		b.mu.Lock()
+		delete(b.lost, "Tell Priya Friday works")
+		b.mu.Unlock()
+		on.Switch(notes)
+		if err := s.Again(t.Context(), unsaid); err != nil {
+			t.Fatal(err)
+		}
+		if len(mail.Sent) != 1 {
+			t.Errorf("sent %+v", mail.Sent)
+		}
+		if len(b.said) != 1 || b.said[0].Key != unsaid.key {
+			t.Errorf("%+v was said, want it once and under its key", b.said)
+		}
+	})
+}
+
+func TestWhyIsSaidToThemInTheirWords(t *testing.T) {
+	t.Parallel()
+	for why, want := range map[string]string{
+		halted: "You stopped it.", noLeave: "Agents may not use this computer.", asleep + " " + saidNo: "This computer was asleep or offline. You said no.",
+		"“Send” is greyed out": "“Send” is greyed out",
+	} {
+		if got := ForThem(why); got != want {
+			t.Errorf("%q is %q to them, want %q", why, got, want)
+		}
+	}
+}
+
+// An agent that looks again and did nothing meanwhile is told so, once the computer waited for
+// something new. A look for a picture is of the same window, and waits for nothing.
+func TestASecondLookIsToldThatNothingIsNew(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _, _ := atWork(t, &person{}, func(r *run) {
+			for i, want := range [][]string{nil, {nothingNew}} {
+				began := time.Now()
+				got := r.told(t)
+				if !slices.Equal(got.Done, want) || got.Problem != "" || got.Screen == nil {
+					t.Errorf("look %d is told %+v, want %q and the window", i+1, got, want)
+				}
+				if took := time.Since(began); (took > time.Second) != (want != nil) {
+					t.Errorf("look %d took %s", i+1, took)
+				}
+			}
+			r.does(`press 2`)
+			if got := r.told(t); len(got.Done) != 1 || got.Done[0] == nothingNew {
+				t.Errorf("after a step it is told %q", got.Done)
+			}
+			r.does(`press 2`) // which changes nothing
+			began := time.Now()
+			if got := r.told(t); len(got.Done) != 1 || got.Done[0] == nothingNew || time.Since(began) > 1500*time.Millisecond {
+				t.Errorf("after a step that changed nothing it is told %q in %s", got.Done, time.Since(began))
+			}
+		})
+		if err := s.tells(t.Context(), "Open the second one", true); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A look that waits for something new waits no longer once they say more: that comes first.
+func TestAWaitForSomethingNewEndsAsTheySpeak(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var took time.Duration
+		var got agents.Answer
+		b := newBrain(func(r *run) {
+			r.told(t)
+			began := time.Now()
+			got = r.told(t)
+			took = time.Since(began)
+		})
+		b.steers()
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
+		s.Allow(true)
+		wait := later(700*time.Millisecond, func() { _ = s.Say(t.Context(), "and the second one") })
+		if err := s.Say(t.Context(), "look at this"); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if took > 1500*time.Millisecond || slices.Contains(got.Done, nothingNew) {
+			t.Errorf("after %s the agent is told %+v", took, got)
+		}
+	})
 }

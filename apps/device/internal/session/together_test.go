@@ -75,7 +75,7 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 		})
 		wait := later(10*time.Second, func() {
 			before := time.Now()
-			if err := s.Stop(t.Context()); err != nil || time.Since(before) > 0 {
+			if err := s.Stop(t.Context(), "run1", "run9"); err != nil || time.Since(before) > 0 {
 				t.Errorf("Stop took %s: %v", time.Since(before), err)
 			}
 		})
@@ -88,7 +88,7 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 			t.Errorf("it went on for %s after a stop at 10", took)
 		}
 		unsent(t, mail)
-		equal(t, "asked to stop", b.stopped(), []string{"run1"})
+		equal(t, "asked to stop", b.stopped(), []string{"run1", "run9"}) // the second does nothing here
 		equal(t, "the person hears", sam.heard, []string{"run1 cancelled"})
 		if slices.ContainsFunc(on.Did(), func(d string) bool { return strings.Contains(d, "Archive") }) || len(b.said) != 1 || len(s.jobs) != 0 {
 			t.Errorf("did %q, said %d things, %d jobs left: want nothing after the stop", on.Did(), len(b.said), len(s.jobs))
@@ -1277,7 +1277,7 @@ func TestALostAnswerIsToldWithTheNext(t *testing.T) {
 			if !strings.Contains(got.Problem, "there is no item 1 on the list") || len(got.Done) != 1 {
 				t.Errorf("the agent is told %+v, want its first step, and that the number is of nothing", got)
 			}
-			if got := r.told(t); got.Problem != "" || len(got.Done) != 0 {
+			if got := r.told(t); got.Problem != "" || !slices.Equal(got.Done, []string{nothingNew}) {
 				t.Errorf("then it is told %+v, want nothing twice", got)
 			}
 			r.does(`press 1`) // which is of the window it was shown now
@@ -1468,7 +1468,7 @@ func TestALookTellsNoMoreThanTheBrainTakes(t *testing.T) {
 		for i := range 250 {
 			j.done = append(j.done, fmt.Sprint(i, strings.Repeat("ß", 2000)))
 		}
-		j.look(t.Context(), "look")
+		j.look(t.Context(), "look", false)
 		got := b.looks["look"].answer
 		if got == nil || len(got.Done) != 200 || !strings.HasPrefix(got.Done[199], "249ß") || got.Problem == "" {
 			t.Fatalf("the brain took %+v, want the last 200 lines", got)

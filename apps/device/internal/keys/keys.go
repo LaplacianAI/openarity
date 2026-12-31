@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 )
@@ -36,7 +37,7 @@ const service, account = "Openarity", "link"
 
 // Load is the link this computer has, or ErrNone.
 func Load() (Link, error) {
-	s, err := keyring.Get(service, account)
+	s, err := get(account)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return Link{}, ErrNone
 	}
@@ -56,7 +57,7 @@ func Save(l Link) error {
 	if err != nil {
 		return err
 	}
-	if err := keyring.Set(service, account, string(b)); err != nil {
+	if err := give(account, string(b)); err != nil {
 		return fmt.Errorf("keeping this computer's key: %w", err)
 	}
 	return nil
@@ -64,8 +65,29 @@ func Save(l Link) error {
 
 // Forget takes the link away. That there is none is as good.
 func Forget() error {
-	if err := keyring.Delete(service, account); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+	if err := drop(account); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return fmt.Errorf("forgetting this computer's key: %w", err)
 	}
 	return nil
+}
+
+// asks is held by whoever asks the system's safe place something: one thing at a time.
+var asks sync.Mutex
+
+func get(account string) (string, error) {
+	asks.Lock()
+	defer asks.Unlock()
+	return keyring.Get(service, account)
+}
+
+func give(account, what string) error {
+	asks.Lock()
+	defer asks.Unlock()
+	return keyring.Set(service, account, what)
+}
+
+func drop(account string) error {
+	asks.Lock()
+	defer asks.Unlock()
+	return keyring.Delete(service, account)
 }

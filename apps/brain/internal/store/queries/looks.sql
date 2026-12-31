@@ -1,8 +1,8 @@
 -- The window that came with the words a run answers. It is read with them, and
 -- is no answer to a look.
 -- name: ShowComputer :exec
-INSERT INTO looks (run_id, look, state, screen, read)
-VALUES (sqlc.arg('run_id')::uuid, '', 'answered', sqlc.arg('screen')::text, true);
+INSERT INTO looks (run_id, look, state, screen, picture, read)
+VALUES (sqlc.arg('run_id')::uuid, '', 'answered', sqlc.arg('screen')::text, sqlc.narg('picture')::bytea, true);
 
 -- The computer a run may work, NULL where it has none.
 -- name: RunComputer :one
@@ -14,16 +14,17 @@ SELECT device_id FROM runs WHERE id = sqlc.arg('id')::uuid;
 -- run's row is held, so that one that ends meanwhile leaves nothing behind
 -- (runs_forget_looks).
 -- name: AnswerLook :one
-INSERT INTO looks (run_id, look, state, done, problem, screen)
+INSERT INTO looks (run_id, look, state, done, problem, screen, picture)
 SELECT r.id, sqlc.arg('look')::text, sqlc.arg('state')::text, sqlc.arg('done')::text[],
-       sqlc.arg('problem')::text, sqlc.narg('screen')::text
+       sqlc.arg('problem')::text, sqlc.narg('screen')::text, sqlc.narg('picture')::bytea
 FROM runs r
 WHERE r.id = sqlc.arg('run_id')::uuid AND r.device_id = sqlc.arg('device_id')::uuid AND r.status = 'running'
   AND EXISTS (SELECT 1 FROM run_events e
               WHERE e.run_id = r.id AND e.kind = 'device' AND e.payload->>'look' = sqlc.arg('look')::text)
 FOR SHARE OF r
 ON CONFLICT (run_id, look) DO UPDATE
-    SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen
+    SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen,
+        picture = EXCLUDED.picture
     WHERE looks.state <> 'answered'
 RETURNING id;
 
@@ -46,7 +47,7 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND look = sqlc.arg('look')::text;
 -- name: TakeLooks :many
 UPDATE looks SET read = true
 WHERE run_id = sqlc.arg('run_id')::uuid AND state = 'answered' AND NOT read
-RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows;
+RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured;
 
 -- The answer to the look that a call made, read before or not, for a run taken
 -- up again in the middle of it. It is read with this. A provider may give two
@@ -59,20 +60,62 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND state = 'answered' AND look = (
     ORDER BY e.seq DESC LIMIT 1)
 RETURNING done, problem;
 
--- The window that came with a run's words, if one did.
+-- The model that does the quick steps for a run, before its agent is asked: its
+-- channel's, NULL for none.
+-- name: FastModelOfRun :one
+SELECT c.fast_model
+FROM runs r JOIN sessions s ON s.id = r.session_id JOIN channels c ON c.id = s.channel_id
+WHERE r.id = sqlc.arg('run_id')::uuid AND r.device_id IS NOT NULL;
+
+-- The window that came with a run's words, if one did, and whether a picture of it did.
 -- name: LookWithWords :one
-SELECT id FROM looks WHERE run_id = sqlc.arg('run_id')::uuid AND look = '';
+SELECT id, (picture IS NOT NULL)::bool AS pictured FROM looks WHERE run_id = sqlc.arg('run_id')::uuid AND look = '';
 
 -- What a window said, for a run of the same conversation, and whether it is the
 -- last the run was told of its computer: a later look may have left the
--- transcript, or have had no window to show. No row once it is forgotten, NULL
+-- transcript, or have had no window to show, and one of a run that is over is no
+-- window of now (EarlierWindows). No row once it is forgotten, NULL
 -- where there was none.
 -- name: ScreenOfLook :one
-SELECT l.screen, NOT EXISTS (
+SELECT l.screen, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
-) AS newest
+))::bool AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id
 WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uuid;
+
+-- The picture of a window, as ScreenOfLook has its words.
+-- name: PictureOfLook :one
+SELECT l.picture, (r.finished_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
+))::bool AS newest
+FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uuid;
+
+-- The last look at each of the last windows of a conversation, among those a
+-- request names, and the last with a picture where that is another. Not of the
+-- window that is in front now, and none where that is not known: what they hold
+-- may be needed in that one.
+-- name: EarlierWindows :many
+WITH seen AS (
+    SELECT l.id, l.screen::text AS screen, l.picture, l.at, window_of(l.screen) AS win
+    FROM looks l JOIN runs r ON r.id = l.run_id
+    JOIN devices d ON d.id = r.device_id AND d.signed_out_at IS NULL
+    WHERE r.session_id = sqlc.arg('session_id')::uuid AND l.id = ANY(sqlc.arg('ids')::uuid[])
+      AND l.state = 'answered' AND (r.finished_at IS NULL OR r.finished_at > sqlc.arg('after')::timestamptz)
+      AND window_of(l.screen) <> (SELECT window_of(f.screen) FROM looks f WHERE f.id = sqlc.arg('front')::uuid)
+), last AS (
+    SELECT seen.win, max(seen.at) AS seen_at, max(seen.at) FILTER (WHERE seen.picture IS NOT NULL) AS pictured_at
+    FROM seen GROUP BY seen.win ORDER BY max(seen.at) DESC LIMIT sqlc.arg('most')::int
+)
+SELECT seen.id, seen.screen, seen.picture FROM seen JOIN last ON last.win = seen.win
+WHERE seen.at IN (last.seen_at, last.pictured_at)
+ORDER BY seen.at DESC;
+
+-- Deletes what is kept of windows for the next runs of a chat, once their run is
+-- over for long enough. What a run at work was shown stays for as long as it goes on.
+-- name: ForgetLooks :execrows
+DELETE FROM looks USING runs
+WHERE runs.id = looks.run_id AND runs.finished_at < sqlc.arg('before')::timestamptz;
 
 -- The steps a run gave its person's computer in an answer that was cut off as
 -- its worker stopped, which its transcript does not have. One that came to its

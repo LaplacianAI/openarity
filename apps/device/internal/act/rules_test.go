@@ -277,6 +277,53 @@ func TestAnAddressIsFreeWhenAllOfItIsTheirs(t *testing.T) {
 	}
 }
 
+// "Okay" and "yeah" are said all day to somebody else. A yes that is surely one has a word in
+// it that is not, or what the button says.
+func TestAYesThatIsMeant(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		button, said string
+		want         bool
+	}{
+		{"Send", "yes", true},
+		{"Send", "Yes, please.", true},
+		{"Send", "okay, yes", true},
+		{"Send", "go ahead", true},
+		{"Send", "yeah do it", true},
+		{"Send", "please do", true},
+		{"Send", "send", true},
+		{"Send", "Yeah. Send it.", true},
+		{"Send message to Lee", "ok send it", true},
+		{"📨 Send", "send it", true},
+		{"Allow Mail", "sure, allow it", true},
+		{"Pay $4.99", "pay", true},
+		{"Send", "okay", false},
+		{"Send", "OK.", false},
+		{"Send", "yeah", false},
+		{"Send", "yep, sure thing", false},
+		{"Send", "that's fine", false},
+		{"Send", "alright", false},
+		{"Send", "you can", false},
+		{"Send", "resend", false},
+		{"Allow Mail", "of course", false},
+		{"No", "okay", false},
+		{"", "okay", false},
+		{"OK", "okay", false},
+		{"OK", "OK", false},
+		{"OK", "okay, yes", true},
+		{"Press ⌘⌫", "press it", false},
+		{"Press ⌘⌫", "okay press", false},
+		{"Press ⌘⌫", "yes", true},
+		{"Press return", "press return", false},
+		{"Press", "press", false},
+		{"Pressure", "pressure", true},
+	} {
+		if got := Meant(c.said, c.button); got != c.want {
+			t.Errorf("a button called %q, they say %q: %v, want %v", c.button, c.said, got, c.want)
+		}
+	}
+}
+
 func TestAYesIsNothingButAYes(t *testing.T) {
 	t.Parallel()
 
@@ -285,6 +332,7 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		want         bool
 	}{
 		{"Send", "yes", true},
+		{"Send", "y", true},
 		{"Send", "Yes, send it.", true},
 		{"Send", "send it", true},
 		{"Send", "ok go ahead", true},
@@ -297,6 +345,10 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"Allow", "that's fine", true},
 		{"Open", "yes open that", true},
 		{"Move to Trash", "move to trash", true},
+		{"📨 Send", "send it", true},
+		{"Allow Mail", "allow mail", true},
+		{"Allow Mail", "allow it", true},
+		{"Allow Mail", "allow the camera", false},
 		{"No", "yes", true},
 		{"Cancel", "yes, please", true},
 
@@ -309,6 +361,8 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"the", "the build is red", false},
 		{"Delete", "delete the other one", false},
 		{"Send", "no", false},
+		{"Send", "why", false},
+		{"Send", "x and y", false},
 		{"No", "no", false}, // a button may be called anything
 		{"Stop", "stop", false},
 		{"Cancel", "cancel it", false},
@@ -344,15 +398,37 @@ func TestPrivateWindowsAreKnownByTheirTitle(t *testing.T) {
 	t.Parallel()
 
 	for title, want := range map[string]bool{
-		"New Tab - Google Chrome (Incognito)": true,
-		"Private Browsing":                    true,
-		"Bank — Private Browsing":             true,
-		"Shop - [InPrivate] - Microsoft Edge": true,
-		"Private Browsing on the Mac":         true, // it cannot tell, so it keeps out
-		"Private equity explained":            false,
-		"How incognito mode works - Chrome":   false,
-		"Inbox":                               false,
-		"":                                    false,
+		"New Tab - Google Chrome (Incognito)":                 true,
+		"Private Browsing":                                    true,
+		"Bank — Private Browsing":                             true,
+		"Shop - [InPrivate] - Microsoft Edge":                 true,
+		"Private Browsing on the Mac":                         true, // it cannot tell, so it keeps out
+		"Neuer Tab - Google Chrome (Inkognito)":               true,
+		"Boutique — Navigation privée":                        true,
+		"Bank — Mozilla Firefox Private Browsing":             true,
+		"银行 - Google Chrome (无痕模式)":                           true,
+		"新しいタブ - Google Chrome (シークレット モード)":                  true,
+		"Nuova scheda - Google Chrome (in incognito)":         true,
+		"银行 - Google Chrome（无痕模式）":                            true,
+		"새 탭 - Chrome (시크릿)":                                  true,
+		"Navigation privée - Google Chrome":                   true,
+		"은행 — Mozilla Firefox 사생활 보호 모드":                      true,
+		"Banco — Mozilla Firefox Navegação privativa":         true,
+		"Bank — Mozilla Firefox (Tryb prywatny)":              true,
+		"Banque — Navigation privée de Mozilla Firefox":       true,
+		"Navigazione privata - Google Chrome":                 true,
+		"Bank - Privater Modus von Mozilla Firefox":           true,
+		"Navigation privée - Wikipédia - Google Chrome":       false,
+		"Navigazione privata: la guida - Google Chrome":       false,
+		"Privater Modus von Mozilla Firefox erklärt - Chrome": false,
+		"シークレット モードとは - Google Chrome":                        false,
+		"What people do in incognito - Google Chrome":         false,
+
+		"Was ist Inkognito? - Chrome":       false,
+		"Private equity explained":          false,
+		"How incognito mode works - Chrome": false,
+		"Inbox":                             false,
+		"":                                  false,
 	} {
 		if got := private(screen.View{{Kind: screen.Window, Name: title}}); got != want {
 			t.Errorf("window %q private: %v, want %v", title, got, want)

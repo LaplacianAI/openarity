@@ -7,9 +7,11 @@ package act
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // AppKind is what the rules need to know of an app, as its system does.
@@ -34,6 +36,10 @@ type App struct {
 // handed is one they read. Several goroutines may use them: they do one thing at a
 // time.
 type Computer interface {
+	// Pictures is whether these hands take pictures of windows. Where they take none,
+	// nobody is asked about them.
+	Pictures() bool
+
 	// Front is the app in front of the person.
 	Front(ctx context.Context) (App, error)
 	// Read is the app's front window, or ErrNoWindow. A field that says who gets
@@ -49,9 +55,9 @@ type Computer interface {
 	// there. A row it only picks, and never clicks: what some lists do at a
 	// click is asked about when it is opened.
 	Press(ctx context.Context, app App, it screen.Item) error
-	// PressHolding presses it only while each of these is there as it was read:
-	// a box with what it held, spaces aside, a checkbox on or off. It looks at the
-	// last moment, and gives ErrChanged where one is not.
+	// PressHolding presses it only while it is still the same thing (SameThing), in the
+	// same entry where it stands in a list, and each of these is there as it was read
+	// (AsRead). It looks at the last moment, and gives ErrChanged where one is not.
 	PressHolding(ctx context.Context, app App, it screen.Item, boxes []screen.Item) error
 	// Open does what a double click on the item does.
 	Open(ctx context.Context, app App, it screen.Item) error
@@ -62,19 +68,62 @@ type Computer interface {
 	// KeysIn presses keys in a field, by the same rule.
 	KeysIn(ctx context.Context, app App, k steps.Keys, field screen.Item, boxes []screen.Item) error
 	Keys(ctx context.Context, app App, k steps.Keys) error
-	// Shortcut is the command of the app's menus that keys stand for.
-	Shortcut(ctx context.Context, app App, k steps.Keys) (screen.Item, bool)
+	// Shortcut is the command of the app's menus that keys stand for, if there is one.
+	// With an error nobody knows, as not all of the menus could be read.
+	Shortcut(ctx context.Context, app App, k steps.Keys) (command screen.Item, is bool, err error)
 	Scroll(ctx context.Context, app App, up bool) error
+	// Scrolls is whether the window says of something in it that it does, as a list or a web page. A
+	// turn of the wheel on anything else may change that, as a map or a number.
+	Scrolls(ctx context.Context, app App) (bool, error)
 	// Back goes back to what the app showed before, as its own way to do that does.
 	Back(ctx context.Context, app App) error
 
-	// Installed is an app by the name a person gives it, as the system names it.
-	Installed(name string) (string, bool)
-	// Launch opens an app, or brings it to the front, by the name Installed gave.
-	Launch(ctx context.Context, name string) error
+	// Apps are all apps that are installed, wherever they lie, by the names the system
+	// shows for them. The one in front goes by the same (App.Name).
+	Apps(ctx context.Context) ([]string, error)
+	// Launch opens one of these, or brings it to the front, and gives it as it runs.
+	// One that is never touched (Locked) it leaves alone.
+	Launch(ctx context.Context, name string) (App, error)
 	// Browse opens an address, in app when that is a browser, else in the
 	// browser the person uses.
 	Browse(ctx context.Context, address string, app App) error
+
+	// Bare is whether the app's window tells nothing of what is in it (Bare). That is all that
+	// is known of an app before its person lets it be used.
+	Bare(ctx context.Context, app App) (bool, error)
+	// See is the app's front window as it looks, and nothing else, also where something lies on
+	// it. It is ErrNoLeave where the system has to allow that first, and ErrNoPicture where it
+	// has none.
+	See(ctx context.Context, app App) (Picture, error)
+	// Mouse does something with the mouse, in the app in front, and puts the pointer back.
+	Mouse(ctx context.Context, app App, m Mouse) error
+	// Rests is how long the person has left the mouse and the keys alone. What these hands
+	// do with them does not count.
+	Rests(ctx context.Context) (time.Duration, error)
+}
+
+// SameThing is whether something still goes by what it was called. A row and a box in
+// front are called after what is in them, and a command's Hint is its keys. All hands go
+// by it before they press (Computer.PressHolding).
+func SameThing(was, now screen.Item) bool {
+	switch {
+	case was.Kind != now.Kind:
+		return false
+	case was.Kind == screen.Row || was.Kind == screen.Dialog:
+		return true
+	case was.Kind == screen.Command:
+		return screen.SameName(was.Name, now.Name)
+	}
+	if (was.Kind == screen.Text || was.Kind == screen.Heading) && !words.Same(was.Value, now.Value) { // a list shows another there by now
+		return false
+	}
+	return screen.SameName(was.Name, now.Name) && screen.SameName(was.Hint, now.Hint)
+}
+
+// AsRead is whether a box is as it was read: the same one, with the same text, spaces
+// aside, and ticked or not as it was. All hands go by it (Computer.PressHolding).
+func AsRead(was, now screen.Item) bool {
+	return SameThing(was, now) && words.Same(was.Lines, now.Lines) && words.Same(was.Value, now.Value) && was.State == now.State
 }
 
 // Page is a web page, as its browser tells of it.

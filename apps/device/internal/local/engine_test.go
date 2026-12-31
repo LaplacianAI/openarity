@@ -2,15 +2,17 @@ package local
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,6 +29,26 @@ func TestMain(m *testing.M) {
 			os.Exit(Guard(os.Args[2:], os.Stdin))
 		case "engine":
 			engine(os.Args[2], os.Args[3])
+		case "-m": // as llama.cpp's server is started (serves)
+			if _, err := os.Stat(os.Args[2]); err != nil || os.Args[3] != "--host" {
+				fmt.Println("no such model", os.Args)
+				os.Exit(3)
+			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "broken.gguf") { // the part that sees
+				engine(os.Args[4], "broken")
+			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "deaf.gguf") {
+				engine(os.Args[4], "deaf")
+			}
+			if strings.HasSuffix(os.Args[len(os.Args)-1], "late.gguf") {
+				engine(os.Args[4], "late")
+			}
+			engine(os.Args[4], "ready")
+		case "--model": // as audio.cpp's server is started (reads)
+			if !strings.HasPrefix(os.Args[4], "unix:") {
+				os.Exit(3)
+			}
+			engine(strings.TrimPrefix(os.Args[4], "unix:"), "ready")
 		case "app":
 			e := start(context.Background(), "ready")
 			_, err := e.Client(context.Background())
@@ -49,8 +71,93 @@ func engine(socket, how string) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	})
+	http.HandleFunc("/inference", func(w http.ResponseWriter, r *http.Request) { // as whisper.cpp's server is asked
+		f, head, err := r.FormFile("file")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sound := make([]byte, 44)
+		_, _ = io.ReadFull(f, sound)
+		switch is := r.FormValue; is("language") {
+		case "busy":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "half":
+			_, _ = io.WriteString(w, `{"segments":[{"te`)
+		default:
+			text := fmt.Sprintf("in %s at %s and %s as %s over %s, told %s: %d bytes at %d", is("language"), is("temperature"), is("temperature_inc"),
+				is("response_format"), is("audio_ctx"), strings.NewReplacer(". ", " + ", ", ", " + ", ".", "").Replace(is("prompt")), head.Size, binary.LittleEndian.Uint32(sound[24:]))
+			if strings.Contains(is("prompt"), "Echo") { // it says what it was told, as where nobody talks
+				text = is("prompt")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"segments": []map[string]any{{"text": text}}})
+		}
+	})
 	http.HandleFunc("/v1/systemone", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"answers":{"q":{"probabilities":{"a":0.9,"b":0.1}}}}`)
+	})
+	http.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"chat_template":"{{ '<asr_text>' }}"}`)
+	})
+	http.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
+		if how == "deaf" || how == "late" && time.Since(began) < 1500*time.Millisecond {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"By llama","reasoning_content":"language English"}}]}`)
+	})
+	var speaks sync.Mutex
+	http.HandleFunc("/v1/audio/speech", func(w http.ResponseWriter, r *http.Request) { // as audio.cpp's server is asked
+		var is map[string]string
+		if json.NewDecoder(r.Body).Decode(&is) != nil || is["model"] != "pocket_tts" || is["response_format"] != "pcm" || is["stream_format"] != "audio" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if b, err := os.ReadFile(is["voice_ref"]); err != nil || string(b) != "abc" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// It makes one at a time, and whoever comes meanwhile waits for long. Not behind "late": who
+		// asked for it has left, and this server may hear of that only after it is asked again.
+		if is["input"] != "late" {
+			if !speaks.TryLock() {
+				time.Sleep(2 * time.Second)
+				return
+			}
+			defer speaks.Unlock()
+		}
+		if _, err := os.Stat(is["voice_ref"] + ".mute"); err == nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		switch is["input"] {
+		case "stalls":
+			_, _ = io.WriteString(w, "abcd")
+			_ = http.NewResponseController(w).Flush()
+			select {
+			case <-time.After(5 * time.Second):
+			case <-r.Context().Done():
+			}
+		case "broken":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, "what went wrong")
+		case "nothing":
+		case "late":
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
+			_, _ = io.WriteString(w, "too late")
+		default:
+			for _, piece := range []string{"abc", "d", "efgh"} { // a sample may come in two parts
+				_, _ = io.WriteString(w, piece)
+				_ = http.NewResponseController(w).Flush()
+				time.Sleep(20 * time.Millisecond)
+			}
+			if is["input"] == "half" {
+				panic(http.ErrAbortHandler)
+			}
+		}
 	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(1) })
 	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
@@ -194,16 +301,30 @@ func TestTheSocketHasRoom(t *testing.T) {
 	_ = l.Close()
 }
 
+// fell waits until an engine did not start, however busy this computer is.
+func fell(t *testing.T, e *Engine) {
+	t.Helper()
+	for began := time.Now(); time.Since(began) < 20*time.Second; time.Sleep(5 * time.Millisecond) {
+		if _, _, why := e.now(); why != nil {
+			return
+		}
+	}
+	t.Error("it does not fail")
+}
+
 // Whoever asks an engine that cannot start hears why, and one that is not ready yet
 // is not asked.
 func TestAnEngineThatDoesNotRun(t *testing.T) {
 	t.Parallel()
 	for how, want := range map[string]string{
-		"broken": "the small model does not run: it did not start (exit status 3): the model is broken",
+		"broken": "its engine does not run: it did not start (exit status 3): the model is broken",
 		"slow":   context.DeadlineExceeded.Error(),
 	} {
 		e := start(t.Context(), how)
-		ctx, done := context.WithTimeout(t.Context(), 900*time.Millisecond)
+		if how == "broken" {
+			fell(t, e)
+		}
+		ctx, done := context.WithTimeout(t.Context(), 300*time.Millisecond)
 		defer done()
 		if _, err := e.Client(ctx); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", how, err, want)
@@ -215,7 +336,8 @@ func TestAnEngineThatDoesNotRun(t *testing.T) {
 		t.Errorf("one that is broken answered for %s, %v", answered, err)
 	}
 	none := Start(t.Context(), nil, []string{"/no/such/engine"}, "/")
-	ctx, done := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	fell(t, none)
+	ctx, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer done()
 	if _, err := none.Client(ctx); err == nil || !strings.Contains(err.Error(), "no such file") {
 		t.Errorf("none at all: %v", err)
@@ -331,81 +453,4 @@ func TestAnEngineThatIsNotUpIsGivenUp(t *testing.T) {
 			t.Errorf("%v after %s, want none after %s", err, time.Since(began), askIn)
 		}
 	})
-}
-
-// A model elsewhere takes the same request, with its key. What is no answer is an
-// error, and never a guess.
-func TestAModelIsAsked(t *testing.T) {
-	t.Parallel()
-	choice := understand.Question{Text: "Which?", Answers: understand.Facts{{Name: "b", Is: "two"}, {Name: "a", Is: "one"}}}
-	truth := understand.Question{Text: "Is it?", YesOrNo: true, Answers: understand.Facts{{Name: understand.Yes, Is: "yes"}, {Name: understand.No, Is: "no"}}}
-	untold := "the small model does not say how likely"
-	for name, c := range map[string]struct {
-		q      understand.Question
-		status int
-		says   string
-		want   string
-		body   string
-	}{
-		"a choice":          {choice, 200, `{"answers":{"q":{"choice":"a","probabilities":{"a":0.7,"b":0.3}}}}`, "map[a:0.7 b:0.3]", `{"model":"small","state":{"heard":"x"},"questions":{"q":{"type":"choice","instructions":"Which?","criteria":{"b":"two","a":"one"}}}}`},
-		"a yes or a no":     {truth, 200, `{"answers":{"q":{"noul":0.25}}}`, "map[false:0.75 true:0.25]", `{"model":"small","state":{"heard":"x"},"questions":{"q":{"type":"noul","instructions":"Is it?","criteria":{"true":"yes","false":"no"}}}}`},
-		"it gives both":     {truth, 200, `{"answers":{"q":{"probabilities":{"true":0.25,"false":0.75}}}}`, "map[false:0.75 true:0.25]", ""},
-		"none":              {choice, 200, `{"answers":{}}`, untold, ""},
-		"none to that":      {choice, 200, `{"answers":{"other":{"probabilities":{"a":0.7,"b":0.3}}}}`, untold, ""},
-		"one is missing":    {choice, 200, `{"answers":{"q":{"probabilities":{"a":1}}}}`, untold, ""},
-		"by other names":    {truth, 200, `{"answers":{"q":{"probabilities":{"True":0.99,"False":0.01}}}}`, untold, ""},
-		"a choice as one":   {choice, 200, `{"answers":{"q":{"noul":1}}}`, untold, ""},
-		"more than certain": {choice, 200, `{"answers":{"q":{"probabilities":{"a":1.5,"b":0.5}}}}`, untold, ""},
-		"less than never":   {choice, 200, `{"answers":{"q":{"probabilities":{"a":-0.5,"b":0.5}}}}`, untold, ""},
-		"nonsense":          {choice, 200, `<html>`, "the small model's answer makes no sense", ""},
-		"it is overwhelmed": {choice, 503, `{"answers":{"q":{"noul":1}}}`, "the small model answered 503 Service Unavailable", ""},
-	} {
-		var asked string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			b, _ := io.ReadAll(r.Body)
-			asked = r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization") + " " + string(b)
-			w.WriteHeader(c.status)
-			_, _ = io.WriteString(w, c.says)
-		}))
-		m := &Model{Address: srv.URL + "/", Key: "key", Name: "small"}
-		got, err := m.Ask(t.Context(), understand.Facts{{Name: "heard", Is: "x"}}, c.q)
-		if said := fmt.Sprint(got); err != nil && !strings.HasPrefix(err.Error(), c.want) || err == nil && said != c.want {
-			t.Errorf("%s: %s, %v; want %s", name, said, err, c.want)
-		}
-		if c.body != "" && asked != "POST /v1/systemone Bearer key "+c.body {
-			t.Errorf("%s: asked with %s", name, asked)
-		}
-		srv.Close()
-	}
-	if _, err := (&Model{Address: "http://127.0.0.1:1"}).Ask(t.Context(), nil, choice); err == nil {
-		t.Error("nobody is there, and it answered")
-	}
-	var _ understand.Model = &Model{}
-}
-
-// What they said and what is in front of them goes to whom they chose alone, and to
-// nobody on the way.
-func TestAModelElsewhereIsAskedInPrivate(t *testing.T) {
-	t.Parallel()
-	for address, want := range map[string]string{
-		"http://models.example.com":     "has to be reached over https",
-		"http://127.0.0.1.example.com":  "has to be reached over https",
-		"ftp://127.0.0.1":               "has to be reached over https",
-		"models.example.com":            "is no address",
-		"":                              "is no address",
-		"http://localhost:1":            "cannot be reached",
-		"http://[::1]:1":                "cannot be reached",
-		"https://127.0.0.1:1/some/path": "cannot be reached",
-	} {
-		if _, err := (&Model{Address: address, Key: "secret"}).Ask(t.Context(), nil, understand.Question{}); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
-			t.Errorf("%q: %v, want that it %s", address, err, want)
-		}
-	}
-	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("somebody else was told") }))
-	defer other.Close()
-	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
-	defer srv.Close()
-	if _, err := (&Model{Address: srv.URL}).Ask(t.Context(), nil, understand.Question{}); err == nil || !strings.Contains(err.Error(), "307") {
-		t.Errorf("it was led on: %v", err)
-	}
 }

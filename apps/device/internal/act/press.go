@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
@@ -22,6 +23,7 @@ type deed struct {
 	it   screen.Item // none for keys that go wherever they go
 	keys steps.Keys  // none where the item is pressed
 	what string      // it, once it is done: "Pressed “Send”"
+	why  string      // what keys do, as an agent says, where no menu tells it
 }
 
 // byKeys is whether keys are pressed, and not the item.
@@ -37,7 +39,7 @@ func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error
 	if w.goes(v, d).sends() {
 		return w.agree(ctx, d)
 	}
-	if w.asks(ctx, pressing(it, w.allSaid()), it.Label()) {
+	if w.asksAbout(ctx, it) {
 		d.what += where(v, it)
 		return w.agree(ctx, d)
 	}
@@ -48,6 +50,16 @@ func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error
 	w.opened(it, got.view)
 	w.did(d.what + got.unseen())
 	return got.then
+}
+
+// asksAbout is asks for an item. Of one that only shows something the judge is
+// told everything it goes by, and any of that may be what it does.
+func (w *Worker) asksAbout(ctx context.Context, it screen.Item) bool {
+	r := pressing(it, w.allSaid())
+	if !it.Kind.Shows() {
+		return w.asks(ctx, r, it.Label())
+	}
+	return slices.ContainsFunc(it.Words(), func(name string) bool { return w.asks(ctx, r, name) })
 }
 
 // asks is whether to ask about pressing something. The rules decide first.
@@ -65,6 +77,9 @@ func (w *Worker) asks(ctx context.Context, r rule, button string) bool {
 // as v has it to the last moment is in stays: after a yes, all it was given to.
 func (w *Worker) carry(ctx context.Context, v screen.View, d deed, most time.Duration, stays []screen.Item) (brought, error) {
 	inField := d.byKeys() && d.inWindow()
+	if !d.byKeys() {
+		stays = append(stays, d.it.With...) // all of the words it was called by
+	}
 	return w.act(ctx, v, wait{most: most, leads: !inField}, func() error {
 		switch {
 		case inField:
@@ -91,7 +106,7 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		if running(it.Label(), w.app.Kind == Files) {
 			q.Text = name + " runs or installs something. Open it?"
 		}
-		if _, err := w.yes(ctx, q, nil); err != nil {
+		if err := w.once(ctx, q); err != nil {
 			return err
 		}
 		var err error
@@ -129,7 +144,7 @@ func (w *Worker) opened(it screen.Item, after screen.View) {
 	if it.Kind != screen.Row && who == it.Label() {
 		return // a button, as Reply is
 	}
-	w.whose = whose{app: w.app}
+	*w.whose = whose{app: w.app}
 	if after.Headed(who) {
 		w.whose.name = who
 	}
@@ -161,7 +176,11 @@ func (w *Worker) menu(ctx context.Context, path string) error {
 
 // keys presses a shortcut or a single key. Return goes to the field that was
 // typed in last, or the one with the cursor, and is asked about as it is there.
-func (w *Worker) keys(ctx context.Context, s string) error {
+//
+// Where a window tells nothing, and no menu says what keys do, the agent does. Its words are shown in
+// the question. They free a letter alone from it, as a drawing has one for each tool: what a letter
+// does there can be undone. A key such as delete, or a shortcut, they never free.
+func (w *Worker) keys(ctx context.Context, s, why string) error {
 	k, ok := steps.ParseKeys(s)
 	if !ok {
 		return fmt.Errorf("%s is no key and no shortcut", quote(s))
@@ -170,14 +189,25 @@ func (w *Worker) keys(ctx context.Context, s string) error {
 	if err != nil {
 		return err
 	}
-	if command, ok := w.on.Shortcut(ctx, w.app, k); ok {
+	command, ok, err := w.on.Shortcut(ctx, w.app, k)
+	switch {
+	case err != nil && !k.Moves():
+		return fmt.Errorf("nobody can tell what %s does there, so it was not pressed: %w", k, err)
+	case ok:
 		r := pressingKeys(k, command.Name, w.allSaid())
 		return w.either(ctx, v, r, deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)})
 	}
 	if at := w.cursor(v); k.Key == "return" && at >= 0 {
 		return w.enter(ctx, v[at], k)
 	}
-	return w.either(ctx, v, pressingKeys(k, "", w.allSaid()), deed{keys: k, what: "Pressed " + k.String()})
+	d, r := deed{keys: k, what: "Pressed " + k.String()}, pressingKeys(k, "", w.allSaid())
+	if why != "" && r != free && Bare(v) && w.who.Sees(w.app) {
+		d.why, d.what = why, d.what+", "+quote(why)
+		if k.Mods == 0 && utf8.RuneCountInString(k.Key) == 1 && !w.asks(ctx, pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()), why) {
+			r = free
+		}
+	}
+	return w.either(ctx, v, r, d)
 }
 
 // cursor is the place of the field that keys go to, or -1.

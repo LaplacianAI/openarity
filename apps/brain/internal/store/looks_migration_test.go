@@ -27,13 +27,14 @@ func TestTheLooksMigrationGoesBackWithAComputerAtWork(t *testing.T) {
 	if _, err := p.UpTo(t.Context(), runsDeviceKey); err != nil {
 		t.Fatalf("UpTo(%d): %v", runsDeviceKey, err)
 	}
+	later := channelsOfToday(t, s)
 	a := newApp(t, s, "at-work")
 	mac, _ := a.link(t, a.person, "Mac")
 	run := a.works(t, a.person, mac)
+	later()
 	a.looks(t, run.ID, "c1")
-	if !a.answers(t, run.ID, mac, "c1", db.LookAnswered) {
-		t.Fatal("the look was not answered")
-	}
+	// By hand: the brain of today writes a column that is not there yet.
+	exec(t, s, `INSERT INTO looks (run_id, look, state, screen) VALUES ($1, 'c1', $2, 'App: Mail.')`, run.ID, db.LookAnswered)
 	exec(t, s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 2, 'text', '{"text":"On it."}')`, run.ID)
 
 	if _, err := p.DownTo(t.Context(), beforeLooks); err != nil {
@@ -93,5 +94,31 @@ func TestRunsOfAComputerAreFoundByTheirIndex(t *testing.T) {
 	}
 	if !strings.Contains(plan, "runs_device_idx") {
 		t.Errorf("the lookup does not use the index:\n%s", plan)
+	}
+}
+
+// Going back leaves the windows, without their pictures.
+func TestThePicturesMigrationGoesBack(t *testing.T) {
+	const picture, before = 20261231096500, 20261231096400
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	there := func() bool {
+		return scalar[bool](t, s, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'looks' AND column_name = 'picture' AND table_schema = current_schema())`)
+	}
+	for _, step := range []struct {
+		to    int64
+		there bool
+	}{{picture, true}, {before, false}, {picture, true}} {
+		if step.there {
+			_, err = p.UpTo(t.Context(), step.to)
+		} else {
+			_, err = p.DownTo(t.Context(), step.to)
+		}
+		if err != nil || there() != step.there {
+			t.Fatalf("at %d the column is there: %v, %v", step.to, there(), err)
+		}
 	}
 }

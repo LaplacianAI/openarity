@@ -27,9 +27,3 @@ deployment does.
 **The SDK on its own** shares nothing with either. It is a separate Go module
 with one dependency, no database and no server, so it drops into a project that
 has no interest in the rest of Openarity.
-
-!!! warning
-
-    Nothing is released. There is no image to pull that is not built from this
-    repository, no signed installer, and no stable API. Every page here says what
-    is built and what is not.

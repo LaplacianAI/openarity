@@ -643,3 +643,122 @@ func TestAWindowThatBecomesPrivateIsLeftAlone(t *testing.T) {
 		}
 	})
 }
+
+// A question about a button follows it, as they move its window, and has no place to show
+// while another app is in front. It is the same question all the while.
+func TestAQuestionFollowsItsButton(t *testing.T) {
+	t.Parallel()
+	at := 100.0
+	list := &pretend.Program{App: act.App{Name: "List"}, Draw: func() []screen.Item {
+		return []screen.Item{
+			{Kind: screen.Window, Name: "List", Parent: -1, Enabled: true, X: at, Y: 50, W: 400, H: 300},
+			{Kind: screen.Button, Name: "Delete", Enabled: true, X: at + 20, Y: 80, W: 60, H: 24},
+		}
+	}}
+	notes := &pretend.Program{App: act.App{Name: "Notes"}}
+	on := pretend.New(list, notes)
+	var places [][3]float64
+	who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, changed <-chan act.Question) act.Answer {
+		places = append(places, [3]float64{q.Item.X, q.Item.W, q.Item.H})
+		for _, does := range []func(){func() { on.Change(func() { at = 300 }) }, func() { on.Switch(notes) }, func() { on.Switch(list) }} {
+			does()
+			select {
+			case now := <-changed:
+				if now.Text != q.Text || now.Yes != q.Yes {
+					t.Errorf("it is another question: %+v", now)
+				}
+				places = append(places, [3]float64{now.Item.X, now.Item.W, now.Item.H})
+			case <-time.After(5 * time.Second):
+				t.Error("it stays where it was")
+			}
+		}
+		return act.Answer{Of: q}
+	}}}
+	act.New(on, who, nil, list.App, "tidy up").Run(t.Context(), screen.List{}, steps(`press "Delete"`), nil)
+	if want := [][3]float64{{120, 60, 24}, {320, 60, 24}, {320, 0, 0}, {320, 60, 24}}; !slices.Equal(places, want) {
+		t.Errorf("it is shown at %v, want %v", places, want)
+	}
+}
+
+// Whoever decides on a question without them has to know what they said for it, and whether it
+// pays or takes something away for good. An address that is only opened says so.
+func TestWhatAQuestionTells(t *testing.T) {
+	t.Parallel()
+	for step, c := range map[string]struct{ grave, opens bool }{
+		`press "Send"`:                {},
+		`press "Delete"`:              {},
+		`press "Pay now"`:             {grave: true},
+		`press "Buy"`:                 {grave: true},
+		`press "Delete my account"`:   {grave: true},
+		`press "Delete permanently"`:  {grave: true},
+		`press "Empty Trash"`:         {grave: true},
+		`press "Delete Immediately"`:  {grave: true},
+		`press "Send money"`:          {grave: true},
+		`press "Jetzt bezahlen"`:      {grave: true},
+		`press "购买"`:                  {grave: true},
+		`press "Überweisen"`:          {grave: true},
+		`press "Zapłać teraz"`:        {grave: true},
+		`web "https://quux.example/"`: {opens: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			desk := window(act.App{Name: "Desk"}, "Desk", func() (all []screen.Item) {
+				for _, b := range []string{"Send", "Delete", "Pay now", "Buy", "Delete my account", "Delete permanently", "Empty Trash", "Delete Immediately", "Send money", "Jetzt bezahlen", "购买", "Überweisen", "Zapłać teraz"} {
+					all = append(all, item(0, screen.Button, b))
+				}
+				return all
+			})
+			desk.Go = func(string) {}
+			var got []act.Question
+			who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+				got = append(got, q)
+				return act.Answer{Of: q}
+			}}}
+			run(t, pretend.New(desk), who, nil, desk.App, "look at this", step)
+			if len(got) != 1 || got[0].Said != "look at this" || got[0].Grave != c.grave || got[0].Opens != c.opens {
+				t.Errorf("%s: they are asked %+v", step, got)
+			}
+		})
+	}
+}
+
+// asking is a person who writes down each question they are asked, and says yes.
+func asking(all *[]act.Question) *person {
+	return &person{answers: slices.Repeat([]func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+		*all = append(*all, q)
+		return act.Answer{Yes: true, Of: q}
+	}}, 9)}
+}
+
+// Where a window takes money, or says that what comes does not come back, a plain button does that,
+// and so do keys.
+func TestWhatAWindowMakesOfAPlainButton(t *testing.T) {
+	t.Parallel()
+	files := act.App{Name: "Files", Kind: act.Files}
+	for name, c := range map[string]struct {
+		app   act.App
+		says  screen.Item
+		step  string
+		grave bool
+	}{
+		"a card is asked for":            {act.App{Name: "Desk"}, item(0, screen.Field, "Card number"), `press "Confirm"`, true},
+		"and by keys":                    {act.App{Name: "Desk"}, item(0, screen.Field, "Card number"), `key "return"`, true},
+		"in another language":            {act.App{Name: "Desk"}, item(0, screen.Field, "Kartennummer"), `press "Confirm"`, true},
+		"it does not come back":          {act.App{Name: "Desk"}, item(0, screen.Text, "This can’t be undone."), `press "Confirm"`, true},
+		"nothing of the like":            {act.App{Name: "Desk"}, item(0, screen.Text, "Friday at noon"), `press "Confirm"`, false},
+		"what somebody wrote":            {act.App{Name: "Desk"}, item(0, screen.Text, "I lost my card number "+strings.Repeat("and more ", 20)), `press "Confirm"`, false},
+		"a long word of warning":         {act.App{Name: "Desk"}, item(0, screen.Text, strings.Repeat("All that is in this folder goes with it. ", 5)+"This cannot be undone."), `press "Confirm"`, true},
+		"an entry of a list":             {act.App{Name: "Desk"}, item(0, screen.Row, "Total due: 40, from the shop"), `press "Confirm"`, false},
+		"files are deleted past the bin": {files, item(0, screen.Text, "Friday"), `key "option+cmd+delete"`, true},
+		"files go to the bin":            {files, item(0, screen.Text, "Friday"), `key "cmd+delete"`, false},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			desk := window(c.app, "Desk", func() []screen.Item { return []screen.Item{c.says, item(0, screen.Button, "Confirm")} })
+			desk.Go = func(string) {}
+			var got []act.Question
+			run(t, pretend.New(desk), asking(&got), nil, desk.App, "look at this", c.step)
+			if len(got) != 1 || got[0].Grave != c.grave {
+				t.Errorf("%s: they are asked %+v", name, got)
+			}
+		})
+	}
+}

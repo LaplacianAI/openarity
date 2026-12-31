@@ -2,6 +2,7 @@ package steps
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,10 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`type 13 "item 5  #1"`:                         {Verb: Type, On: item(13), Text: "item 5  #1"},
 		`type 13 “item 5  #1”`:                         {Verb: Type, On: item(13), Text: "item 5  #1"},
 		`add 14 "\nmilk"`:                              {Verb: Add, On: item(14), Text: "\nmilk"},
+		`type here "Buy milk"`:                         {Verb: Type, On: Target{Here: true}, Text: "Buy milk"},
+		`Add here “more”.`:                             {Verb: Add, On: Target{Here: true}, Text: "more"},
+		`enter here`:                                   {Verb: Enter, On: Target{Here: true}},
+		`type "here" "x"`:                              {Verb: Type, On: name("here"), Text: "x"},
 
 		`open 12`:              {Verb: Open, On: item(12)},
 		`open 12 "report.pdf"`: {Verb: Open, On: Target{Item: 12, Name: "report.pdf"}},
@@ -63,7 +68,14 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`click (640, 380)`:                     {Verb: Click, On: at(640, 380)},
 		`click 0,0`:                            {Verb: Click, On: at(0, 0)},
 		`drag 12 to 15`:                        {Verb: Drag, On: item(12), To: item(15)},
+		`drag 200,300 480,300 "onto the cube"`: {Verb: Drag, On: at(200, 300), To: at(480, 300), Text: "onto the cube"},
+		`scroll down 412,300`:                  {Verb: Scroll, On: at(412, 300), Text: "down"},
+		`key "g" "move it"`:                    {Verb: Key, Text: "g", Why: "move it"},
 		`drag 200,300 to 480,300 "the slider"`: {Verb: Drag, On: at(200, 300), To: at(480, 300), Text: "the slider"},
+
+		`drag 10,20 30,40 50,20 "a hill"`:       {Verb: Drag, On: at(10, 20), To: at(50, 20), Way: "10,20 30,40 50,20", Text: "a hill"},
+		`drag 10,20 30,40 / 50,20 60,10 "ears"`: {Verb: Drag, On: at(10, 20), To: at(60, 10), Way: "10,20 30,40 / 50,20 60,10", Text: "ears"},
+		`Drag 10,20 30,40|50,20 60,20.`:         {Verb: Drag, On: at(10, 20), To: at(60, 20), Way: "10,20 30,40 / 50,20 60,20"},
 
 		`scroll down`:                       {Verb: Scroll, Text: "down"},
 		`scroll down.`:                      {Verb: Scroll, Text: "down"},
@@ -110,14 +122,15 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			`Great, open the settings and look around`, `Great, open the settings and let's look around`, `Okay, open Settings first.`, `Yes, look around first`,
 			// It tells what comes, and the steps come after it.
 			`I'll reply, press Send and tell you`, `If it asks, press OK`, `Let me see, press on it does nothing`, `The mail is open now, press Reply comes next.`, `I will open the mail from Dana, press Reply and type the answer.`,
-			`Got it, open the settings and look around`, `Thanks, see you on Friday`, `Got it.`, `Dear Dana,`,
+			`Got it, open the settings and look around`, `Thanks, see you on Friday`, `Got it.`, `Dear Dana,`, `Draw a line under it`, `Dragging is done`,
 		},
 		ErrUnclear: {
-			`press`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
+			`press`, `press here`, `type here`, `type here 3 "x"`, `enter here now`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
 			`press 3 or 4?`, `press 3 - do not`, `press 3 - only if I agree`, `press 3 Reply`, `press "Send" - cancel that`, `press "Send`, `Press 3 when you are ready`,
 			`enter 3 twice`, `type 14`, `type 14 Friday works`, `type "Message"`, `type 3 "Yes" no wait`, `type 3 "Yes`,
 			`open`, `open questions remain`, `Open questions remain about this`, `open 3 or 4`, `open "Safari" or not`, `open the mail`,
 			`scroll left`, `scroll`, `scroll down a bit`, `drag 12`, `drag 12 to`, `drag 12 to 15 maybe`, `click somewhere`, `click 640,380 - do not`, `click 12 hard`,
+			`drag 10,20 30`, `drag 10,20 "a dot"`, `drag 10,20 10,20 "a dot"`, `drag 10,20 10,20 10,20 "a dot"`, `drag 10,20 30,40 / 50,20 "x"`, `drag 50,20 / 10,20 30,40 "x"`, `drag 10,20 30,40 / 50,20 50,20 "x"`, `drag 10,20 30,40,50 60,70 "x"`, `drag 10,20 30,40 50,60 not yet`, `drag 10,20 / / 30,40 "x"`, `drag 10,20 30,40 / "x"`, `drag 10,20 30,40 -5,3 "x"`, `Then drag 10,20 30,40`,
 			// A remark may say not to.
 			`press 3  # do NOT, wait for them`, `press 4   # open it`, `type 3 "Yes"  # not yet`, `open Safari  # or not`, `look # at the list`, `look (again)`,
 			// To pass over a step and do the next is worse than to stop.
@@ -157,7 +170,7 @@ func TestATextHoldsNoKeys(t *testing.T) {
 // Whatever a line is, it is read as a step, as talk or as unclear; and a step
 // that was read says the same when it is written out and read again.
 func FuzzParseNeverFails(f *testing.F) {
-	for _, s := range []string{`press 12`, `type "a" "b\"c"`, `drag 1,2 to 3,4 "x"`, `say "\u00e9"`, `preſs 3`, `**look**. `, "`__**type", `Then <b>`, "press \"\\", `web "%zz"`, `add 3 “a "b" c”`, `open 1Password`} {
+	for _, s := range []string{`press 12`, `type "a" "b\"c"`, `drag 1,2 to 3,4 "x"`, `drag 1,2 3,4 / 5,6 7,8 "x"`, `say "\u00e9"`, `preſs 3`, `**look**. `, "`__**type", `Then <b>`, "press \"\\", `web "%zz"`, `add 3 “a "b" c”`, `open 1Password`} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -218,5 +231,40 @@ func TestOnlySomeKeysJustMoveAbout(t *testing.T) {
 				t.Errorf("%s moves about: %v, want %v", s, k.Moves(), want)
 			}
 		}
+	}
+}
+
+// Text that is typed with real keys presses none that does something: a line break
+// would send a message in a chat, and run a command in a terminal.
+func TestLettersPressNothing(t *testing.T) {
+	t.Parallel()
+	for s, want := range map[string]string{
+		"Friday works.\nSam": "Friday works. Sam", "one\r\ntwo\rthree": "one two three", "name\tplace": "name place",
+		"rm\u2028x\u2029y\u0085z": "rm x y z", "a\x1b[2Jb\x00c\x7f": "a[2Jbc", "சரி 👍🏽 “hi”": "சரி 👍🏽 “hi”", "": "",
+	} {
+		if got := Letters(s); got != want {
+			t.Errorf("%q is typed as %q, want %q", s, got, want)
+		}
+	}
+}
+
+func TestTheLinesOfADrag(t *testing.T) {
+	t.Parallel()
+	s, err := Parse(`drag 10,20 30,40 / 50,20 60,20 "ears"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Lines(); len(got) != 2 || !slices.Equal(got[0], []Target{at(10, 20), at(30, 40)}) || !slices.Equal(got[1], []Target{at(50, 20), at(60, 20)}) {
+		t.Errorf("the lines are %+v", got)
+	}
+	if got := (Step{Verb: Drag, On: at(1, 2), To: at(3, 4)}).Lines(); len(got) != 1 || !slices.Equal(got[0], []Target{at(1, 2), at(3, 4)}) {
+		t.Errorf("from one place to another it goes along %+v", got)
+	}
+	most := strings.Repeat("1,2 3,4 ", pointsMost/2)
+	if _, err := Parse("drag " + most); err != nil {
+		t.Errorf("so many places are refused: %v", err)
+	}
+	if _, err := Parse("drag " + most + "3,4"); !errors.Is(err, ErrUnclear) {
+		t.Errorf("more are read, %v", err)
 	}
 }

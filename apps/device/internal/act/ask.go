@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 const (
@@ -88,7 +89,11 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 		}
 		q.Text = ended(said) + g.notes() + " Press " + called(d.it) + near + "?"
 	case d.byKeys() && !d.inWindow():
-		q.Text, q.Yes = g.notes()+" Press "+d.keys.String()+" in "+w.app.Name+"?", "Press"
+		does := ""
+		if d.why != "" {
+			does = " to " + quote(d.why)
+		}
+		q.Text, q.Yes = g.notes()+" Press "+d.keys.String()+does+" in "+w.app.Name+"?", "Press"
 	case d.byKeys() && looksUp(d.it) && text(d.it) != "":
 		return w.lookingUp(ctx, v, d.it, text(d.it))
 	case d.byKeys():
@@ -111,6 +116,14 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 		q.Files = append(q.Files, screen.Seen(f))
 	}
 	q.Holds, q.To, q.about = screen.Seen(holds), screen.Seen(all), strings.Join(about, "\x00")
+	for _, r := range g.to {
+		for one := range strings.SplitSeq(r.who, ",") {
+			if one = strings.TrimSpace(screen.Seen(one)); one != "" {
+				q.Whom = append(q.Whom, one)
+			}
+		}
+	}
+	q.Sends, q.Grave, q.out = g.does.someone, forGood(w.app, v, d), g.does != none
 	return q
 }
 
@@ -144,6 +157,28 @@ func (w *Worker) lookingUp(ctx context.Context, v screen.View, field screen.Item
 // along with it, whatever of that fitted in its text.
 func (q Question) is(o Question) bool { return q.about == o.about }
 
+// spends is under which names a deed is noted once it is done, and under which one is looked for
+// before it. What sends words or hands them out is one with all that got to any of the same people,
+// and with what went out to nobody who could be seen, whatever its button. Where it shows nobody
+// itself it is one with all that went out. Anything else is one with the same button.
+func (q Question) spends() (notes, looks []string) {
+	const any, unseen = "any", "unseen"
+	switch {
+	case len(q.Whom) > 0:
+		notes, looks = []string{any}, []string{unseen}
+		for _, who := range q.Whom {
+			to := "to\x00" + words.Fold(who)
+			notes, looks = append(notes, to), append(looks, to)
+		}
+	case q.out:
+		notes, looks = []string{any, unseen}, []string{any}
+	default:
+		notes = []string{q.Yes + "\x00" + q.Item.Label() + "\x00" + q.Item.Of}
+		looks = notes
+	}
+	return notes, looks
+}
+
 // askAgain is how often one question is put anew because what it is about
 // changed.
 const askAgain = 6
@@ -176,6 +211,7 @@ func (w *Worker) agree(ctx context.Context, d deed) error {
 		if isHeld(err) {
 			return err
 		}
+		w.had(a.Of)
 		w.did(d.what + g.went(got, d) + got.unseen())
 		switch {
 		case err != nil: // hands that fail do not say how far they came
@@ -208,11 +244,13 @@ const watchEvery = 250 * time.Millisecond
 
 // ask puts a question about a deed and gives the yes to it, or an error for
 // anything else. While the person thinks, the question follows all that goes
-// along, which they may change by hand.
+// along, which they may change by hand, and where the button is.
 func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
-	if q.Holds == "" && q.To == "" && len(q.Files) == 0 && len(q.Set) == 0 {
+	along := q.Holds != "" || q.To != "" || len(q.Files) > 0 || len(q.Set) > 0
+	if !along && q.Item.Kind == "" {
 		return w.yes(ctx, q, nil)
 	}
+	q = w.placed(ctx, q)
 	watching, stop := context.WithCancel(ctx)
 	changed, over := make(chan Question, 1), make(chan struct{})
 	go func() {
@@ -225,7 +263,13 @@ func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
 			if err != nil {
 				continue
 			}
-			if now := w.question(watching, v, d); !now.is(shown) {
+			now := w.placed(watching, w.question(watching, v, d))
+			if !along { // it is about the button alone, whatever comes and goes around that
+				at := now.Item
+				now = shown
+				now.Item.X, now.Item.Y, now.Item.W, now.Item.H = at.X, at.Y, at.W, at.H
+			}
+			if !now.is(shown) || !now.isWhere(shown) {
 				shown = now
 				select { // only the newest matters
 				case <-changed:
@@ -241,15 +285,44 @@ func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
 	return a, err
 }
 
+// placed is a question whose item has no size where nobody sees it, as its app is behind
+// another.
+func (w *Worker) placed(ctx context.Context, q Question) Question {
+	if front, err := w.on.Front(ctx); err != nil || front != w.app {
+		q.Item.W, q.Item.H = 0, 0
+	}
+	return q
+}
+
+// isWhere is whether the items of two questions are at the same place.
+func (q Question) isWhere(o Question) bool {
+	a, b := q.Item, o.Item
+	return a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H
+}
+
+// once is yes for a deed that is then done as it is, and not asked about anew: what they said is
+// spent with it.
+func (w *Worker) once(ctx context.Context, q Question) error {
+	_, err := w.yes(ctx, q, nil)
+	if err == nil {
+		w.had(q)
+	}
+	return err
+}
+
 // yes puts a question and gives the yes to it, or an error for anything else.
 func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (Answer, error) {
+	q.Said, q.Grave = w.saidFor(q), q.Grave || grave.MatchString(q.Yes+" "+q.Item.Label())
 	a, err := w.who.Ask(ctx, q, changed)
 	switch {
 	case err != nil:
 		return a, err
 	case a.Said != "":
+		w.aloud = a.Aloud
+		w.refused()
 		return a, otherWords(a.Said)
 	case !a.Yes:
+		w.refused()
 		return a, errRefused
 	}
 	return a, w.still(ctx) // they may have said something else since

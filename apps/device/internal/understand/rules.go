@@ -33,7 +33,7 @@ var quick = []struct {
 	said *regexp.Regexp
 }{
 	{Stop, saying(`(?:stop|cancel|abort|halt)(?: (?:it|that|this|everything|all of it))?|never ?mind|forget (?:it|that|about it)`)},
-	{Mute, saying(`mute(?: yourself| the mic(?:rophone)?)?|stop listening|go to sleep|hang up|(?:good)?bye(?: bye)?`)},
+	{Mute, saying(`mutes?(?: yourself| the mic(?:rophone)?)?|stop listening|go to sleep|hang up|(?:good)?bye(?: bye)?`)},
 	{Down, saying(`(?:scroll|page) down` + howFar)},
 	{Up, saying(`(?:scroll|page) up` + howFar)},
 	{Back, saying(`(?:go|take me) back(?: one)?`)},
@@ -66,7 +66,7 @@ func Quickly(said string) Quick {
 
 var (
 	// noes are what is a no to a question and nothing more.
-	noes = saying(`no|nope|nah|no (?:thanks|thank you|way)|not (?:now|yet|that|this)|(?:do not|don.?t)(?: (?:do (?:it|that)|send(?: (?:it|that))?|press (?:it|that)|delete (?:it|that)))?(?: yet)?|cancel(?: (?:it|that))?|never ?mind|(?:forget|leave|drop)(?: about)? (?:it|that)`)
+	noes = saying(`no?|nope|nah|no (?:thanks|thank you|way)|not (?:now|yet|that|this)|(?:do not|don.?t)(?: (?:do (?:it|that)|send(?: (?:it|that))?|press (?:it|that)|delete (?:it|that)))?(?: yet)?|cancel(?: (?:it|that))?|never ?mind|(?:forget|leave|drop)(?: about)? (?:it|that)`)
 	// waits are what gives them time for one.
 	waits = saying(`wait|hold on|hang on|(?:(?:wait|give me|hold on|hang on)[ ,]+)?(?:a|one) (?:moment|minute|min|second|sec)|let me (?:see|look|check|think|read(?: (?:it|that))?)`)
 )

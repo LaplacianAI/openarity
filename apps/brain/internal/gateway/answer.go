@@ -122,7 +122,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err != nil {
 			return outcome{}, err
 		}
-		if err := SteerTree(ctx, q, active, steer(who, m)+screen); err != nil {
+		if err := steerTree(ctx, q, active, steer(who, m)+screen, m.OnlyAtWork); err != nil {
 			return outcome{}, err
 		}
 		if m.Notice {
@@ -133,6 +133,10 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			return outcome{}, err
 		}
 		return outcome{steered: active, resumed: resumed}, nil
+	}
+
+	if m.OnlyAtWork {
+		return outcome{unanswered: nothingAtWork}, nil
 	}
 
 	// Said aloud to an agent with nothing at work it begins nothing: of two that
@@ -164,7 +168,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
 	if works != nil && m.Computer.Screen != "" {
-		if err := q.ShowComputer(ctx, db.ShowComputerParams{RunID: id, Screen: m.Computer.Screen}); err != nil {
+		if err := q.ShowComputer(ctx, db.ShowComputerParams{RunID: id, Screen: m.Computer.Screen, Picture: m.Computer.Picture}); err != nil {
 			return outcome{}, fmt.Errorf("keep the window run %s was shown: %w", id, err)
 		}
 	}
@@ -260,7 +264,12 @@ type Steering interface {
 // step, rather than its root after the delegate returns. The caller holds the
 // session's lock.
 func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string) error {
-	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text}); err != nil {
+	return steerTree(ctx, q, root, text, false)
+}
+
+// steerTree is SteerTree, and passing that it is for a run at work alone.
+func steerTree(ctx context.Context, q Steering, root uuid.UUID, text string, passing bool) error {
+	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text, Passing: passing}); err != nil {
 		return fmt.Errorf("steer the tree of run %s: %w", root, err)
 	}
 	return nil
@@ -275,6 +284,7 @@ const (
 	noAgentAnswers = "no agent answers this conversation: start one with an agent"
 	noBuilderModel = "the team has no model set, so its builder cannot run"
 	nothingToStop  = "it has nothing at work to stop"
+	nothingAtWork  = "it has nothing at work that this is for"
 )
 
 // mayStart is why the sender may not start runs, or "" when they may: the

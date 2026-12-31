@@ -3,9 +3,8 @@
 Thanks for taking the time. This document is short on purpose — most of it is
 the path to running one command, `make check`, which is what CI runs.
 
-Openarity is early. The design still moves. **For anything larger than a bug
-fix, open an issue first** — it saves you building against something that is
-about to change.
+**For anything larger than a bug fix, open an issue first** — it saves you
+building against something that is about to change.
 
 ## Prerequisites
 

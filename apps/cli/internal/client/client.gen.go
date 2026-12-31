@@ -2625,10 +2625,17 @@ type AgentSummary struct {
 
 // AllowedComputer The computer something is said on, which the agent may work for it. Left out, it may not.
 type AllowedComputer struct {
+	// Picture That window as a picture, where its app tells no names and the
+	// person lets agents see it: a JPEG of at most 512 KiB, 1280 dots on
+	// each side, and 1568 squares of 28 dots, so that no model's provider
+	// makes it smaller. It comes with `screen`, goes to the team's model, and
+	// is deleted with it.
+	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
+
 	// Screen The window in front, as a list with a number for each item, at
 	// most 64 KiB. Left out where the words are not about it: the agent
-	// looks if they are. What it says is kept until the run ends, and is
-	// then deleted.
+	// looks if they are. What it says is kept until the run ends, or for
+	// ten minutes more where it is one of its last windows.
 	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 }
 
@@ -3283,6 +3290,15 @@ type Channel struct {
 	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -3335,6 +3351,11 @@ type Channel struct {
 	//
 	// Examples: https://support.example.com/openarity/replies
 	ReplyURL *string `json:"reply_url,omitempty" yaml:"reply_url,omitempty"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -3719,6 +3740,15 @@ type CreatedChannel struct {
 	// `hook_url` with `signing_secret`.
 	Connected bool `json:"connected" yaml:"connected"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -3783,6 +3813,11 @@ type CreatedChannel struct {
 	//
 	// Examples: oawh_EXAMPLE-NOT-A-REAL-SECRET
 	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -4557,6 +4592,15 @@ type ListedChannel struct {
 	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -4615,6 +4659,11 @@ type ListedChannel struct {
 
 	// Sessions24H Its sessions with a message in the last 24 hours, on the brain's clock
 	Sessions24H int64 `json:"sessions_24h" yaml:"sessions_24h"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -4675,6 +4724,9 @@ type ListedSkillSource string
 type LookAnswerRequest struct {
 	// Done What was done since the last look, a line for each step, each at most 2 KiB
 	Done *[]string `json:"done,omitempty" yaml:"done,omitempty"`
+
+	// Picture A picture of it, as in `computer`, where the look asked for one or it has no names
+	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
 
 	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB
 	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
@@ -5818,6 +5870,12 @@ type SayOnDeviceRequest struct {
 	// says that it is not theirs.
 	Notice *bool `json:"notice,omitempty" yaml:"notice,omitempty"`
 
+	// OnlyAtWork A notice is worth something to a run at work alone, as that something
+	// is new on the screen. Where none is, it is stored and unanswered, and
+	// a run that ends without reading it is followed by none. Only with
+	// `notice`: without that it is a 400.
+	OnlyAtWork *bool `json:"only_at_work,omitempty" yaml:"only_at_work,omitempty"`
+
 	// Text At most 100 KiB
 	Text string `json:"text" yaml:"text"`
 
@@ -6529,7 +6587,11 @@ type SkillUpload struct {
 
 // StopOnDeviceRequest defines model for StopOnDeviceRequest.
 type StopOnDeviceRequest struct {
-	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+	// Behind Stop only this piece of what goes on behind the run, by the number
+	// its `behind` event gives, and leave the run. What was done of it by
+	// then stays done.
+	Behind *int32             `json:"behind,omitempty" yaml:"behind,omitempty"`
+	RunID  openapi_types.UUID `json:"run_id" yaml:"run_id"`
 }
 
 // Team defines model for Team.
@@ -6941,6 +7003,13 @@ type UpdateChannelRequest struct {
 	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
+
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it; null or an empty string takes it
+	// away. The model is asked one small question first, and a name it
+	// does not answer to is refused (400), as is any on a channel
+	// whose `takes_fast_model` is false.
+	FastModel *string `json:"fast_model,omitempty" yaml:"fast_model,omitempty"`
 
 	// Name A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
@@ -8340,8 +8409,9 @@ type ClientInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8362,8 +8432,9 @@ type ClientInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8454,11 +8525,17 @@ type ClientInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -8471,7 +8548,8 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8566,11 +8644,17 @@ type ClientInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -8583,7 +8667,8 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8598,7 +8683,9 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8609,7 +8696,9 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9084,10 +9173,10 @@ type ClientInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -9156,10 +9245,10 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -12009,8 +12098,9 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12041,8 +12131,9 @@ func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, look string, co
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12143,11 +12234,17 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -12160,7 +12257,8 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12265,11 +12363,17 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -12282,7 +12386,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12307,7 +12412,9 @@ func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, bod
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12328,7 +12435,9 @@ func (c *Client) StopRunOnDeviceWithBody(ctx context.Context, contentType string
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13173,10 +13282,10 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 	return c.Client.Do(req)
 }
 
-// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -13255,10 +13364,10 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 	return c.Client.Do(req)
 }
 
-// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -26134,8 +26243,9 @@ type ClientWithResponsesInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26156,8 +26266,9 @@ type ClientWithResponsesInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26248,11 +26359,17 @@ type ClientWithResponsesInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -26265,7 +26382,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26360,11 +26478,17 @@ type ClientWithResponsesInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -26377,7 +26501,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26392,7 +26517,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26403,7 +26530,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26914,10 +27043,10 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteChannelResponse, error)
 
-	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -26986,10 +27115,10 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
 
-	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -37406,8 +37535,9 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37434,8 +37564,9 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37532,11 +37663,17 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -37549,7 +37686,8 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37650,11 +37788,17 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -37667,7 +37811,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37688,7 +37833,9 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, param
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37705,7 +37852,9 @@ func (c *ClientWithResponses) StopRunOnDeviceWithBodyWithResponse(ctx context.Co
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -38438,10 +38587,10 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 	return ParseDeleteChannelResponse(rsp)
 }
 
-// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -38516,10 +38665,10 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 	return ParseUpdateChannelResponse(rsp)
 }
 
-// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:

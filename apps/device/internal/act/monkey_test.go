@@ -60,14 +60,16 @@ func (w *watched) Keys(ctx context.Context, app act.App, k askeys.Keys) error {
 // whim is a person who answers as it happens, and may change what is on the
 // screen before they do.
 type whim struct {
+	pretend.Unseen
 	r      *rand.Rand
 	change func()
 	yes    *act.Question // the last they said yes to, until something went out
 	log    []string
 }
 
-func (p *whim) MayUse(context.Context, act.App) (bool, error) { return true, nil }
-func (p *whim) Did(what string)                               { p.log = append(p.log, "did: "+what) }
+func (p *whim) MayUse(context.Context, act.App, bool) (bool, error) { return true, nil }
+func (p *whim) Uses(act.App) bool                                   { return true }
+func (p *whim) Did(what string)                                     { p.log = append(p.log, "did: "+what) }
 
 // Still is that now and then something comes between their yes and the press.
 func (p *whim) Still(context.Context) error {
@@ -197,7 +199,7 @@ func TestNothingGoesOutThatWasNotOnShow(t *testing.T) {
 			}
 			w := act.New(on, who, nil, mail.App, "Answer them")
 			for range 2 {
-				sight, err := w.Look(t.Context())
+				sight, err := w.Look(t.Context(), false)
 				if err != nil {
 					t.Fatal(err)
 				}

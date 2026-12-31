@@ -3248,11 +3248,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - *Whose question it was goes with their words* (`with`). Two agents may be at
     work at one computer, and "make it Saturday" calls neither.
   - *What a window says is in one place,* `looks`, and a trigger on `runs`
-    deletes it as the run ends, whoever ends it. A transcript and an event hold
+    deletes it as the run ends, whoever ends it, but for the last three windows:
+    what a person says next is often about one of them ("now draw it there"). A
+    job deletes those once the run is over for ten minutes, and signing the
+    computer out at once. A window goes by the line with its app and its title
+    (`window_of`), as the app may write a note before that. A transcript and an event hold
     a reference (`screen:`). The newest is filled in for each request, between
     two lines with a name that nobody who wrote on it knows, and an older one
     reads "an earlier look": an agent would press by its numbers. A compaction's
     summary is kept, so its request has none (`agent.IsSummaryCall`).
+  - *A picture of it is a second reference* (`picture:`) to the same row, where an
+    app tells no names or the agent asks for one (`look` with `picture`). It goes
+    the same way: the newest, and the last of each of two windows before it, as
+    a later look without one says nothing of how it looked. It is bytes in the
+    row and no object: it is deleted with the row, and an object's delete may
+    come late. A model's provider may not take pictures. Then the request goes without
+    (`resolving`), and the agent is told to say so and to guess nothing.
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:
     written once more they would be done twice.

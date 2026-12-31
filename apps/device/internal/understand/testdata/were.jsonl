@@ -1,0 +1,10 @@
+{"name": "mail", "is": "Gmail, in Chrome", "heard": ["Can you open my mail", "is there anything new from Priya", "answer the landlord"]}
+{"name": "calendar", "is": "Google Calendar, in Chrome", "heard": ["open my calendar", "am I free on Monday", "what is on tomorrow"]}
+{"name": "chat", "is": "Slack", "heard": ["open the team chat", "what is new in the channel", "tell them I'm late"]}
+{"name": "tasks", "is": "Linear, in Chrome", "heard": ["open my tasks", "what is due today", "add call the bank to my list"]}
+{"name": "designs", "is": "Figma", "heard": ["show me my designs", "open the login screen design", "go to the sketches"]}
+{"name": "budget", "is": "Numbers", "heard": ["open the budget", "how much is left for travel", "add the hotel to it"]}
+{"name": "music", "is": "Spotify", "heard": ["play some music", "next song", "something quiet please"]}
+{"name": "reviews", "is": "GitHub, in Chrome", "heard": ["open my pull requests", "what do I have to review", "is the login change approved"]}
+{"name": "photos", "is": "Photos", "heard": ["show me my photos", "find the photo of the dog", "the pictures from May"]}
+{"name": "notes", "is": "Notes", "heard": ["open my notes", "note down the address", "find what I wrote about the car"]}

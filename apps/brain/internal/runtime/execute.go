@@ -36,6 +36,7 @@ type Store interface {
 	catchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	LookStore
+	BehindStore
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
 	StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (db.Run, bool, bool, error)
@@ -194,7 +195,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
 	b.delegates = &DelegateDeps{Store: s, Run: e}
 	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace, logger: logger}
-	b.looks = s
+	b.looks, b.behind, b.logger = s, s, logger
 	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq
@@ -529,9 +530,17 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 			return e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
 		},
 	}
-	// Only a root hands work to the background, so only a root reads reports.
+	// Only a root hands work to the background, so only a root reads reports,
+	// and only one has calls that go on behind it.
+	var behind *lanes
 	if isTopLevel(row) {
-		sessionStore.notes = func(ctx context.Context) ([]string, error) { return e.reportNotes(ctx, row, l.Worker) }
+		sessionStore.notes = func(ctx context.Context) ([]string, error) {
+			reports, err := e.reportNotes(ctx, row, l.Worker)
+			if err != nil || behind == nil {
+				return reports, err
+			}
+			return append(behind.notes(ctx), reports...), nil
+		}
 	}
 	session, err := agent.Open(transcriptOf(row), sessionStore)
 	if err != nil {
@@ -547,6 +556,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		return "", "", err
 	}
 	defer built.Close()
+	behind = built.behind
 	built.Spec = forChannel(row, built.Spec)
 	*model = built.Spec.Model.Name
 	if len(built.memories) > 0 {
@@ -600,6 +610,13 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		if err != nil {
 			return "", "", err
 		}
+		if behind != nil {
+			left, err := behind.leftBehind(ctx)
+			if err != nil {
+				return "", "", err
+			}
+			told = told || left
+		}
 		if !told {
 			quiet, err := e.wokenForNothing(ctx, row)
 			if err != nil {
@@ -633,6 +650,18 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if rec.beside != nil && nudger.opens() && !resuming && len(msgs) > 0 {
 		opening = openPrompt(row.Input, msgs[:len(msgs)-1])
 	}
+	var turns *staying
+	if behind != nil {
+		turns = &staying{e: e, run: row.ID, behind: behind}
+		built.Spec.Stays = turns.stays
+	}
+	// One taken up again is its agent's: what the fast model was at is not known.
+	// None is said too, as ctx may be that of a run with one.
+	var fast *fastLane
+	if !resuming {
+		fast = e.fastFor(row.ID, built, msgs)
+	}
+	runCtx = withFast(runCtx, fast)
 	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, rec.events)
 	rec.lines.hold(run)
 	if opening != "" {
@@ -647,6 +676,9 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		defer clock.Stop()
 	}
 	result, err := run.Wait()
+	if behind != nil {
+		behind.ends()
+	}
 	rec.end()
 	rec.lines.ended()
 
@@ -656,7 +688,10 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	}
 	// Its steps were for their computer, and are no answer.
 	words, last := wordsOf(result.Output, works.mark)
-	if err == nil && last != "" {
+	if turns != nil {
+		words = turns.with(words, works.mark)
+	}
+	if err == nil && last != "" && (turns == nil || !turns.whole) {
 		// The answer came to its end, so the step it ends with is whole.
 		err = e.note(ctx, row.ID, l.Worker, kindDevice, works.step(last))
 	}

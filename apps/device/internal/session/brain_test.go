@@ -335,6 +335,8 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 	return nil
 }
 
+func (b *brain) StopBehind(context.Context, string, int32) error { return nil }
+
 func (b *brain) Stop(ctx context.Context, id string) error {
 	b.mu.Lock()
 	hangs := b.hangs
@@ -350,7 +352,9 @@ func (b *brain) Stop(ctx context.Context, id string) error {
 	if b.stops = append(b.stops, id); b.deaf {
 		return nil
 	}
-	b.runs[id].stop()
+	if r := b.runs[id]; r != nil {
+		r.stop()
+	}
 	for run, r := range b.runs {
 		for of := b.of[run]; of != ""; of = b.of[of] {
 			if of == id {
@@ -512,11 +516,28 @@ type person struct {
 	asked []string
 	may   []string
 	did   []string
+	steps []Step   // each as it was begun, then as it was done, then that it is over
 	heard []string // what agents said, and that they are done
 	seqs  []int64
 	lost  []string
 	// untold is what no agent was told of, that was not done.
 	untold []string
+	// reached is how often they heard whom something reached.
+	reached int
+	does    func(Step) // as each begins and is over, if set
+	sees    []string   // the apps they let agents see
+	aloud   []string   // the runs that have something they said aloud, and "not r1" those that they typed to
+}
+
+func (p *person) Reaches(runs []string, said time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, run := range runs {
+		if said.IsZero() || time.Since(said) > time.Minute {
+			run = "not " + run
+		}
+		p.aloud = append(p.aloud, run)
+	}
 }
 
 func (p *person) NotDone(agent, why string) {
@@ -531,9 +552,27 @@ func (p *person) Lost(said string, err error) {
 	p.lost = append(p.lost, said+": "+err.Error())
 }
 
-func (p *person) Uses(app act.App) bool { return !slices.Contains(p.keepOut, app.Name) }
+func (p *person) Uses(app act.App) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !slices.Contains(p.keepOut, app.Name) || slices.Contains(p.may, app.Name)
+}
 
-func (p *person) MayUse(_ context.Context, app act.App) (bool, error) {
+func (p *person) MaySee(_ context.Context, _ string, app act.App, _ bool) (bool, error) {
+	return p.Sees(app), nil
+}
+
+func (p *person) Sees(app act.App) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.sees, app.Name)
+}
+
+func (p *person) NoPictures()                 {}
+func (p *person) Waits(string, act.App, bool) {}
+func (p *person) Aims(act.Mouse)              {}
+
+func (p *person) MayUse(_ context.Context, _ string, app act.App, _ bool) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.may = append(p.may, app.Name)
@@ -551,10 +590,19 @@ func (p *person) Ask(ctx context.Context, q act.Question, _ <-chan act.Question)
 	return answer(ctx, q), ctx.Err()
 }
 
-func (p *person) Did(what string) {
+func (p *person) Does(s Step) {
+	p.mu.Lock()
+	p.steps = append(p.steps, s)
+	p.mu.Unlock()
+	if p.does != nil {
+		p.does(s)
+	}
+}
+
+func (p *person) Did(s Step) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.did = append(p.did, what)
+	p.did, p.steps = append(p.did, s.What), append(p.steps, s)
 }
 
 func (p *person) Hears(e agents.Event) {
@@ -569,6 +617,8 @@ func (p *person) Hears(e agents.Event) {
 	case stream.Custom:
 		if !e.Own {
 			p.heard = append(p.heard, is.Name)
+		} else if is.Name == agents.Delivered {
+			p.reached++
 		}
 	case stream.RunFinished:
 		p.heard = append(p.heard, e.RunID+" "+string(is.Status))
