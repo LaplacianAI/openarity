@@ -77,6 +77,8 @@ const (
 	spotWide = 320             // and that they, or the small model, are shown of it
 	spotHigh = 200
 	fewNames = 3 // a window with fewer tells nothing
+	// besideIn is how long a picture may take that nobody asked for: the names do not wait longer for it.
+	besideIn = 700 * time.Millisecond
 )
 
 // Fits is how many dots a picture of a window has, that is so wide and high. A model's provider
@@ -148,13 +150,12 @@ func differ(a, b color.RGBA) int {
 // sees takes a picture for the agent, where the window tells nothing or it asked for one, and
 // they let agents see it. A no is told in its words.
 func (w *Worker) sees(ctx context.Context, v screen.View, wants bool) (*Picture, string) {
-	if len(v) == 0 || !wants && !Bare(v) {
+	switch {
+	case len(v) == 0:
 		return nil, ""
-	}
-	if !w.on.Pictures() {
-		if !wants {
-			return nil, ""
-		}
+	case !w.on.Pictures() && !wants:
+		return nil, ""
+	case !w.on.Pictures():
 		return nil, "No picture: " + ErrNoPicture.Error() + "."
 	}
 	may, err := w.who.MaySee(ctx, w.app, Bare(v))
@@ -164,13 +165,46 @@ func (w *Worker) sees(ctx context.Context, v screen.View, wants bool) (*Picture,
 	case !may:
 		return nil, "No picture: they do not let agents see " + w.app.Name + "."
 	}
-	at := time.Now()
-	p, err := w.picture(ctx)
+	p, err := w.shoots(ctx)
+	if errors.Is(err, ErrNoLeave) {
+		w.who.NoPictures()
+	}
 	if err != nil {
 		return nil, "No picture: " + err.Error() + "."
 	}
+	return p, ""
+}
+
+// beside takes one that nobody asked for, wherever they let agents see the app: names tell nothing of a
+// photo, and an agent without a picture says that it cannot see. They are asked and told nothing for it,
+// and it may take a moment alone.
+func (w *Worker) beside(ctx context.Context, v screen.View) (*Picture, string) {
+	if len(v) == 0 || !w.on.Pictures() || !w.who.Sees(w.app) {
+		return nil, ""
+	}
+	soon, done := context.WithTimeout(ctx, besideIn)
+	defer done()
+	p, err := w.shoots(soon)
+	switch {
+	case err == nil:
+		return p, ""
+	case errors.Is(err, ErrNoLeave), errors.Is(err, ErrNoPicture):
+		return nil, ""
+	case errors.Is(soon.Err(), context.DeadlineExceeded):
+		return nil, "No picture: it took too long. Look with picture true for one."
+	}
+	return nil, "No picture: " + err.Error() + "."
+}
+
+// shoots takes a picture that the agent points in from then on.
+func (w *Worker) shoots(ctx context.Context) (*Picture, error) {
+	at := time.Now()
+	p, err := w.picture(ctx)
+	if err != nil {
+		return nil, err
+	}
 	w.shown = &pictured{Picture: p, app: w.app, at: at}
-	return &p, ""
+	return &p, nil
 }
 
 // picture is the window the work is in, as it looks. It is the only way to one: an app that is
@@ -185,9 +219,6 @@ func (w *Worker) picture(ctx context.Context) (Picture, error) {
 		return Picture{}, unusableError("the person does not want " + w.app.Name + " seen")
 	}
 	p, err := w.on.See(ctx, w.app)
-	if errors.Is(err, ErrNoLeave) {
-		w.who.NoPictures()
-	}
 	if err != nil {
 		return Picture{}, err
 	}
@@ -433,6 +464,9 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 		since = time.Now()
 		now, err := w.picture(ctx)
 		switch {
+		case errors.Is(err, ErrNoLeave):
+			w.who.NoPictures()
+			return nil, now, err
 		case err != nil:
 			return nil, now, err
 		case now.Window != was.Window:

@@ -50,7 +50,7 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 	q := act.Question{Text: "Let agents see " + name + "?", Yes: "Let them see it"}
 	a, err := p.puts(ctx, &Ask{
 		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
-		Body:  []Part{{Text: cmp.Or(Clean(agent), "An agent") + " needs more than the names in its window. With a picture of it they also work with your mouse there."}},
+		Body:  []Part{{Text: cmp.Or(Clean(agent), "An agent") + " needs more than the names in its window. A picture of it then goes along with what you say and with each look, and they work with your mouse there."}},
 		Small: aPicture,
 	}, q, nil)
 	if err != nil {
@@ -67,7 +67,7 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 }
 
 // aPicture is what they are told of a picture before they say yes to it.
-const aPicture = "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it some minutes after they are done. Deleting, sending and paying ask you each time."
+const aPicture = "The picture shows this window alone, with only password boxes painted over. It goes to your team’s model, and Openarity deletes it some minutes after they are done. Deleting, sending and paying ask you each time."
 
 func (p person) Sees(app act.App) bool {
 	if may, asked := p.choices.of(Clean(app.Name)); asked && !may {
