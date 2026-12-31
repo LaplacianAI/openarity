@@ -205,8 +205,8 @@ func (h *HandoverDecider) TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid
 // be on record in the conversation.
 type takerScope struct {
 	open, withBot, mustBeSeen bool
-	team, session, channel    uuid.UUID
-	asking                    *uuid.UUID
+	// asking is the run's own agent, left out.
+	team, session, channel, asking uuid.UUID
 }
 
 // takersOf asks the channel's own rule (CanHandTo) about an agent with no bot
@@ -236,7 +236,7 @@ func (h *HandoverDecider) takersOf(ctx context.Context, c db.HandoverContextRow)
 	}
 	return takerScope{
 		open: true, withBot: !anyone, mustBeSeen: !unseen,
-		team: c.TeamID, session: c.SessionID, channel: channel, asking: c.AgentID,
+		team: c.TeamID, session: c.SessionID, channel: channel, asking: *c.AgentID,
 	}, nil
 }
 
