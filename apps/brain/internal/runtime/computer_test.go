@@ -649,6 +649,8 @@ func TestALookDoesTheStepsThatItIsGiven(t *testing.T) {
 		"one quote inside a text": {[]string{"type 14 \"5\\\" pipe\nof steel\"\nenter 14"}, []string{`type 14 "5\" pipe\nof steel"`, "enter 14"}},
 		"a backslash at its end":  {[]string{"type 14 \"C:\\\\\"\nenter 14"}, []string{`type 14 "C:\\"`, "enter 14"}},
 		"a quote that never ends": {[]string{"type 14 \"a\nb"}, []string{`type 14 "a\nb`}},
+		"as a list, marked":       {[]string{"- " + c.mark + " press 1", "1. " + c.mark + " " + c.mark + " press 2", "First " + c.mark + " press 3 " + c.mark + " press 4"}, []string{"press 1", "press 2", "press 3", "press 4"}},
+		"in curly quotes":         {[]string{"type 14 “Dear \"Dana\",\nyes”\nenter 14"}, []string{`type 14 “Dear "Dana",\nyes”`, "enter 14"}},
 		"nothing":                 {[]string{"", " \n ", c.mark}, nil},
 	} {
 		var asked []devicePayload
@@ -672,45 +674,53 @@ func TestALookDoesTheStepsThatItIsGiven(t *testing.T) {
 	}
 
 	var n int
-	lost := c.tool(func(context.Context, devicePayload) error { n++; return errors.New("connection refused") })
-	if _, err := lost.Result(ctx, json.RawMessage(`{"steps":["press 1","press 2"]}`)); err == nil || !strings.Contains(err.Error(), "connection refused") || n != 1 {
+	lost := c.tool(func(context.Context, devicePayload) error {
+		if n++; n < 2 {
+			return nil
+		}
+		return errors.New("connection refused")
+	})
+	if _, err := lost.Result(ctx, json.RawMessage(`{"steps":["press 1","press 2","press 3"]}`)); err == nil || !strings.Contains(err.Error(), "first 1 of your 3 steps") || !strings.Contains(err.Error(), "connection refused") || n != 2 {
 		t.Errorf("after a step that their computer was never told of %d were tried: %v", n, err)
 	}
-	if _, err := lost.Result(ctx, json.RawMessage(`{"steps":"press 1"}`)); err == nil || n != 1 {
+	if _, err := lost.Result(ctx, json.RawMessage(`{"steps":"press 1"}`)); err == nil || n != 2 {
 		t.Errorf("steps that are no list are taken: %v", err)
 	}
 }
 
-// What only looks once more is told that it has to act, with the window. What brings something new is not: the
-// first look, one for the picture that did not come along, and one whose steps were done, or stopped.
+// What only takes one more picture is told that it has to act, with the window. What brings something new is not:
+// the first picture, one that did not come along, and what was done or stopped. A look at the words alone waits at
+// the computer for something new, which says itself what came of that.
 func TestALookWithNoStepIsToldToAct(t *testing.T) {
 	t.Parallel()
 
-	bare, seen := db.TakeLooksRow{ID: uuid.New(), Shows: true}, db.TakeLooksRow{ID: uuid.New(), Shows: true, Pictured: true}
+	window := func(l db.TakeLooksRow) db.TakeLooksRow { l.ID, l.Shows = uuid.New(), true; return l }
+	const nothingNew = "Waited for something new, and nothing changed since your last look. Do a step, or tell the person what you see"
 	for name, k := range map[string]struct {
-		shown, pictured, picture bool
-		row                      db.TakeLooksRow
-		acts                     bool
+		pictured bool
+		args     string
+		row      db.TakeLooksRow
+		acts     bool
 	}{
-		"once more, with a picture":       {true, true, true, seen, true},
-		"once more, by its words":         {true, false, false, bare, true},
-		"the first one":                   {false, false, true, seen, false},
-		"the first one, by its words":     {false, false, false, bare, false},
-		"for the picture that is missing": {true, false, true, seen, false},
-		"after a step":                    {true, true, true, db.TakeLooksRow{ID: uuid.New(), Shows: true, Pictured: true, Done: []string{"Pressed “Fill”"}}, false},
-		"after a step that did not go":    {true, true, true, db.TakeLooksRow{ID: uuid.New(), Shows: true, Pictured: true, Problem: "“Fill” is greyed out"}, false},
+		"one more picture":                {true, `{"steps":[],"picture":true}`, window(db.TakeLooksRow{Pictured: true}), true},
+		"the picture that is missing":     {false, `{"steps":[],"picture":true}`, window(db.TakeLooksRow{Pictured: true}), false},
+		"its words, and something is new": {true, `{"steps":[]}`, window(db.TakeLooksRow{}), false},
+		"its words, and nothing is":       {true, `{}`, window(db.TakeLooksRow{Done: []string{nothingNew}}), false},
+		"with a step":                     {true, `{"steps":["press 1"],"picture":true}`, window(db.TakeLooksRow{Pictured: true}), false},
+		"after a step of the answer":      {true, `{"steps":[],"picture":true}`, window(db.TakeLooksRow{Pictured: true, Done: []string{"Pressed “Fill”"}}), false},
+		"after one that did not go":       {true, `{"steps":[],"picture":true}`, window(db.TakeLooksRow{Pictured: true, Problem: "“Fill” is greyed out"}), false},
 	} {
-		c := aComputer(&sayings{unread: []db.TakeLooksRow{k.row}})
-		c.shown, c.pictured = k.shown, k.pictured
-		got, err := c.answered(t.Context(), k.picture)
+		c := aComputer(&sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }, unread: []db.TakeLooksRow{k.row}})
+		c.pictured, c.every = k.pictured, time.Millisecond
+		got, err := c.tool(func(context.Context, devicePayload) error { return nil }).Result(t.Context(), json.RawMessage(k.args))
 		if err != nil || strings.Contains(got.Output, "You gave no step") != k.acts || strings.Contains(got.Output, "%!") || len(got.Attach) == 0 {
 			t.Errorf("%s: %q with %d windows (%v), want it told to act: %v", name, got.Output, len(got.Attach), err, k.acts)
 		}
 		if k.acts && !strings.Contains(got.Output, "starts with "+c.mark) {
 			t.Errorf("%s: it is not told how: %q", name, got.Output)
 		}
-		if !c.shown || c.pictured != k.row.Pictured {
-			t.Errorf("%s: the run has a window %v, with a picture %v", name, c.shown, c.pictured)
+		if c.pictured != k.row.Pictured {
+			t.Errorf("%s: the run has a picture: %v", name, c.pictured)
 		}
 	}
 }
@@ -726,26 +736,18 @@ func TestTheRulesOfGoingOnEndAtANo(t *testing.T) {
 			t.Errorf("an agent is not told %q", says)
 		}
 	}
-	if !strings.Contains(fastRules, "asked them about a step and they refused it or did not answer") || !strings.Contains(fastRules, "try no other way: your one line is: agent") {
+	if !strings.Contains(fastRules, "asked them about a step and they did not say yes, or they stopped it") || !strings.Contains(fastRules, "try no other way: your one line is: agent") {
 		t.Error("the fast model may take a no for a way that failed")
 	}
 }
 
-// The window that came with their words is one that the run was shown: a look at it with no step brings nothing.
-func TestTheWindowWithTheirWordsIsSeen(t *testing.T) {
+// The picture that came with their words is one that the run has: one more, with no step, brings nothing.
+func TestThePictureWithTheirWordsIsSeen(t *testing.T) {
 	t.Parallel()
-	for name, k := range map[string]struct {
-		with     *db.LookWithWordsRow
-		shown    bool
-		pictured bool
-	}{
-		"none came":      {nil, false, false},
-		"its words":      {&db.LookWithWordsRow{ID: uuid.New()}, true, false},
-		"with a picture": {&db.LookWithWordsRow{ID: uuid.New(), Pictured: true}, true, true},
-	} {
-		c := aComputer(&sayings{with: k.with})
-		if _, err := c.withWords(t.Context()); err != nil || c.shown != k.shown || c.pictured != k.pictured {
-			t.Errorf("%s: shown %v, with a picture %v (%v), want %v and %v", name, c.shown, c.pictured, err, k.shown, k.pictured)
+	for name, with := range map[string]*db.LookWithWordsRow{"nothing came": nil, "its words": {ID: uuid.New()}, "with a picture": {ID: uuid.New(), Pictured: true}} {
+		c := aComputer(&sayings{with: with})
+		if _, err := c.withWords(t.Context()); err != nil || c.pictured != (with != nil && with.Pictured) {
+			t.Errorf("%s: the run has a picture: %v (%v)", name, c.pictured, err)
 		}
 	}
 }

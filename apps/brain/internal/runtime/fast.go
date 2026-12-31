@@ -66,7 +66,7 @@ nothing                 it was not meant for the computer, or asks for nothing: 
 
 - Write all the steps that you are sure of, one a line, in order. No other words. Each step waits until what it names is there, and scrolls down to it.
 - When their words are done, stop: write no look after the last step. Where a look shows that all is done, your one line is: nothing
-- When a step did not work, try one other way. Then write agent. Where the computer asked them about a step and they refused it or did not answer, or where a step may have worked, try no other way: your one line is: agent
+- When a step did not work, try one other way. Then write agent. Where the computer asked them about a step and they did not say yes, or they stopped it, or a step may have worked, try no other way: your one line is: agent
 - When they correct themselves, do only what they mean now.
 - Type a message only when they ask for one: tell, write, reply, say to, send. What they say to somebody themselves is no message, though it would fit the chat that is open.
 - Write a message as they would say it, short, and nothing added. Asked to tell, reply or send, press its Send after it: the computer asks them before anything is sent, deleted or paid. Asked to write or draft it, leave it there.

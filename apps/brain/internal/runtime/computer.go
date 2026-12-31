@@ -80,9 +80,9 @@ type computer struct {
 	mark string
 	// every, within and asked are the times above, unless a test shortens them.
 	every, within, asked time.Duration
-	// shown and pictured are whether the run was shown a window, and whether the
-	// last one came with its picture. Its calls to look run one at a time.
-	shown, pictured bool
+	// pictured is whether the last window that the run was shown came with its
+	// picture. Its calls to look run one at a time.
+	pictured bool
 }
 
 // computerOf is the computer a run may work, nil where it has none: that of
@@ -127,45 +127,58 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 					return agent.ToolResult{}, fmt.Errorf("steps is a list of texts, and picture is true or false: %w", err)
 				}
 			}
-			for _, step := range c.stepsOf(args.Steps) {
+			steps := c.stepsOf(args.Steps)
+			for i, step := range steps {
 				if err := ask(ctx, c.step(step)); err != nil {
-					return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
+					return agent.ToolResult{}, fmt.Errorf("asking their computer, which has the first %d of your %d steps and may do them: %w", i, len(steps), err)
 				}
 			}
 			look := uuid.NewString()
 			if err := ask(ctx, devicePayload{DeviceID: c.id, Look: look, Picture: args.Picture, Call: agent.ToolCallID(ctx)}); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
-			return c.look(ctx, look, args.Picture)
+			return c.look(ctx, look, args.Picture && len(steps) == 0)
 		},
 	}
 }
 
 // stepsOf is the steps of a call as their computer reads them, a line each. In
 // a call a line break inside of a quote comes as one, and not as the \n that it
-// is in an answer, and a model may put more than one step in a text.
+// is in an answer, and a model may put more than one step in a text. A line with
+// the mark is read as one of an answer is.
 func (c *computer) stepsOf(given []string) []string {
 	var steps []string
+	do := func(step string) { steps = append(steps, step) }
 	add := func(line string) {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.Trim(line, " \t\r`*"), c.mark))
-		if line != "" {
-			steps = append(steps, line)
+		s := stepping{mark: c.mark}
+		if strings.Contains(line, c.mark) {
+			s.add(line+"\n", func(string) {}, do)
+		} else {
+			s.does(line, do)
 		}
 	}
 	for _, g := range given {
 		var line strings.Builder
-		quoted, escaped := false, false
+		var ends rune // what closes the quote it is in, 0 outside of one
+		escaped := false
 		for _, r := range strings.ReplaceAll(strings.TrimSpace(g), "\r\n", "\n") {
 			switch {
-			case r == '\n' && !quoted:
+			case r == '\n' && ends == 0:
 				add(line.String())
 				line.Reset()
+				continue
 			case r == '\n':
 				line.WriteString(`\n`)
-			default:
-				quoted = quoted != (r == '"' && !escaped)
-				line.WriteRune(r)
+				escaped = false
+				continue
+			case ends == 0 && r == '"' && !escaped:
+				ends = '"'
+			case ends == 0 && r == '“':
+				ends = '”'
+			case r == ends && !escaped:
+				ends = 0
 			}
+			line.WriteRune(r)
 			escaped = r == '\\' && !escaped
 		}
 		add(line.String())
@@ -177,7 +190,7 @@ func (c *computer) stepsOf(given []string) []string {
 // stream after the steps before it. Whatever the computer says to it
 // meanwhile, that its steps go on or that its person is asked something, it is
 // given its time anew.
-func (c *computer) look(ctx context.Context, look string, picture bool) (agent.ToolResult, error) {
+func (c *computer) look(ctx context.Context, look string, again bool) (agent.ToolResult, error) {
 	tick := time.NewTicker(c.every)
 	defer tick.Stop()
 	var (
@@ -198,7 +211,7 @@ func (c *computer) look(ctx context.Context, look string, picture bool) (agent.T
 		case err != nil: // for a moment, it may be: the next read tells
 			unread = err
 		case now.State == db.LookAnswered:
-			return c.answered(ctx, picture)
+			return c.answered(ctx, again)
 		case !now.At.Equal(said):
 			said, heard, asking, unread = now.At, time.Now(), now.State == db.LookAsking, nil
 			every := c.every
@@ -227,10 +240,11 @@ func (c *computer) look(ctx context.Context, look string, picture bool) (agent.T
 }
 
 // answered is what came back: to this look, and before it to any whose answer
-// came too late. The window itself is attached by reference. A look for which
-// nothing was done, and which shows no more than the run had, is told that it
-// has to act. picture is whether it was to bring one.
-func (c *computer) answered(ctx context.Context, picture bool) (agent.ToolResult, error) {
+// came too late. The window itself is attached by reference. again is
+// that it asked for a picture and gave no step: where nothing was done and the
+// run had a picture, it is told that it has to act. To one that asks for no
+// picture the computer says so itself, once it waited for something new.
+func (c *computer) answered(ctx context.Context, again bool) (agent.ToolResult, error) {
 	looks, err := c.store.TakeLooks(ctx, c.run)
 	if err != nil {
 		return agent.ToolResult{}, fmt.Errorf("reading what their computer answered: %w", err)
@@ -241,14 +255,14 @@ func (c *computer) answered(ctx context.Context, picture bool) (agent.ToolResult
 	slices.SortFunc(looks, func(a, b db.TakeLooksRow) int { return cmp.Or(a.At.Compare(b.At), strings.Compare(a.Look, b.Look)) })
 	var told []string
 	var window []agent.Content
-	idle := c.shown && (c.pictured || !picture)
+	idle := again && c.pictured
 	for _, l := range looks {
 		told, window = append(told, wasDone(l.Done, l.Problem)), nil
 		if l.Shows {
 			window = windowOf(l.ID, l.Pictured)
 		}
 		idle = idle && len(l.Done) == 0 && l.Problem == ""
-		c.shown, c.pictured = c.shown || l.Shows, l.Shows && l.Pictured
+		c.pictured = l.Shows && l.Pictured
 	}
 	if idle {
 		told = []string{fmt.Sprintf(actNow, c.mark)}
@@ -259,8 +273,8 @@ func (c *computer) answered(ctx context.Context, picture bool) (agent.ToolResult
 	return agent.ToolResult{Output: strings.Join(append(told, "The window as it is now follows."), "\n"), Attach: window}, nil
 }
 
-// actNow answers a look that came with no step, of a run that had its window
-// already. The mark is still to be filled in.
+// actNow answers a look that came with no step, of a run that had a picture of
+// its window already. The mark is still to be filled in.
 const actNow = "You gave no step, so nothing was done on their computer, and they wait. What you only thought of is gone. " +
 	"Give the next step now, in steps or on a line that starts with %s, and see what comes of it: what is wrong you mend with the one after. " +
 	"Only where all that they asked is there, or a rule says to stop, say so and end."
@@ -301,7 +315,7 @@ func (c *computer) withWords(ctx context.Context) ([]agent.Content, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the window that came with run %s's words: %w", c.run, err)
 	}
-	c.shown, c.pictured = true, with.Pictured
+	c.pictured = with.Pictured
 	return append([]agent.Content{textPart("\n\nIn front of them now:")}, windowOf(with.ID, with.Pictured)...), nil
 }
 
