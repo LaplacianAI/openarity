@@ -3283,6 +3283,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     row and no object: it is deleted with the row, and an object's delete may
     come late. A model's provider may not take pictures. Then the request goes without
     (`resolving`), and the agent is told to say so and to guess nothing.
+  - *Pictures of before are asked for by their time* (`look` with `at`, or `from`
+    and `to`). A device that watches its own screen tells times at which something
+    came or went (22:08:21.4), and has the pictures. The brain hands a time back as
+    it was told and reads nothing into it, so it needs to know neither the
+    device's system nor its time zone. No video goes anywhere: these are single
+    JPEGs, six at most, in the look's row and with a reference each (`moment:`).
+    They are in a request until the next look, and deleted as the run ends. To
+    look back is no step: after a second time in a row the agent is told to act.
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:
     written once more they would be done twice.

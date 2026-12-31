@@ -4725,6 +4725,11 @@ type LookAnswerRequest struct {
 	// Done What was done since the last look, a line for each step, each at most 2 KiB
 	Done *[]string `json:"done,omitempty" yaml:"done,omitempty"`
 
+	// Moments How a window looked at the times that the look asked for, the oldest
+	// first, at most 1 MiB together. A device sends what it still has, and
+	// only of what its person lets agents see. They are deleted as the run ends.
+	Moments *[]LookMoment `json:"moments,omitempty" yaml:"moments,omitempty"`
+
 	// Picture A picture of it, as in `computer`, where the look asked for one or it has no names
 	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
 
@@ -4741,6 +4746,15 @@ type LookAnswerRequest struct {
 
 // LookAnswerRequestStill Why the answer is yet to come. It is sent alone, and left out with the answer.
 type LookAnswerRequestStill string
+
+// LookMoment defines model for LookMoment.
+type LookMoment struct {
+	// At The time, by the clock of the device, as it told it
+	At string `json:"at" yaml:"at"`
+
+	// Picture A JPEG within the limits of `computer`'s
+	Picture openapi_types.File `json:"picture" yaml:"picture"`
+}
 
 // Loop defines model for Loop.
 type Loop struct {
@@ -8549,7 +8563,10 @@ type ClientInterface interface {
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
 	// the tool call that made it, and with `picture: true` the agent wants a
-	// picture of the window too. Every device of the person gets these
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8668,7 +8685,10 @@ type ClientInterface interface {
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
 	// the tool call that made it, and with `picture: true` the agent wants a
-	// picture of the window too. Every device of the person gets these
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -12258,7 +12278,10 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
 // the tool call that made it, and with `picture: true` the agent wants a
-// picture of the window too. Every device of the person gets these
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12387,7 +12410,10 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
 // the tool call that made it, and with `picture: true` the agent wants a
-// picture of the window too. Every device of the person gets these
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -26383,7 +26409,10 @@ type ClientWithResponsesInterface interface {
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
 	// the tool call that made it, and with `picture: true` the agent wants a
-	// picture of the window too. Every device of the person gets these
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26502,7 +26531,10 @@ type ClientWithResponsesInterface interface {
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
 	// the tool call that made it, and with `picture: true` the agent wants a
-	// picture of the window too. Every device of the person gets these
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -37687,7 +37719,10 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
 // the tool call that made it, and with `picture: true` the agent wants a
-// picture of the window too. Every device of the person gets these
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37812,7 +37847,10 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
 // the tool call that made it, and with `picture: true` the agent wants a
-// picture of the window too. Every device of the person gets these
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes

@@ -199,7 +199,7 @@ func TestALookWaitsAsLongAsTheComputerIsThere(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				s := &sayings{state: c.state, began: time.Now(), unread: []db.TakeLooksRow{{ID: uuid.New(), Look: "c1", Done: []string{"Pressed “Reply”."}, Shows: true}}}
-				got, err := aComputer(s).look(t.Context(), "c1", false)
+				got, err := aComputer(s).look(t.Context(), devicePayload{Look: "c1"}, false)
 				took, said := time.Since(s.began), got.Output
 				if err != nil {
 					said = err.Error()
@@ -255,7 +255,7 @@ func TestALookBringsBackWhatWasDoneAndNamesTheWindow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := aComputer(&sayings{unread: c.looks}).answered(t.Context(), false)
+			got, err := aComputer(&sayings{unread: c.looks}).answered(t.Context(), false, false)
 			if err != nil || got.Output != c.want {
 				t.Errorf("%q (%v), want %q", got.Output, err, c.want)
 			}
@@ -274,11 +274,11 @@ func TestALookBringsBackWhatWasDoneAndNamesTheWindow(t *testing.T) {
 			}
 		})
 	}
-	if _, err := aComputer(&sayings{taken: errors.New("connection refused")}).answered(t.Context(), false); err == nil {
+	if _, err := aComputer(&sayings{taken: errors.New("connection refused")}).answered(t.Context(), false, false); err == nil {
 		t.Error("an answer that cannot be read is said to be none")
 	}
 	// Two looks in one answer: the other took both.
-	if got, err := aComputer(&sayings{}).answered(t.Context(), false); err != nil || got.Output != "What came back was given with your other look." || got.Attach != nil {
+	if got, err := aComputer(&sayings{}).answered(t.Context(), false, false); err != nil || got.Output != "What came back was given with your other look." || got.Attach != nil {
 		t.Errorf("with nothing left to read: %+v, %v", got, err)
 	}
 }

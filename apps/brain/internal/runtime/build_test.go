@@ -52,8 +52,11 @@ type fakeStore struct {
 	screens    map[db.ScreenOfLookParams]string
 	earlierErr error
 	pictures   map[db.PictureOfLookParams][]byte
+	moments    map[db.MomentsOfLookParams][][]byte
 	looked     bool // whether there was a look after them, which had no window or is gone
 	screenErr  error
+	// momentsRead is how often moments were.
+	momentsRead int
 	// history is every session's conversation, newest first.
 	history    map[uuid.UUID][]db.ListSessionHistoryRow
 	historyErr error
@@ -223,6 +226,20 @@ func (f *fakeStore) PictureOfLook(_ context.Context, arg db.PictureOfLookParams)
 		return db.PictureOfLookRow{Picture: p, Newest: !f.looked}, nil
 	}
 	return db.PictureOfLookRow{}, pgx.ErrNoRows
+}
+
+// MomentsOfLook is how it looked before, as ScreenOfLook has what it said.
+func (f *fakeStore) MomentsOfLook(_ context.Context, arg db.MomentsOfLookParams) (db.MomentsOfLookRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.momentsRead++
+	if f.screenErr != nil {
+		return db.MomentsOfLookRow{}, f.screenErr
+	}
+	if m, ok := f.moments[arg]; ok {
+		return db.MomentsOfLookRow{Moments: m, Newest: !f.looked}, nil
+	}
+	return db.MomentsOfLookRow{}, pgx.ErrNoRows
 }
 
 func (f *fakeStore) GetAttachmentInSession(_ context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error) {

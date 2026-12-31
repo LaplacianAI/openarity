@@ -122,6 +122,15 @@ type lookAnswer struct {
 	// Picture is that window as a JPEG, where the look asked for one, or it has
 	// no names.
 	Picture []byte `json:"picture"`
+	// Moments are pictures of the times before it that the look asked for.
+	Moments []moment `json:"moments"`
+}
+
+// moment is a picture of a window as it looked at a time, which the look has as
+// it is here.
+type moment struct {
+	At      string `json:"at"`
+	Picture []byte `json:"picture"`
 }
 
 // delivered opens the answer to what was said: the message as it is stored,

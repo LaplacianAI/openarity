@@ -485,16 +485,18 @@ type ImproverPass struct {
 }
 
 type Look struct {
-	ID      uuid.UUID
-	RunID   uuid.UUID
-	Look    string
-	State   string
-	At      time.Time
-	Done    []string
-	Problem string
-	Screen  *string
-	Read    bool
-	Picture []byte
+	ID        uuid.UUID
+	RunID     uuid.UUID
+	Look      string
+	State     string
+	At        time.Time
+	Done      []string
+	Problem   string
+	Screen    *string
+	Read      bool
+	Picture   []byte
+	MomentsAt []string
+	Moments   [][]byte
 }
 
 type McpOauthClient struct {
