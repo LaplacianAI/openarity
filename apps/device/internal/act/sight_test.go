@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	askeys "github.com/LaplacianAI/openarity/apps/device/internal/steps"
 )
 
 // drawn is a drawing app in front of a person, and a worker whose agent was shown it. Its picture
@@ -922,6 +923,78 @@ func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
 					t.Errorf("it ended %d with %q, and did %q", got.Next, got.Text, d.on.Did())
 				}
 			})
+		})
+	}
+}
+
+// Many pages scroll in a part of their own, or in a box over them, and stand still where the window is scrolled. The
+// wheel is turned there then, as a hand does: where the last step was done, and else in the middle.
+func TestAPartThatScrollsOnItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		before string                 // the step before it
+		where  func(m act.Mouse) bool // where the wheel moves something, nil for nowhere
+		itself bool                   // whether the window scrolls by itself, though no name tells of it
+		field  bool                   // whether a field stands in the middle
+		unseen bool                   // whether they let nobody see the app
+		under  bool                   // whether another window lies over it
+		wheels int
+		told   string
+	}{
+		"where it works":         {`click 100,500 "the list"`, func(m act.Mouse) bool { return m.X < 150 }, false, false, false, false, 1, "Scrolled"},
+		"in the middle":          {`click 100,500 "the list"`, func(m act.Mouse) bool { return m.X > 150 }, false, false, false, false, 2, "Scrolled"},
+		"with no step before it": {``, func(act.Mouse) bool { return true }, false, false, false, false, 1, "Scrolled"},
+		"the window itself":      {``, func(act.Mouse) bool { return true }, true, false, false, false, 0, "Scrolled"},
+		"nowhere":                {`click 100,500 "the list"`, nil, false, false, false, false, 2, "Scrolled, and it goes no further"},
+		"over a field":           {``, func(act.Mouse) bool { return true }, false, true, false, false, 0, "Scrolled, and it goes no further"},
+		"that nobody may see":    {``, func(act.Mouse) bool { return true }, false, false, true, false, 0, "Scrolled, and it goes no further"},
+		"under another window":   {``, func(act.Mouse) bool { return true }, false, false, false, true, 0, "Scrolled, and it goes no further"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			down, wheels := 0, 0
+			app := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+			app.sam.unseen = c.unseen
+			if c.under {
+				app.Over = 99
+			}
+			app.Shapes = nil
+			if c.field {
+				app.Items = []screen.Item{{Kind: screen.Field, Name: "How many", X: 200, Y: 150, W: 100, H: 80, Enabled: true}}
+			}
+			look, mouse := app.Look, app.Mouse
+			app.Look = func() act.Picture {
+				p := look()
+				draw.Draw(p.Image, image.Rect(300, 20+40*down, 500, 50+40*down), image.Black, image.Point{}, draw.Src)
+				return p
+			}
+			app.Mouse = func(m act.Mouse) {
+				if m.Do != askeys.Scroll {
+					mouse(m)
+					return
+				}
+				if wheels++; c.where != nil && c.where(m) {
+					down++
+				}
+			}
+			app.Scroll = func(bool) {
+				if c.itself {
+					down++
+				}
+			}
+			app.on = pretend.New(&app.Program)
+			app.w = act.New(app.on, app.sam, &judge{}, app.App, "scroll down")
+			if c.before != "" {
+				if _, err := app.w.Look(t.Context(), true); err != nil {
+					t.Fatal(err)
+				}
+				if got := app.does(t, c.before); got.Next != act.More {
+					t.Fatalf("%s: %q", name, got.Text)
+				}
+			}
+			got := app.does(t, "scroll down")
+			if len(got.Done) != 1 || got.Done[0] != c.told || wheels != c.wheels {
+				t.Errorf("%s: it tells %q (%s) after %d turns of the wheel, want %q after %d", name, got.Done, got.Text, wheels, c.told, c.wheels)
+			}
 		})
 	}
 }

@@ -87,6 +87,8 @@ type Worker struct {
 	opens Home        // that the step now told of opened
 	names bool        // the step now done names no field, so what is told of it does
 	since since       // what was done since its agent last saw the window (Told)
+	// worked is where on the screen the last step was done, or none.
+	worked Spot
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -308,6 +310,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 			return false, err
 		}
 		w.since.meant = it
+		w.worked = Spot{it.X + it.W/2, it.Y + it.H/2}
 		err = w.open(ctx, v, it)
 		return w.app != was, err
 	case steps.Menu:
@@ -326,6 +329,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 			return false, err
 		}
 		w.since.meant = it
+		w.worked = Spot{it.X + it.W/2, it.Y + it.H/2}
 		err = w.press(ctx, v, it)
 		return w.app != was, err
 	case steps.Type, steps.Add, steps.Enter:
@@ -335,6 +339,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		}
 		if s.Verb != steps.Enter { // which may go on from there
 			w.since.meant = it
+			w.worked = Spot{it.X + it.W/2, it.Y + it.H/2}
 		}
 		w.names = s.On.Here
 		err = w.put(ctx, v, it, s)
@@ -555,12 +560,18 @@ func (w *Worker) further(
 	}
 	went, left := false, func() { w.did("Scrolled down") }
 	page := func(v screen.View, up bool) (screen.View, error) {
-		until := wait{most: scrollsIn, enough: func(now screen.View) bool { return moved(v, now, live) }}
+		began, until := time.Now(), wait{most: scrollsIn, enough: func(now screen.View) bool { return moved(v, now, live) }}
 		got, err := w.act(ctx, v, until, func() error {
 			err := w.on.Scroll(ctx, w.app, up)
 			went = went || err == nil
 			return err
 		})
+		if err == nil && got.then == nil && !moved(v, got.view, live) {
+			var changed bool
+			if changed, got.then, err = w.wheels(ctx, v, up, began); changed && err == nil && got.then == nil {
+				got.view, err = w.look(ctx)
+			}
+		}
 		if err = cmp.Or(err, got.then); err == nil {
 			err = elsewhere(start, got.view, name)
 		}

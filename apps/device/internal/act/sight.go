@@ -651,37 +651,84 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 			m.Lines = append(m.Lines, spots)
 		}
 	}
-	if err := w.still(ctx); err != nil {
+	changed, then, err := w.hand(ctx, before, m)
+	if err != nil {
 		return err
 	}
-	if err := w.mayUse(ctx, w.app); err != nil {
-		return Held(err.Error())
-	}
-	if !w.who.Sees(w.app) {
-		return Held("the person does not want " + w.app.Name + " seen")
-	}
-	w.who.Aims(m)
-	on, over := w.whileStill(ctx, len(m.Lines) > 0)
-	err := w.on.Mouse(on, w.app, m)
-	over()
-	if stopped := context.Cause(on); err != nil && isHeld(stopped) {
-		return Held(stopped.Error() + ". Some of the way may be done")
-	}
-	if isHeld(err) {
-		return err
-	} else if err != nil {
-		return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
+	if s.Verb != steps.Scroll {
+		w.worked = Spot{m.X, m.Y}
 	}
 	what := sighted[s.Verb]
 	if s.Text != "" && s.Verb != steps.Scroll {
 		what += " " + quote(s.Text)
 	}
-	changed, then := w.shows(ctx, before)
 	if !changed && then == nil {
 		what += ", and nothing changed that can be seen"
 	}
 	w.did(what)
 	return then
+}
+
+// hand does something with the mouse, if nobody stopped that by now, and tells what comes of it.
+func (w *Worker) hand(ctx context.Context, before Picture, m Mouse) (changed bool, then, err error) {
+	if err := w.still(ctx); err != nil {
+		return false, nil, err
+	}
+	if err := w.mayUse(ctx, w.app); err != nil {
+		return false, nil, Held(err.Error())
+	}
+	if !w.who.Sees(w.app) {
+		return false, nil, Held("the person does not want " + w.app.Name + " seen")
+	}
+	w.who.Aims(m)
+	on, over := w.whileStill(ctx, len(m.Lines) > 0)
+	err = w.on.Mouse(on, w.app, m)
+	over()
+	if stopped := context.Cause(on); err != nil && isHeld(stopped) {
+		return false, nil, Held(stopped.Error() + ". Some of the way may be done")
+	}
+	if isHeld(err) {
+		return false, nil, err
+	} else if err != nil {
+		return false, nil, fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
+	}
+	changed, then = w.shows(ctx, before)
+	return changed, then, nil
+}
+
+// wheels scrolls with the mouse, as a hand does, where a window did not by itself: a part of it, or a box in
+// it, may scroll on its own. It begins where the last step was done, and goes on in the middle. since is when
+// the step began, as they may be at the mouse themselves by now.
+func (w *Worker) wheels(ctx context.Context, v screen.View, up bool, since time.Time) (changed bool, then, err error) {
+	if len(v) == 0 || !w.on.Pictures() || !w.who.Sees(w.app) {
+		return false, nil, nil
+	}
+	in := v[0]
+	for _, at := range []Spot{w.worked, {in.X + in.W/2, in.Y + in.H/2}} {
+		if at.X <= in.X || at.Y <= in.Y || at.X >= in.X+in.W || at.Y >= in.Y+in.H {
+			continue
+		}
+		if it, ok := v.At(at.X, at.Y); ok && it.Kind.TakesText() { // a number in it would turn
+			continue
+		}
+		if err := w.handsOff(ctx, since); err != nil {
+			return false, nil, err
+		}
+		before, err := w.picture(ctx)
+		if err != nil {
+			return false, nil, nil //nolint:nilerr // with no picture nobody can tell where to
+		}
+		changed, then, err := w.hand(ctx, before, Mouse{Do: steps.Scroll, Up: up, Window: before.Window, X: at.X, Y: at.Y})
+		if changed || then != nil {
+			return changed, then, nil
+		}
+		if err != nil { // they stopped it, or something lies over that place alone
+			if err := cmp.Or(ctx.Err(), w.still(ctx)); err != nil {
+				return false, nil, err
+			}
+		}
+	}
+	return false, nil, nil
 }
 
 // whileStill is a time that ends as they stop the work, which a long way is not to outlast.

@@ -115,7 +115,9 @@ func (s *Speaking) adds(id string, more func(*Sentences) []string) (some bool) {
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.said, func(m message) bool { return m.id == id })
 	if i < 0 {
-		s.quiets(s.now) // the others are outdated by now
+		// What was written before is outdated, also the rest of what is said now: the work went on, and
+		// words that come after it tell of what is long done. The sentence itself is said to its end.
+		s.quiets("")
 		s.said = append(s.said, message{id: id})
 		s.said = s.said[max(0, len(s.said)-remembers):]
 		i = len(s.said) - 1
