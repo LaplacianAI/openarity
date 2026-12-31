@@ -217,7 +217,7 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 		}
 		j.s.mu.Lock()
 		if j.s.knows == nil {
-			j.s.knows = j.w
+			j.s.knows = act.New(j.s.on, nil, nil, act.App{}, "") // that alone, and no pictures of a job that is over
 		}
 		j.w.Shares(j.s.knows)
 		j.s.mu.Unlock()

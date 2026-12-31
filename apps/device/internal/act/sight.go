@@ -77,7 +77,7 @@ const (
 	spotWide = 320             // and that they, or the small model, are shown of it
 	spotHigh = 200
 	fewNames = 3 // a window with fewer tells nothing
-	// viewsMost is how many pictures from before are kept to compare with, of about 5 MB each.
+	// viewsMost is how many pictures from before are kept to compare with, of up to 6.5 MB each.
 	viewsMost = 6
 	fewDots   = 5 // of a thousand: a button that is marked changes no more of a window, and what comes up does
 	// besideIn is how long a picture may take that nobody asked for: the names do not wait longer for it.
@@ -430,6 +430,7 @@ func (w *Worker) leaves(ctx context.Context, s steps.Step) {
 	if err != nil || w.shown == nil || now.Window != w.shown.Window || now.Image.Bounds() != w.shown.Image.Bounds() {
 		return // the next step tells what is wrong
 	}
+	w.after = &now
 	if s.Way == "" && changed(w.shown.Picture, now) > fewDots {
 		return
 	}
@@ -499,22 +500,44 @@ func ring(m *image.RGBA, in image.Rectangle, at image.Point) {
 	}
 }
 
-// turnsOver puts the picture that its agent has by, as it was shown, for a new one.
-func (w *Worker) turnsOver() {
+// puts gives the agent another picture to point in, or none, and keeps the one before as it was shown it.
+func (w *Worker) puts(shown *pictured) {
 	if w.shown != nil {
 		was := w.shown.Picture
 		if w.shown.saw != nil {
 			was.Image = w.shown.saw
 		}
-		w.views = append(w.views[max(0, len(w.views)+1-viewsMost):], was)
+		// One that looks like another takes the place of that, so that they do not push out what differs.
+		w.views = slices.DeleteFunc(w.views, func(v Picture) bool { return v.Window == was.Window && looksLike(v, was) })
+		if w.views = append(w.views, was); len(w.views) > viewsMost {
+			w.views = slices.Delete(w.views, 0, 1)
+		}
 	}
-	w.shown, w.moved = nil, false
+	w.shown, w.after = shown, nil
 }
 
-// knows is whether a place that a step of the agent changed looks as it was shown it before: what one tool
-// offers comes up again with it, and a page as it goes back there. What comes up by itself is looked at anew.
-func (w *Worker) knows(now Picture, at steps.Target) bool {
-	return w.moved && slices.ContainsFunc(w.views, func(was Picture) bool { return was.Window == now.Window && same(was, now, at) })
+// stepped is that a step was done. What the window shows right after it is what the step brought, as far as
+// anybody can tell, and what changes later came by itself.
+func (w *Worker) stepped(ctx context.Context) {
+	if w.after = nil; len(w.views) == 0 || w.shown == nil || w.shown.app != w.app || !w.who.Sees(w.app) {
+		return
+	}
+	if p, err := w.picture(ctx); err == nil {
+		w.after = &p
+	}
+}
+
+// knows is whether the places of a step look as the agent saw them before, all in one picture: what one tool
+// offers comes up again with it, and a page as it goes back there. They have looked so since its last step.
+// What came up by itself after that is looked at anew.
+func (w *Worker) knows(now Picture, places []steps.Target) bool {
+	if w.after == nil {
+		return false
+	}
+	in := func(was Picture) bool {
+		return was.Window == now.Window && !slices.ContainsFunc(places, func(at steps.Target) bool { return !same(was, now, at) })
+	}
+	return in(*w.after) && slices.ContainsFunc(w.views, in)
 }
 
 // ready is the window and how it looks, once they leave the mouse and the keys alone and the place
@@ -534,7 +557,7 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 			return nil, now, err
 		case now.Window != was.Window:
 			return nil, now, errOther
-		case slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) && !w.knows(now, at) }), was.turned(s, now):
+		case was.turned(s, now), slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }) && !w.knows(now, presses(s)):
 			return nil, now, errDifferent
 		}
 		v, err := w.look(ctx)
@@ -613,7 +636,7 @@ func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps
 		return name, all, false
 	}
 	for _, at := range all {
-		if slices.Contains(asks, at) || s.Verb == steps.Drag && w.shown.had(at, now) {
+		if slices.Contains(asks, at) || s.Verb == steps.Drag && same(w.shown.Picture, now, at) && w.shown.had(at, now) {
 			continue
 		}
 		if w.judge == nil {
@@ -798,9 +821,7 @@ func looksLike(a, b Picture) bool {
 	}
 	other := 0
 	for i := 0; i+2 < len(a.Image.Pix); i += 4 * 3 { // every third dot tells enough
-		d := int(a.Image.Pix[i]) - int(b.Image.Pix[i])
-		e := int(a.Image.Pix[i+1]) - int(b.Image.Pix[i+1])
-		if d > 24 || d < -24 || e > 24 || e < -24 {
+		if differ(color.RGBA{a.Image.Pix[i], a.Image.Pix[i+1], a.Image.Pix[i+2], 0}, color.RGBA{b.Image.Pix[i], b.Image.Pix[i+1], b.Image.Pix[i+2], 0}) > 24 {
 			other++
 		}
 	}
