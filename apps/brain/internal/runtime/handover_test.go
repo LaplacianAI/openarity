@@ -119,7 +119,7 @@ func TestAHandoverNotRecordedIsStillDelivered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reply = %v", err)
 	}
-	if !strings.Contains(got, "Handed to ledger (hand-over 1 of 5)") || !strings.Contains(got, "not on the conversation's record") {
+	if !strings.Contains(got, "Handed to ledger (hand-over 1 of 5); it answers in this chat. Leave its part to it.") || !strings.Contains(got, "not on the conversation's record") {
 		t.Errorf("told %q, want the hand-over and that it is not recorded", got)
 	}
 	if len(f.store.replies) != 1 || f.store.replies[0].Text != "<@U0LEDGER> send the reminders" {
@@ -175,6 +175,22 @@ func containsSeq(seqs []int32, want int32) bool {
 		}
 	}
 	return false
+}
+
+// hand_to says to hand work over before delegating it, also when it is needed
+// back, and how it comes back: without that an agent that leads others
+// delegates every time (DECISIONS.md).
+func TestReplysHandToComesBeforeDelegate(t *testing.T) {
+	t.Parallel()
+	schema := string(tool(t, handingFixture(&decider{}).build(t), ReplyToolName).Schema)
+	for _, want := range []string{
+		"This is how to give work to an agent in this chat, before delegate, also when you lead the work and need what it finds",
+		"if you need it back, to hand it back to you. Then end your turn: being handed it back starts you again",
+	} {
+		if !strings.Contains(schema, want) {
+			t.Errorf("hand_to does not say %q:\n%s", want, schema)
+		}
+	}
 }
 
 // reply's hand_to takes as many names as one post hands to, and no more.

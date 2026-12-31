@@ -41,12 +41,15 @@ const delegateHow = "The agent knows only what you write here, so put everything
 
 const delegateDescription = "Hand a task to another agent in your team and wait for its report. " + delegateHow
 
-// rootDelegateDescription is a root's, which may also hand work to the
-// background.
-const rootDelegateDescription = "Hand a task to another agent in your team and wait for its report, or, " +
+// rootDelegateDescription is a root's, which may also give work to the
+// background, and is told to hand work over in the chat before it delegates:
+// "when you need what it finds" is no reason to delegate, as an agent that
+// leads others always does.
+const rootDelegateDescription = "Give a task to another agent in your team in private, and wait for its report, or, " +
 	"with background, carry on while it works and read its report when it comes. " +
-	"When the agent should answer the person itself, and your input or graph says it can take work in this " +
-	"chat, hand it over with reply's hand_to instead. " + delegateHow
+	"When your input or graph says the agent can take work in this chat, hand it the work with reply's hand_to " +
+	"instead, also when you need what it finds: it can hand it back to you. There, delegate only what is " +
+	"private, or a small check you need before you can go on. " + delegateHow
 
 var delegateSchema = json.RawMessage(`{
   "type": "object",

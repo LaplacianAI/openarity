@@ -112,9 +112,11 @@ func (r *replying) tool() agent.Tool {
 			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"},`+
 			`"hand_to":{"type":"array","maxItems":%d,"items":{"type":"string","maxLength":200},`+
 			`"description":"who in this chat to call on, by name. An agent of your team is handed this work: `+
-			`it takes it up here, after you, as itself. Use it when another agent should own this and `+
-			`answer the person here itself; when you need what it finds for your own answer, or it is `+
-			`private, use delegate if you have it. A person, or a bot that is not your team's, is notified `+
+			`it takes it up here, as itself, where everyone can follow it and step in. This is how to `+
+			`give work to an agent in this chat, before delegate, also when you lead the work and need `+
+			`what it finds: say in text what each is to do and, if you need it back, to hand it back to `+
+			`you. Then end your turn: being handed it back starts you again. Name several at once when `+
+			`their parts do not wait on each other. A person, or a bot that is not your team's, is notified `+
 			`with a real @mention: use it to ask them something, and do not wait for the answer. Write `+
 			`each as @Name in text too. You are told what became of each name. Leave it out to only name `+
 			`someone."}},`+
