@@ -86,6 +86,15 @@ func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	if err != nil || len(two.People) != 2 || two.PeopleTotal != 7 {
 		t.Errorf("at most 2 = %+v, %v; want 2 of 7", two, err)
 	}
+	// The built-in orchestrator's run has no agent, and asks for none.
+	w.exec(t, `UPDATE runs SET agent_id = NULL WHERE id = $1`, w.run)
+	alone, err := w.decider.Takers(t.Context(), w.run, 0, 15)
+	if err != nil || len(alone.Agents) != 0 || alone.Total != 0 || !slices.Equal(who(alone), who(got)) {
+		t.Errorf("with no agent asked for = %+v, %v; want the same people and no agent", alone, err)
+	}
+	if raj, why, err := w.decider.WhoIs(t.Context(), w.run, "Raj"); err != nil || why != "" || raj.ID == uuid.Nil {
+		t.Errorf("Raj, to the orchestrator = %+v, %q, %v", raj, why, err)
+	}
 	if n := w.number(t, `SELECT count(*) FROM chats WHERE wanted AND provider_ref = 'g-1' AND bot_id = $1`, w.scoutBot); n != 1 {
 		t.Error("the chat is not to be read again")
 	}

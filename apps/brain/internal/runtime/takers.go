@@ -56,18 +56,20 @@ type takerSource struct {
 	run  uuid.UUID
 	// graph is whether the run can search for those not named.
 	graph bool
+	// noAgents is a run told of the people in its chat, and of no agent.
+	noAgents bool
 }
 
 // takersFor is who can take work from a run: only one that can hand it over,
 // a top-level run with a reply of its own. The builder is told of nobody: it
-// designs the team, and proposes rather than handing its work to an agent. Nor
-// is the built-in orchestrator: it is no agent of the team's, so none could
-// hand it back what it needs, and it delegates.
+// designs the team, and proposes rather than handing its work to an agent. The
+// built-in orchestrator is told of the people alone: it is no agent of the
+// team's, so none could hand it back what it needs, and it delegates.
 func (b *Builder) takersFor(run db.Run, saying *replying) takerSource {
-	if saying == nil || saying.hand == nil || !isTopLevel(run) || run.Builder || run.AgentID == nil {
+	if saying == nil || saying.hand == nil || !isTopLevel(run) || run.Builder {
 		return takerSource{}
 	}
-	return takerSource{hand: saying.hand, run: run.ID, graph: b.graph != nil}
+	return takerSource{hand: saying.hand, run: run.ID, graph: b.graph != nil, noAgents: run.AgentID == nil}
 }
 
 // news is the list a run's input ends with, "" when its agent has it already
@@ -78,7 +80,11 @@ func (s takerSource) news(ctx context.Context, earlier []agent.Message) (string,
 	if s.hand == nil {
 		return "", nil
 	}
-	t, err := s.hand.Takers(ctx, s.run, takersShown, peopleShown)
+	agents := int32(takersShown)
+	if s.noAgents {
+		agents = 0
+	}
+	t, err := s.hand.Takers(ctx, s.run, agents, peopleShown)
 	if err != nil {
 		return "", err
 	}
@@ -129,9 +135,9 @@ func (s takerSource) chat(ctx context.Context) (channel uuid.UUID, chat string, 
 	return s.hand.ChatOf(ctx, s.run)
 }
 
-// ids is every agent that can take work from the run.
+// ids is every agent the run may be told can take its work.
 func (s takerSource) ids(ctx context.Context) ([]uuid.UUID, error) {
-	if s.hand == nil {
+	if s.hand == nil || s.noAgents {
 		return nil, nil
 	}
 	return s.hand.TakerIDs(ctx, s.run)
