@@ -106,22 +106,23 @@ type Session struct {
 
 	hearing sync.Mutex // one event is heard at a time
 
-	mu    sync.Mutex
-	turn  *sync.Cond        // something changed that a job may wait for
-	leave bool              // whether agents may use this computer
-	taken int               // how often that was taken back
-	last  int64             // the last event that was heard, by its number
-	aloft map[string]*words // what was said and has not reached anyone yet, by its key
-	many  int               // how much was said so far
-	lines []line            // what they said, the last linesMost, for any of it to be taken back
-	jobs  map[string]*job   // by the run each is of, until that is over
-	hands *job              // the one whose step is done now
-	knows *act.Worker       // the first there was, which all share what they know of the screen with
-	named []string          // what whoever listens was told last (Names)
-	finds bool              // whether a stream finds out where the chat is
-	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
-	order *order            // what came after what
-	why   string            // what an agent is told of the last words that got lost
+	mu     sync.Mutex
+	turn   *sync.Cond        // something changed that a job may wait for
+	leave  bool              // whether agents may use this computer
+	taken  int               // how often that was taken back
+	last   int64             // the last event that was heard, by its number
+	aloft  map[string]*words // what was said and has not reached anyone yet, by its key
+	halves map[string]bool   // the first words, by their key, of what they still say
+	many   int               // how much was said so far
+	lines  []line            // what they said, the last linesMost, for any of it to be taken back
+	jobs   map[string]*job   // by the run each is of, until that is over
+	hands  *job              // the one whose step is done now
+	knows  *act.Worker       // the first there was, which all share what they know of the screen with
+	named  []string          // what whoever listens was told last (Names)
+	finds  bool              // whether a stream finds out where the chat is
+	early  map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
+	order  *order            // what came after what
+	why    string            // what an agent is told of the last words that got lost
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -134,7 +135,7 @@ type Session struct {
 func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, mind Mind) *Session {
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
-		aloft: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(),
+		aloft: map[string]*words{}, halves: map[string]bool{}, jobs: map[string]*job{}, order: newOrder(),
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
@@ -348,6 +349,9 @@ type Talk struct {
 func (s *Session) Begin(first string, with ...With) (*Talk, func(context.Context) error) {
 	w := (&words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), echo: s.echoes(first)}).along(with)
 	s.lifts(w, nil)
+	s.mu.Lock()
+	s.halves[w.key] = true
+	s.mu.Unlock()
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
 
@@ -356,7 +360,17 @@ func (s *Session) Begin(first string, with ...With) (*Talk, func(context.Context
 func (t *Talk) End(ctx context.Context, rest, whole string, with ...With) error {
 	w := (&words{key: agents.NewKey(), text: rest, theirs: whole, said: time.Now(), here: understand.Here(rest), on: t.first, echo: t.s.echoes(whole)}).along(with)
 	t.s.lifts(w, nil)
+	t.Over()
 	return t.s.goesOut(ctx, w)
+}
+
+// Over is that they are done, and nothing more goes out than the first words, or that the rest is on
+// its way. Whoever works on these looks again only then.
+func (t *Talk) Over() {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	delete(t.s.halves, t.first.key)
+	t.s.turn.Broadcast()
 }
 
 // UnsaidError is that something they said is not known to have reached anyone.

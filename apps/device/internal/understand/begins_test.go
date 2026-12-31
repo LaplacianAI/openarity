@@ -51,6 +51,37 @@ func TestWhatAnAgentMayBeginOn(t *testing.T) {
 	}
 }
 
+// Once they go on, it may be anything that they want. It is not begun on in the middle of a name, nor where
+// it could not be turned round.
+func TestWhatIsBegunOnAsTheyGoOn(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string][2]bool{ // as they go on after a pause, and without one
+		"can you paint this photo":               {true, false},
+		"Can you search for the trek photos":     {true, true},
+		"play the last song":                     {true, false},
+		"paint this photo of me in the other":    {true, true},
+		"make the title bold":                    {true, false},
+		"I was thinking we could go there today": {true, true},
+
+		"paint this":                        {false, false}, // too little
+		"":                                  {false, false},
+		"can you open the":                  {false, false},
+		"look at the photo and":             {false, false},
+		"make a list of the":                {false, false},
+		"send this photo to":                {false, false},
+		"send the photo to Priya right now": {false, false},
+		"tell Priya that Friday works for":  {false, false},
+		"delete the mails from last week":   {false, false},
+		"please do not open the mail today": {false, false},
+		"pay the invoice from the plumber":  {false, false},
+		"go to sleep":                       {false, false},
+	} {
+		if got := [2]bool{GoesOn(said, true), GoesOn(said, false)}; got != want {
+			t.Errorf("%q: %v, want %v", said, got, want)
+		}
+	}
+}
+
 func TestWhatComesAfterTheFirstWords(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

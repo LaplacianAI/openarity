@@ -387,6 +387,7 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		a.Done = append(a.Done, cut(did, lineMost))
 	}
 	j.list = screen.List{}
+	j.hearsOut(ctx)
 	var sight act.Sight
 	var err error
 	if len(a.Done) == 0 && a.Problem == "" && !sees && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
@@ -417,6 +418,25 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		j.worker(ctx).Told(sight)
 	}
 	j.list, j.done, j.failed, j.heard, j.unread = sight.List, nil, "", "", nil
+}
+
+// talksMost is how long an agent waits at most for the rest of what they say.
+const talksMost = 20 * time.Second
+
+// hearsOut waits until they said all of what the job began on, and that is with its agent: a look
+// before that would have it go on with half a sentence.
+func (j *job) hearsOut(ctx context.Context) {
+	ctx, done := context.WithTimeout(ctx, talksMost)
+	defer done()
+	defer context.AfterFunc(ctx, j.s.stir)()
+	j.s.mu.Lock()
+	defer j.s.mu.Unlock()
+	if !j.s.halves[j.from.key] {
+		return
+	}
+	for ctx.Err() == nil && !j.ended && (j.s.halves[j.from.key] || len(j.s.aloft) > 0) {
+		j.s.turn.Wait()
+	}
 }
 
 // hasNews is whether something came that is to be done before anything else.

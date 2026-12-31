@@ -321,6 +321,52 @@ func TestWhichRunHasWhatTheySaidAloud(t *testing.T) {
 	})
 }
 
+// An agent that did what was sure of half a sentence looks again: it gets the window once they are done,
+// and the rest is with it by then. Where nothing more came it is not left waiting, nor for ever.
+func TestALookWaitsUntilTheyAreDone(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		ends func(t *testing.T, s *Session, talk *Talk)
+		took time.Duration
+		said int
+	}{
+		"they go on": {func(t *testing.T, _ *Session, talk *Talk) {
+			t.Helper()
+			if err := talk.End(t.Context(), "…in the other tab", "Paint this photo in the other tab"); err != nil {
+				t.Error(err)
+			}
+		}, 4 * time.Second, 2},
+		"that was all":         {func(_ *testing.T, _ *Session, talk *Talk) { talk.Over() }, 4 * time.Second, 1},
+		"nobody ever tells it": {func(*testing.T, *Session, *Talk) {}, talksMost, 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			var looked time.Duration
+			had := 0
+			d, m := pretend.NewDrawing(), &minds{}
+			var b *brain
+			b = newBrain(func(r *run) {
+				if r.id != "run1" { // the rest has one of its own here
+					return
+				}
+				began := time.Now()
+				_, _ = r.sees()
+				looked, had = time.Since(began), len(b.said)
+			})
+			s := New(b, mac, pretend.New(&d.Program), &person{sees: []string{"Blender"}}, calm{}, m)
+			s.Allow(true)
+			talk, sends := s.Begin("Paint this photo…")
+			wait := later(4*time.Second, func() { c.ends(t, s, talk) })
+			if err := sends(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wait()
+			if looked < c.took-time.Second || looked > c.took+time.Second || had != c.said {
+				t.Errorf("%s: it had the window after %s, want %s, and %d things were said by then, want %d", name, looked, c.took, had, c.said)
+			}
+		})
+	}
+}
+
 func TestOtherWordsThanAYesAreAloudToo(t *testing.T) {
 	t.Parallel()
 	for _, aloud := range []bool{true, false} {

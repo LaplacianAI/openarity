@@ -183,6 +183,77 @@ func TestAnAgentBeginsOnTheFirstWords(t *testing.T) {
 	close(works)
 }
 
+// hearing is what an ear tells of what they say: the words so far, with a | after those that are sure to
+// stay, and a / where they paused.
+func (a *app) hearing(all ...string) {
+	a.t.Helper()
+	talks := &talk{s: a.Shell}
+	talks.hears(a.t.Context(), speech.Heard{})
+	last := ""
+	for _, said := range all {
+		sure, more, _ := strings.Cut(said, "|")
+		h := speech.Heard{Words: sure + more, Sure: strings.TrimSpace(sure)}
+		if before, paused := strings.CutSuffix(said, "/"); paused {
+			h = speech.Heard{Words: before, Sure: before, Pause: true}
+		}
+		last = h.Words
+		talks.hears(a.t.Context(), h)
+	}
+	talks.hears(a.t.Context(), speech.Heard{Words: last, Sure: last, Done: true})
+}
+
+// Whatever they want is begun on as soon as it is known that they say more. What they said in one go is
+// one thing, and what is for nobody here, or could not be turned round, waits for its end.
+//
+//nolint:paralleltest // the key store is the process's
+func TestItBeginsWhileTheyTalk(t *testing.T) {
+	const paint, tab = "can you paint this photo", " in the other tab"
+	for name, c := range map[string]struct {
+		hears []string
+		none  bool // it is for no agent
+		want  []string
+	}{
+		"after a pause":         {[]string{"can| you", paint + "/", paint + "| in", paint + " in| the other tab", paint + tab + "/"}, false, []string{paint + "…", "…in the other tab"}},
+		"in one go, and short":  {[]string{"can you| paint", paint + "/"}, false, []string{paint}},
+		"after another pause":   {[]string{"paint this/", "paint this| sunset", "paint this sunset photo/", "paint this sunset photo| in", "paint this sunset photo in the tab/"}, false, []string{"paint this sunset photo…", "…in the tab"}},
+		"without a pause":       {[]string{"paint this photo| of me", "paint this photo of me in| the other", "paint this photo of me in the other| tab and", "paint this photo of me in the other tab and| use yellow", "paint this photo of me in the other tab and use yellow/"}, false, []string{"paint this photo of me in the other…", "…tab and use yellow"}},
+		"it is heard otherwise": {[]string{"can you paint this foe/", "can you paint this| photo in", paint + tab + "/"}, false, []string{paint + tab}},
+		"it cannot be undone":   {[]string{"delete the old mails/", "delete the old mails| from", "delete the old mails from last week/"}, false, []string{"delete the old mails from last week"}},
+		"for nobody here":       {[]string{"I am coming home/", "I am coming home| in", "I am coming home in| five", "I am coming home in five| minutes", "I am coming home in five minutes/"}, true, nil},
+	} {
+		s, weighed := newTeam(t, func(r *run) { r.writes("1", "Yes.") }), atomic.Int64{}
+		a := starts(t, s, func(o *Options) {
+			o.Meant = func(context.Context, string, bool) bool { weighed.Add(1); return !c.none }
+		})
+		a.hearing(c.hears...)
+		s.until(t, name+": all of it is there", func() bool { return len(s.said) >= len(c.want) })
+		time.Sleep(50 * time.Millisecond)
+		equal(t, name+": they hear", s.heard(), c.want)
+		if n := weighed.Load(); n > 2 {
+			t.Errorf("%s: it was weighed %d times", name, n)
+		}
+	}
+}
+
+// They paused after it, and that was all. Whoever began on it and looks is not kept waiting for more.
+//
+//nolint:paralleltest // the key store is the process's
+func TestThatWasAllOfIt(t *testing.T) {
+	s := newTeam(t, func(r *run) {
+		_ = r.sees()
+		r.writes("1", "The report is open.")
+	})
+	a := starts(t, s, nil)
+	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+	began := time.Now()
+	a.hearing("open the report/")
+	a.until("it is answered", says("The report is open."))
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("after %s", took)
+	}
+	equal(t, "they hear", s.heard(), []string{"open the report…"})
+}
+
 // What begins as something to open may go on as anything.
 //
 //nolint:paralleltest // the key store is the process's
