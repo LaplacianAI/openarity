@@ -293,16 +293,17 @@ const appsLately = time.Minute
 
 // surely is whether what they said so far is for an agent, as far as that is known in time. Else the
 // whole of it is weighed (weighs).
-func (s *Shell) surely(ctx context.Context, said string) bool {
+func (s *Shell) surely(ctx context.Context, said string) (is, known bool) {
 	s.mu.Lock()
 	busy, asked := s.underWay(), s.asked()
 	s.mu.Unlock()
 	if s.o.Meant == nil || asked {
-		return true
+		return true, true
 	}
 	ctx, done := context.WithTimeout(ctx, frontIn)
 	defer done()
-	return s.o.Meant(ctx, said, busy) && ctx.Err() == nil
+	is = s.o.Meant(ctx, said, busy)
+	return is, ctx.Err() == nil
 }
 
 // pauses has an agent begin on what they said so far, where that is enough to begin on. mends
@@ -338,8 +339,9 @@ func (t *talk) goesOn(h speech.Heard) {
 	if more, same := understand.Rest(first, h.Words); !same || more == "" || !understand.GoesOn(first, paused) {
 		return
 	}
-	if t.idle = !t.s.surely(team, first); !t.idle {
-		t.starts(t.spells(first, true))
+	is, known := t.s.surely(team, first)
+	if t.idle = known && !is; known && is {
+		t.starts(first, standing(first, t.mends))
 	}
 }
 
@@ -354,6 +356,7 @@ func (t *talk) starts(said string, mends []understand.Mend) {
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
 	mends = standing(t.first, mends)
 	t.on, sends = on.Begin(t.first, t.d.ready, heardAs(t.first, mends))
+	t.on.GoesOn()
 	s.change(func() { s.begins(t.first, true, mends...); t.taken = s.taken })
 	go func(rest <-chan bool) {
 		err := sends(team)
@@ -395,8 +398,8 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute && !s.took(t.taken)
 	if t.on != nil {
 		defer func() { t.rest <- goes }()
-		if !goes {
-			t.on.Over()
+		if !goes { // once all that comes of it is done: a stop, or that the rest was not heard
+			defer t.on.Over()
 		}
 	}
 	switch {
@@ -406,6 +409,9 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 			text = "It heard “" + understand.Heard(whole, t.mends) + "”, and then it lost you. " + text
 		}
 		s.note(Entry{Title: "Not all of that was heard", Text: text})
+		if t.on != nil { // half a sentence is nothing to go by
+			s.stops(ctx)
+		}
 	case t.on == nil && t.app != "" && act.AppOf([]string{t.app}, understand.App(whole)) != "":
 		go func(opened <-chan bool, d Does) {
 			if !<-opened { // an agent may know another way
@@ -423,6 +429,8 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		if _, team, _ := s.session(); team != nil {
 			go func() { s.wentWrong(team, on.End(team, before+rest, whole, heardAs(whole, t.mends))) }()
 		}
+	case quick == understand.Stop && t.on != nil:
+		s.stops(ctx) // before anybody goes on with the first words
 	case quick == understand.Stop:
 		go s.stops(ctx)
 	case quick == understand.Mute:

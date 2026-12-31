@@ -330,6 +330,7 @@ func TestALookWaitsUntilTheyAreDone(t *testing.T) {
 		took time.Duration
 		said int
 	}{
+		"it was all they said": {nil, 0, 1},
 		"they go on": {func(t *testing.T, _ *Session, talk *Talk) {
 			t.Helper()
 			if err := talk.End(t.Context(), "…in the other tab", "Paint this photo in the other tab"); err != nil {
@@ -355,6 +356,11 @@ func TestALookWaitsUntilTheyAreDone(t *testing.T) {
 			s := New(b, mac, pretend.New(&d.Program), &person{sees: []string{"Blender"}}, calm{}, m)
 			s.Allow(true)
 			talk, sends := s.Begin("Paint this photo…")
+			if c.ends == nil {
+				c.ends = func(*testing.T, *Session, *Talk) {}
+			} else {
+				talk.GoesOn()
+			}
 			wait := later(4*time.Second, func() { c.ends(t, s, talk) })
 			if err := sends(t.Context()); err != nil {
 				t.Fatal(err)
@@ -454,6 +460,59 @@ func TestAPictureGoesWithTheirWords(t *testing.T) {
 			got := b.said[0].Computer
 			if seen := sees != nil; got == nil || (len(got.Picture) > 0) != seen || (len(on.Did()) == 1) != seen || strings.Contains(got.Screen, "No picture") == seen {
 				t.Errorf("%s: the brain gets %d bytes of it with %q, and %q is done", name, len(got.Picture), got.Screen, on.Did())
+			}
+		})
+	}
+}
+
+// "Write that Friday works… but not to her": nothing is written on half a sentence, whoever wrote the step
+// and whatever they gave leave for. To go to what they named loses nothing. Once they are done the agent
+// hears the rest before it writes anything.
+func TestNothingIsWrittenOnHalfASentence(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		step    string
+		goesOn  bool
+		done    bool
+		problem string
+	}{
+		"it goes somewhere":     {`press "one"`, true, true, ""},
+		"it writes":             {`type "Message" "Friday works"`, true, false, theySpoke},
+		"it adds":               {`add "Message" "Friday works"`, true, false, theySpoke},
+		"it presses a key":      {`key "cmd+return"`, true, false, theySpoke},
+		"they never come to it": {`type "Message" "Friday works"`, false, false, stillTalk},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			app := board("Board", "one")
+			var after time.Duration
+			var got agents.Answer
+			b := newBrain(func(r *run) {
+				if r.id != "run1" {
+					return
+				}
+				began := time.Now()
+				r.does(c.step)
+				got, _ = r.sees()
+				after = time.Since(began)
+			})
+			on := pretend.New(app)
+			s := New(b, mac, on, &person{}, calm{}, &minds{})
+			s.Allow(true)
+			talk, sends := s.Begin("Write that Friday…")
+			talk.GoesOn()
+			wait := later(4*time.Second, func() {
+				if c.goesOn {
+					if err := talk.End(t.Context(), "…works but not to her", "Write that Friday works but not to her"); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			if err := sends(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wait()
+			if (len(on.Did()) > 0) != c.done || !strings.Contains(got.Problem, c.problem) || c.problem == "" && got.Problem != "" || after < 3*time.Second {
+				t.Errorf("%s: it did %q, and is told %q after %s", name, on.Did(), got.Problem, after)
 			}
 		})
 	}

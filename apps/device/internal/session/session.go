@@ -112,7 +112,7 @@ type Session struct {
 	taken  int               // how often that was taken back
 	last   int64             // the last event that was heard, by its number
 	aloft  map[string]*words // what was said and has not reached anyone yet, by its key
-	halves map[string]bool   // the first words, by their key, of what they still say
+	halves map[string]*words // the first words, by their key, of what they still say
 	many   int               // how much was said so far
 	lines  []line            // what they said, the last linesMost, for any of it to be taken back
 	jobs   map[string]*job   // by the run each is of, until that is over
@@ -135,7 +135,7 @@ type Session struct {
 func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, mind Mind) *Session {
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
-		aloft: map[string]*words{}, halves: map[string]bool{}, jobs: map[string]*job{}, order: newOrder(),
+		aloft: map[string]*words{}, halves: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(),
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
@@ -195,6 +195,7 @@ type words struct {
 	failed string
 
 	on     *words   // the first words of the same, which are out already
+	more   bool     // of first words: that the rest came
 	number int      // of the time they were said in
 	nth    int      // which of all that was said
 	lost   bool     // it reached nobody
@@ -349,9 +350,6 @@ type Talk struct {
 func (s *Session) Begin(first string, with ...With) (*Talk, func(context.Context) error) {
 	w := (&words{key: agents.NewKey(), text: first, theirs: first, said: time.Now(), first: true, here: understand.Here(first), echo: s.echoes(first)}).along(with)
 	s.lifts(w, nil)
-	s.mu.Lock()
-	s.halves[w.key] = true
-	s.mu.Unlock()
 	return &Talk{s, w}, func(ctx context.Context) error { return s.goesOut(ctx, w) }
 }
 
@@ -360,8 +358,18 @@ func (s *Session) Begin(first string, with ...With) (*Talk, func(context.Context
 func (t *Talk) End(ctx context.Context, rest, whole string, with ...With) error {
 	w := (&words{key: agents.NewKey(), text: rest, theirs: whole, said: time.Now(), here: understand.Here(rest), on: t.first, echo: t.s.echoes(whole)}).along(with)
 	t.s.lifts(w, nil)
+	t.s.mu.Lock()
+	t.first.more = true
+	t.s.mu.Unlock()
 	t.Over()
 	return t.s.goesOut(ctx, w)
+}
+
+// GoesOn is that they still talk: whoever works on the first words looks again only once that is over.
+func (t *Talk) GoesOn() {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.s.halves[t.first.key] = t.first
 }
 
 // Over is that they are done, and nothing more goes out than the first words, or that the rest is on

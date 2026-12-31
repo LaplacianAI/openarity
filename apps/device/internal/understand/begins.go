@@ -68,7 +68,7 @@ const (
 )
 
 // weighty are words of what may not be turned round, or is not to be at all. Those wait for the end.
-var weighty = regexp.MustCompile(`(?i)\b(?:do not|don['’]?t|never|not|without|instead|send|tell|say|text|message|post|publish|share|forward|submit|sign|delete|remove|erase|clear|cancel|close|quit|pay|buy|order|book|transfer|donate|subscribe|move|rename|replace)\b`)
+var weighty = regexp.MustCompile(`(?i)\b(?:do not|don['’]?t|can['’]?t|won['’]?t|never|not|no|without|unless|instead|only|just|e?mail|ping|reply|approve|accept|merge|trash|wipe|drop|revoke|draft|send|tell|say|text|message|post|publish|share|forward|submit|sign|delete|remove|erase|clear|cancel|close|quit|pay|buy|order|book|transfer|donate|subscribe|move|rename|replace)\b`)
 
 // GoesOn is whether an agent may begin on these words, as more came after them: enough of them, or some
 // that they paused after. It is told that they go on, and does what is sure: to open, to go somewhere, to
