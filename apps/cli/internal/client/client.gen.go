@@ -1716,6 +1716,7 @@ func (e SandboxTemplateBuildStatus) Valid() bool {
 // Defines values for SchedulePausedReason.
 const (
 	ByPerson       SchedulePausedReason = "by_person"
+	DeviceGone     SchedulePausedReason = "device_gone"
 	Failing        SchedulePausedReason = "failing"
 	MakerCannotRun SchedulePausedReason = "maker_cannot_run"
 	MakerGone      SchedulePausedReason = "maker_gone"
@@ -1726,6 +1727,8 @@ const (
 func (e SchedulePausedReason) Valid() bool {
 	switch e {
 	case ByPerson:
+		return true
+	case DeviceGone:
 		return true
 	case Failing:
 		return true
@@ -1779,6 +1782,7 @@ const (
 	ScheduleFireOutcomeSkippedBusy   ScheduleFireOutcome = "skipped_busy"
 	ScheduleFireOutcomeSkippedCap    ScheduleFireOutcome = "skipped_cap"
 	ScheduleFireOutcomeSkippedMaker  ScheduleFireOutcome = "skipped_maker"
+	ScheduleFireOutcomeSkippedPerson ScheduleFireOutcome = "skipped_person"
 	ScheduleFireOutcomeSkippedTarget ScheduleFireOutcome = "skipped_target"
 	ScheduleFireOutcomeStarted       ScheduleFireOutcome = "started"
 )
@@ -1805,6 +1809,8 @@ func (e ScheduleFireOutcome) Valid() bool {
 	case ScheduleFireOutcomeSkippedCap:
 		return true
 	case ScheduleFireOutcomeSkippedMaker:
+		return true
+	case ScheduleFireOutcomeSkippedPerson:
 		return true
 	case ScheduleFireOutcomeSkippedTarget:
 		return true
@@ -1867,6 +1873,7 @@ func (e SchedulePlaceReason) Valid() bool {
 const (
 	ScheduleTargetKindChannel ScheduleTargetKind = "channel"
 	ScheduleTargetKindChat    ScheduleTargetKind = "chat"
+	ScheduleTargetKindDevice  ScheduleTargetKind = "device"
 	ScheduleTargetKindDirect  ScheduleTargetKind = "direct"
 	ScheduleTargetKindOwn     ScheduleTargetKind = "own"
 )
@@ -1877,6 +1884,8 @@ func (e ScheduleTargetKind) Valid() bool {
 	case ScheduleTargetKindChannel:
 		return true
 	case ScheduleTargetKindChat:
+		return true
+	case ScheduleTargetKindDevice:
 		return true
 	case ScheduleTargetKindDirect:
 		return true
@@ -2891,6 +2900,30 @@ type AuthConfig struct {
 // AuthConfigEnvironment What this deployment considers itself. A client uses it to decide
 // whether a shared token is even worth trying.
 type AuthConfigEnvironment string
+
+// BeginScheduleRequest With `computer` it begins, and with `skip` it is left out this once. One of the two is needed.
+type BeginScheduleRequest struct {
+	// Computer The computer something is said on, which the agent may work for it. Left out, it may not.
+	Computer *AllowedComputer `json:"computer,omitempty" yaml:"computer,omitempty"`
+
+	// For The time it is for, `next_at` as it was listed
+	For time.Time `json:"for" yaml:"for"`
+
+	// Skip Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
+	Skip *bool `json:"skip,omitempty" yaml:"skip,omitempty"`
+}
+
+// BegunSchedule defines model for BegunSchedule.
+type BegunSchedule struct {
+	// Outcome `started`, `late` or `catch_up` with a run; without one `missed`,
+	// `skipped_busy`, `skipped_cap` (the team's limit for an hour),
+	// `skipped_maker`, `skipped_target` or `skipped_person`, as a schedule's
+	// fires have them.
+	Outcome string `json:"outcome" yaml:"outcome"`
+
+	// RunID The run; absent where none began
+	RunID *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
+}
 
 // Blueprint What a team should hold. Items refer to each other, and to the team's
 // own, by name. At most 50 of each kind.
@@ -3945,6 +3978,23 @@ type DevicePass struct {
 
 // DevicePlatform defines model for DevicePlatform.
 type DevicePlatform string
+
+// DeviceSchedule defines model for DeviceSchedule.
+type DeviceSchedule struct {
+	// Agent The agent that does it, by name; empty where it was deleted
+	Agent  string             `json:"agent" yaml:"agent"`
+	ID     openapi_types.UUID `json:"id" yaml:"id"`
+	Name   string             `json:"name" yaml:"name"`
+	NextAt time.Time          `json:"next_at" yaml:"next_at"`
+}
+
+// DeviceSchedulePage defines model for DeviceSchedulePage.
+type DeviceSchedulePage struct {
+	Items []DeviceSchedule `json:"items" yaml:"items"`
+
+	// NextCursor Never set; they are few
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
 
 // DeviceTeam defines model for DeviceTeam.
 type DeviceTeam struct {
@@ -6003,7 +6053,8 @@ type Schedule struct {
 	// could not be tried, in a row; `maker_cannot_run` is its maker no
 	// longer allowed to start runs, or, for one posting where a group
 	// reads it, to write to channels; `no_agent` is no agent to run,
-	// until one is chosen.
+	// until one is chosen; `device_gone` is the device it is done on signed
+	// out.
 	PausedReason *SchedulePausedReason `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
 
 	// SessionID The conversation its runs run in: the chat it answers in, so a
@@ -6041,7 +6092,8 @@ type Schedule struct {
 // could not be tried, in a row; `maker_cannot_run` is its maker no
 // longer allowed to start runs, or, for one posting where a group
 // reads it, to write to channels; `no_agent` is no agent to run,
-// until one is chosen.
+// until one is chosen; `device_gone` is the device it is done on signed
+// out.
 type SchedulePausedReason string
 
 // ScheduleStatus `proposed` waits for its maker to confirm what an agent proposed;
@@ -6058,7 +6110,8 @@ type ScheduleFire struct {
 	// `skipped_busy` found its last run still working; `skipped_cap`
 	// was over the team's hourly limit; `skipped_maker` found its maker
 	// could no longer start runs, or post where it answers; `skipped_target` found its agent
-	// deleted.
+	// deleted; `skipped_person` was not wanted that time, which its maker
+	// said on the device it runs on.
 	Outcome      ScheduleFireOutcome `json:"outcome" yaml:"outcome"`
 	RunID        *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
 	ScheduledFor time.Time           `json:"scheduled_for" yaml:"scheduled_for"`
@@ -6070,7 +6123,8 @@ type ScheduleFire struct {
 // `skipped_busy` found its last run still working; `skipped_cap`
 // was over the team's hourly limit; `skipped_maker` found its maker
 // could no longer start runs, or post where it answers; `skipped_target` found its agent
-// deleted.
+// deleted; `skipped_person` was not wanted that time, which its maker
+// said on the device it runs on.
 type ScheduleFireOutcome string
 
 // ScheduleFirePage defines model for ScheduleFirePage.
@@ -6187,7 +6241,8 @@ type ScheduleTarget struct {
 	// dashboard, whose answers reach its maker as news; `chat` a chat its
 	// maker talked in; `channel` a channel's or a group's top level, a
 	// new post each time; `direct` its maker's direct messages with the
-	// bot.
+	// bot; `device` a device of its maker's, which it is done on, and
+	// their chat there. An agent makes one of these from that device.
 	Kind ScheduleTargetKind `json:"kind" yaml:"kind"`
 
 	// Label How the place was shown when it was picked, with its channel's name; absent for `own`.
@@ -6200,7 +6255,8 @@ type ScheduleTarget struct {
 // dashboard, whose answers reach its maker as news; `chat` a chat its
 // maker talked in; `channel` a channel's or a group's top level, a
 // new post each time; `direct` its maker's direct messages with the
-// bot.
+// bot; `device` a device of its maker's, which it is done on, and
+// their chat there. An agent makes one of these from that device.
 type ScheduleTargetKind string
 
 // ScheduleTargetPick A place as `listScheduleTargets` lists it, in its `target`, sent back
@@ -8011,6 +8067,9 @@ type AnswerLookOnDeviceJSONRequestBody = LookAnswerRequest
 // SayOnDeviceJSONRequestBody defines body for SayOnDevice for application/json ContentType.
 type SayOnDeviceJSONRequestBody = SayOnDeviceRequest
 
+// BeginScheduleOnDeviceJSONRequestBody defines body for BeginScheduleOnDevice for application/json ContentType.
+type BeginScheduleOnDeviceJSONRequestBody = BeginScheduleRequest
+
 // StopRunOnDeviceJSONRequestBody defines body for StopRunOnDevice for application/json ContentType.
 type StopRunOnDeviceJSONRequestBody = StopOnDeviceRequest
 
@@ -8699,6 +8758,59 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
 	SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListDeviceSchedules List what this device is to begin, and when
+	//
+	// The active schedules that are done on this device, the next first. The
+	// device keeps the time, as it may be asleep or without a network when that
+	// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+	// the list again after that, after each run on it, and every five minutes:
+	// nothing tells it of a change. It need not work out any time itself.
+	//
+	// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+	ListDeviceSchedules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginScheduleOnDeviceWithBody Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDeviceWithBody(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginScheduleOnDevice Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDevice(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StopRunOnDeviceWithBody Stop a run in the device's person's chat
 	//
@@ -12425,6 +12537,89 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // Corresponds with POST /device/say (the `SayOnDevice` operationId).
 func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSayOnDeviceRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListDeviceSchedules List what this device is to begin, and when
+//
+// The active schedules that are done on this device, the next first. The
+// device keeps the time, as it may be asleep or without a network when that
+// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+// the list again after that, after each run on it, and every five minutes:
+// nothing tells it of a change. It need not work out any time itself.
+//
+// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+func (c *Client) ListDeviceSchedules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListDeviceSchedulesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginScheduleOnDeviceWithBody Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *Client) BeginScheduleOnDeviceWithBody(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginScheduleOnDeviceRequestWithBody(c.Server, schedule, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginScheduleOnDevice Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *Client) BeginScheduleOnDevice(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginScheduleOnDeviceRequest(c.Server, schedule, body)
 	if err != nil {
 		return nil, err
 	}
@@ -17912,6 +18107,80 @@ func NewSayOnDeviceRequestWithBody(server string, params *SayOnDeviceParams, con
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListDeviceSchedulesRequest constructs an http.Request for the ListDeviceSchedules method
+func NewListDeviceSchedulesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/schedules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewBeginScheduleOnDeviceRequest calls the generic BeginScheduleOnDevice builder with application/json body
+func NewBeginScheduleOnDeviceRequest(server string, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginScheduleOnDeviceRequestWithBody(server, schedule, "application/json", bodyReader)
+}
+
+// NewBeginScheduleOnDeviceRequestWithBody constructs an http.Request for the BeginScheduleOnDevice method, with any body, and a specified content type
+func NewBeginScheduleOnDeviceRequestWithBody(server string, schedule openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "schedule", schedule, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/schedules/%s/due", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
@@ -26546,6 +26815,61 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
 	SayOnDeviceWithResponse(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
 
+	// ListDeviceSchedulesWithResponse List what this device is to begin, and when
+	//
+	// The active schedules that are done on this device, the next first. The
+	// device keeps the time, as it may be asleep or without a network when that
+	// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+	// the list again after that, after each run on it, and every five minutes:
+	// nothing tells it of a change. It need not work out any time itself.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+	ListDeviceSchedulesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDeviceSchedulesResponse, error)
+
+	// BeginScheduleOnDeviceWithBodyWithResponse Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDeviceWithBodyWithResponse(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error)
+
+	// BeginScheduleOnDeviceWithResponse Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDeviceWithResponse(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error)
+
 	// StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
@@ -30327,6 +30651,116 @@ func (r SayOnDeviceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SayOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListDeviceSchedulesResponse401Headers the declared response headers of an HTTP 401 response for ListDeviceSchedules
+type ListDeviceSchedulesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListDeviceSchedulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DeviceSchedulePage
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListDeviceSchedulesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListDeviceSchedulesResponse) GetJSON200() *DeviceSchedulePage {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListDeviceSchedulesResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r ListDeviceSchedulesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListDeviceSchedulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListDeviceSchedulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListDeviceSchedulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// BeginScheduleOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for BeginScheduleOnDevice
+type BeginScheduleOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type BeginScheduleOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BegunSchedule
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *BeginScheduleOnDeviceResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginScheduleOnDeviceResponse) GetJSON200() *BegunSchedule {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r BeginScheduleOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginScheduleOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginScheduleOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginScheduleOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginScheduleOnDeviceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -37868,6 +38302,79 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, param
 	return ParseSayOnDeviceResponse(rsp)
 }
 
+// ListDeviceSchedulesWithResponse List what this device is to begin, and when
+//
+// The active schedules that are done on this device, the next first. The
+// device keeps the time, as it may be asleep or without a network when that
+// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+// the list again after that, after each run on it, and every five minutes:
+// nothing tells it of a change. It need not work out any time itself.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+func (c *ClientWithResponses) ListDeviceSchedulesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDeviceSchedulesResponse, error) {
+	rsp, err := c.ListDeviceSchedules(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListDeviceSchedulesResponse(rsp)
+}
+
+// BeginScheduleOnDeviceWithBodyWithResponse Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *ClientWithResponses) BeginScheduleOnDeviceWithBodyWithResponse(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error) {
+	rsp, err := c.BeginScheduleOnDeviceWithBody(ctx, schedule, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginScheduleOnDeviceResponse(rsp)
+}
+
+// BeginScheduleOnDeviceWithResponse Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *ClientWithResponses) BeginScheduleOnDeviceWithResponse(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error) {
+	rsp, err := c.BeginScheduleOnDevice(ctx, schedule, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginScheduleOnDeviceResponse(rsp)
+}
+
 // StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
@@ -42734,6 +43241,104 @@ func ParseSayOnDeviceResponse(rsp *http.Response) (*SayOnDeviceResponse, error) 
 	switch {
 	case rsp.StatusCode == 401:
 		var headers SayOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListDeviceSchedulesResponse parses an HTTP response from a ListDeviceSchedulesWithResponse call
+func ParseListDeviceSchedulesResponse(rsp *http.Response) (*ListDeviceSchedulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListDeviceSchedulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DeviceSchedulePage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListDeviceSchedulesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseBeginScheduleOnDeviceResponse parses an HTTP response from a BeginScheduleOnDeviceWithResponse call
+func ParseBeginScheduleOnDeviceResponse(rsp *http.Response) (*BeginScheduleOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginScheduleOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BegunSchedule
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers BeginScheduleOnDeviceResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

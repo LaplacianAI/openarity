@@ -130,6 +130,9 @@ func whereSays(target, label string) string {
 	if target == TargetOwn || target == "" {
 		return "in a conversation of its own on the dashboard"
 	}
+	if target == TargetDevice {
+		return "in this person's chat on their computer " + strconv.Quote(label) + ", where it is done"
+	}
 	return "in " + strconv.Quote(label)
 }
 

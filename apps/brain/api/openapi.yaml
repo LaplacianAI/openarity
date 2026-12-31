@@ -581,6 +581,93 @@ paths:
               schema:
                 type: string
 
+  /device/schedules:
+    get:
+      operationId: listDeviceSchedules
+      tags: [devices]
+      summary: List what this device is to begin, and when
+      description: |
+        The active schedules that are done on this device, the next first. The
+        device keeps the time, as it may be asleep or without a network when that
+        comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+        the list again after that, after each run on it, and every five minutes:
+        nothing tells it of a change. It need not work out any time itself.
+      security:
+        - deviceKey: []
+      responses:
+        "200":
+          description: All of them, on one page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceSchedulePage"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+
+  /device/schedules/{schedule}/due:
+    parameters:
+      - name: schedule
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: beginScheduleOnDevice
+      tags: [devices]
+      summary: Say that it is time, and begin a schedule's run here
+      description: |
+        Begins the run, which works this device and answers in its person's
+        chat, where the stream brings it. The app says it once its person lets
+        it begin: when they are in the middle of something it asks them first.
+
+        Each time counts once: the same `for` said again is answered with what
+        it led to, its run or none. Of several times that passed the newest runs, and the others
+        are missed. It may be said up to a day late, as after a sleep; then the
+        time is recorded as missed. Without `run_id` nothing began, and `outcome`
+        says why.
+
+        A 409 is that it is not due then, or not yet by the clock here: read the
+        list again, and if it says the same wait a minute. A 503 is that its
+        agent is at work just now: say it again in a minute.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BeginScheduleRequest"
+      responses:
+        "200":
+          description: What came of it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BegunSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such schedule on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It is not due at that time
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Its agent is at work; say it again after `Retry-After` seconds
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /device/stop:
     post:
       operationId: stopRunOnDevice
@@ -8478,6 +8565,66 @@ components:
             makes it smaller. It comes with `screen`, goes to the team's model, and
             is deleted with it.
 
+    DeviceSchedule:
+      type: object
+      required: [id, name, agent, next_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        agent:
+          type: string
+          description: The agent that does it, by name; empty where it was deleted
+        next_at:
+          type: string
+          format: date-time
+
+    DeviceSchedulePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceSchedule"
+        next_cursor:
+          type: string
+          description: Never set; they are few
+
+    BeginScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [for]
+      description: With `computer` it begins, and with `skip` it is left out this once. One of the two is needed.
+      properties:
+        for:
+          type: string
+          format: date-time
+          description: The time it is for, `next_at` as it was listed
+        computer:
+          $ref: "#/components/schemas/AllowedComputer"
+        skip:
+          type: boolean
+          description: Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
+
+    BegunSchedule:
+      type: object
+      required: [outcome]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          description: The run; absent where none began
+        outcome:
+          type: string
+          description: |
+            `started`, `late` or `catch_up` with a run; without one `missed`,
+            `skipped_busy`, `skipped_cap` (the team's limit for an hour),
+            `skipped_maker`, `skipped_target` or `skipped_person`, as a schedule's
+            fires have them.
+
     LookAnswerRequest:
       type: object
       additionalProperties: false
@@ -12617,13 +12764,14 @@ components:
       properties:
         kind:
           type: string
-          enum: [own, chat, channel, direct]
+          enum: [own, chat, channel, direct, device]
           description: |
             Where it answers. `own` is a conversation of its own on the
             dashboard, whose answers reach its maker as news; `chat` a chat its
             maker talked in; `channel` a channel's or a group's top level, a
             new post each time; `direct` its maker's direct messages with the
-            bot.
+            bot; `device` a device of its maker's, which it is done on, and
+            their chat there. An agent makes one of these from that device.
         label:
           type: string
           maxLength: 200
@@ -12782,13 +12930,14 @@ components:
             `done` is a one-shot that has run or was missed.
         paused_reason:
           type: string
-          enum: [by_person, failing, maker_cannot_run, maker_gone, no_agent]
+          enum: [by_person, failing, maker_cannot_run, maker_gone, no_agent, device_gone]
           description: |
             Why it is paused. `failing` is five failed runs, or fires that
             could not be tried, in a row; `maker_cannot_run` is its maker no
             longer allowed to start runs, or, for one posting where a group
             reads it, to write to channels; `no_agent` is no agent to run,
-            until one is chosen.
+            until one is chosen; `device_gone` is the device it is done on signed
+            out.
         maker_cannot_resume:
           type: boolean
           description: |
@@ -13126,7 +13275,7 @@ components:
           format: date-time
         outcome:
           type: string
-          enum: [started, late, catch_up, missed, skipped_busy, skipped_cap, skipped_maker, skipped_target, silent, answered, failed, cancelled]
+          enum: [started, late, catch_up, missed, skipped_busy, skipped_cap, skipped_maker, skipped_target, skipped_person, silent, answered, failed, cancelled]
           description: |
             `started`, `late` and `catch_up` are runs still going; `answered`,
             `silent` (nothing to say), `failed` and `cancelled` how one ended.
@@ -13134,7 +13283,8 @@ components:
             `skipped_busy` found its last run still working; `skipped_cap`
             was over the team's hourly limit; `skipped_maker` found its maker
             could no longer start runs, or post where it answers; `skipped_target` found its agent
-            deleted.
+            deleted; `skipped_person` was not wanted that time, which its maker
+            said on the device it runs on.
         run_id:
           type: string
           format: uuid

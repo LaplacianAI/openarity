@@ -8,18 +8,24 @@ import "github.com/LaplacianAI/openarity/apps/brain/internal/store"
 
 // actionsSchema is what both tools take. self is whether an agent is talking,
 // which runs what it makes unless it names another; the built-in orchestrator
-// is none.
-func actionsSchema(self bool) string {
+// is none. device is whether what it makes may be done at the person's computer.
+func actionsSchema(self, device bool) string {
 	agent := "The agent that runs it, by name: needed to create one, as you cannot run it yourself."
 	if self {
 		agent = "The agent that runs it, by name: you unless you name one you may hand work to."
+	}
+	places, where := `"here", "me"`, ""
+	if device {
+		places += `, "device"`
+		where = " Or device, the computer you work for them now: the run works it at that time as you do now, and answers in this chat. " +
+			"Take it for what is to be done in an app or a page there, and not for a reminder."
 	}
 	return `"action": {"type": "string", "enum": ["create", "list", "update", "pause", "resume", "delete", "run_now", "confirm"]},
     "ref": {"type": "string", "description": "Which one, by its name or id, for every action but create and list; for confirm, the yes code the person sent works too."},
     "name": {"type": "string", "description": "A short name, unique among the person's own."},
     "objective": {"type": "string", "description": "What the run is to do, in the person's words: it is the run's whole instruction."},
     "agent": {"type": "string", "description": "` + agent + `"},
-    "target": {"type": "string", "enum": ["here", "me"], "description": "Where it answers: here (the default), this conversation, where a group needs the person's channel:write; or me, the person's direct messages with the bot."}`
+    "target": {"type": "string", "enum": [` + places + `], "description": "Where it answers: here (the default), this conversation, where a group needs the person's channel:write; or me, the person's direct messages with the bot.` + where + `"}`
 }
 
 // answerRules stops the model searching for a tool that sends: a run's
@@ -40,11 +46,11 @@ const scheduleToolDescription = "Make, list and change the person's schedules: r
 	"A time is at (RFC 3339, or YYYY-MM-DD HH:MM in its zone), every (such as 30m, 1h, 1d or 1w) or cron (five fields, or @daily); " +
 	"timezone is an IANA zone, the team's unless the person says; say the zone when you tell them. A run a schedule starts cannot make another."
 
-func scheduleSchema(self bool) string {
+func scheduleSchema(self, device bool) string {
 	return `{
   "type": "object",
   "properties": {
-    ` + actionsSchema(self) + `,
+    ` + actionsSchema(self, device) + `,
     "at": {"type": "string", "description": "Once, at this time."},
     "every": {"type": "string", "description": "Repeatedly, this often."},
     "cron": {"type": "string", "description": "On this cron rule."},
@@ -65,7 +71,7 @@ func watchSchema(self bool) string {
 	return `{
   "type": "object",
   "properties": {
-    ` + actionsSchema(self) + `,
+    ` + actionsSchema(self, false) + `,
     "source": {"type": "string", "enum": ["web_page", "feed", "webhook"]},
     "url": {"type": "string", "description": "The page or feed, for web_page and feed."},
     "selector": {"type": "string", "description": "A CSS selector, for a web_page: only what it matches is compared. Empty clears it."},

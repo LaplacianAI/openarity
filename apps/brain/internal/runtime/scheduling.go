@@ -36,6 +36,8 @@ type SchedulingRun struct {
 	Team, User, Run, Session uuid.UUID
 	// Self is the agent talking, nil for the built-in orchestrator.
 	Self *uuid.UUID
+	// Device is the person's computer that the run may work, nil for none.
+	Device *uuid.UUID
 	// Agent finds an agent the run may hand work to, by name.
 	Agent func(ctx context.Context, name string) (uuid.UUID, error)
 	// ReadOutside is whether the run has called a tool other than these
@@ -76,7 +78,7 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 	}
 	read := &atomic.Bool{}
 	r := SchedulingRun{
-		Team: run.TeamID, User: *run.UserID, Run: run.ID, Session: run.SessionID,
+		Team: run.TeamID, User: *run.UserID, Run: run.ID, Session: run.SessionID, Device: run.DeviceID,
 		Agent:       func(ctx context.Context, name string) (uuid.UUID, error) { return b.schedulable(ctx, a, run, name) },
 		ReadOutside: read.Load,
 		NoteRead:    func() { read.Store(true) },

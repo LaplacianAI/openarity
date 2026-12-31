@@ -58,6 +58,8 @@ func PausedSays(reason, failing string) string {
 		return "its maker left the team"
 	case client.NoAgent:
 		return "it has no agent to run it"
+	case client.DeviceGone:
+		return "the device it runs on was signed out"
 	}
 	return cli.Safe(reason)
 }

@@ -144,20 +144,24 @@ WHERE EXISTS (SELECT 1 FROM came_of(work.id) AS came(id)
               JOIN message_asks a ON a.consumed_by = t.id
               JOIN messages m ON m.id = a.message_id AND m.device_id = work.device)
    OR EXISTS (SELECT 1 FROM message_asks a JOIN messages m ON m.id = a.message_id AND m.device_id = work.device
-              WHERE a.transcript = work.transcript AND a.consumed_by IS NULL);
+              WHERE a.transcript = work.transcript AND a.consumed_by IS NULL)
+   -- One that a schedule began there took no words.
+   OR EXISTS (SELECT 1 FROM came_of(work.id) AS came(id) JOIN runs t ON t.root_run_id = came.id AND t.device_id = work.device);
 
 -- Whether a run carries on work of one that took words said on a device that
--- was signed out since: what was begun there hands nothing on. Asked before
+-- was signed out since, or that began there without any: what was begun there
+-- hands nothing on. Asked before
 -- every hand-over, of any channel, so each device is looked up by its id.
 -- name: FromSignedOutDevice :one
 SELECT EXISTS (
     SELECT 1 FROM runs f
     CROSS JOIN LATERAL came_of(f.root_run_id) AS came(id)
     JOIN runs t ON t.root_run_id = came.id
-    JOIN message_asks a ON a.consumed_by = t.id
-    JOIN messages m ON m.id = a.message_id
+    LEFT JOIN message_asks a ON a.consumed_by = t.id
+    LEFT JOIN messages m ON m.id = a.message_id
     WHERE f.id = sqlc.arg('run_id')::uuid
-      AND (SELECT d.signed_out_at IS NOT NULL FROM devices d WHERE d.id = m.device_id)
+      AND ((SELECT d.signed_out_at IS NOT NULL FROM devices d WHERE d.id = m.device_id)
+        OR (SELECT d.signed_out_at IS NOT NULL FROM devices d WHERE d.id = t.device_id))
 )::bool AS signed_out;
 
 -- The chat a person has on an app channel: one, on all their devices. No
@@ -316,3 +320,22 @@ SELECT sqlc.embed(b), a.name AS agent_name
 FROM bots b JOIN agents a ON a.id = b.agent_id AND a.team_id = b.team_id
 WHERE b.channel_id = ANY (sqlc.arg('channel_ids')::uuid[])
 ORDER BY b.channel_id, b.trigger_word NULLS FIRST, b.id;
+
+-- A device that is linked, by whose it is: what a schedule on it is made with.
+-- name: GetLinkedDevice :one
+SELECT d.id, d.name, d.channel_id, c.name AS channel_name FROM devices d
+JOIN channels c ON c.id = d.channel_id
+WHERE d.id = sqlc.arg('id')::uuid AND d.team_id = sqlc.arg('team_id')::uuid AND d.user_id = sqlc.arg('user_id')::uuid
+  AND d.key_hash IS NOT NULL;
+
+-- A linked device, held so that no sign-out comes before this commits: FOR SHARE,
+-- as a sign-out takes FOR NO KEY UPDATE, which KEY SHARE lets by. It is taken
+-- before a schedule that is active, as a sign-out takes the two in that order
+-- (devices_pause_schedules).
+-- name: HoldLinkedDevice :one
+SELECT id FROM devices WHERE id = sqlc.arg('id')::uuid AND key_hash IS NOT NULL FOR SHARE;
+
+-- As that, with no lock, for one that holds the schedule already: a sign-out
+-- that is still to commit pauses it after.
+-- name: DeviceIsLinked :one
+SELECT EXISTS (SELECT 1 FROM devices WHERE id = sqlc.arg('id')::uuid AND key_hash IS NOT NULL)::bool AS linked;

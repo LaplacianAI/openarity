@@ -22,6 +22,8 @@ type placed struct {
 	user          *uuid.UUID
 	// bot is the one it answers through, found to be there; nil when none was.
 	bot *uuid.UUID
+	// device is the one it runs on, for TargetDevice.
+	device *uuid.UUID
 }
 
 // place checks a picked target again, as the caller may pick it now for agent
@@ -52,8 +54,10 @@ func (s *Service) placeFor(ctx context.Context, who Who, t Target, sp *speaker) 
 		return s.placeListed(ctx, who, t, sp)
 	case TargetDirect:
 		return s.placeDirect(ctx, who, t, sp)
+	case TargetDevice:
+		return s.placeDevice(ctx, who, t, sp)
 	}
-	return nil, refuse(Invalid, "a target is own, chat, channel or direct")
+	return nil, refuse(Invalid, "a target is own, chat, channel, direct or device")
 }
 
 // placeChat is a chat the caller talked in lately. A group's chat is its top

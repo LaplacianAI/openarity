@@ -318,7 +318,7 @@ func TestARuleIsOneOfItsKinds(t *testing.T) {
 	want(t, w.serve(t, w.maker, "POST", "/schedules", map[string]any{
 		"name": "x", "objective": "y", "agent_id": quill, "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
 		"target": map[string]any{"kind": "elsewhere"},
-	}), http.StatusBadRequest, "own, chat, channel or direct")
+	}), http.StatusBadRequest, "own, chat, channel, direct or device")
 	want(t, w.serve(t, w.maker, "POST", "/schedules", map[string]any{
 		"name": "x", "objective": "y", "agent_id": quill, "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
 		"target": map[string]any{"kind": "chat", "session_id": uuid.New()},
