@@ -483,7 +483,9 @@ func (d *decider) refusal(n *named) string {
 // one rule, for deciding and for whether a platform's word would change it.
 func refusal(ho Handover, c db.HandoverContextRow, n *named, said BotPresence) string {
 	switch {
-	case c.AgentID != nil && n.agent.ID == *c.AgentID:
+	case c.AgentID == nil:
+		return n.agent.Name + " could not hand it back, as you are no agent of this team: delegate to it instead"
+	case n.agent.ID == *c.AgentID:
 		return "you are " + n.agent.Name + ": an agent does not hand work to itself"
 	case !c.TopLevel:
 		return "only the agent answering the chat hands work over; delegate to it instead"

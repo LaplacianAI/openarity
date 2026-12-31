@@ -86,11 +86,17 @@ func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	if err != nil || len(two.People) != 2 || two.PeopleTotal != 7 {
 		t.Errorf("at most 2 = %+v, %v; want 2 of 7", two, err)
 	}
-	// The built-in orchestrator's run has no agent, and asks for none.
+	// The built-in orchestrator's run has no agent, and is told of none.
 	w.exec(t, `UPDATE runs SET agent_id = NULL WHERE id = $1`, w.run)
-	alone, err := w.decider.Takers(t.Context(), w.run, 0, 15)
-	if err != nil || len(alone.Agents) != 0 || alone.Total != 0 || !slices.Equal(who(alone), who(got)) {
-		t.Errorf("with no agent asked for = %+v, %v; want the same people and no agent", alone, err)
+	alone := w.takers(t, w.run, 10)
+	if len(alone.Agents) != 0 || alone.Total != 0 || !slices.Equal(who(alone), who(got)) {
+		t.Errorf("the orchestrator is told of %+v; want the same people and no agent", alone)
+	}
+	if ids, err := w.decider.TakerIDs(t.Context(), w.run); err != nil || len(ids) != 0 {
+		t.Errorf("graph finds %v, %v that can take the orchestrator's work, want none", ids, err)
+	}
+	if h := w.post(t, w.run, 9, "@Raj ok?", "Raj"); !notified(h.Outcomes[0]) {
+		t.Errorf("Raj, called on by the orchestrator = %+v, want notified", h.Outcomes)
 	}
 	if raj, why, err := w.decider.WhoIs(t.Context(), w.run, "Raj"); err != nil || why != "" || raj.ID == uuid.Nil {
 		t.Errorf("Raj, to the orchestrator = %+v, %q, %v", raj, why, err)
