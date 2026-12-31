@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	askeys "github.com/LaplacianAI/openarity/apps/device/internal/steps"
 )
 
 // drawn is a drawing app in front of a person, and a worker whose agent was shown it. Its picture
@@ -811,6 +812,133 @@ func TestItsOwnClickDoesNotStopIt(t *testing.T) {
 	}
 }
 
+// Each tool has its own choices at the same place, and the agent knows them from before: it goes on there without
+// a look in between, however it chose the tool. What it never saw, or what came up by itself, it looks at first.
+func TestAPlaceThatItKnowsDoesNotStopIt(t *testing.T) {
+	t.Parallel()
+	const tool, other, thick = `click 22,53 "the brush"`, `click 22,75 "the shapes"`, `click 200,300 "the thick one"`
+	for name, c := range map[string]struct {
+		before []string // each with a look after it
+		itself string   // when the choices change with no step: before the steps, or between them
+		window uint64   // of what is in front from then on, 0 for the same
+		do     []string
+		next   act.Next
+		did    int
+	}{
+		"it saw them":                {[]string{tool, other}, "", 0, []string{tool, thick}, act.More, 4},
+		"chosen by a key":            {[]string{tool, other}, "", 0, []string{`key "b" "take the brush"`, thick}, act.More, 4},
+		"dragged there":              {[]string{tool, other}, "", 0, []string{tool, `drag 150,300 250,300 "the slider"`}, act.More, 4},
+		"half of it is new":          {[]string{tool, other}, "", 0, []string{tool, `drag 150,300 200,452 "off it"`}, act.Failed, 3},
+		"it never did":               {nil, "", 0, []string{tool, thick}, act.Failed, 1},
+		"it saw those of another":    {[]string{other}, "", 0, []string{tool, thick}, act.Failed, 2},
+		"they came up by themselves": {[]string{tool, other}, "before", 0, []string{thick}, act.Failed, 2},
+		"after a step for something": {[]string{tool, other}, "after", 0, []string{`click 700,500 "nothing"`, thick}, act.Failed, 3},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			brush, shapes := color.RGBA{0x10, 0x10, 0x80, 0xFF}, color.RGBA{0x80, 0x10, 0x10, 0xFF}
+			steps, has := 0, color.Color(color.White)
+			d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+			look, mouse, late := d.Look, d.Mouse, time.Time{}
+			d.Look = func() act.Picture {
+				p := look()
+				if !late.IsZero() && time.Now().After(late) {
+					has = brush
+				}
+				draw.Draw(p.Image, image.Rect(100, 200, 300, 400), image.NewUniform(has), image.Point{}, draw.Src)
+				if has == brush && steps > 2 { // which it did not have before
+					draw.Draw(p.Image, image.Rect(150, 420, 250, 480), image.White, image.Point{}, draw.Src)
+				}
+				return p
+			}
+			d.Mouse = func(m act.Mouse) {
+				mouse(m)
+				switch steps++; {
+				case m.Y < 70:
+					has = brush
+				case m.Y < 90:
+					has = shapes
+				}
+				if c.itself == "after" && steps > 2 {
+					late = time.Now().Add(1200 * time.Millisecond)
+				}
+			}
+			d.Keys = func(askeys.Keys) { steps++; has = brush }
+			see := func() {
+				if _, err := d.w.Look(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			see()
+			for _, step := range c.before {
+				if got := d.does(t, step); got.Next != act.More {
+					t.Fatalf("%s: %q ended with %q", name, step, got.Text)
+				}
+				see()
+			}
+			if c.itself == "before" {
+				has = brush
+			}
+			lines := make(chan string)
+			go func() {
+				defer close(lines)
+				for i, line := range c.do {
+					if i > 0 {
+						time.Sleep(3 * time.Second) // as an agent that thinks between two
+					}
+					select {
+					case lines <- line:
+					case <-t.Context().Done():
+						return
+					}
+				}
+			}()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			got := d.w.Run(ctx, screen.List{}, lines, nil)
+			go func() {
+				for range lines { //nolint:revive // what is left once it stopped
+				}
+			}()
+			if got.Next != c.next || len(d.on.Did()) != c.did {
+				t.Errorf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, d.on.Did())
+			}
+		})
+	}
+}
+
+// The six pictures before the last are known, and no older one. One that looks like another takes no place of its own.
+func TestHowFarBackItKnows(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		since int  // how many other looks came after the one with it
+		same  bool // whether these were all alike
+		next  act.Next
+	}{"the sixth": {5, false, act.More}, "the seventh": {6, false, act.Failed}, "many that are alike": {12, true, act.More}} {
+		synctest.Test(t, func(t *testing.T) {
+			shade := 0
+			d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+			look, mouse := d.Look, d.Mouse
+			d.Look = func() act.Picture {
+				p := look()
+				draw.Draw(p.Image, image.Rect(100, 200, 300, 400), image.NewUniform(color.RGBA{uint8(shade % 2 * 200), uint8(shade / 2 % 2 * 200), uint8(shade / 4 * 100), 0xFF}), image.Point{}, draw.Src)
+				return p
+			}
+			d.Mouse = func(m act.Mouse) { mouse(m); shade = 0 }
+			for i := range c.since + 2 { // the last of them is the one that it has
+				if _, err := d.w.Look(t.Context(), true); err != nil {
+					t.Fatal(err)
+				}
+				if shade = i + 1; c.same {
+					shade = 1
+				}
+			}
+			if got := d.does(t, `click 700,500 "back to the first"`, `click 200,300 "the thick one"`); got.Next != c.next {
+				t.Errorf("%s: it ended %d with %q", name, got.Next, got.Text)
+			}
+		})
+	}
+}
+
 // An agent forgets to say what a line is for. Its ends are looked at in any case, so it is drawn.
 func TestAWayNeedsNoName(t *testing.T) {
 	t.Parallel()
@@ -867,4 +995,98 @@ func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Black that turns blue is a change as any other: an agent that is told of none takes the colour again.
+func TestAChangeOfBlueAloneIsSeen(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+		look, mouse, blue := d.Look, d.Mouse, uint8(0)
+		d.Look = func() act.Picture {
+			p := look()
+			draw.Draw(p.Image, image.Rect(100, 200, 300, 400), image.NewUniform(color.RGBA{0, 0, blue, 0xFF}), image.Point{}, draw.Src)
+			return p
+		}
+		d.Mouse = func(m act.Mouse) { mouse(m); blue = 0xFF }
+		if _, err := d.w.Look(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		equal(t, "it tells", d.does(t, `click 700,500 "blue"`).Done, []string{"Clicked “blue”"})
+	})
+}
+
+// tooled is a drawing whose choices at 200,300 are those of the tool at the top that was clicked last, both of which
+// its agent was shown. turns has the brush's come up by themselves.
+func tooled(t *testing.T, j *judge) (d *drawn, turns func()) {
+	t.Helper()
+	d = drawing(t, j, func(d *drawn) { d.Shapes = nil })
+	brush, shapes := color.RGBA{0x10, 0x10, 0x80, 0xFF}, color.RGBA{0x80, 0x10, 0x10, 0xFF}
+	look, mouse, has := d.Look, d.Mouse, shapes
+	d.Look = func() act.Picture {
+		p := look()
+		draw.Draw(p.Image, image.Rect(100, 200, 300, 400), image.NewUniform(has), image.Point{}, draw.Src)
+		return p
+	}
+	d.Mouse = func(m act.Mouse) {
+		mouse(m)
+		switch {
+		case m.Y < 70:
+			has = brush
+		case m.Y < 90:
+			has = shapes
+		}
+	}
+	for _, step := range []string{`click 22,53 "the brush"`, `click 22,75 "the shapes"`, ""} {
+		if _, err := d.w.Look(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		if step != "" {
+			d.does(t, step)
+		}
+	}
+	return d, func() { has = brush }
+}
+
+// A picture that comes with their next words is the newest, and no step was done since: what another picture showed
+// after a step tells nothing of it.
+func TestANewPictureKnowsOfNoStep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d, turns := tooled(t, &judge{})
+		if got := d.does(t, `click 22,53 "the brush"`, `click 22,75 "the shapes"`, `click 22,53 "the brush"`); got.Next != act.More {
+			t.Fatalf("%q", got.Text)
+		}
+		d.does(t, `click 22,75 "the shapes"`)
+		other := act.New(d.on, d.sam, &judge{}, d.App, "go on")
+		if _, err := other.Look(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		d.does(t, `click 22,53 "the brush"`)
+		d.w.Saw(other)
+		turns()
+		did := len(d.on.Did())
+		if got := d.does(t, `click 200,300 "the thick one"`); got.Next != act.Failed || len(d.on.Did()) != did {
+			t.Errorf("it ended %d with %q, and did %q", got.Next, got.Text, d.on.Did()[did:])
+		}
+	})
+}
+
+// The small model saw a place to be harmless as it was. What came there since, though the agent knows it, it looks at.
+func TestAKnownPlaceIsJudgedAsItIs(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		j := &judge{}
+		d, _ := tooled(t, j)
+		if got := d.does(t, `drag 200,300 240,300 "the slider"`); got.Next != act.More {
+			t.Fatalf("%q", got.Text)
+		}
+		was := len(j.spots)
+		if got := d.does(t, `drag 200,300 240,300 "the slider"`); got.Next != act.More || len(j.spots) != was {
+			t.Fatalf("the same again: %q, and it was asked %d times more", got.Text, len(j.spots)-was)
+		}
+		if got := d.does(t, `click 22,53 "the brush"`, `drag 200,300 240,300 "the slider"`); got.Next != act.More || len(j.spots) != was+3 {
+			t.Errorf("another at that place: %q, and it was asked %d times more, want of the tool and of both ends", got.Text, len(j.spots)-was)
+		}
+	})
 }

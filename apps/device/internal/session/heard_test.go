@@ -499,6 +499,9 @@ func TestAYesOnHalfASentenceWaitsForTheRest(t *testing.T) {
 			}}}
 			s := New(b, mac, on, sam, calm{}, &minds{})
 			s.Allow(true)
+			ctx, stop := context.WithCancel(t.Context())
+			heard := later(0, func() { _ = s.Listen(ctx) }) // where a run that was handed the work is heard of, of whose words nobody tells
+			synctest.Wait()
 			talk, sends := s.Begin("Delete the old one…")
 			talk.GoesOn()
 			wait := later(4*time.Second, func() {
@@ -515,6 +518,8 @@ func TestAYesOnHalfASentenceWaitsForTheRest(t *testing.T) {
 			if got := <-told; len(on.Did()) > 0 || !strings.Contains(got.Problem, c.problem) {
 				t.Errorf("%s: it did %q, and is told %q", name, on.Did(), got.Problem)
 			}
+			stop()
+			heard()
 		})
 	}
 }

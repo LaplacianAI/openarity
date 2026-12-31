@@ -81,6 +81,8 @@ type Worker struct {
 	done  []string
 	seen  uint64      // what the window showed that its agent has (Told), 0 before that
 	shown *pictured   // the last picture its agent has, if any
+	views []Picture   // what its agent was shown before that, the last one last
+	after *Picture    // how the window looked right after the last step, or none where nobody may see it
 	list  screen.List // what its agent was last shown of a window
 	opens Home        // that the step now told of opened
 	names bool        // the step now done names no field, so what is told of it does
@@ -106,7 +108,11 @@ func (w *Worker) Shares(with *Worker) { w.whose = with.whose }
 
 // Saw has it point in the picture that another worker took, which its agent has, or in none: what it
 // was shown before is no window of now.
-func (w *Worker) Saw(with *Worker) { w.shown = with.shown }
+func (w *Worker) Saw(with *Worker) {
+	if with.shown != w.shown {
+		w.puts(with.shown)
+	}
+}
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
@@ -212,12 +218,16 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 		if n, ok := ends[s.Verb]; ok {
 			return end(n, s.Text)
 		}
+		after := w.after
 		moved, err := w.do(ctx, list, s)
 		if moved {
 			list = screen.List{} // the numbers were of another window
 		}
 		if err != nil {
 			return end(means(ctx, err))
+		}
+		if w.after == after { // else the step took one itself
+			w.stepped(ctx)
 		}
 	}
 }
@@ -977,7 +987,7 @@ func (w *Worker) Look(ctx context.Context, sees bool) (Sight, error) {
 // LookThen is Look, and tells read what the window says before a picture is taken that nobody asked for.
 func (w *Worker) LookThen(ctx context.Context, sees bool, read func(Sight)) (Sight, error) {
 	out, v, err := w.glance(ctx)
-	w.shown = nil // what it points in is of this look, or none
+	w.puts(nil) // what it points in is of this look, or none
 	if err != nil {
 		return out, err
 	}
