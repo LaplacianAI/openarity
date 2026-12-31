@@ -70,7 +70,7 @@ type handler struct {
 	inbox   Deliverer
 	decider approvals.Decider
 	chats   Chats
-	times   Schedules
+	times   Triggers
 	// answering and quiet are how often a chat is read, and check how often
 	// its device is looked up: answerPoll, quietPoll and checkEvery, unless a
 	// test shortens them.
@@ -85,11 +85,11 @@ type handler struct {
 const maxAppVersion = 40
 
 // New is the routes a device's key opens.
-func New(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats, times Schedules) *api.Router {
+func New(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats, times Triggers) *api.Router {
 	return newHandler(logger, s, inbox, decider, chats, times).routes()
 }
 
-func newHandler(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats, times Schedules) *handler {
+func newHandler(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats, times Triggers) *handler {
 	return &handler{
 		logger: logger, store: s, inbox: inbox, decider: decider, chats: chats, times: times,
 		answering: answerPoll, quiet: quietPoll, check: checkEvery, open: map[uuid.UUID]int{},
@@ -107,6 +107,10 @@ func (h *handler) routes() *api.Router {
 	r.Post("/looks/{look}", h.linked(h.look))
 	r.Get("/schedules", h.linked(h.schedules))
 	r.Post("/schedules/{schedule}/due", h.linked(h.due))
+	r.Put("/schedules/{schedule}/paused", h.linked(h.pauses))
+	r.Get("/watchers", h.linked(h.watchers))
+	r.Post("/watchers/{watcher}/found", h.linked(h.found))
+	r.Put("/watchers/{watcher}/paused", h.linked(h.pausesWatcher))
 	r.Get("/events", h.linked(h.streaming(h.events)))
 	return r
 }

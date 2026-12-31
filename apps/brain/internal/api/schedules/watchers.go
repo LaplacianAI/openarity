@@ -293,6 +293,8 @@ type watcher struct {
 	Source            string         `json:"source"`
 	URL               *string        `json:"url,omitempty"`
 	Selector          *string        `json:"selector,omitempty"`
+	Place             *string        `json:"place,omitempty"`
+	Once              bool           `json:"once,omitempty"`
 	EverySeconds      *int32         `json:"every_seconds,omitempty"`
 	CooldownSeconds   int32          `json:"cooldown_seconds"`
 	AgentID           *uuid.UUID     `json:"agent_id,omitempty"`
@@ -318,7 +320,7 @@ type watcher struct {
 
 func (h *handler) watcherView(v triggers.WatcherView) watcher {
 	out := watcher{
-		ID: v.ID, Name: v.Name, Objective: v.Objective, Source: v.Source, Selector: v.Selector,
+		ID: v.ID, Name: v.Name, Objective: v.Objective, Source: v.Source, Selector: v.Selector, Place: v.Place, Once: v.Once,
 		EverySeconds: v.EverySeconds, CooldownSeconds: v.CooldownSeconds, AgentID: v.AgentID, AgentName: v.AgentName,
 		Target: target{Kind: v.Target, Label: v.TargetLabel}, SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
 		Status:       v.Status,

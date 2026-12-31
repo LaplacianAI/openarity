@@ -4,14 +4,15 @@
 -- name: CreateWatcher :one
 INSERT INTO watchers (
     id, team_id, created_by, agent_id, name, objective, source, target_id, selector, hook_id,
-    every_seconds, cooldown_seconds, status, next_check_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label
+    every_seconds, cooldown_seconds, status, next_check_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label,
+    device_id, place, once
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('team_id'), sqlc.arg('created_by')::uuid, sqlc.arg('agent_id')::uuid,
     sqlc.arg('name'), sqlc.arg('objective'), sqlc.arg('source'), sqlc.narg('target_id'), sqlc.narg('selector'),
     sqlc.narg('hook_id'), sqlc.narg('every_seconds'), sqlc.arg('cooldown_seconds'), sqlc.arg('status'),
     sqlc.narg('next_check_at'), sqlc.narg('proposed_run'), sqlc.narg('proposed_in'),
     CASE WHEN sqlc.narg('proposed_in')::uuid IS NULL THEN NULL ELSE now() END, sqlc.narg('yes_code'),
-    sqlc.arg('target'), sqlc.arg('target_label')
+    sqlc.arg('target'), sqlc.arg('target_label'), sqlc.narg('device_id'), sqlc.narg('place'), sqlc.arg('once')
 )
 RETURNING *;
 
@@ -358,6 +359,20 @@ SELECT * FROM watchers WHERE hook_id = sqlc.arg('hook_id') AND status <> 'delete
 INSERT INTO watcher_deliveries (watcher_id, key, received_at)
 VALUES (sqlc.arg('watcher_id'), sqlc.arg('key'), sqlc.arg('received_at'))
 ON CONFLICT (watcher_id, key) DO NOTHING;
+
+-- One that led to nothing, so that it may come again.
+-- name: ForgetDelivery :exec
+DELETE FROM watcher_deliveries WHERE watcher_id = sqlc.arg('watcher_id') AND key = sqlc.arg('key') AND NOT held;
+
+-- What a device is to look for: its active watchers, by name, and then those that
+-- are paused.
+-- name: ListDeviceWatchers :many
+SELECT w.id, w.name, w.objective, w.source, w.place::text AS place, w.every_seconds::int AS every_seconds, w.once,
+       w.status, w.paused_reason, w.last_run_at, w.cooldown_seconds,
+       coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name
+FROM watchers w
+WHERE w.device_id = sqlc.arg('device_id')::uuid AND w.status IN ('active', 'paused')
+ORDER BY w.status, lower(w.name), w.id;
 
 -- A delivery kept for the next run that may start.
 -- name: HoldDelivery :exec

@@ -185,13 +185,14 @@ WHERE schedule_id = sqlc.arg('schedule_id')::uuid AND scheduled_for >= sqlc.arg(
   AND run_id IS NOT NULL
 ORDER BY scheduled_for LIMIT 1;
 
--- What a device begins, when it is time: its active schedules, the next first.
+-- What is done on a device: the active ones, which it begins when it is time, the
+-- next first, and then those that are paused, which have no next time.
 -- name: ListDeviceSchedules :many
-SELECT s.id, s.name, s.next_fire_at::timestamptz AS next_fire_at,
+SELECT s.id, s.name, s.status, s.next_fire_at,
        coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name
 FROM schedules s
-WHERE s.device_id = sqlc.arg('device_id')::uuid AND s.status = 'active' AND s.next_fire_at IS NOT NULL
-ORDER BY s.next_fire_at, s.id;
+WHERE s.device_id = sqlc.arg('device_id')::uuid AND s.status IN ('active', 'paused')
+ORDER BY s.next_fire_at NULLS LAST, lower(s.name), s.id;
 
 -- The run a fire started, once the fire's row holds its time: the row goes
 -- first, so a time already fired starts nothing.

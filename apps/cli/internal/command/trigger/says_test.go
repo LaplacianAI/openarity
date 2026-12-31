@@ -16,6 +16,7 @@ func TestWhyOneIsPausedIsSaidInWords(t *testing.T) {
 		string(client.MakerCannotRun): "its maker may no longer run it, or post where it answers",
 		string(client.MakerGone):      "its maker left the team", string(client.NoAgent): "it has no agent to run it",
 		string(client.DeviceGone): "the device it runs on was signed out", "of_tomorrow": "of_tomorrow",
+		"found": "it found what it was looking for",
 	} {
 		if got := PausedSays(reason, Failed); got != want {
 			t.Errorf("%s is said as %q, want %q", reason, got, want)

@@ -42,7 +42,14 @@ import {
   watcherDraftOf,
   watcherUpdate,
 } from "@/lib/schedule-draft";
-import { checkSays, needsAgent, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
+import {
+  checkSays,
+  looksOnDevice,
+  needsAgent,
+  statusWord,
+  watcherFinding,
+  watchesSays,
+} from "@/lib/schedules";
 import { useInChat, useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { lengthSays } from "@/lib/when";
 
@@ -154,7 +161,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
         </>
       }
       whileActive={
-        may.drive && runnable && !hook ? (
+        may.drive && runnable && !hook && !looksOnDevice(w) ? (
           <Button
             size="sm"
             variant="outline"

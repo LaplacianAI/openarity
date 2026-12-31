@@ -29,10 +29,11 @@ const (
 	clockSkew = time.Minute
 )
 
-// A DeviceSchedule is one that a device is to begin, with its next time.
+// A DeviceSchedule is one that is done on a device, with its next time, or paused
+// with none.
 type DeviceSchedule = db.ListDeviceSchedulesRow
 
-// DeviceSchedules is what a device keeps the time of, the next first.
+// DeviceSchedules is what is done on a device, the next first and the paused last.
 func (s *Service) DeviceSchedules(ctx context.Context, device uuid.UUID) ([]DeviceSchedule, error) {
 	rows, err := s.store.ListDeviceSchedules(ctx, device)
 	if err != nil {
@@ -139,6 +140,28 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 		}
 	}
 	return out, nil
+}
+
+// SwitchOnDevice pauses a schedule on the device that it is done on, or resumes
+// it: its person does so there. One that is so already stays as it is.
+func (s *Service) SwitchOnDevice(ctx context.Context, team, user, device, schedule uuid.UUID, on bool) error {
+	who, ref := Who{Team: team, User: user}, Ref{ID: schedule}
+	v, err := s.Schedule(ctx, who, ref)
+	if err != nil && KindOf(err) != NotFound {
+		return err
+	}
+	if err != nil || v.DeviceID == nil || *v.DeviceID != device {
+		return refuse(NotFound, "no such schedule on this device")
+	}
+	switch {
+	case on == (v.Status == Active):
+		return nil
+	case on:
+		_, err = s.Resume(ctx, who, ref)
+	default:
+		_, err = s.Pause(ctx, who, ref)
+	}
+	return err
 }
 
 // lapse records the time of a schedule that its device did not begin.

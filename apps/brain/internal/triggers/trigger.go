@@ -37,7 +37,7 @@ func scheduleOf(row *db.Schedule) trigger {
 func watcherOf(row *db.Watcher) trigger {
 	return trigger{
 		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
-		status: row.Status, noun: "watcher",
+		device: row.DeviceID, status: row.Status, noun: "watcher",
 	}
 }
 

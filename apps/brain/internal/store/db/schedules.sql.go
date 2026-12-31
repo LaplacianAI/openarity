@@ -789,21 +789,23 @@ func (q *Queries) InsertScheduleFire(ctx context.Context, arg InsertScheduleFire
 }
 
 const listDeviceSchedules = `-- name: ListDeviceSchedules :many
-SELECT s.id, s.name, s.next_fire_at::timestamptz AS next_fire_at,
+SELECT s.id, s.name, s.status, s.next_fire_at,
        coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name
 FROM schedules s
-WHERE s.device_id = $1::uuid AND s.status = 'active' AND s.next_fire_at IS NOT NULL
-ORDER BY s.next_fire_at, s.id
+WHERE s.device_id = $1::uuid AND s.status IN ('active', 'paused')
+ORDER BY s.next_fire_at NULLS LAST, lower(s.name), s.id
 `
 
 type ListDeviceSchedulesRow struct {
 	ID         uuid.UUID
 	Name       string
-	NextFireAt time.Time
+	Status     string
+	NextFireAt *time.Time
 	AgentName  string
 }
 
-// What a device begins, when it is time: its active schedules, the next first.
+// What is done on a device: the active ones, which it begins when it is time, the
+// next first, and then those that are paused, which have no next time.
 func (q *Queries) ListDeviceSchedules(ctx context.Context, deviceID uuid.UUID) ([]ListDeviceSchedulesRow, error) {
 	rows, err := q.db.Query(ctx, listDeviceSchedules, deviceID)
 	if err != nil {
@@ -816,6 +818,7 @@ func (q *Queries) ListDeviceSchedules(ctx context.Context, deviceID uuid.UUID) (
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
+			&i.Status,
 			&i.NextFireAt,
 			&i.AgentName,
 		); err != nil {

@@ -307,6 +307,8 @@ func (s *Service) ProposeWatcherAction(ctx context.Context, who Who, origin Orig
 			return nil, nil
 		case action == askRunNow && row.Source == SourceWebhook:
 			return nil, refuse(Invalid, "a webhook watcher runs when its URL is called; there is nothing for it to look at")
+		case action == askRunNow && onDevice(row.Source):
+			return nil, refuse(Invalid, "%s looks by itself; to have it look now, ask for that there", row.TargetLabel)
 		}
 		return &ask{Action: action}, nil
 	})

@@ -196,16 +196,17 @@ const createWatcher = `-- name: CreateWatcher :one
 
 INSERT INTO watchers (
     id, team_id, created_by, agent_id, name, objective, source, target_id, selector, hook_id,
-    every_seconds, cooldown_seconds, status, next_check_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label
+    every_seconds, cooldown_seconds, status, next_check_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label,
+    device_id, place, once
 ) VALUES (
     $1, $2, $3::uuid, $4::uuid,
     $5, $6, $7, $8, $9,
     $10, $11, $12, $13,
     $14, $15, $16,
     CASE WHEN $16::uuid IS NULL THEN NULL ELSE now() END, $17,
-    $18, $19
+    $18, $19, $20, $21, $22
 )
-RETURNING id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code
+RETURNING id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code, device_id, place, once
 `
 
 type CreateWatcherParams struct {
@@ -228,6 +229,9 @@ type CreateWatcherParams struct {
 	YesCode         *string
 	Target          string
 	TargetLabel     string
+	DeviceID        *uuid.UUID
+	Place           *string
+	Once            bool
 }
 
 // Watchers, the pages and feeds they poll, and what each check did. See
@@ -253,6 +257,9 @@ func (q *Queries) CreateWatcher(ctx context.Context, arg CreateWatcherParams) (W
 		arg.YesCode,
 		arg.Target,
 		arg.TargetLabel,
+		arg.DeviceID,
+		arg.Place,
+		arg.Once,
 	)
 	var i Watcher
 	err := row.Scan(
@@ -288,6 +295,9 @@ func (q *Queries) CreateWatcher(ctx context.Context, arg CreateWatcherParams) (W
 		&i.PendingIn,
 		&i.PendingAt,
 		&i.YesCode,
+		&i.DeviceID,
+		&i.Place,
+		&i.Once,
 	)
 	return i, err
 }
@@ -362,6 +372,21 @@ func (q *Queries) ExpireProposedWatchers(ctx context.Context, arg ExpireProposed
 	return result.RowsAffected(), nil
 }
 
+const forgetDelivery = `-- name: ForgetDelivery :exec
+DELETE FROM watcher_deliveries WHERE watcher_id = $1 AND key = $2 AND NOT held
+`
+
+type ForgetDeliveryParams struct {
+	WatcherID uuid.UUID
+	Key       string
+}
+
+// One that led to nothing, so that it may come again.
+func (q *Queries) ForgetDelivery(ctx context.Context, arg ForgetDeliveryParams) error {
+	_, err := q.db.Exec(ctx, forgetDelivery, arg.WatcherID, arg.Key)
+	return err
+}
+
 const forgetOldDeliveries = `-- name: ForgetOldDeliveries :execrows
 DELETE FROM watcher_deliveries WHERE NOT held AND received_at < $1
 `
@@ -434,7 +459,7 @@ func (q *Queries) GetWatchTarget(ctx context.Context, id uuid.UUID) (WatchTarget
 }
 
 const getWatcherView = `-- name: GetWatcherView :one
-SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name,
+SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, w.device_id, w.place, w.once, coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name,
        coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
        ss.channel_id AS session_channel_id,
        -- Its own conversation, while it holds runs from before its runs moved
@@ -506,6 +531,9 @@ func (q *Queries) GetWatcherView(ctx context.Context, arg GetWatcherViewParams) 
 		&i.Watcher.PendingIn,
 		&i.Watcher.PendingAt,
 		&i.Watcher.YesCode,
+		&i.Watcher.DeviceID,
+		&i.Watcher.Place,
+		&i.Watcher.Once,
 		&i.AgentName,
 		&i.SessionID,
 		&i.SessionChannelID,
@@ -664,6 +692,65 @@ func (q *Queries) LetGoOfTakenDeliveries(ctx context.Context, arg LetGoOfTakenDe
 	return err
 }
 
+const listDeviceWatchers = `-- name: ListDeviceWatchers :many
+SELECT w.id, w.name, w.objective, w.source, w.place::text AS place, w.every_seconds::int AS every_seconds, w.once,
+       w.status, w.paused_reason, w.last_run_at, w.cooldown_seconds,
+       coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name
+FROM watchers w
+WHERE w.device_id = $1::uuid AND w.status IN ('active', 'paused')
+ORDER BY w.status, lower(w.name), w.id
+`
+
+type ListDeviceWatchersRow struct {
+	ID              uuid.UUID
+	Name            string
+	Objective       string
+	Source          string
+	Place           string
+	EverySeconds    int32
+	Once            bool
+	Status          string
+	PausedReason    *string
+	LastRunAt       *time.Time
+	CooldownSeconds int32
+	AgentName       string
+}
+
+// What a device is to look for: its active watchers, by name, and then those that
+// are paused.
+func (q *Queries) ListDeviceWatchers(ctx context.Context, deviceID uuid.UUID) ([]ListDeviceWatchersRow, error) {
+	rows, err := q.db.Query(ctx, listDeviceWatchers, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeviceWatchersRow
+	for rows.Next() {
+		var i ListDeviceWatchersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Objective,
+			&i.Source,
+			&i.Place,
+			&i.EverySeconds,
+			&i.Once,
+			&i.Status,
+			&i.PausedReason,
+			&i.LastRunAt,
+			&i.CooldownSeconds,
+			&i.AgentName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWatcherChecks = `-- name: ListWatcherChecks :many
 SELECT id, watcher_id, team_id, checked_at, outcome, detail, run_id, seen_at FROM watcher_checks
 WHERE watcher_id = $1 AND team_id = $2
@@ -774,7 +861,7 @@ func (q *Queries) ListWatcherNews(ctx context.Context, arg ListWatcherNewsParams
 }
 
 const listWatcherViews = `-- name: ListWatcherViews :many
-SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name,
+SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, w.device_id, w.place, w.once, coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name,
        coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
        ss.channel_id AS session_channel_id,
        -- Its own conversation, while it holds runs from before its runs moved
@@ -873,6 +960,9 @@ func (q *Queries) ListWatcherViews(ctx context.Context, arg ListWatcherViewsPara
 			&i.Watcher.PendingIn,
 			&i.Watcher.PendingAt,
 			&i.Watcher.YesCode,
+			&i.Watcher.DeviceID,
+			&i.Watcher.Place,
+			&i.Watcher.Once,
 			&i.AgentName,
 			&i.SessionID,
 			&i.SessionChannelID,
@@ -892,7 +982,7 @@ func (q *Queries) ListWatcherViews(ctx context.Context, arg ListWatcherViewsPara
 }
 
 const lockWatcher = `-- name: LockWatcher :one
-SELECT id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code FROM watchers
+SELECT id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code, device_id, place, once FROM watchers
 WHERE id = $1 AND team_id = $2 AND status <> 'deleted'
 FOR UPDATE
 `
@@ -938,6 +1028,9 @@ func (q *Queries) LockWatcher(ctx context.Context, arg LockWatcherParams) (Watch
 		&i.PendingIn,
 		&i.PendingAt,
 		&i.YesCode,
+		&i.DeviceID,
+		&i.Place,
+		&i.Once,
 	)
 	return i, err
 }
@@ -1126,7 +1219,7 @@ UPDATE watchers SET
     yes_code      = $23,
     updated_at       = now()
 WHERE id = $24
-RETURNING id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code
+RETURNING id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code, device_id, place, once
 `
 
 type SaveWatcherParams struct {
@@ -1219,6 +1312,9 @@ func (q *Queries) SaveWatcher(ctx context.Context, arg SaveWatcherParams) (Watch
 		&i.PendingIn,
 		&i.PendingAt,
 		&i.YesCode,
+		&i.DeviceID,
+		&i.Place,
+		&i.Once,
 	)
 	return i, err
 }
@@ -1421,7 +1517,7 @@ func (q *Queries) UpsertWatchTarget(ctx context.Context, arg UpsertWatchTargetPa
 }
 
 const watcherByHook = `-- name: WatcherByHook :one
-SELECT id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code FROM watchers WHERE hook_id = $1 AND status <> 'deleted'
+SELECT id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code, device_id, place, once FROM watchers WHERE hook_id = $1 AND status <> 'deleted'
 `
 
 // A webhook watcher by the id in its URL. A deleted one has no URL.
@@ -1461,6 +1557,9 @@ func (q *Queries) WatcherByHook(ctx context.Context, hookID *string) (Watcher, e
 		&i.PendingIn,
 		&i.PendingAt,
 		&i.YesCode,
+		&i.DeviceID,
+		&i.Place,
+		&i.Once,
 	)
 	return i, err
 }

@@ -1177,6 +1177,9 @@ type Watcher struct {
 	PendingIn           *uuid.UUID
 	PendingAt           *time.Time
 	YesCode             *string
+	DeviceID            *uuid.UUID
+	Place               *string
+	Once                bool
 }
 
 type WatcherCheck struct {

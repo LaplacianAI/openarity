@@ -145,6 +145,12 @@ func watchesSays(w client.Watcher) string {
 	if w.URL != nil {
 		what += " " + cli.Safe(*w.URL)
 	}
+	if w.Place != nil { // a device of its maker's looks at it
+		what = "the " + cli.Safe(w.Source) + " " + cli.Safe(*w.Place)
+		if w.Target.Label != nil {
+			what += " on " + cli.Safe(*w.Target.Label)
+		}
+	}
 	return what + every
 }
 
