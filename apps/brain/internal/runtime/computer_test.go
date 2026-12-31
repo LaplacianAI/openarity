@@ -560,7 +560,7 @@ func TestTheRulesOfAComputerNameNoApp(t *testing.T) {
 // how to is told with a picture alone. So the rules that it always has say that there is one to ask for.
 func TestTheRulesTellOfAPictureWithoutOne(t *testing.T) {
 	t.Parallel()
-	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Never end with what is still missing", "seen in a look", "three different ways", "do in full and with care", "every answer does something there", "before steps say at most eight words", "whatever you said of it earlier"} {
+	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Never end with what is still missing", "seen in a look", "three different ways", "do in full and with care", "every answer does something there", "before steps say at most eight words", "a text that they asked for, give in full", "whatever you said of it earlier"} {
 		if !strings.Contains(computerRules, says) {
 			t.Errorf("an agent is not told %q", says)
 		}
