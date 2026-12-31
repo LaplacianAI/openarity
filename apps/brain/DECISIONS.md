@@ -2276,6 +2276,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   sweep cannot work without. Third copy of that fact and the same mechanism as
   the other two — a composite foreign key onto `sessions (id, team_id)` means
   it cannot drift.
+- **A row that holds another against its delete names its team itself.** A
+  grant holds its server and skill (`RESTRICT`), and a bot its agent
+  (`NO ACTION`), and a team's delete takes them all. Postgres runs a delete's
+  cascades in the order of their triggers' names, which end in an OID compared
+  as text, so 100022 comes before 99988 and a restored dump has an order of
+  its own: it is not the order the tables were created in. Rows reached
+  through the agent or the channel alone went a step too late in some orders,
+  and the purge was refused every time it tried. So `agent_mcp_servers`,
+  `agent_skills` and `bots` have `team_id REFERENCES teams ON DELETE CASCADE`
+  beside their composite keys, and go in the first step.
+  `TestNoKeyInATeamWaitsOnTheOrderOfItsCascades` reads the catalogue, so a new
+  table with the same fault fails there.
 - **Two tombstone tables, not one with a `kind` column.** They carry different
   columns today and would carry different constraints tomorrow, and a shared
   table forces the stricter of two sets of rules onto both. The *loop* is
