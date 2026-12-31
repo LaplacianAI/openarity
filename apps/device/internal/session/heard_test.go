@@ -465,6 +465,60 @@ func TestAPictureGoesWithTheirWords(t *testing.T) {
 	}
 }
 
+// "Delete the old one… but keep a copy": a yes that is given at once, as with full access, comes before
+// the rest is with the agent. It holds only what they said all of, also for a run that was handed the work.
+func TestAYesOnHalfASentenceWaitsForTheRest(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		run, rest string
+		goesOn    bool
+		problem   string
+	}{
+		"they go on":                 {"run1", "…but keep a copy", true, theySpoke},
+		"they never come to it":      {"run1", "", false, stillTalk},
+		"it was handed the work":     {"handed", "…but keep a copy", true, theySpoke},
+		"handed, and never finished": {"handed", "", false, stillTalk},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			told := make(chan agents.Answer, 1)
+			b := newBrain(func(r *run) {
+				if r.id == "run1" && c.run != "run1" {
+					r.b.mu.Lock()
+					r.b.begins(r.ctx, c.run, message{"", "go on with this"})
+					r.b.mu.Unlock()
+				}
+				if r.id == c.run {
+					r.does(`press "Delete"`)
+					got, _ := r.sees()
+					told <- got
+				}
+			})
+			on := pretend.New(board("Board", "Delete"))
+			sam := &person{answers: []func(context.Context, act.Question) act.Answer{func(_ context.Context, q act.Question) act.Answer {
+				return act.Answer{Yes: true, Of: q}
+			}}}
+			s := New(b, mac, on, sam, calm{}, &minds{})
+			s.Allow(true)
+			talk, sends := s.Begin("Delete the old one…")
+			talk.GoesOn()
+			wait := later(4*time.Second, func() {
+				if c.goesOn {
+					if err := talk.End(t.Context(), c.rest, "Delete the old one but keep a copy"); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			if err := sends(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wait()
+			if got := <-told; len(on.Did()) > 0 || !strings.Contains(got.Problem, c.problem) {
+				t.Errorf("%s: it did %q, and is told %q", name, on.Did(), got.Problem)
+			}
+		})
+	}
+}
+
 // "Write that Friday works… but not to her": nothing is written on half a sentence, whoever wrote the step
 // and whatever they gave leave for. To go to what they named loses nothing. Once they are done the agent
 // hears the rest before it writes anything.
