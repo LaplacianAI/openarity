@@ -387,7 +387,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 		x, y := now.point(s.On.X, s.On.Y)
 		w.since.meant, _ = v.At(x, y) // none is no field
 	}
-	if err := w.clicks(ctx, now, s); err != nil {
+	if err := w.clicks(ctx, v, now, s); err != nil {
 		return err
 	}
 	w.leaves(ctx, s)
@@ -659,7 +659,7 @@ func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps
 }
 
 // clicks does the step, and waits a moment for what comes of it.
-func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error {
+func (w *Worker) clicks(ctx context.Context, v screen.View, before Picture, s steps.Step) error {
 	m := Mouse{Do: s.Verb, Up: s.Text == "up", Window: before.Window}
 	m.X, m.Y = before.point(s.On.X, s.On.Y)
 	if s.Verb == steps.Drag {
@@ -674,12 +674,12 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 			m.Lines = append(m.Lines, spots)
 		}
 	}
+	if s.Verb != steps.Scroll && s.Verb != steps.Drag { // what is dragged may be a slider
+		w.worksAt(v, m.X, m.Y)
+	}
 	changed, then, err := w.hand(ctx, before, m)
 	if err != nil {
 		return err
-	}
-	if s.Verb != steps.Scroll {
-		w.worked = Spot{m.X, m.Y}
 	}
 	what := sighted[s.Verb]
 	if s.Text != "" && s.Verb != steps.Scroll {
@@ -720,38 +720,99 @@ func (w *Worker) hand(ctx context.Context, before Picture, m Mouse) (changed boo
 }
 
 // wheels scrolls with the mouse, as a hand does, where a window did not by itself: a part of it, or a box in
-// it, may scroll on its own. It begins where the last step was done, and goes on in the middle. since is when
-// the step began, as they may be at the mouse themselves by now.
-func (w *Worker) wheels(ctx context.Context, v screen.View, up bool, since time.Time) (changed bool, then, err error) {
+// it, may scroll on its own. It begins where the last step was done, and goes on in the middle, but never over
+// what the wheel would change. since is when the step began: once they are at the mouse, or elsewhere, it is theirs.
+func (w *Worker) wheels(ctx context.Context, v screen.View, up bool, lives alive, since time.Time) (changed bool, then, err error) {
 	if len(v) == 0 || !w.on.Pictures() || !w.who.Sees(w.app) {
 		return false, nil, nil
 	}
-	in := v[0]
-	for _, at := range []Spot{w.worked, {in.X + in.W/2, in.Y + in.H/2}} {
-		if at.X <= in.X || at.Y <= in.Y || at.X >= in.X+in.W || at.Y >= in.Y+in.H {
+	in, spots := v[0], []Spot{{v[0].X + v[0].W/2, v[0].Y + v[0].H/2}}
+	if w.workedIn == (workplace{w.app, v.Title()}) {
+		spots = slices.Insert(spots, 0, w.worked)
+	}
+	for _, at := range spots {
+		if at.X <= in.X || at.Y <= in.Y || at.X >= in.X+in.W || at.Y >= in.Y+in.H || v.TurnsAt(at.X, at.Y) {
 			continue
-		}
-		if it, ok := v.At(at.X, at.Y); ok && it.Kind.TakesText() { // a number in it would turn
-			continue
-		}
-		if err := w.handsOff(ctx, since); err != nil {
-			return false, nil, err
 		}
 		before, err := w.picture(ctx)
 		if err != nil {
 			return false, nil, nil //nolint:nilerr // with no picture nobody can tell where to
 		}
-		changed, then, err := w.hand(ctx, before, Mouse{Do: steps.Scroll, Up: up, Window: before.Window, X: at.X, Y: at.Y})
-		if changed || then != nil {
-			return changed, then, nil
+		if touched, err := w.touched(ctx, since); err != nil || touched {
+			return false, nil, err
+		}
+		_, then, err := w.hand(ctx, before, Mouse{Do: steps.Scroll, Up: up, Window: before.Window, X: at.X, Y: at.Y})
+		if then != nil {
+			return true, then, nil
 		}
 		if err != nil { // they stopped it, or something lies over that place alone
-			if err := cmp.Or(ctx.Err(), w.still(ctx)); err != nil {
+			if err := cmp.Or(ctx.Err(), w.still(ctx), w.mayUse(ctx, w.app)); err != nil {
 				return false, nil, err
 			}
+			continue
+		}
+		if w.otherThan(ctx, before, lives) {
+			return true, nil, nil
 		}
 	}
 	return false, nil, nil
+}
+
+// workplace is an app and its window. A place on the screen means nothing in another.
+type workplace struct {
+	app   App
+	title string
+}
+
+// worksAt is that a step is done at a place.
+func (w *Worker) worksAt(v screen.View, x, y float64) {
+	w.worked, w.workedIn = Spot{x, y}, workplace{w.app, v.Title()}
+}
+
+// alive is which parts of a window change by themselves, such as a film, or a sign that something loads. Each is
+// so many dots wide and high.
+type alive map[image.Point]bool
+
+const partSide = 32
+
+// lives finds them in two pictures with no step between.
+func lives(a, b Picture) alive {
+	out := alive{}
+	if a.Image.Bounds() != b.Image.Bounds() {
+		return out
+	}
+	each(a, b, func(at image.Point) {
+		for y := -1; y <= 1; y++ { // and what is next to it, where it may go on
+			for x := -1; x <= 1; x++ {
+				out[at.Div(partSide).Add(image.Pt(x, y))] = true
+			}
+		}
+	})
+	return out
+}
+
+// each goes through the dots, of every third, that differ.
+func each(a, b Picture, do func(image.Point)) {
+	for i := 0; i+2 < len(a.Image.Pix); i += 4 * 3 {
+		if differ(color.RGBA{a.Image.Pix[i], a.Image.Pix[i+1], a.Image.Pix[i+2], 0}, color.RGBA{b.Image.Pix[i], b.Image.Pix[i+1], b.Image.Pix[i+2], 0}) > 24 {
+			do(image.Pt(i%a.Image.Stride/4, i/a.Image.Stride))
+		}
+	}
+}
+
+// otherThan is whether the same window looks other than before, but for what changes by itself.
+func (w *Worker) otherThan(ctx context.Context, before Picture, by alive) bool {
+	now, err := w.picture(ctx)
+	if err != nil || now.Window != before.Window || now.Image.Bounds() != before.Image.Bounds() {
+		return false
+	}
+	other := 0
+	each(before, now, func(at image.Point) {
+		if !by[at.Div(partSide)] {
+			other++
+		}
+	})
+	return other > 20
 }
 
 // whileStill is a time that ends as they stop the work, which a long way is not to outlast.

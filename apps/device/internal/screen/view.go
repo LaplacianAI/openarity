@@ -79,6 +79,8 @@ type Item struct {
 	State State
 
 	Enabled, Focused bool
+	// Turns is that the wheel of the mouse changes what it holds, as of a slider.
+	Turns bool
 
 	// Where it is, in points of the screen from its top left.
 	X, Y, W, H float64
@@ -217,6 +219,13 @@ func flag(on bool) byte {
 		return 1
 	}
 	return 0
+}
+
+// TurnsAt is whether the wheel of the mouse would change what stands at a place: a slider, or a field with a number.
+func (v View) TurnsAt(x, y float64) bool {
+	return slices.ContainsFunc(v, func(t Item) bool {
+		return (t.Turns || t.Kind == Field) && x >= t.X && y >= t.Y && x < t.X+t.W && y < t.Y+t.H
+	})
 }
 
 // At is the smallest thing that a person can use at a place of the screen, if there is one.
