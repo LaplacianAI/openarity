@@ -59,7 +59,7 @@ func (d *drawing) sees(t *testing.T, on act.Computer, blue bool) (p act.Picture,
 	t.Helper()
 	soon(t, "the square is in the picture", func() bool {
 		var err error
-		if p, err = on.See(t.Context(), d.App); err != nil {
+		if p, err = on.See(t.Context(), d.App, nil); err != nil {
 			t.Log(err)
 			return false
 		}
@@ -216,7 +216,7 @@ func TestAPlaceThatIsCoveredIsNotClicked(t *testing.T) {
 		}
 	}
 	// It is seen all the same, without what lies on it.
-	if _, err := on.See(t.Context(), under.App); err != nil {
+	if _, err := on.See(t.Context(), under.App, nil); err != nil {
 		t.Error(err)
 	}
 }
@@ -225,7 +225,7 @@ func TestAPlaceThatIsCoveredIsNotClicked(t *testing.T) {
 func TestNoPictureOfNoWindow(t *testing.T) {
 	h := hands.New()
 	defer h.Close()
-	if p, err := h.See(t.Context(), act.App{Name: "Gone", PID: 999999}); !errors.Is(err, act.ErrNoWindow) || p.Image != nil {
+	if p, err := h.See(t.Context(), act.App{Name: "Gone", PID: 999999}, nil); !errors.Is(err, act.ErrNoWindow) || p.Image != nil {
 		t.Errorf("%v", err)
 	}
 }
@@ -251,7 +251,25 @@ func TestWhichWindowIsSeen(t *testing.T) {
 		"a bar alone":              {[][4]float64{tabs}, 0},
 		"none":                     {nil, -1},
 	} {
-		if got := hands.Pick(c.all...); got != c.want {
+		if got := hands.Pick(nil, c.all...); got != c.want {
+			t.Errorf("%s: it is number %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+// A field has what it suggests open in a window of its own, over the one that was read. That one is seen,
+// and the front one still where the window is not among them, for act to refuse.
+func TestTheWindowThatWasReadIsSeen(t *testing.T) {
+	t.Parallel()
+	suggests, page := [4]float64{120, 90, 900, 320}, [4]float64{0, 41, 1440, 859}
+	of := func(want [4]float64) func(act.Picture) bool {
+		return func(p act.Picture) bool { return [4]float64{p.X, p.Y, p.W, p.H} == want && p.Bars }
+	}
+	for name, c := range map[string]struct {
+		of   func(act.Picture) bool
+		want int
+	}{"the page was read": {of(page), 1}, "what it suggests was": {of(suggests), 0}, "another one was": {of([4]float64{1, 2, 3, 4}), 0}, "nobody says": {nil, 0}} {
+		if got := hands.Pick(c.of, suggests, page, page); got != c.want {
 			t.Errorf("%s: it is number %d, want %d", name, got, c.want)
 		}
 	}

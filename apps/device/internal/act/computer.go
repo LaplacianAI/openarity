@@ -94,7 +94,9 @@ type Computer interface {
 	// See is the app's front window as it looks, and nothing else, also where something lies on
 	// it. It is ErrNoLeave where the system has to allow that first, and ErrNoPicture where it
 	// has none.
-	See(ctx context.Context, app App) (Picture, error)
+	// Where of is given, it is the first from the front that this is true of: what a window has open over
+	// it, such as what a field suggests, may be one of its own.
+	See(ctx context.Context, app App, of func(Picture) bool) (Picture, error)
 	// Mouse does something with the mouse, in the app in front, and puts the pointer back.
 	Mouse(ctx context.Context, app App, m Mouse) error
 	// Rests is how long the person has left the mouse and the keys alone. What these hands

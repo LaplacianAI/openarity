@@ -100,9 +100,9 @@ struct Apps: View {
 					}
 					if app.may {
 						HStack {
-							Text(Self.sees(app)).font(.small12).foregroundStyle(Look.dim)
+							Text(Self.sees(app, now.asks.way)).font(.small12).foregroundStyle(Look.dim)
 							Spacer(minLength: 8)
-							Switch(on: app.sees == true, label: "Agents may see the window of \(app.name)") { model.core.does(Does(.sees, text: app.name, yes: $0)) }.controlSize(.mini)
+							Switch(on: Self.seen(app, now.asks.way), label: "Agents may see the window of \(app.name)") { model.core.does(Does(.sees, text: app.name, yes: $0)) }.controlSize(.mini)
 						}
 						.padding(EdgeInsets(top: 0, leading: 54, bottom: 10, trailing: 13))
 					}
@@ -116,8 +116,11 @@ struct Apps: View {
 		.opacity(now.may && now.allowed ? 1 : 0.55)
 	}
 
-	/// What the second switch is for: a picture of the window, where its names are not enough.
-	static func sees(_ app: App) -> String { "They may see its window" + (app.seen == true || app.sees == true ? "" : ". Not needed so far") }
+	/// What the second switch is for: a picture of the window goes along.
+	static func sees(_ app: App, _ way: Asks.Way) -> String { "They may see its window" + (app.seen == true || app.sees == true ? "" : way == .ask ? ". Not needed so far" : ", without a question") }
+
+	/// Whether they do see it. Where nothing is asked, that is every app but those with a no.
+	static func seen(_ app: App, _ way: Asks.Way) -> Bool { app.sees == true || app.seen != true && way != .ask }
 
 	/// A day has no hour, so it is the same one in each part of the world.
 	static func day(_ since: String) -> String {

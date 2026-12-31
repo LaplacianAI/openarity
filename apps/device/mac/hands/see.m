@@ -5,7 +5,7 @@
 #include "see.h"
 
 extern void seeFits(double wide, double high, int *w, int *h); // act.Fits
-extern int seePick(CGRect *all, int n);
+extern int seePick(CGRect *all, int n, uintptr_t wanted);
 
 int see_allowed(void) { return CGPreflightScreenCaptureAccess(); }
 void see_ask(void) { CGRequestScreenCaptureAccess(); }
@@ -14,7 +14,7 @@ enum { windowsMost = 64 };
 
 // front is the front window of a program: macOS lists them from the front, and tells that much with
 // no leave. Menus, tips and the like are in layers of their own.
-static CGWindowID front(int pid, CGRect *where, bool *bars) {
+static CGWindowID front(int pid, uintptr_t wanted, CGRect *where, bool *bars) {
 	CGRect rects[windowsMost];
 	CGWindowID ids[windowsMost];
 	int n = 0;
@@ -27,7 +27,7 @@ static CGWindowID front(int pid, CGRect *where, bool *bars) {
 		ids[n] = [w[(id)kCGWindowNumber] unsignedIntValue];
 		if (++n == windowsMost) break;
 	}
-	int at = seePick(rects, n);
+	int at = seePick(rects, n, wanted);
 	if (at < 0) return 0;
 	*where = rects[at];
 	*bars = at > 0;
@@ -69,12 +69,12 @@ static see_picture dots(CGImageRef image) {
 - (void)dealloc { free(picture.dots); }
 @end
 
-see_picture see_window(int pid, double seconds) {
+see_picture see_window(int pid, double seconds, uintptr_t wanted) {
 	@autoreleasepool {
 		see_picture none = {0};
 		CGRect where = CGRectZero;
 		bool bars = false;
-		CGWindowID id = front(pid, &where, &bars);
+		CGWindowID id = front(pid, wanted, &where, &bars);
 		if (!id) return none.error = see_no_window, none;
 		if (!CGPreflightScreenCaptureAccess()) return none.error = see_no_leave, none;
 		Seen *seen = [Seen new];
@@ -109,7 +109,7 @@ see_picture see_window(int pid, double seconds) {
 		seen->picture.dots = NULL; // whoever asked frees it
 		// It may have moved while it was taken: then the picture is of a place it is not at.
 		CGRect now = CGRectZero;
-		if (front(pid, &now, &bars) != id || !CGRectEqualToRect(now, where)) return free(p.dots), none.error = see_too_late, none;
+		if (front(pid, wanted, &now, &bars) != id || !CGRectEqualToRect(now, where)) return free(p.dots), none.error = see_too_late, none;
 		p.window = id;
 		p.bars = bars;
 		p.x = where.origin.x, p.y = where.origin.y, p.w = where.size.width, p.h = where.size.height;

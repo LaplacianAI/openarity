@@ -104,12 +104,9 @@ func New(on Computer, who Person, judge Judge, app App, said string) *Worker {
 // request. Only one of them does a step at a time.
 func (w *Worker) Shares(with *Worker) { w.whose = with.whose }
 
-// Saw has it point in the picture that another worker took, which its agent has.
-func (w *Worker) Saw(with *Worker) {
-	if with.shown != nil { // one that took none leaves the last it was shown
-		w.shown = with.shown
-	}
-}
+// Saw has it point in the picture that another worker took, which its agent has, or in none: what it
+// was shown before is no window of now.
+func (w *Worker) Saw(with *Worker) { w.shown = with.shown }
 
 // Hears adds to what the person said for this request. A name or a site they
 // speak of later is as much theirs as one they began with.
@@ -984,12 +981,12 @@ func (w *Worker) LookThen(ctx context.Context, sees bool, read func(Sight)) (Sig
 	if err != nil {
 		return out, err
 	}
-	if sees || Bare(v) { // it is what the window has to tell
-		out.Picture, out.NoPicture = w.sees(ctx, v, sees)
-	}
 	out.mark = v.Mark()
 	if m, err := w.on.Menus(ctx, w.app); err == nil {
 		out.Menus = m.String()
+	}
+	if sees || Bare(v) { // it is what the window has to tell
+		out.Picture, out.NoPicture = w.sees(ctx, v, sees)
 	}
 	if page := v.First(screen.Page); page >= 0 {
 		if p, err := w.on.Page(ctx, w.app, v[page]); err == nil {
