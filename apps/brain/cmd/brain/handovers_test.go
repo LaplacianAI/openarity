@@ -304,8 +304,8 @@ func (w *handWorld) mentionOnly(t *testing.T, run uuid.UUID, want string, names 
 // A tag the channel or the team will not hand over is a mention with why,
 // and starts nothing: a direct chat (one bot's alone), a group the agent's
 // bot has had no message of, a name that is no agent, the agent itself, a
-// team that turned hand-overs off, and a delegate (it speaks under its
-// parent's name).
+// team that turned hand-overs off, the built-in orchestrator (no agent could
+// hand it back), and a delegate (it speaks under its parent's name).
 func TestATagThatCannotBeHandedOverIsAMention(t *testing.T) {
 	for _, c := range []struct {
 		name, kind string
@@ -321,6 +321,13 @@ func TestATagThatCannotBeHandedOverIsAMention(t *testing.T) {
 			name: "hand-overs off", kind: "group", inChat: true, to: "ledger", want: "off for this team",
 			setup: func(t *testing.T, w *handWorld) uuid.UUID {
 				w.exec(t, `INSERT INTO team_settings (team_id, handovers) VALUES ($1, false)`, w.team)
+				return w.run
+			},
+		},
+		{
+			name: "the orchestrator", kind: "group", inChat: true, to: "ledger", want: "you are no agent of this team: delegate",
+			setup: func(t *testing.T, w *handWorld) uuid.UUID {
+				w.exec(t, `UPDATE runs SET agent_id = NULL, agent_name = 'orchestrator', hub = true WHERE id = $1`, w.run)
 				return w.run
 			},
 		},
