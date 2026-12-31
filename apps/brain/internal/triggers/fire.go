@@ -189,7 +189,7 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 		}
 		st, err := advance(ctx, q, f.logger, row, cutoff, func(row *db.Schedule, rule when.Rule, slot when.Slot) (started, error) {
 			if row.Target == TargetDevice {
-				return passes(ctx, q, row, slot, now, string(when.Missed))
+				return recordPassed(ctx, q, row, slot, now, string(when.Missed))
 			}
 			row.LastFiredAt = &now
 			l, err := LimitsOf(q.GetTeamSettings(ctx, row.TeamID))

@@ -143,6 +143,80 @@ func TestAWatcherLooksOnWhereItWasNotThat(t *testing.T) {
 	}
 }
 
+// Switched off by its person while its run still works, it stays off, whatever that run finds.
+func TestAWatcherThatIsSwitchedOffStaysOff(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.looksFor(t, "Export", true)
+	got, err := d.finds(t, v.ID, "k1")
+	if err != nil || got.Run == uuid.Nil {
+		t.Fatalf("ItFound = %+v, %v", got, err)
+	}
+	if err := d.service.SwitchWatcherOnDevice(t.Context(), d.team, d.maker, d.device, v.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	d.finish(t, got.Run, "succeeded", "[silent]")
+	if after, err := d.service.Watcher(t.Context(), d.who(), Ref{ID: v.ID}); err != nil || after.Status != Paused || deref(after.PausedReason) != ByPerson {
+		t.Errorf("it is %s for %q, %v", after.Status, deref(after.PausedReason), err)
+	}
+}
+
+// A proposed one looks from its yes on, by its device and not by the clock here. On a device that was signed out
+// meanwhile nobody would ever look.
+func TestAProposedWatcherOnADevice(t *testing.T) {
+	t.Parallel()
+
+	for name, out := range map[string]bool{"linked": false, "signed out": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			d := newDesk(t)
+			d.clock = time.Now() // a proposal's age is from when the database made it
+			var session uuid.UUID
+			d.scan(t, &session, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id)
+				VALUES ($1, $2, 'chat-1', 'direct', $3) RETURNING id`, d.team, d.channel, d.maker)
+			v, err := d.service.CreateWatcher(t.Context(), d.who(), Origin{Run: uuid.New(), Session: session}, WatcherInput{
+				Name: "Export", Objective: "Tell me.", Source: SourceWindow, Place: "Editor",
+				AgentID: quill, Target: Target{Kind: TargetDevice, DeviceID: d.device},
+			})
+			if err != nil || v.Status != Proposed {
+				t.Fatalf("proposed = %s, %v", v.Status, err)
+			}
+			if out {
+				d.signsOut(t, d.device)
+			}
+			got, err := d.service.ConfirmWatcher(t.Context(), d.who(), Origin{}, Ref{ID: v.ID})
+			if out {
+				kindIs(t, err, Conflict, "signed out")
+				return
+			}
+			if err != nil || got.Status != Active || got.NextCheckAt != nil {
+				t.Errorf("confirmed = %s %v, %v", got.Status, got.NextCheckAt, err)
+			}
+		})
+	}
+}
+
+// What a device may say and how short a rest it may have hold for whoever calls, and not over HTTP alone.
+func TestTheBoundsOfAFind(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.looksFor(t, "Export", false)
+	for name, f := range map[string]DeviceFind{
+		"no key": {What: "x"}, "a long key": {Key: strings.Repeat("k", MaxKey+1), What: "x"},
+		"nothing": {Key: "k"}, "too much": {Key: "k", What: strings.Repeat("x", MaxFound+1)},
+	} {
+		f.Team, f.Device, f.Watcher = d.team, d.device, v.ID
+		if _, err := d.service.ItFound(t.Context(), f); KindOf(err) != Invalid {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	_, err := d.service.UpdateWatcher(t.Context(), d.who(), Ref{ID: v.ID}, WatcherPatch{Cooldown: ptr(59 * time.Second)})
+	kindIs(t, err, Invalid, "a minute")
+}
+
 // One that tells each time rests for its cooldown, and what comes within that is not lost with its key: the
 // device looks again then. The same find said twice begins once.
 func TestAWatcherOnADeviceRestsBetweenRuns(t *testing.T) {
@@ -223,6 +297,7 @@ func TestWhatAWatcherOnADeviceIsMadeWith(t *testing.T) {
 		"nowhere":             {WatcherInput{Source: SourceWindow, Place: " ", Target: there}, "place"},
 		"a long place":        {WatcherInput{Source: SourceWindow, Place: strings.Repeat("é", 501), Target: there}, "place"},
 		"on no device":        {WatcherInput{Source: SourceWindow, Place: "Mail"}, "person's device"},
+		"with no rest":        {WatcherInput{Source: SourceWindow, Place: "Mail", Cooldown: new(time.Duration), Target: there}, "a minute"},
 		"with an address":     {WatcherInput{Source: SourceWindow, Place: "Mail", URL: "https://example.com", Target: there}, "only a page"},
 	} {
 		how, err := looked(c.in)
@@ -273,6 +348,12 @@ func TestAnAgentWatchesTheComputerItWorks(t *testing.T) {
 	on := heldRun{ToolRun: ToolRun{Device: ptr(uuid.New())}}
 	if got, err := on.watcherTarget(SourceWindow, ""); err != nil || got.DeviceID != *on.Device || got.Kind != TargetDevice {
 		t.Errorf("at a computer: %+v, %v", got, err)
+	}
+	mine := uuid.New()
+	for name, refused := range map[string]bool{"": false, "device": false, "here": true, "me": true} {
+		if _, err := (heldRun{Device: &mine}).watcherTarget(SourceWindow, name); (KindOf(err) == Invalid) != refused {
+			t.Errorf("answering in %q: %v", name, err)
+		}
 	}
 	if _, err := (heldRun{}).watcherTarget(SourceFolder, ""); KindOf(err) != Invalid {
 		t.Errorf("at none: %v", err)

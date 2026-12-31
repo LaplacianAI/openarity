@@ -101,9 +101,9 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 			switch {
 			case c.Skip:
 				out.Outcome = skippedPerson
-				return passes(ctx, q, row, slot, now, skippedPerson)
+				return recordPassed(ctx, q, row, slot, now, skippedPerson)
 			case now.Sub(slot.ScheduledFor) > lapsesAfter: // the clock here did not come to it yet
-				return passes(ctx, q, row, slot, now, string(when.Missed))
+				return recordPassed(ctx, q, row, slot, now, string(when.Missed))
 			}
 			row.LastFiredAt = &now
 			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: c.For.Add(lapsesAfter)})
@@ -119,6 +119,13 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 			return st, nil
 		}); err != nil {
 			return err
+		}
+		// Of very many that passed only the newest are recorded. The one it asked for is
+		// one of them always, for it to be answered the same if it asks again.
+		if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
+			ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: c.For, FiredAt: now, Outcome: string(when.Missed),
+		}); err != nil {
+			return fmt.Errorf("record the time it was asked for: %w", err)
 		}
 		if !fresh || c.Screen == "" {
 			return nil
@@ -171,14 +178,16 @@ func ledTo(ctx context.Context, q *db.Queries, schedule uuid.UUID, at time.Time)
 		return Begun{}, fmt.Errorf("read what that time led to: %w", err)
 	case is.RunID != nil: // which may be over by now
 		return Begun{Run: *is.RunID, Outcome: string(when.Started)}, nil
-	case is.CaughtUp != nil:
-		return Begun{Run: *is.CaughtUp, Outcome: string(when.CatchUp)}, nil
+	case is.CaughtUpRun != nil:
+		return Begun{Run: *is.CaughtUpRun, Outcome: string(when.CatchUp)}, nil
+	case is.CaughtUp != "":
+		return Begun{Outcome: is.CaughtUp}, nil
 	}
 	return Begun{Outcome: is.Outcome}, nil
 }
 
-// passes records a time of a schedule that its device did not begin, and why.
-func passes(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time, outcome string) (started, error) {
+// recordPassed records a time of a schedule that its device did not begin, and why.
+func recordPassed(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time, outcome string) (started, error) {
 	if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
 		ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: slot.ScheduledFor, FiredAt: now, Outcome: outcome,
 	}); err != nil {

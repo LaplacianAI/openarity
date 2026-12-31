@@ -27,6 +27,7 @@ import {
   answersInChat,
   checkSays,
   fireSays,
+  looksOnDevice,
   needsAgent,
   newsSays,
   SCHEDULE_STATUSES,
@@ -387,6 +388,8 @@ function WatcherRow({ w }: { w: Watcher }) {
           </>
         ) : w.source === "webhook" ? (
           "not called yet"
+        ) : looksOnDevice(w) ? (
+          "nothing found yet"
         ) : (
           "not looked yet"
         )}

@@ -298,3 +298,24 @@ describe("a watcher's edit", () => {
     });
   });
 });
+
+it("reads seconds for what a device looks at, and holds a page to minutes", () => {
+  const d = { ...emptyWatcherDraft(), name: "x", objective: "y", agent: { id: "a", name: "a" } };
+  const page = { ...d, url: "https://example.com", every: "30", everyUnit: "s" as const };
+  expect(watcherRequest(page)).toBe("How often it looks is at least a minute.");
+  const w = {
+    name: "x",
+    objective: "y",
+    source: "window",
+    every_seconds: 10,
+    cooldown_seconds: 300,
+    agent_id: "a",
+  } as Watcher;
+  const there = watcherDraftOf(w);
+  expect([there.every, there.everyUnit]).toEqual(["10", "s"]);
+  expect(watcherUpdate(w, { ...there, every: "45" })).toEqual({ every_seconds: 45 });
+  expect(watcherUpdate(w, { ...there, every: "9" })).toBe(
+    "How often it looks is at least 10 seconds.",
+  );
+  expect(watcherUpdate(w, { ...there, cooldown: "0" })).toBe("The cooldown is at least a minute.");
+});

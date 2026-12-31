@@ -42,8 +42,13 @@ const (
 	// that: an hour would have them told an hour late.
 	onceCooldown = 5 * time.Minute
 	maxPlace     = 500
-	// MaxFound is the most a device says of what it found, in bytes.
+	// minDeviceCooldown is how long one rests at least: the device says when it
+	// found something, and the team's runs in an hour are everybody's.
+	minDeviceCooldown = time.Minute
+	// MaxFound is the most a device says of what it found, in bytes, and MaxKey
+	// how long its key is.
 	MaxFound = 4 << 10
+	MaxKey   = 100
 )
 
 // onDevice is whether a source is looked at by a device.
@@ -70,7 +75,7 @@ func looked(in WatcherInput) (poll, error) {
 		}
 	}
 	if in.Cooldown != nil {
-		p.cooldown, err = cooldownOf(*in.Cooldown)
+		p.cooldown, err = deviceCooldownOf(*in.Cooldown)
 	}
 	return p, err
 }
@@ -80,6 +85,13 @@ func deviceEveryOf(every time.Duration) (time.Duration, error) {
 		return 0, refuse(Invalid, "a device looks every 10 seconds at most, and every 31 days at least, in whole seconds")
 	}
 	return every, nil
+}
+
+func deviceCooldownOf(c time.Duration) (time.Duration, error) {
+	if c < minDeviceCooldown {
+		return 0, refuse(Invalid, "one that a device looks for rests a minute at least between two runs")
+	}
+	return cooldownOf(c)
 }
 
 // A DeviceWatcher is one that a device looks for.
@@ -116,6 +128,9 @@ type DeviceFind struct {
 // after that, as what it found may be over by then. While its agent is at work it
 // is refused as Unavailable, to be said again.
 func (s *Service) ItFound(ctx context.Context, f DeviceFind) (Begun, error) {
+	if f.Key == "" || len(f.Key) > MaxKey || f.What == "" || len(f.What) > MaxFound {
+		return Begun{}, refuse(Invalid, "a find has a key of %d bytes at most, and says what it is in %d at most", MaxKey, MaxFound)
+	}
 	l, err := s.limits(ctx, f.Team)
 	if err != nil {
 		return Begun{}, err
@@ -236,7 +251,7 @@ func (s *Service) SwitchWatcherOnDevice(ctx context.Context, team, user, device,
 	if on {
 		status = Active
 	}
-	if on != (v.Status == Active) {
+	if on != (v.Status == Active) || !on && deref(v.PausedReason) == Found {
 		_, err = s.UpdateWatcher(ctx, who, ref, WatcherPatch{Status: &status})
 	}
 	return err

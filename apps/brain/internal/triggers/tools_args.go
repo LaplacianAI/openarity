@@ -125,6 +125,9 @@ func (t heldRun) watcherTarget(source, name string) (Target, error) {
 	if !onDevice(source) {
 		return t.targetOf(name)
 	}
+	if name != "" && name != TargetDevice {
+		return Target{}, refuse(Invalid, "a window or a folder is looked at on their computer, and answered in your chat there; leave target out")
+	}
 	return t.scheduleTarget(TargetDevice)
 }
 

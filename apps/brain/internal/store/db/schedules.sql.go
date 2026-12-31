@@ -604,10 +604,13 @@ func (q *Queries) ExpireProposedSchedules(ctx context.Context, before time.Time)
 }
 
 const fireOfTime = `-- name: FireOfTime :one
-SELECT f.outcome, f.run_id, c.run_id AS caught_up
+SELECT f.outcome, f.run_id, c.run_id AS caught_up_run, coalesce(c.outcome, '')::text AS caught_up
 FROM schedule_fires f
-LEFT JOIN schedule_fires c ON c.schedule_id = f.schedule_id AND c.fired_at = f.fired_at
-    AND c.scheduled_for > f.scheduled_for AND c.run_id IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT n.run_id, n.outcome FROM schedule_fires n
+    WHERE n.schedule_id = f.schedule_id AND n.fired_at = f.fired_at AND n.scheduled_for > f.scheduled_for
+    ORDER BY n.scheduled_for DESC LIMIT 1
+) c ON true
 WHERE f.schedule_id = $1::uuid AND f.scheduled_for = $2::timestamptz
 LIMIT 1
 `
@@ -618,17 +621,24 @@ type FireOfTimeParams struct {
 }
 
 type FireOfTimeRow struct {
-	Outcome  string
-	RunID    *uuid.UUID
-	CaughtUp *uuid.UUID
+	Outcome     string
+	RunID       *uuid.UUID
+	CaughtUpRun *uuid.UUID
+	CaughtUp    string
 }
 
-// What a time led to: its outcome and its run, or that of a later time which was
-// caught up with it, recorded in the same moment. No row: nothing yet.
+// What a time led to: its outcome and its run, or those of the newest time that
+// was due with it, recorded in the same moment; caught_up is empty for the newest
+// itself. No row: nothing yet.
 func (q *Queries) FireOfTime(ctx context.Context, arg FireOfTimeParams) (FireOfTimeRow, error) {
 	row := q.db.QueryRow(ctx, fireOfTime, arg.ScheduleID, arg.ScheduledFor)
 	var i FireOfTimeRow
-	err := row.Scan(&i.Outcome, &i.RunID, &i.CaughtUp)
+	err := row.Scan(
+		&i.Outcome,
+		&i.RunID,
+		&i.CaughtUpRun,
+		&i.CaughtUp,
+	)
 	return i, err
 }
 

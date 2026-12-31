@@ -11,9 +11,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers"
 )
 
-// maxFindKey is the longest key that a device may say a find under.
-const maxFindKey = 100
-
 // watched is one that this device is to look for.
 type watched struct {
 	ID           uuid.UUID `json:"id"`
@@ -69,7 +66,7 @@ func (h *handler) found(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	}
 	switch c := req.Computer; {
-	case req.Key == "" || len(req.Key) > maxFindKey || strings.ContainsRune(req.Key, 0):
+	case req.Key == "" || len(req.Key) > triggers.MaxKey || strings.ContainsRune(req.Key, 0):
 		http.Error(w, "key names what was found, in at most 100 bytes", http.StatusBadRequest)
 		return
 	case strings.TrimSpace(req.What) == "" || len(req.What) > triggers.MaxFound || strings.ContainsRune(req.What, 0):
@@ -89,7 +86,7 @@ func (h *handler) found(w http.ResponseWriter, r *http.Request, s speaker) {
 		Team: s.Device.TeamID, Device: s.Device.ID, Watcher: id, Key: req.Key, What: req.What, Screen: req.Computer.Screen, Picture: orNone(req.Computer.Picture),
 	})
 	if err != nil {
-		h.notBegun(w, r, err)
+		h.notBegun(w, r, "watcher", err)
 		return
 	}
 	h.writeBegun(w, got)

@@ -7210,9 +7210,12 @@ type UpdateWatcherRequest struct {
 	// AgentID Refused when its bot cannot answer where this one does, which never moves.
 	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 	CooldownSeconds *int64              `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
-	EverySeconds    *int64              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
-	Name            *string             `json:"name,omitempty" yaml:"name,omitempty"`
-	Objective       *string             `json:"objective,omitempty" yaml:"objective,omitempty"`
+
+	// EverySeconds A page or a feed in whole minutes, no more often than the team's
+	// minimum; a window or a folder in seconds, 10 at the least.
+	EverySeconds *int64  `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
+	Name         *string `json:"name,omitempty" yaml:"name,omitempty"`
+	Objective    *string `json:"objective,omitempty" yaml:"objective,omitempty"`
 
 	// Selector An empty string clears it.
 	Selector *string `json:"selector,omitempty" yaml:"selector,omitempty"`

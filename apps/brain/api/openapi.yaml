@@ -657,7 +657,9 @@ paths:
               schema:
                 type: string
         "409":
-          description: It is not due at that time
+          description: |
+            It is not due at that time, or not yet by the clock here. A list that
+            says the same is asked about again after `Retry-After` seconds.
           content:
             text/plain:
               schema:
@@ -13756,8 +13758,11 @@ components:
         every_seconds:
           type: integer
           format: int64
-          minimum: 60
+          minimum: 10
           maximum: 2678400
+          description: |
+            A page or a feed in whole minutes, no more often than the team's
+            minimum; a window or a folder in seconds, 10 at the least.
         cooldown_seconds:
           type: integer
           format: int64

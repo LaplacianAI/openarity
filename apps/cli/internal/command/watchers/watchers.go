@@ -304,7 +304,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if cmd.Flags().Changed("selector") {
 				body.Selector = &selector
 			}
-			if body.EverySeconds, err = trigger.OptLength("every", every); err != nil {
+			if body.EverySeconds, err = trigger.OptWatcherEvery("every", every); err != nil {
 				return err
 			}
 			if body.CooldownSeconds, err = trigger.OptCooldown(cooldown); err != nil {
@@ -328,7 +328,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "", "a new name")
 	objective.Bind(cmd)
 	cmd.Flags().StringVar(&selector, "selector", "", "a new CSS selector; empty compares the whole page")
-	cmd.Flags().StringVar(&every, "every", "", "how often it looks")
+	cmd.Flags().StringVar(&every, "every", "", "how often it looks, such as 1h; from 10s for one on a device")
 	cmd.Flags().StringVar(&cooldown, "cooldown", "", "how long after a run a change waits, up to 7d; 0 for none")
 	agent.Bind(cmd)
 	return cmd

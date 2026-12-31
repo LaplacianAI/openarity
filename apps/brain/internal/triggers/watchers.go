@@ -376,6 +376,10 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 			return err
 		}
 		switch {
+		case p.Status != nil && *p.Status == Paused && row.Status == Paused && deref(row.PausedReason) == Found:
+			// Its run may still find that it was not that, and it would look on.
+			row.PausedReason = ptr(ByPerson)
+			return nil
 		case p.Status == nil || *p.Status == row.Status:
 			return nil
 		case *p.Status == Paused:
@@ -441,7 +445,11 @@ func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p Watcher
 		row.EverySeconds = ptr(seconds(every))
 	}
 	if p.Cooldown != nil {
-		c, err := cooldownOf(*p.Cooldown)
+		of := cooldownOf
+		if onDevice(row.Source) {
+			of = deviceCooldownOf
+		}
+		c, err := of(*p.Cooldown)
 		if err != nil {
 			return err
 		}
@@ -576,6 +584,9 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 		if err := hasAgent(watcherOf(row)); err != nil {
 			return err
 		}
+		if err := deviceLinked(ctx, q, watcherOf(row)); err != nil {
+			return err
+		}
 		if origin.viaTool() {
 			if err := laterMessage(ctx, q, proposal{
 				run: row.ProposedRun, in: row.ProposedIn, maker: row.CreatedBy, at: at, code: row.YesCode, noun: "watcher",
@@ -584,6 +595,10 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 			}
 		}
 		row.Status, row.NextCheckAt, row.YesCode = Active, &now, nil
+		if onDevice(row.Source) {
+			row.NextCheckAt = nil // its device looks
+			return nil
+		}
 		return checkSoon(ctx, q, row, now)
 	})
 	if err != nil {

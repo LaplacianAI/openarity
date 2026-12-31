@@ -251,6 +251,40 @@ func TestATimeIsAnsweredWithItsOwn(t *testing.T) {
 	}
 }
 
+// Of very many times that passed not all are recorded, and yet the one that the device asked for is answered the
+// same when it asks again: with the run that began, or why none did.
+func TestTheSameAnswerForATimeLongAgo(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	hours := d.make(t, ScheduleInput{
+		AgentID: quill, Name: "Hourly", Objective: "Look.", When: When{Kind: when.Every, Every: time.Hour},
+		Target: Target{Kind: TargetDevice, DeviceID: d.device},
+	})
+	first := *hours.NextFireAt
+	d.clock = first.Add(23*time.Hour + time.Minute)
+	got, err := d.says(t, hours.ID, first)
+	if err != nil || got.Run == uuid.Nil {
+		t.Fatalf("ItIsTime = %+v, %v", got, err)
+	}
+	if again, err := d.says(t, hours.ID, first); err != nil || again.Run != got.Run || d.runs.count() != 1 {
+		t.Errorf("said again: %+v, %v, want the run %s", again, err, got.Run)
+	}
+
+	days := d.make(t, ScheduleInput{
+		AgentID: quill, Name: "Twice", Objective: "Look.", When: When{Kind: when.Every, Every: 6 * time.Hour},
+		Target: Target{Kind: TargetDevice, DeviceID: d.device},
+	})
+	from := *days.NextFireAt
+	d.clock = from.Add(13 * time.Hour)
+	call := DeviceCall{Team: d.team, Device: d.device, Schedule: days.ID, For: from, Skip: true}
+	for range 2 {
+		if got, err := d.service.ItIsTime(t.Context(), call); err != nil || got.Run != uuid.Nil || got.Outcome != "skipped_person" {
+			t.Errorf("not wanted: %+v, %v", got, err)
+		}
+	}
+}
+
 // A time that is over a day old is missed, also where the device says it before the clock here came to it.
 func TestADayLateIsMissed(t *testing.T) {
 	t.Parallel()

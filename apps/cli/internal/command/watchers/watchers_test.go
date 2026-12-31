@@ -171,6 +171,7 @@ func TestUpdateSendsOnlyWhatIsGiven(t *testing.T) {
 	}{
 		"clear the selector":   {[]string{"update", "acme", watcherID, "--selector", ""}, `{"selector":""}`},
 		"how often":            {[]string{"update", "acme", watcherID, "--every", "3h"}, `{"every_seconds":10800}`},
+		"on a device":          {[]string{"update", "acme", watcherID, "--every", "90s"}, `{"every_seconds":90}`},
 		"an agent":             {[]string{"update", "acme", watcherID, "--agent", "triage"}, `{"agent_id":"` + agentID + `"}`},
 		"no cooldown":          {[]string{"update", "acme", watcherID, "--cooldown", "0"}, `{"cooldown_seconds":0}`},
 		"the longest cooldown": {[]string{"update", "acme", watcherID, "--cooldown", "7d"}, `{"cooldown_seconds":604800}`},

@@ -101,7 +101,7 @@ func (h *handler) due(w http.ResponseWriter, r *http.Request, s speaker) {
 	}
 	got, err := h.times.ItIsTime(r.Context(), call)
 	if err != nil {
-		h.notBegun(w, r, err)
+		h.notBegun(w, r, "schedule", err)
 		return
 	}
 	h.writeBegun(w, got)
@@ -137,7 +137,7 @@ func (h *handler) switches(w http.ResponseWriter, r *http.Request, s speaker, wh
 		return
 	}
 	if err := to(r.Context(), s.Device.TeamID, s.Device.UserID, s.Device.ID, id, !*req.Paused); err != nil {
-		h.notBegun(w, r, err)
+		h.notBegun(w, r, what, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -145,7 +145,7 @@ func (h *handler) switches(w http.ResponseWriter, r *http.Request, s speaker, wh
 
 // notBegun says why nothing began: whether to read the list again, or to say it
 // once more in a while. It says why one was not switched as well.
-func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, err error) {
+func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, noun string, err error) {
 	switch triggers.KindOf(err) { //nolint:exhaustive // it refuses in no other way
 	case triggers.NotFound:
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -156,6 +156,6 @@ func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 	default:
-		h.fail(w, r, "failed to begin a schedule on its device", err)
+		h.fail(w, r, "failed to begin a "+noun+" on its device", err)
 	}
 }

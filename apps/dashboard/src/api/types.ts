@@ -1937,7 +1937,8 @@ export type PausedReason =
   | "maker_cannot_run"
   | "maker_gone"
   | "no_agent"
-  | "device_gone";
+  | "device_gone"
+  | "found";
 
 /** GET /teams/{id}/schedules/{scheduleID} */
 export type Schedule = {

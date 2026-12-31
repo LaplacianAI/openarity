@@ -118,8 +118,13 @@ export function lateSays(f: ScheduleFire): string {
   return `, ${Math.round(late / 60_000)} min after it was due`;
 }
 
-/** A news item's outcome, whichever kind made it. */
+/**
+ * A news item's outcome, whichever kind made it. It does not say where it runs, so one that was
+ * missed names neither the brain nor a device.
+ */
 export function newsSays(item: ScheduledNewsItem): Outcome {
+  if (item.schedule_id && item.outcome === "missed")
+    return { look: "missed", says: "Missed: what begins it was off" };
   return item.watcher_id ? checkSays(item.outcome) : fireSays(item.outcome);
 }
 

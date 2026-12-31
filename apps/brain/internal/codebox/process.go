@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -89,10 +90,28 @@ func (k *child) send(m message) error {
 		_ = d.SetWriteDeadline(time.Now().Add(writeWithin))
 	}
 	if _, err := k.in.Write(b); err != nil {
-		k.kill(readingReason)
+		// A write that fails before its time is up is most often to a child
+		// that has just died, and how it died is read's to say: a reason
+		// noted here would hide that it was its memory. One that lives on
+		// with its input closed reads nothing either.
+		if errors.Is(err, os.ErrDeadlineExceeded) || !k.endsWithin(writeWithin) {
+			k.kill(readingReason)
+		}
 		return err
 	}
 	return nil
+}
+
+// endsWithin waits until the child has died and why is known, for d at most.
+func (k *child) endsWithin(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-k.exited:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // kill ends the child; why, when given, is what its other cells are told,

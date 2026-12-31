@@ -299,6 +299,11 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
                   <span className="font-mono text-xs">{w.selector}</span>
                 </KeyValue>
               ) : null}
+              {looksOnDevice(w) ? (
+                <KeyValue label="Ends">
+                  {w.once ? "Once it found that" : "Never: it tells each time"}
+                </KeyValue>
+              ) : null}
               <KeyValue label="Cooldown">{lengthSays(w.cooldown_seconds)}</KeyValue>
               <KeyValue label="Runs">
                 {w.agent_id ? (w.agent_name ?? "an agent") : "No agent"}
@@ -336,7 +341,7 @@ function Checks({ teamId, w }: { teamId: string; w: Watcher }) {
   return (
     <section aria-labelledby="checks" className="space-y-2">
       <h2 id="checks" className="text-base font-medium">
-        {hook ? "Deliveries" : "Looks"}
+        {hook ? "Deliveries" : looksOnDevice(w) ? "What it found" : "Looks"}
       </h2>
       {checks.isPending ? (
         <Skeleton className="h-24 w-full" />
@@ -349,7 +354,11 @@ function Checks({ teamId, w }: { teamId: string; w: Watcher }) {
         />
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {hook ? "Nothing has called it yet." : "It has not looked yet."}
+          {hook
+            ? "Nothing has called it yet."
+            : looksOnDevice(w)
+              ? "It has found nothing yet."
+              : "It has not looked yet."}
         </p>
       ) : (
         <>
