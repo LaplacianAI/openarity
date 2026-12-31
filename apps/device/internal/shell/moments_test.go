@@ -1,16 +1,22 @@
 package shell
 
 import (
+	"bytes"
+	"image/jpeg"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
+	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/reel"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 )
+
+var told = regexp.MustCompile(`(\d\d:\d\d:\d\d\.\d), (?:for|briefly)[^\n]*came “No space left”`)
 
 // An error comes and goes between two looks. An agent hears of it where they switched that on, and never of an
 // app that agents may not see.
@@ -28,6 +34,7 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 		d.Items = []screen.Item{text("Saving")}
 		mac := pretend.New(&d.Program)
 		var then string
+		var before []agents.Moment
 		s, m := newTeam(t, func(r *run) {
 			_ = r.sees()
 			time.Sleep(1200 * time.Millisecond) // how it was by then is kept
@@ -37,6 +44,9 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			time.Sleep(1500 * time.Millisecond)
 			if got := r.sees(); got.Screen != nil {
 				then = *got.Screen
+			}
+			if at := told.FindStringSubmatch(then); at != nil {
+				before = r.asks(agents.Asked{At: at[1:]}).Moments
 			}
 			r.writes("1", "Seen.\n")
 		}), &mic{}
@@ -56,6 +66,13 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 		if got := strings.Contains(then, "came “No space left”"); got != on || then == "" {
 			t.Errorf("%s: its agent is shown\n%s", name, then)
 		}
+		if (len(before) == 1) != on {
+			t.Fatalf("%s: it is shown %d pictures of when that came, after\n%s", name, len(before), then)
+		} else if on {
+			if m, err := jpeg.Decode(bytes.NewReader(before[0].Picture)); err != nil || max(m.Bounds().Dx(), m.Bounds().Dy()) > thenSide || !strings.Contains(then, before[0].At) {
+				t.Errorf("the picture of %s is none as it is sent: %v", before[0].At, err)
+			}
+		}
 		if loadChoices(folder).moments() != on {
 			t.Errorf("%s: the next time it is %v", name, !on)
 		}
@@ -63,16 +80,26 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			if got, said := is.Since(app, time.Now().Add(-time.Minute)); len(got) == 0 || !said {
 				t.Error("it knows of nothing")
 			}
+			back := agents.Asked{At: []string{before[0].At}}
+			if len(is.Then(app, back)) != 1 {
+				t.Error("it has no picture any more, so what follows shows nothing")
+			}
 			a.does(Does{Do: DoHear})
 			a.until("it is muted", func(now Shows) bool { return !now.Voice.On })
 			if got, _ := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("while it is muted it tells %q", got)
+			}
+			if got := is.Then(app, back); got != nil {
+				t.Errorf("while it is muted it shows %d pictures", len(got))
 			}
 			a.does(Does{Do: DoHear, Yes: true})
 			a.until("it hears them again", func(now Shows) bool { return now.Voice.On })
 			a.does(Does{Do: DoSees, Text: "Blender"})
 			if got, _ := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("of an app that agents may not see any more it tells %q", got)
+			}
+			if got := is.Then(app, back); got != nil {
+				t.Errorf("of an app that agents may not see any more it shows %d pictures", len(got))
 			}
 		}
 		a.does(Does{Do: DoHear})

@@ -47,7 +47,8 @@ it is yours again.
   access every app you haven't refused. A picture goes along where you let agents see the app, with password
   boxes painted over. Auto and Full access don't ask first.
 - With **Recent moments** on (off at first), your agent also hears what came and went in the app it works in,
-  such as an error that was there for two seconds. Those words leave your Mac.
+  such as an error that was there for two seconds, and can see how it looked then. These words and pictures
+  leave your Mac.
 - To answer “what was that a minute ago?”, it remembers the last 10 minutes of your screen: on your
   Mac only, locked, and gone when you quit. You can make it an hour, or switch it off.
 

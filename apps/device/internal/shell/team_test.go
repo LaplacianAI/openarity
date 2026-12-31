@@ -290,12 +290,16 @@ func (r *run) does(lines ...string) {
 }
 
 // sees is what the computer answers to a look.
-func (r *run) sees() agents.Answer {
+func (r *run) sees() agents.Answer { return r.asks(agents.Asked{}) }
+
+// asks is a look that may ask for more than the window.
+func (r *run) asks(a agents.Asked) agents.Answer {
 	got := make(chan agents.Answer, 1)
 	r.t.change(func() {
 		id := fmt.Sprintf("look%d", len(r.t.looks))
 		r.t.looks[id] = got
-		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Look: id})
+		a.DeviceID, a.Look = "d1", id
+		is, _ := json.Marshal(a)
 		r.t.put(r.id, stream.Custom{Name: "device", Value: is})
 	})
 	select {

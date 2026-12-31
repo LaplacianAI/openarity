@@ -155,7 +155,7 @@ func (j *job) takeBack(why string) {
 func (j *job) asked(a agents.Asked, e agents.Event) {
 	if a.Look != "" && !j.ended {
 		j.looks = append(j.looks, a.Look)
-		j.give(ask{do: func(ctx context.Context) { j.look(ctx, a.Look, a.Picture) }})
+		j.give(ask{do: func(ctx context.Context) { j.look(ctx, a) }})
 	}
 	if a.Do == "" {
 		return
@@ -392,8 +392,9 @@ func (j *job) reads(messages []string) {
 }
 
 // look tells the agent what was done, and why it stopped if it did, and shows it
-// the window as it is now, which its numbers are of from here on, and what it points in.
-func (j *job) look(ctx context.Context, look string, sees bool) {
+// the window as it is now, which its numbers are of from here on, and what it points in. To be shown how it
+// looked before it waits for nothing new.
+func (j *job) look(ctx context.Context, asked agents.Asked) {
 	a := agents.Answer{Run: j.run, Problem: j.failed}
 	for _, did := range j.done[max(0, len(j.done)-doneMost):] {
 		a.Done = append(a.Done, cut(did, lineMost))
@@ -405,21 +406,22 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	var sight act.Sight
 	var err error
 	began := time.Now()
-	if len(a.Done) == 0 && a.Problem == "" && !sees && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
+	if len(a.Done) == 0 && a.Problem == "" && !asked.Picture && !asked.Before() && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
 		a.Done = []string{nothingNew}
 	}
 	if j.s.allowed() {
 		began = time.Now()
-		sight, err = j.worker(ctx).Look(ctx, sees)
+		sight, err = j.worker(ctx).Look(ctx, asked.Picture)
 		j.s.took("a look", began)
 		if sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
 			why := strings.ReplaceAll(strings.TrimSuffix(sight.NoPicture, "."), sight.App.Name, "the app")
 			j.s.took(strings.ToLower(why[:1])+why[1:], began)
 		}
+		a.Moments = j.s.then(j.worker(ctx).App(), asked)
 	}
 	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read
-		a.Problem, sight = noLeave, act.Sight{}
+		a.Problem, a.Moments, sight = noLeave, nil, act.Sight{}
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
@@ -430,7 +432,7 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		a.Screen, a.Picture = &window, picture
 	}
 	a.Problem = cut(a.Problem, lineMost)
-	if j.s.brain.Answer(ctx, look, a) != nil {
+	if j.s.brain.Answer(ctx, asked.Look, a) != nil {
 		return // it is told with its next look
 	}
 	if a.Screen != nil {

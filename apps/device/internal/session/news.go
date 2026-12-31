@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 )
 
 // News tells what came and went in the windows of an app since then, a line for each, also what is gone
@@ -12,6 +13,8 @@ import (
 // is that words did, and not only how it looks.
 type News interface {
 	Since(app act.App, since time.Time) (lines []string, said bool)
+	// Then is how these looked at the times that a look asks for, as far as that is kept and may be seen.
+	Then(app act.App, asked agents.Asked) []agents.Moment
 }
 
 // Hears has agents told of that with each look.
@@ -19,6 +22,17 @@ func (s *Session) Hears(n News) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.news = n
+}
+
+// then is how the windows of an app looked at the times that a look asks for.
+func (s *Session) then(app act.App, asked agents.Asked) []agents.Moment {
+	s.mu.Lock()
+	news := s.news
+	s.mu.Unlock()
+	if news == nil || !asked.Before() {
+		return nil
+	}
+	return news.Then(app, asked)
 }
 
 // between is what an agent is told before a window: what happened there since it saw it last.

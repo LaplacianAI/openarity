@@ -405,13 +405,17 @@ var errSilent = errors.New("their computer has not answered")
 
 // sees waits for the computer's answer to a look, as long as the brain does: half
 // a minute after the last sign of it, five where the person is asked something.
-func (r *run) sees() (agents.Answer, error) {
+func (r *run) sees() (agents.Answer, error) { return r.asks(agents.Asked{}) }
+
+// asks is a look that may ask for more than the window.
+func (r *run) asks(a agents.Asked) (agents.Answer, error) {
 	r.b.mu.Lock()
 	look := fmt.Sprintf("look%d", len(r.b.looks)+1)
 	w := &waited{run: r.id, at: time.Now()}
 	r.b.looks[look] = w
 	r.b.mu.Unlock()
-	r.device(agents.Asked{DeviceID: mac, Look: look})
+	a.DeviceID, a.Look = mac, look
+	r.device(a)
 	var news chan struct{}
 	for ; ; reads(news) {
 		r.b.mu.Lock()

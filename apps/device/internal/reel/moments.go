@@ -148,7 +148,7 @@ func without(a, b []string) (out []string) {
 // String is a moment in a line for an agent.
 func (m Moment) String() string {
 	var b strings.Builder
-	b.WriteString(m.At.Format("15:04:05.0"))
+	b.WriteString(m.Clock())
 	switch stays := m.Until.Sub(m.At); {
 	case m.Now:
 		b.WriteString(", and still so")

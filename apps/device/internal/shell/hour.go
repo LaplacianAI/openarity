@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/reel"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -124,6 +125,31 @@ func (m moments) Since(app act.App, since time.Time) (lines []string, said bool)
 		lines = append(lines, fmt.Sprintf("and %d changes more", more))
 	}
 	return lines, said
+}
+
+// thenSide is how wide and high a picture of before is at most: a model takes it for a third of a large one.
+const thenSide = 784
+
+func (m moments) Then(app act.App, asked agents.Asked) []agents.Moment {
+	some := m.o.Reel.Then(app.Name, asked.At, asked.From, asked.To, agents.MomentsMost)
+	out := make([]agents.Moment, len(some))
+	var all sync.WaitGroup // an agent waits for them, and each takes its time
+	for i, is := range some {
+		all.Go(func() {
+			picture, err := m.o.Reel.Picture(is.ID)
+			if err == nil {
+				picture, err = act.Smaller(picture, thenSide, agents.MomentMost)
+			}
+			if err == nil { // else it is too old by now
+				out[i] = agents.Moment{At: is.Clock(), Picture: picture}
+			}
+		})
+	}
+	all.Wait()
+	if !m.choices.moments() || !m.listening() || !m.maySee(app) { // or no more, by now
+		return nil
+	}
+	return slices.DeleteFunc(out, func(m agents.Moment) bool { return m.Picture == nil })
 }
 
 // tellsOfHour tells them that this is kept, as they did not ask for it, until they put that away.
