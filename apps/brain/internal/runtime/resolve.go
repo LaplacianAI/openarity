@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,6 +30,7 @@ type AttachmentReader interface {
 	GetAttachmentInSession(ctx context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error)
 	ScreenOfLook(ctx context.Context, arg db.ScreenOfLookParams) (db.ScreenOfLookRow, error)
 	PictureOfLook(ctx context.Context, arg db.PictureOfLookParams) (db.PictureOfLookRow, error)
+	MomentsOfLook(ctx context.Context, arg db.MomentsOfLookParams) (db.MomentsOfLookRow, error)
 	EarlierWindows(ctx context.Context, arg db.EarlierWindowsParams) ([]db.EarlierWindowsRow, error)
 }
 
@@ -220,11 +222,12 @@ type place struct{ msg, part int }
 // Of the windows a person's computer showed the newest is sent, and so of their
 // pictures: the steps go by it. The last look at each of a few other windows,
 // and the last that had a picture, goes too, for what is in them to be used elsewhere, and says that it is no
-// window of now. Any other is only named.
+// window of now. Any other is only named. Pictures of times before a look go for as
+// long as that look is the newest.
 func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bool) (agent.Request, int, error) {
 	var (
-		files, screens, pictures []place
-		refs                     bool
+		files, screens, pictures, moments []place
+		refs                              bool
 	)
 	for i, m := range req.Messages {
 		for j, c := range m.Content {
@@ -241,10 +244,13 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 			case strings.HasPrefix(c.Blob.Ref, pictureRef):
 				pictures = append(pictures, place{i, j})
 				refs = true
+			case strings.HasPrefix(c.Blob.Ref, momentRef):
+				moments = append(moments, place{i, j})
+				refs = true
 			}
 		}
 	}
-	if len(files)+len(screens)+len(pictures) == 0 {
+	if len(files)+len(screens)+len(pictures)+len(moments) == 0 {
 		return req, 0, nil
 	}
 	session, ok := sessionOf(ctx)
@@ -309,6 +315,35 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 				counted, sent, bytes = counted+1, sent+1, bytes+len(part.Blob.Data)
 				shown = &p
 			}
+		}
+		set(p, part)
+	}
+	var (
+		last uuid.UUID // the look whose pictures of before go, and these
+		then [][]byte
+	)
+	if n := len(moments); n > 0 && withFiles && !agent.IsSummaryCall(ctx) {
+		p := moments[n-1]
+		if last, then, err = r.momentsNow(ctx, session, msgs[p.msg].Content[p.part].Blob.Ref); err != nil {
+			return req, 0, err
+		}
+	}
+	for _, p := range moments {
+		blob := *msgs[p.msg].Content[p.part].Blob
+		look, n, err := momentOf(blob.Ref)
+		if err != nil {
+			return req, 0, err
+		}
+		part := textPart("[a picture of before, which is not kept any more]")
+		switch {
+		case agent.IsSummaryCall(ctx):
+			part = textPart("[a picture of before, which is not kept: say what you did there, and not what it showed]")
+		case !withFiles:
+			part = textPart("[a picture of before, which the model's provider did not take. Say that you cannot see it, and guess nothing of what is in it.]")
+		case look == last && n < len(then): // small ones, which take no file's place
+			blob.Data = then[n]
+			part = agent.Content{Type: agent.ContentImage, Blob: &blob}
+			sent, bytes = sent+1, bytes+len(blob.Data)
 		}
 		set(p, part)
 	}
@@ -463,6 +498,36 @@ func (r *resolving) picture(ctx context.Context, session uuid.UUID, blob agent.B
 		blob.Data = at.Picture
 		return agent.Content{Type: agent.ContentImage, Blob: &blob}, nil
 	}
+}
+
+// momentsNow are the pictures of times before a look that a request may have: of
+// the last look it names, as any before that is not the newest. Another look's
+// are never read, as each request would read them all.
+func (r *resolving) momentsNow(ctx context.Context, session uuid.UUID, ref string) (uuid.UUID, [][]byte, error) {
+	look, _, err := momentOf(ref)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	switch at, err := r.store.MomentsOfLook(ctx, db.MomentsOfLookParams{ID: look, SessionID: session}); {
+	case errors.Is(err, pgx.ErrNoRows), err == nil && !at.Newest:
+		return look, nil, nil
+	case err != nil:
+		return uuid.Nil, nil, fmt.Errorf("reading the pictures of before: %w", err)
+	default:
+		return look, at.Moments, nil
+	}
+}
+
+// momentOf is the look that a reference to a picture of before names, and which of
+// its pictures.
+func momentOf(ref string) (uuid.UUID, int, error) {
+	look, nth, _ := strings.Cut(strings.TrimPrefix(ref, momentRef), "/")
+	id, err := uuid.Parse(look)
+	n, nerr := strconv.Atoi(nth)
+	if err != nil || nerr != nil || n < 0 {
+		return uuid.Nil, 0, fmt.Errorf("the reference %q names no picture of a look", ref)
+	}
+	return id, n, nil
 }
 
 // errPastBytes is a file larger than what is left of a request's bytes, so

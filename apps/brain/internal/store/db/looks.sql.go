@@ -13,30 +13,33 @@ import (
 )
 
 const answerLook = `-- name: AnswerLook :one
-INSERT INTO looks (run_id, look, state, done, problem, screen, picture)
+INSERT INTO looks (run_id, look, state, done, problem, screen, picture, moments_at, moments)
 SELECT r.id, $1::text, $2::text, $3::text[],
-       $4::text, $5::text, $6::bytea
+       $4::text, $5::text, $6::bytea,
+       coalesce($7::text[], '{}'), coalesce($8::bytea[], '{}')
 FROM runs r
-WHERE r.id = $7::uuid AND r.device_id = $8::uuid AND r.status = 'running'
+WHERE r.id = $9::uuid AND r.device_id = $10::uuid AND r.status = 'running'
   AND EXISTS (SELECT 1 FROM run_events e
               WHERE e.run_id = r.id AND e.kind = 'device' AND e.payload->>'look' = $1::text)
 FOR SHARE OF r
 ON CONFLICT (run_id, look) DO UPDATE
     SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen,
-        picture = EXCLUDED.picture
+        picture = EXCLUDED.picture, moments_at = EXCLUDED.moments_at, moments = EXCLUDED.moments
     WHERE looks.state <> 'answered'
 RETURNING id
 `
 
 type AnswerLookParams struct {
-	Look     string
-	State    string
-	Done     []string
-	Problem  string
-	Screen   *string
-	Picture  []byte
-	RunID    uuid.UUID
-	DeviceID uuid.UUID
+	Look      string
+	State     string
+	Done      []string
+	Problem   string
+	Screen    *string
+	Picture   []byte
+	MomentsAt []string
+	Moments   [][]byte
+	RunID     uuid.UUID
+	DeviceID  uuid.UUID
 }
 
 // What a computer says to a look: that its steps still go on, that its person
@@ -52,6 +55,8 @@ func (q *Queries) AnswerLook(ctx context.Context, arg AnswerLookParams) (uuid.UU
 		arg.Problem,
 		arg.Screen,
 		arg.Picture,
+		arg.MomentsAt,
+		arg.Moments,
 		arg.RunID,
 		arg.DeviceID,
 	)
@@ -243,6 +248,33 @@ func (q *Queries) LookWithWords(ctx context.Context, runID uuid.UUID) (LookWithW
 	return i, err
 }
 
+const momentsOfLook = `-- name: MomentsOfLook :one
+SELECT l.moments, (r.finished_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
+))::bool AS newest
+FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE l.id = $1::uuid AND r.session_id = $2::uuid
+`
+
+type MomentsOfLookParams struct {
+	ID        uuid.UUID
+	SessionID uuid.UUID
+}
+
+type MomentsOfLookRow struct {
+	Moments [][]byte
+	Newest  bool
+}
+
+// The pictures of times before a look that came with it, as PictureOfLook has
+// that of its window.
+func (q *Queries) MomentsOfLook(ctx context.Context, arg MomentsOfLookParams) (MomentsOfLookRow, error) {
+	row := q.db.QueryRow(ctx, momentsOfLook, arg.ID, arg.SessionID)
+	var i MomentsOfLookRow
+	err := row.Scan(&i.Moments, &i.Newest)
+	return i, err
+}
+
 const pictureOfLook = `-- name: PictureOfLook :one
 SELECT l.picture, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
@@ -363,17 +395,18 @@ func (q *Queries) StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, e
 const takeLooks = `-- name: TakeLooks :many
 UPDATE looks SET read = true
 WHERE run_id = $1::uuid AND state = 'answered' AND NOT read
-RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured
+RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured, moments_at
 `
 
 type TakeLooksRow struct {
-	ID       uuid.UUID
-	Look     string
-	At       time.Time
-	Done     []string
-	Problem  string
-	Shows    bool
-	Pictured bool
+	ID        uuid.UUID
+	Look      string
+	At        time.Time
+	Done      []string
+	Problem   string
+	Shows     bool
+	Pictured  bool
+	MomentsAt []string
 }
 
 // The answers a run has not read, once each: that of the look it waited for,
@@ -395,6 +428,7 @@ func (q *Queries) TakeLooks(ctx context.Context, runID uuid.UUID) ([]TakeLooksRo
 			&i.Problem,
 			&i.Shows,
 			&i.Pictured,
+			&i.MomentsAt,
 		); err != nil {
 			return nil, err
 		}

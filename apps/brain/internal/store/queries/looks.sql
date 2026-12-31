@@ -14,9 +14,10 @@ SELECT device_id FROM runs WHERE id = sqlc.arg('id')::uuid;
 -- run's row is held, so that one that ends meanwhile leaves nothing behind
 -- (runs_forget_looks).
 -- name: AnswerLook :one
-INSERT INTO looks (run_id, look, state, done, problem, screen, picture)
+INSERT INTO looks (run_id, look, state, done, problem, screen, picture, moments_at, moments)
 SELECT r.id, sqlc.arg('look')::text, sqlc.arg('state')::text, sqlc.arg('done')::text[],
-       sqlc.arg('problem')::text, sqlc.narg('screen')::text, sqlc.narg('picture')::bytea
+       sqlc.arg('problem')::text, sqlc.narg('screen')::text, sqlc.narg('picture')::bytea,
+       coalesce(sqlc.arg('moments_at')::text[], '{}'), coalesce(sqlc.arg('moments')::bytea[], '{}')
 FROM runs r
 WHERE r.id = sqlc.arg('run_id')::uuid AND r.device_id = sqlc.arg('device_id')::uuid AND r.status = 'running'
   AND EXISTS (SELECT 1 FROM run_events e
@@ -24,7 +25,7 @@ WHERE r.id = sqlc.arg('run_id')::uuid AND r.device_id = sqlc.arg('device_id')::u
 FOR SHARE OF r
 ON CONFLICT (run_id, look) DO UPDATE
     SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen,
-        picture = EXCLUDED.picture
+        picture = EXCLUDED.picture, moments_at = EXCLUDED.moments_at, moments = EXCLUDED.moments
     WHERE looks.state <> 'answered'
 RETURNING id;
 
@@ -47,7 +48,7 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND look = sqlc.arg('look')::text;
 -- name: TakeLooks :many
 UPDATE looks SET read = true
 WHERE run_id = sqlc.arg('run_id')::uuid AND state = 'answered' AND NOT read
-RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured;
+RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows, (picture IS NOT NULL)::bool AS pictured, moments_at;
 
 -- The answer to the look that a call made, read before or not, for a run taken
 -- up again in the middle of it. It is read with this. A provider may give two
@@ -86,6 +87,15 @@ WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uui
 -- The picture of a window, as ScreenOfLook has its words.
 -- name: PictureOfLook :one
 SELECT l.picture, (r.finished_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
+))::bool AS newest
+FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE l.id = sqlc.arg('id')::uuid AND r.session_id = sqlc.arg('session_id')::uuid;
+
+-- The pictures of times before a look that came with it, as PictureOfLook has
+-- that of its window.
+-- name: MomentsOfLook :one
+SELECT l.moments, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
 ))::bool AS newest
 FROM looks l JOIN runs r ON r.id = l.run_id

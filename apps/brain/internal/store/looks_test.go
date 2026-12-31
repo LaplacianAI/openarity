@@ -685,3 +685,58 @@ func TestSigningAComputerOutDeletesItsWindows(t *testing.T) {
 		t.Errorf("%d looks are left of a run that ended after that", n)
 	}
 }
+
+// Pictures of times before a look come with its answer, in their order and each with its time. They are
+// read as its window's is: in its own chat, and as the newest until the run is told of a later look. They go
+// as the run ends, also where its window stays, and one time without its picture is no answer.
+func TestPicturesOfTimesBeforeALookAreReadAsItsWindowIs(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "moments")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	a.looks(t, run.ID, "c1")
+	if !a.answers(t, run.ID, mac, "c1", db.LookWorking) {
+		t.Fatal("that it is at work was not taken")
+	}
+	screen, times, pictures := "App: Blender.", []string{"22:08:20", "22:08:21.4"}, [][]byte{{0xff, 0xd8, 1}, {0xff, 0xd8, 2}}
+	arg := db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "c1", State: db.LookAnswered, Done: []string{}, Screen: &screen, MomentsAt: times, Moments: pictures[:1]}
+	if _, err := a.s.AnswerLook(t.Context(), arg); err == nil {
+		t.Fatal("two times with one picture were taken")
+	}
+	arg.Moments = pictures
+	if _, err := a.s.AnswerLook(t.Context(), arg); err != nil {
+		t.Fatalf("AnswerLook: %v", err)
+	}
+	took, err := a.s.TakeLooks(t.Context(), run.ID)
+	if err != nil || len(took) != 1 || !slices.Equal(took[0].MomentsAt, times) {
+		t.Fatalf("TakeLooks = %+v, %v; want both times in their order", took, err)
+	}
+	at := db.MomentsOfLookParams{ID: took[0].ID, SessionID: run.SessionID}
+	reads := func(newest bool) {
+		t.Helper()
+		got, err := a.s.MomentsOfLook(t.Context(), at)
+		if err != nil || !slices.EqualFunc(got.Moments, pictures, slices.Equal[[]byte]) || got.Newest != newest {
+			t.Errorf("MomentsOfLook = %+v, %v; want %v, the newest: %v", got, err, pictures, newest)
+		}
+	}
+	reads(true)
+	_, err = a.s.MomentsOfLook(t.Context(), db.MomentsOfLookParams{ID: at.ID, SessionID: a.chat(t, a.member(t, "member")).ID})
+	wantNoRow(t, err, "pictures read from another person's chat")
+
+	a.looks(t, run.ID, "c2")
+	a.answers(t, run.ID, mac, "c2", db.LookAnswered)
+	reads(true) // it is not told of that one yet
+	took, err = a.s.TakeLooks(t.Context(), run.ID)
+	if err != nil || len(took) != 1 || len(took[0].MomentsAt) != 0 {
+		t.Fatalf("a look that asked for none: %+v, %v", took, err)
+	}
+	reads(false)
+	settle(t, a.s, run.ID)
+	if n := scalar[int](t, a.s, `SELECT count(*)::int FROM looks WHERE id = $1`, at.ID); n != 1 {
+		t.Error("the window that they came with did not stay, so this shows nothing")
+	}
+	if n := scalar[int](t, a.s, `SELECT count(*)::int FROM looks WHERE run_id = $1 AND cardinality(moments) + cardinality(moments_at) > 0`, run.ID); n != 0 {
+		t.Errorf("%d looks of a run that is over have such pictures", n)
+	}
+}

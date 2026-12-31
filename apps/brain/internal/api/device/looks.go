@@ -28,14 +28,18 @@ const (
 	// what a model points at in that is somewhere else in the window.
 	maxPicture, maxSide   = 512 << 10, 1280
 	maxPatches, patchSide = 1568, 28
+	// maxMoments is the most that all pictures of times before a look may be
+	// together, in bytes.
+	maxMoments = 1 << 20
 	// maxAnswer is the most an answer takes in a request, where a byte of it may
 	// be escaped as six, three of a picture take four, and what stands around it.
-	maxAnswer = 6*(maxScreen+(maxDone+1)*maxLine) + maxPicture/3*4 + 16<<10
+	maxAnswer = 6*(maxScreen+(maxDone+1)*maxLine) + (maxPicture+maxMoments)/3*4 + 16<<10
 )
 
 var (
 	pictureRule = fmt.Sprintf("picture must be a JPEG of at most %d KiB, %d dots on each side and %d squares of %d dots, that comes with screen", maxPicture>>10, maxSide, maxPatches, patchSide)
 	screenRule  = fmt.Sprintf("screen must be at most %d KiB, with no NUL character", maxScreen>>10)
+	momentsRule = fmt.Sprintf("moments must be at most %d pictures of at most %d KiB together, each a JPEG as picture is, with its time as in 22:08:21.4", db.LookMoments, maxMoments>>10)
 	doneRule    = fmt.Sprintf("done must be at most %d lines, and each of them and problem at most %d KiB, with no NUL character", maxDone, maxLine>>10)
 )
 
@@ -46,12 +50,24 @@ func badScreen(s *string) bool {
 // badPicture is whether a picture cannot be one of the window with these words.
 // Its first bytes tell what it is: nothing here opens it.
 func badPicture(p []byte, screen *string) bool {
-	if len(p) == 0 {
-		return false
-	}
+	return len(p) > 0 && (noPicture(p) || screen == nil || *screen == "")
+}
+
+// noPicture is whether these bytes are no JPEG that a model is shown as it is.
+func noPicture(p []byte) bool {
 	is, err := jpeg.DecodeConfig(bytes.NewReader(p))
 	return err != nil || len(p) > maxPicture || is.Width > maxSide || is.Height > maxSide ||
-		patches(is.Width)*patches(is.Height) > maxPatches || screen == nil || *screen == ""
+		patches(is.Width)*patches(is.Height) > maxPatches
+}
+
+// badMoments is whether some pictures cannot be of times before a look.
+func badMoments(all []moment) bool {
+	size := 0
+	for _, m := range all {
+		size += len(m.Picture)
+	}
+	return len(all) > db.LookMoments || size > maxMoments ||
+		slices.ContainsFunc(all, func(m moment) bool { return !db.LookTime.MatchString(m.At) || noPicture(m.Picture) })
 }
 
 // patches is how many squares cover so many dots.
@@ -71,12 +87,14 @@ func lookProblem(a lookAnswer) string {
 	switch {
 	case a.Still != "" && a.Still != db.LookWorking && a.Still != db.LookAsking:
 		return "still must be working or asking, or left out with the answer"
-	case a.Still != "" && (len(a.Done) > 0 || a.Problem != "" || a.Screen != nil || len(a.Picture) > 0):
+	case a.Still != "" && (len(a.Done) > 0 || a.Problem != "" || a.Screen != nil || len(a.Picture) > 0 || len(a.Moments) > 0):
 		return "still comes alone: the answer is sent once there is one"
 	case badScreen(a.Screen):
 		return screenRule
 	case badPicture(a.Picture, a.Screen):
 		return pictureRule
+	case badMoments(a.Moments):
+		return momentsRule
 	case len(a.Done) > maxDone || slices.ContainsFunc(a.Done, bad) || bad(a.Problem):
 		return doneRule
 	}
@@ -101,9 +119,15 @@ func (h *handler) look(w http.ResponseWriter, r *http.Request, s speaker) {
 	if state == "" {
 		state = db.LookAnswered
 	}
+	var at []string
+	var moments [][]byte
+	for _, m := range req.Moments {
+		at, moments = append(at, m.At), append(moments, m.Picture)
+	}
 	_, err := h.store.AnswerLook(r.Context(), db.AnswerLookParams{
 		RunID: req.RunID, DeviceID: s.Device.ID, Look: look, State: state,
 		Done: append([]string{}, req.Done...), Problem: req.Problem, Screen: req.Screen, Picture: orNone(req.Picture),
+		MomentsAt: at, Moments: moments,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var answered bool
