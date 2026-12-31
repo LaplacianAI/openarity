@@ -94,9 +94,9 @@ type job struct {
 	w     *act.Worker
 	list  screen.List // what its agent's numbers are of
 	since time.Time   // since when the step goes on, but for what the person took
-	// looked is when its agent was shown the window last, or the job began.
-	looked time.Time
-	done   []string // what was done that the agent was not told of
+	// looked is when its agent was shown the window last, or the job began. It sees nothing from before it began.
+	looked, began time.Time
+	done          []string // what was done that the agent was not told of
 	// failed is why nothing more is done until the agent was told, by a look: what
 	// it wrote after that counted on it.
 	failed string
@@ -417,7 +417,7 @@ func (j *job) look(ctx context.Context, asked agents.Asked) {
 			why := strings.ReplaceAll(strings.TrimSuffix(sight.NoPicture, "."), sight.App.Name, "the app")
 			j.s.took(strings.ToLower(why[:1])+why[1:], began)
 		}
-		a.Moments = j.s.then(j.worker(ctx).App(), asked)
+		a.Moments = j.s.then(j.worker(ctx).App(), j.began, asked)
 	}
 	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read

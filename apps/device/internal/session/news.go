@@ -13,8 +13,9 @@ import (
 // is that words did, and not only how it looks.
 type News interface {
 	Since(app act.App, since time.Time) (lines []string, said bool)
-	// Then is how these looked at the times that a look asks for, as far as that is kept and may be seen.
-	Then(app act.App, asked agents.Asked) []agents.Moment
+	// Then is how these looked at the times that a look asks for, as far as that is kept and may be seen, and
+	// not from before since.
+	Then(app act.App, since time.Time, asked agents.Asked) []agents.Moment
 }
 
 // Hears has agents told of that with each look.
@@ -25,14 +26,14 @@ func (s *Session) Hears(n News) {
 }
 
 // then is how the windows of an app looked at the times that a look asks for.
-func (s *Session) then(app act.App, asked agents.Asked) []agents.Moment {
+func (s *Session) then(app act.App, since time.Time, asked agents.Asked) []agents.Moment {
 	s.mu.Lock()
 	news := s.news
 	s.mu.Unlock()
 	if news == nil || !asked.Before() {
 		return nil
 	}
-	return news.Then(app, asked)
+	return news.Then(app, since, asked)
 }
 
 // between is what an agent is told before a window: what happened there since it saw it last.

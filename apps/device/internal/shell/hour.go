@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -67,8 +68,22 @@ func (c *choices) moments() bool {
 func (c *choices) setMoments(yes bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if yes && !c.Moments {
+		c.momentsOn = time.Now()
+	}
 	c.Moments = yes
 	return c.keep()
+}
+
+// momentsFrom is since when an agent is told of that which wants to know it since then: not of what was there
+// before they switched it on.
+func (c *choices) momentsFrom(since time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if since.Before(c.momentsOn) {
+		return c.momentsOn
+	}
+	return since
 }
 
 // watches keeps the last while of the screen until ctx ends: while they are not muted, and of apps
@@ -109,11 +124,16 @@ var _ session.News = moments{}
 // momentsMost is how many an agent is told of with a look.
 const momentsMost = 8
 
+// mayTell is whether agents may know what came and went in an app, as things stand.
+func (m moments) mayTell(app act.App) bool {
+	return m.choices.moments() && m.listening() && m.maySee(app)
+}
+
 func (m moments) Since(app act.App, since time.Time) (lines []string, said bool) {
-	if !m.choices.moments() || !m.listening() || !m.maySee(app) {
+	if !m.mayTell(app) {
 		return nil, false
 	}
-	all := m.o.Reel.Moments(app.Name, since)
+	all := m.o.Reel.Moments(app.Name, m.choices.momentsFrom(since))
 	some := reel.Telling(all, momentsMost)
 	for _, is := range some {
 		lines, said = append(lines, is.String()), said || len(is.Came)+len(is.Went) > 0
@@ -130,9 +150,10 @@ func (m moments) Since(app act.App, since time.Time) (lines []string, said bool)
 // thenSide is how wide and high a picture of before is at most: a model takes it for a third of a large one.
 const thenSide = 784
 
-func (m moments) Then(app act.App, asked agents.Asked) []agents.Moment {
-	some := m.o.Reel.Then(app.Name, asked.At, asked.From, asked.To, agents.MomentsMost)
+func (m moments) Then(app act.App, since time.Time, asked agents.Asked) []agents.Moment {
+	some := m.o.Reel.Then(app.Name, m.choices.momentsFrom(since), asked.At, asked.From, asked.To, agents.MomentsMost)
 	out := make([]agents.Moment, len(some))
+	began := time.Now()
 	var all sync.WaitGroup // an agent waits for them, and each takes its time
 	for i, is := range some {
 		all.Go(func() {
@@ -140,16 +161,28 @@ func (m moments) Then(app act.App, asked agents.Asked) []agents.Moment {
 			if err == nil {
 				picture, err = act.Smaller(picture, thenSide, agents.MomentMost)
 			}
-			if err == nil { // else it is too old by now
+			switch {
+			case err == nil:
 				out[i] = agents.Moment{At: is.Clock(), Picture: picture}
+			case !errors.Is(err, reel.ErrGone) && m.o.Took != nil: // else it is too old by now
+				m.o.Took("a picture of before that was not read", time.Since(began))
 			}
 		})
 	}
 	all.Wait()
-	if !m.choices.moments() || !m.listening() || !m.maySee(app) { // or no more, by now
+	if !m.mayTell(app) { // or no more, by now
 		return nil
 	}
-	return slices.DeleteFunc(out, func(m agents.Moment) bool { return m.Picture == nil })
+	if out = slices.DeleteFunc(out, func(m agents.Moment) bool { return m.Picture == nil }); len(out) > 0 {
+		what := "a picture"
+		if len(out) > 1 {
+			what = fmt.Sprintf("%d pictures", len(out))
+		}
+		m.change(func() {
+			m.enter(Entry{Kind: Step, Who: m.named("This computer"), In: Clean(app.Name), Text: "Showed your agent " + what + " of before", MS: time.Since(began).Milliseconds()})
+		})
+	}
+	return out
 }
 
 // tellsOfHour tells them that this is kept, as they did not ask for it, until they put that away.

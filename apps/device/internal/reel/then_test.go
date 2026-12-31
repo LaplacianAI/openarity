@@ -47,17 +47,27 @@ func TestHowItLookedThen(t *testing.T) {
 		"what it began with":         {nil, "17:00:01", "17:00:12.4", []int{1, 3}},
 		"backwards":                  {nil, "17:00:13", "17:00:12", nil},
 		"with no end":                {nil, "17:00:12", "", nil},
+		"to a time to come":          {nil, "17:00:13.8", "17:00:30", []int{10, 11, 12}},
+		"over an hour ahead":         {nil, "17:00:12", "19:00:00", nil},
 		"a time and a while":         {[]string{"17:00:00.4"}, "17:00:12.4", "17:00:14.4", []int{1, 3, 5, 7, 9, 12}},
+		"a time in that while":       {[]string{"17:00:12.8"}, "17:00:12.4", "17:00:14.4", []int{3, 5, 6, 8, 10, 12}},
 	} {
 		var got []int
-		for _, s := range r.Then("Board", c.at, c.from, c.to, 6) {
+		for _, s := range r.Then("Board", time.Time{}, c.at, c.from, c.to, 6) {
 			got = append(got, s.ID)
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
-	if got := r.Then("Board", []string{"17:00:00.4"}, "", "", 6)[0].Clock(); got != "17:00:00.4" {
+	began := time.Date(2026, 12, 29, 17, 0, 1, 0, time.UTC)
+	if got := r.Then("Board", began, nil, "17:00:00", "17:00:12.4", 6); len(got) != 2 || got[0].ID != 1 {
+		t.Errorf("what was still there as it began is not shown: %v", got)
+	}
+	if got := r.Then("Board", began.Add(3*time.Second), []string{"17:00:00.4"}, "17:00:00", "17:00:12.4", 6); len(got) != 1 || got[0].ID != 3 {
+		t.Errorf("it is shown what was gone before it began: %v", got)
+	}
+	if got := r.Then("Board", time.Time{}, []string{"17:00:00.4"}, "", "", 6)[0].Clock(); got != "17:00:00.4" {
 		t.Errorf("it is told as %s", got)
 	}
 }
@@ -76,5 +86,12 @@ func TestATimeOfYesterday(t *testing.T) {
 	}
 	if _, ok := clocked("25:00:00", now); ok {
 		t.Error("there is no such hour")
+	}
+	first, _ := clocked("23:59:58.5", now)
+	if got, ok := ends("00:00:01", first, now); !ok || !got.Equal(time.Date(2027, 1, 1, 0, 0, 1, 99999999, time.UTC)) {
+		t.Errorf("a while over midnight ends at %v", got)
+	}
+	if got, ok := ends("00:00:09", first, now); !ok || !got.Equal(now) {
+		t.Errorf("a while that goes on ends at %v, want now", got)
 	}
 }

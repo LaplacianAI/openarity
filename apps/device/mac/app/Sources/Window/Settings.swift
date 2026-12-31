@@ -222,7 +222,7 @@ struct Kept: View {
 			}
 			if hour.minutes > 0 {
 				Hair().padding(.leading, 54)
-				Row(icon: "film.stack", title: "Recent moments", text: "Your agent is also told what came and went in the app it works in, such as an error that was there for two seconds, and can see how it looked then. These words and pictures leave this Mac. It looks up to 5 times a second for that, so it may cost some battery.") {
+				Row(icon: "film.stack", title: "Recent moments", text: "Your agent is also told what came and went in the app it works in, such as an error that was there for two seconds, and can see pictures of that app from while it works for you. These words and pictures leave this Mac. It looks up to 5 times a second for that, so it may cost some battery.") {
 					Switch(on: hour.moments, label: "Recent moments") { model.core.does(Does(.moments, yes: $0)) }
 				}
 			}

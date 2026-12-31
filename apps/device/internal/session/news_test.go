@@ -27,7 +27,7 @@ func (h *happened) Since(_ act.App, since time.Time) ([]string, bool) {
 	return h.lines, !h.mute
 }
 
-func (h *happened) Then(act.App, agents.Asked) []agents.Moment { return nil }
+func (h *happened) Then(act.App, time.Time, agents.Asked) []agents.Moment { return nil }
 
 // What came and went stands before the window, as something that gives no order. With none there is not a word.
 func TestWhatHappenedBetweenTwoLooks(t *testing.T) {
@@ -99,12 +99,14 @@ func looksTwice(t *testing.T, h *happened) {
 type remembers struct {
 	happened
 	asked []agents.Asked
+	since []time.Time
 	third func() // is done as it is asked the third time
 }
 
-func (r *remembers) Then(app act.App, asked agents.Asked) []agents.Moment {
+func (r *remembers) Then(app act.App, since time.Time, asked agents.Asked) []agents.Moment {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.since = append(r.since, since)
 	if r.asked = append(r.asked, asked); len(r.asked) == 3 {
 		r.third()
 	}
@@ -141,6 +143,9 @@ func TestALookBack(t *testing.T) {
 		}
 		if len(got) != 5 || len(h.asked) != 3 || len(h.asked[0].At) != 1 || h.asked[1].To != "22:08:22" {
 			t.Fatalf("%d answers, and it was asked for %+v", len(got), h.asked)
+		}
+		if since := h.since[0]; since.IsZero() || time.Since(since) < 2*time.Second || !h.since[1].Equal(since) || !h.since[2].Equal(since) {
+			t.Errorf("it may see what was there from %v on, want from when its work began", h.since)
 		}
 		for i, want := range []int{0, 0, 1, 1, 0} {
 			if len(got[i].Moments) != want {

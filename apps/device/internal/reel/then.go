@@ -6,10 +6,10 @@ import (
 )
 
 const (
-	// clock is how a time is told to an agent, and tick the last part of it: the time itself may be so
+	// clock is how a time is told to an agent, and tenth the last part of it: the time itself may be so
 	// much later.
 	clock = "15:04:05.0"
-	tick  = 100 * time.Millisecond
+	tenth = 100 * time.Millisecond
 	// between is how long a window may not have been looked at for it to be taken to look the same.
 	between = 5 * time.Second
 )
@@ -25,15 +25,37 @@ func clocked(said string, now time.Time) (time.Time, bool) {
 	if at.After(now) {
 		at = at.AddDate(0, 0, -1)
 	}
-	return at.Add(tick - 1), true
+	return at.Add(tenth - 1), true
+}
+
+// ends is when a while is over that began at first: the next time that a clock says this, or now where that is
+// still to come. One that is far off was said backwards.
+func ends(said string, first, now time.Time) (time.Time, bool) {
+	t, err := time.ParseInLocation("15:04:05", said, now.Location())
+	if err != nil {
+		return time.Time{}, false
+	}
+	y, m, d := first.Date()
+	at := time.Date(y, m, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), now.Location()).Add(tenth - 1)
+	if at.Before(first) {
+		at = at.AddDate(0, 0, 1)
+	}
+	if at.Sub(now) > time.Hour {
+		return time.Time{}, false
+	}
+	if at.After(now) {
+		at = now
+	}
+	return at, true
 }
 
 // Then are the shots of how the windows of an app looked at some times, and from one time to another, as a
-// clock says them, the oldest first and n at most. It has none of a time that it was not looked at.
-func (r *Reel) Then(app string, at []string, from, to string, n int) (out []Shot) {
+// clock says them, the oldest first and n at most. It has none of a time that it was not looked at, nor of one
+// that was gone from the screen before since.
+func (r *Reel) Then(app string, since time.Time, at []string, from, to string, n int) (out []Shot) {
 	r.mu.Lock()
 	_ = r.flush()
-	all := slices.DeleteFunc(slices.Clone(r.shots), func(s Shot) bool { return s.App != app })
+	all := slices.DeleteFunc(slices.Clone(r.shots), func(s Shot) bool { return s.App != app || s.Until.Before(since) })
 	r.mu.Unlock()
 	now := r.now()
 	add := func(some ...Shot) {
@@ -62,11 +84,12 @@ func (r *Reel) Then(app string, at []string, from, to string, n int) (out []Shot
 		}
 	}
 	first, ok := clocked(from, now)
-	last, too := clocked(to, now)
+	last, too := ends(to, first, now)
 	if ok && too {
 		was := seen(first)
 		some := slices.DeleteFunc(slices.Clone(all), func(s Shot) bool {
-			return s.At.After(last) || !s.At.After(first) && (was < 0 || s.ID != all[was].ID)
+			return s.At.After(last) || !s.At.After(first) && (was < 0 || s.ID != all[was].ID) ||
+				slices.ContainsFunc(out, func(o Shot) bool { return o.ID == s.ID }) // it goes along already
 		})
 		add(spread(some, n-len(out))...)
 	}
