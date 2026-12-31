@@ -5,6 +5,7 @@ import (
 	"image/jpeg"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,9 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 		if (len(before) == 1) != on {
 			t.Fatalf("%s: it is shown %d pictures of when that came, after\n%s", name, len(before), then)
 		} else if on {
+			a.until("they see that it has a picture", func(now Shows) bool {
+				return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Text == "Took a picture of before for your agent" && e.In == "Blender" })
+			})
 			if m, err := jpeg.Decode(bytes.NewReader(before[0].Picture)); err != nil || max(m.Bounds().Dx(), m.Bounds().Dy()) > thenSide || !strings.Contains(then, before[0].At) {
 				t.Errorf("the picture of %s is none as it is sent: %v", before[0].At, err)
 			}
@@ -77,7 +81,7 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			t.Errorf("%s: the next time it is %v", name, !on)
 		}
 		if is, app := (moments{a.Shell}), (act.App{Name: "Blender"}); on {
-			if got, said := is.Since(app, time.Now().Add(-time.Minute)); len(got) == 0 || !said {
+			if got, said := is.Since(app, time.Time{}, time.Now().Add(-time.Minute)); len(got) == 0 || !said {
 				t.Error("it knows of nothing")
 			}
 			back := agents.Asked{At: []string{before[0].At}}
@@ -97,10 +101,15 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			if got := is.Then(app, time.Time{}, back); len(got) > 0 {
 				t.Errorf("of before they switched it on it shows %d pictures", len(got))
 			}
-			a.change(func() { a.choices.momentsOn = time.Time{} })
+			if got, _ := is.Since(app, time.Time{}, time.Now().Add(-time.Minute)); len(got) > 0 {
+				t.Errorf("of before they switched it on it tells %q", got)
+			}
+			a.choices.mu.Lock()
+			a.choices.momentsOn = time.Time{}
+			a.choices.mu.Unlock()
 			a.does(Does{Do: DoHear})
 			a.until("it is muted", func(now Shows) bool { return !now.Voice.On })
-			if got, _ := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
+			if got, _ := is.Since(app, time.Time{}, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("while it is muted it tells %q", got)
 			}
 			if got := is.Then(app, time.Time{}, back); got != nil {
@@ -109,7 +118,7 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			a.does(Does{Do: DoHear, Yes: true})
 			a.until("it hears them again", func(now Shows) bool { return now.Voice.On })
 			a.does(Does{Do: DoSees, Text: "Blender"})
-			if got, _ := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
+			if got, _ := is.Since(app, time.Time{}, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("of an app that agents may not see any more it tells %q", got)
 			}
 			if got := is.Then(app, time.Time{}, back); got != nil {

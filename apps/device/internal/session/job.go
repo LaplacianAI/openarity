@@ -425,7 +425,7 @@ func (j *job) look(ctx context.Context, asked agents.Asked) {
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
-		news, said := j.s.between(sight.App, j.looked)
+		news, said := j.s.between(sight.App, j.began, j.looked)
 		if window = news + window; said && slices.Equal(a.Done, []string{nothingNew}) {
 			a.Done = nil // something came, and is gone again
 		}

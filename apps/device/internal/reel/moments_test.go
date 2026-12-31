@@ -51,20 +51,20 @@ func TestWhatCameAndWent(t *testing.T) {
 		"17:00:05.5, for 3.0 s, in “Plans”: it looked different",
 		"17:00:08.5, and still so, in “Done”: it looked different",
 	}
-	if got := lines(r.Moments("Board", began)); !slices.Equal(got, want) {
+	if got := lines(r.Moments("Board", time.Time{}, began)); !slices.Equal(got, want) {
 		t.Errorf("it is told\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	shows("Board", "Done", time.Second, "two", "three")
-	if got := lines(r.Moments("Board", r.now().Add(-time.Second))); !slices.Equal(got, []string{"17:00:09.5, and still so, in “Done”: came “three”; went “a”, “b”, “c”, and 1 more"}) {
+	if got := lines(r.Moments("Board", time.Time{}, r.now().Add(-time.Second))); !slices.Equal(got, []string{"17:00:09.5, and still so, in “Done”: came “three”; went “a”, “b”, “c”, and 1 more"}) {
 		t.Errorf("since the last look it is told %q", got)
 	}
-	if got := Telling(r.Moments("Board", began), 2); len(got) != 2 || !got[0].Gone || !got[1].Now {
+	if got := Telling(r.Moments("Board", time.Time{}, began), 2); len(got) != 2 || !got[0].Gone || !got[1].Now {
 		t.Errorf("of all of it, two are %+v", got)
 	}
-	if got := r.Moments("Notes", began); got != nil {
+	if got := r.Moments("Notes", time.Time{}, began); got != nil {
 		t.Errorf("of an app that was not there it is told %+v", got)
 	}
-	if got := r.Moments("Mail", began); len(got) != 0 {
+	if got := r.Moments("Mail", time.Time{}, began); len(got) != 0 {
 		t.Errorf("of the first of one it is told %+v", got)
 	}
 }
@@ -103,7 +103,7 @@ func TestItLooksOftenWhereThatIsWanted(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			stop()
 			<-over
-			got := strings.Join(lines(r.Moments("Blender", began)), "\n")
+			got := strings.Join(lines(r.Moments("Blender", time.Time{}, began)), "\n")
 			if strings.Contains(got, "came “No space left”") != quick {
 				t.Errorf("%s: it is told\n%s", name, got)
 			}
@@ -191,18 +191,18 @@ func TestTwoWindowsOfAnApp(t *testing.T) {
 		"17:00:01.0, for 1.0 s, in “Error”: first seen, with “No space left”, “OK”",
 		"17:00:04.0, and still so, in “Inbox”: came “three”; went “two”",
 	}
-	if got := lines(r.Moments("Mail", began)); !slices.Equal(got, want) {
+	if got := lines(r.Moments("Mail", time.Time{}, began)); !slices.Equal(got, want) {
 		t.Errorf("it is told\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if all := r.Moments("Mail", began); all[0].Gone || !all[0].away {
+	if all := r.Moments("Mail", time.Time{}, began); all[0].Gone || !all[0].away {
 		t.Error("the box is taken to be gone, or in front, and nobody saw either")
 	}
-	if some := Telling(r.Moments("Mail", began), 1); len(some) != 1 || some[0].Title != "Error" {
+	if some := Telling(r.Moments("Mail", time.Time{}, began), 1); len(some) != 1 || some[0].Title != "Error" {
 		t.Errorf("of the two it is told %v, and a look shows the other", lines(some))
 	}
 	// They went to another app: nobody knows whether it still looks like that.
 	passes(lately + time.Second)
-	if got := r.Moments("Mail", began)[1].String(); strings.Contains(got, "still") {
+	if got := r.Moments("Mail", time.Time{}, began)[1].String(); strings.Contains(got, "still") {
 		t.Errorf("long after it was seen it is told %q", got)
 	}
 }
@@ -225,7 +225,7 @@ func TestAnErrorBesideACount(t *testing.T) {
 	for i := range 20 {
 		shows(strconv.Itoa(i+2) + " of 90 files")
 	}
-	all := r.Moments("Copy", began)
+	all := r.Moments("Copy", time.Time{}, began)
 	some := Telling(all, 8)
 	if len(all) != 21 || len(some) != 8 || !strings.Contains(some[0].String(), "Error 5") || some[7].ID != all[20].ID {
 		t.Errorf("of %d it is told\n%s", len(all), strings.Join(lines(some), "\n"))
@@ -271,7 +271,7 @@ func TestAFewWordsAreAChange(t *testing.T) {
 			if last := r.shots[len(r.shots)-1]; last.Window != 8 || last.Title != "Another" {
 				t.Errorf("%s: another window that looks the same is taken for %q", name, last.Title)
 			}
-			got := strings.Join(lines(r.Moments("Blender", time.Time{})), "\n")
+			got := strings.Join(lines(r.Moments("Blender", time.Time{}, time.Time{})), "\n")
 			if strings.Contains(got, "came “No space left”") != tells {
 				t.Errorf("%s: it is told %q", name, got)
 			}
@@ -392,10 +392,10 @@ func TestACountThatIsOver(t *testing.T) {
 		shows(1, "HTTP 200", strconv.Itoa(i+1)+" files")
 	}
 	shows(1, "HTTP 200", "Done")
-	if first := r.Moments("Copy", began)[0]; !first.Gone {
+	if first := r.Moments("Copy", time.Time{}, began)[0]; !first.Gone {
 		t.Errorf("%q is not taken to be gone", first)
 	}
-	some := strings.Join(lines(Telling(r.Moments("Copy", began), 6)), "\n")
+	some := strings.Join(lines(Telling(r.Moments("Copy", time.Time{}, began), 6)), "\n")
 	for _, want := range []string{"came “HTTP 500”", "came “Error 5”", "came “Done”"} {
 		if !strings.Contains(some, want) {
 			t.Errorf("%s is not in\n%s", want, some)
@@ -405,7 +405,7 @@ func TestACountThatIsOver(t *testing.T) {
 	// What is still there behind another window is not gone.
 	shows(1, "HTTP 200", "Done", "Error 7")
 	shows(2, "Preferences")
-	all := r.Moments("Copy", r.now().Add(-2*time.Second))
+	all := r.Moments("Copy", time.Time{}, r.now().Add(-2*time.Second))
 	if len(all) != 2 || all[0].Gone || !strings.Contains(all[1].String(), "first seen, with “Preferences”") {
 		t.Errorf("behind another window: %q, gone %v", lines(all), all[0].Gone)
 	}
@@ -422,7 +422,7 @@ func TestTwoWindowsThatLookDifferent(t *testing.T) {
 		}
 		passes(time.Second)
 	}
-	if got := r.Moments("Draw", began); len(got) != 2 || got[0].Window != 1 || got[1].Window != 2 {
+	if got := r.Moments("Draw", time.Time{}, began); len(got) != 2 || got[0].Window != 1 || got[1].Window != 2 {
 		t.Errorf("it is told %q", lines(got))
 	}
 }
@@ -454,4 +454,34 @@ func TestSwitchedOnOverAStillWindow(t *testing.T) {
 			t.Errorf("it has %d pictures, the last with the texts %q", n, r.shots[n-1].Texts)
 		}
 	})
+}
+
+// What was gone before an agent's work began is not told, also not as something that went then: it never was
+// theirs to know. What was still there as it began is what the rest is told by.
+func TestNothingFromBeforeTheWorkBegan(t *testing.T) {
+	t.Parallel()
+	r, passes, _ := kept(t)
+	shows := func(stays time.Duration, texts ...string) {
+		t.Helper()
+		if err := r.Add(Shot{App: "Notes", Title: "Note", Texts: texts}, []byte("a picture")); err != nil {
+			t.Fatal(err)
+		}
+		passes(stays)
+		r.still(r.next)
+	}
+	shows(time.Second, "my secret", "the plan")
+	passes(5 * time.Minute)
+	began := r.now()
+	shows(time.Second, "the plan")
+	if got := lines(r.Moments("Notes", began, began)); len(got) != 0 {
+		t.Errorf("it is told %q", got)
+	}
+	shows(time.Second, "the plan", "saved")
+	if got := lines(r.Moments("Notes", began, began)); len(got) != 1 || !strings.Contains(got[0], "came “saved”") || strings.Contains(got[0], "secret") {
+		t.Errorf("of what came since it is told %q", got)
+	}
+	shows(time.Second, "the end")
+	if got := lines(r.Moments("Notes", r.now().Add(-time.Second), r.now().Add(-time.Second))); len(got) != 1 || !strings.Contains(got[0], "went “the plan”") {
+		t.Errorf("of what was there as it began it is told %q", got)
+	}
 }

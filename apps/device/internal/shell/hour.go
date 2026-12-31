@@ -129,11 +129,11 @@ func (m moments) mayTell(app act.App) bool {
 	return m.choices.moments() && m.listening() && m.maySee(app)
 }
 
-func (m moments) Since(app act.App, since time.Time) (lines []string, said bool) {
+func (m moments) Since(app act.App, began, since time.Time) (lines []string, said bool) {
 	if !m.mayTell(app) {
 		return nil, false
 	}
-	all := m.o.Reel.Moments(app.Name, m.choices.momentsFrom(since))
+	all := m.o.Reel.Moments(app.Name, m.choices.momentsFrom(began), m.choices.momentsFrom(since))
 	some := reel.Telling(all, momentsMost)
 	for _, is := range some {
 		lines, said = append(lines, is.String()), said || len(is.Came)+len(is.Went) > 0
@@ -179,7 +179,7 @@ func (m moments) Then(app act.App, since time.Time, asked agents.Asked) []agents
 			what = fmt.Sprintf("%d pictures", len(out))
 		}
 		m.change(func() {
-			m.enter(Entry{Kind: Step, Who: m.named("This computer"), In: Clean(app.Name), Text: "Showed your agent " + what + " of before", MS: time.Since(began).Milliseconds()})
+			m.enter(Entry{Kind: Step, Who: m.named("This computer"), In: Clean(app.Name), Text: "Took " + what + " of before for your agent", MS: time.Since(began).Milliseconds()})
 		})
 	}
 	return out

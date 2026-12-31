@@ -10,9 +10,9 @@ import (
 
 // News tells what came and went in the windows of an app since then, a line for each, also what is gone
 // again. It has none where that is not wanted, or nobody may see the app. It must not wait for anything. said
-// is that words did, and not only how it looks.
+// is that words did, and not only how it looks. Nothing is told of what was gone before the work began.
 type News interface {
-	Since(app act.App, since time.Time) (lines []string, said bool)
+	Since(app act.App, began, since time.Time) (lines []string, said bool)
 	// Then is how these looked at the times that a look asks for, as far as that is kept and may be seen, and
 	// not from before since.
 	Then(app act.App, since time.Time, asked agents.Asked) []agents.Moment
@@ -37,14 +37,14 @@ func (s *Session) then(app act.App, since time.Time, asked agents.Asked) []agent
 }
 
 // between is what an agent is told before a window: what happened there since it saw it last.
-func (s *Session) between(app act.App, since time.Time) (told string, said bool) {
+func (s *Session) between(app act.App, began, since time.Time) (told string, said bool) {
 	s.mu.Lock()
 	news := s.news
 	s.mu.Unlock()
 	if news == nil {
 		return "", false
 	}
-	lines, said := news.Since(app, since)
+	lines, said := news.Since(app, began, since)
 	if len(lines) == 0 {
 		return "", false
 	}

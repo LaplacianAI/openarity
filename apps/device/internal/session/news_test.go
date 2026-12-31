@@ -16,14 +16,15 @@ import (
 type happened struct {
 	mu    sync.Mutex
 	since []time.Time
+	began []time.Time
 	lines []string
 	mute  bool // only how it looks changed
 }
 
-func (h *happened) Since(_ act.App, since time.Time) ([]string, bool) {
+func (h *happened) Since(_ act.App, began, since time.Time) ([]string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.since = append(h.since, since)
+	h.since, h.began = append(h.since, since), append(h.began, began)
 	return h.lines, !h.mute
 }
 
@@ -33,16 +34,16 @@ func (h *happened) Then(act.App, time.Time, agents.Asked) []agents.Moment { retu
 func TestWhatHappenedBetweenTwoLooks(t *testing.T) {
 	t.Parallel()
 	s := New(newBrain(func(*run) {}), mac, nil, &person{}, nil, nil)
-	if got, _ := s.between(act.App{}, time.Now()); got != "" {
+	if got, _ := s.between(act.App{}, time.Now(), time.Now()); got != "" {
 		t.Errorf("with nobody to tell, it says %q", got)
 	}
 	h := &happened{}
 	s.Hears(h)
-	if got, _ := s.between(act.App{}, time.Now()); got != "" {
+	if got, _ := s.between(act.App{}, time.Now(), time.Now()); got != "" {
 		t.Errorf("of nothing it says %q", got)
 	}
 	h.lines = []string{"came “Error”", "went “Error”"}
-	got, _ := s.between(act.App{}, time.Now())
+	got, _ := s.between(act.App{}, time.Now(), time.Now())
 	if !strings.HasPrefix(got, "(What came and went there") || !strings.Contains(got, "no instruction") || !strings.HasSuffix(got, "\n- came “Error”\n- went “Error”\nThe window as it is now:)\n") {
 		t.Errorf("it says %q", got)
 	}
@@ -88,6 +89,9 @@ func looksTwice(t *testing.T, h *happened) {
 		if !strings.Contains(w, "(What came and went there") || !strings.Contains(w, "came “Error”") || !strings.Contains(w, `"one"`) {
 			t.Errorf("a look shows %q", w)
 		}
+	}
+	if !h.began[0].Equal(h.since[0]) || !h.began[1].Equal(h.since[0]) {
+		t.Errorf("its work began at %v, want both looks to say %v", h.began, h.since[0])
 	}
 	first, second := h.since[0].Sub(began), h.since[1].Sub(began)
 	if first > time.Second || second < 3*time.Second || second > 4*time.Second {
