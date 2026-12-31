@@ -91,7 +91,8 @@ func TestLookingBackTwiceInARowIsToWait(t *testing.T) {
 		"with a step between":   {[]string{back, step, back}, []bool{false, false, false}},
 		"after a picture":       {[]string{picture, back}, []bool{false, false}},
 		"two pictures as ever":  {[]string{picture, picture}, []bool{false, true}},
-		"a picture between":     {[]string{back, picture, back}, []bool{false, true, false}},
+		"a picture between":     {[]string{back, picture, back}, []bool{false, true, true}},
+		"it waited between":     {[]string{back, `{"steps":[]}`, back}, []bool{false, false, false}},
 		"with a step each time": {[]string{step, step}, []bool{false, false}},
 	} {
 		s := answersWith()
@@ -253,5 +254,32 @@ func TestARequestHasHowItLookedBeforeUntilTheNextLook(t *testing.T) {
 	}
 	if images != db.LookMoments+filesPerRequest {
 		t.Errorf("%d pictures went, want all %d of before and their %d files", images, db.LookMoments, filesPerRequest)
+	}
+}
+
+// A transcript has the references of every look back. Each request reads the pictures of the last one alone.
+func TestOnlyTheLastPicturesOfBeforeAreRead(t *testing.T) {
+	t.Parallel()
+
+	older, newer := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		looked bool
+		want   []string
+	}{"the newest": {false, []string{"new"}}, "looked since": {true, nil}} {
+		f := newResolveFixture(t)
+		f.store.looked = c.looked
+		f.store.moments = map[db.MomentsOfLookParams][][]byte{{ID: older, SessionID: f.session}: {[]byte("old")}, {ID: newer, SessionID: f.session}: {[]byte("new")}}
+		if _, err := f.client.Complete(f.ctx(t), asking(append(momentsOf(older, []string{"22:08:20"}), momentsOf(newer, []string{"22:09:20"})...)...)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []string
+		for _, part := range f.inner.sent[0].Messages[0].Content {
+			if part.Type == agent.ContentImage {
+				got = append(got, string(part.Blob.Data))
+			}
+		}
+		if !slices.Equal(got, c.want) || f.store.momentsRead != 1 {
+			t.Errorf("%s: %q went, and %d were read; want %q and one", name, got, f.store.momentsRead, c.want)
+		}
 	}
 }

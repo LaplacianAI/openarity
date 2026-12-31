@@ -414,7 +414,7 @@ paths:
         the tool call that made it, and with `picture: true` the agent wants a
         picture of the window too. With `at`, up to six times that this device
         told it of, such as `22:08:21.4`, it wants pictures of how the window
-        looked then, and with `from` and `to` some between two such times. A
+        looked then, and with `from` and `to` some between two such times, or both. A
         device that keeps none answers without. Every device of the person gets these
         events, and each does only its own. Two runs may work one computer: the
         app does the steps of each in their order, by the window that run was
@@ -8501,7 +8501,9 @@ components:
           description: Why the steps stopped before the last of them, if they did, at most 2 KiB
         screen:
           type: [string, "null"]
-          description: The window as it is now, as in `computer`; left out when there is none to show
+          description: |
+            The window as it is now, as in `computer`; left out when there is none to show. Notes of the
+            app may stand before it, such as what came and went there since the last look, with the times
         picture:
           type: string
           contentEncoding: base64

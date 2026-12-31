@@ -292,7 +292,6 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 	// as files, which a refusal names.
 	counted, sent, bytes := 0, 0, 0
 	var shown *place // the picture that goes, if one does
-	looked := map[uuid.UUID]db.MomentsOfLookRow{}
 	for k, p := range pictures {
 		part := textPart("[an earlier picture of their window]")
 		was := earlier[screenRef+strings.TrimPrefix(msgs[p.msg].Content[p.part].Blob.Ref, pictureRef)]
@@ -319,13 +318,32 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 		}
 		set(p, part)
 	}
+	var (
+		last uuid.UUID // the look whose pictures of before go, and these
+		then [][]byte
+	)
+	if n := len(moments); n > 0 && withFiles && !agent.IsSummaryCall(ctx) {
+		p := moments[n-1]
+		if last, then, err = r.momentsNow(ctx, session, msgs[p.msg].Content[p.part].Blob.Ref); err != nil {
+			return req, 0, err
+		}
+	}
 	for _, p := range moments {
-		part, err := r.moment(ctx, session, *msgs[p.msg].Content[p.part].Blob, withFiles, looked)
+		blob := *msgs[p.msg].Content[p.part].Blob
+		look, n, err := momentOf(blob.Ref)
 		if err != nil {
 			return req, 0, err
 		}
-		if part.Blob != nil { // small ones, which take no file's place
-			sent, bytes = sent+1, bytes+len(part.Blob.Data)
+		part := textPart("[a picture of before, which is not kept any more]")
+		switch {
+		case agent.IsSummaryCall(ctx):
+			part = textPart("[a picture of before, which is not kept: say what you did there, and not what it showed]")
+		case !withFiles:
+			part = textPart("[a picture of before, which the model's provider did not take. Say that you cannot see it, and guess nothing of what is in it.]")
+		case look == last && n < len(then): // small ones, which take no file's place
+			blob.Data = then[n]
+			part = agent.Content{Type: agent.ContentImage, Blob: &blob}
+			sent, bytes = sent+1, bytes+len(blob.Data)
 		}
 		set(p, part)
 	}
@@ -482,34 +500,34 @@ func (r *resolving) picture(ctx context.Context, session uuid.UUID, blob agent.B
 	}
 }
 
-// moment is a window as it looked at a time before a look, while that look is the
-// newest. All that came with one are read at once, and kept in looked.
-func (r *resolving) moment(ctx context.Context, session uuid.UUID, blob agent.Blob, withFiles bool, looked map[uuid.UUID]db.MomentsOfLookRow) (agent.Content, error) {
-	switch {
-	case agent.IsSummaryCall(ctx):
-		return textPart("[a picture of before, which is not kept: say what you did there, and not what it showed]"), nil
-	case !withFiles:
-		return textPart("[a picture of before, which the model's provider did not take. Say that you cannot see it, and guess nothing of what is in it.]"), nil
+// momentsNow are the pictures of times before a look that a request may have: of
+// the last look it names, as any before that is not the newest. Another look's
+// are never read, as each request would read them all.
+func (r *resolving) momentsNow(ctx context.Context, session uuid.UUID, ref string) (uuid.UUID, [][]byte, error) {
+	look, _, err := momentOf(ref)
+	if err != nil {
+		return uuid.Nil, nil, err
 	}
-	look, nth, _ := strings.Cut(strings.TrimPrefix(blob.Ref, momentRef), "/")
+	switch at, err := r.store.MomentsOfLook(ctx, db.MomentsOfLookParams{ID: look, SessionID: session}); {
+	case errors.Is(err, pgx.ErrNoRows), err == nil && !at.Newest:
+		return look, nil, nil
+	case err != nil:
+		return uuid.Nil, nil, fmt.Errorf("reading the pictures of before: %w", err)
+	default:
+		return look, at.Moments, nil
+	}
+}
+
+// momentOf is the look that a reference to a picture of before names, and which of
+// its pictures.
+func momentOf(ref string) (uuid.UUID, int, error) {
+	look, nth, _ := strings.Cut(strings.TrimPrefix(ref, momentRef), "/")
 	id, err := uuid.Parse(look)
 	n, nerr := strconv.Atoi(nth)
 	if err != nil || nerr != nil || n < 0 {
-		return agent.Content{}, fmt.Errorf("the reference %q names no picture of a look", blob.Ref)
+		return uuid.Nil, 0, fmt.Errorf("the reference %q names no picture of a look", ref)
 	}
-	at, read := looked[id]
-	if !read {
-		at, err = r.store.MomentsOfLook(ctx, db.MomentsOfLookParams{ID: id, SessionID: session})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return agent.Content{}, fmt.Errorf("reading the pictures of before: %w", err)
-		}
-		looked[id] = at
-	}
-	if !at.Newest || n >= len(at.Moments) {
-		return textPart("[a picture of before, which is not kept any more]"), nil
-	}
-	blob.Data = at.Moments[n]
-	return agent.Content{Type: agent.ContentImage, Blob: &blob}, nil
+	return id, n, nil
 }
 
 // errPastBytes is a file larger than what is left of a request's bytes, so

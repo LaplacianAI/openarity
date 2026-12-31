@@ -4737,7 +4737,8 @@ type LookAnswerRequest struct {
 	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
 	RunID   openapi_types.UUID `json:"run_id" yaml:"run_id"`
 
-	// Screen The window as it is now, as in `computer`; left out when there is none to show
+	// Screen The window as it is now, as in `computer`; left out when there is none to show. Notes of the
+	// app may stand before it, such as what came and went there since the last look, with the times
 	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 
 	// Still Why the answer is yet to come. It is sent alone, and left out with the answer.
@@ -8565,7 +8566,7 @@ type ClientInterface interface {
 	// the tool call that made it, and with `picture: true` the agent wants a
 	// picture of the window too. With `at`, up to six times that this device
 	// told it of, such as `22:08:21.4`, it wants pictures of how the window
-	// looked then, and with `from` and `to` some between two such times. A
+	// looked then, and with `from` and `to` some between two such times, or both. A
 	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
@@ -8687,7 +8688,7 @@ type ClientInterface interface {
 	// the tool call that made it, and with `picture: true` the agent wants a
 	// picture of the window too. With `at`, up to six times that this device
 	// told it of, such as `22:08:21.4`, it wants pictures of how the window
-	// looked then, and with `from` and `to` some between two such times. A
+	// looked then, and with `from` and `to` some between two such times, or both. A
 	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
@@ -12280,7 +12281,7 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // the tool call that made it, and with `picture: true` the agent wants a
 // picture of the window too. With `at`, up to six times that this device
 // told it of, such as `22:08:21.4`, it wants pictures of how the window
-// looked then, and with `from` and `to` some between two such times. A
+// looked then, and with `from` and `to` some between two such times, or both. A
 // device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
@@ -12412,7 +12413,7 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // the tool call that made it, and with `picture: true` the agent wants a
 // picture of the window too. With `at`, up to six times that this device
 // told it of, such as `22:08:21.4`, it wants pictures of how the window
-// looked then, and with `from` and `to` some between two such times. A
+// looked then, and with `from` and `to` some between two such times, or both. A
 // device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
@@ -26411,7 +26412,7 @@ type ClientWithResponsesInterface interface {
 	// the tool call that made it, and with `picture: true` the agent wants a
 	// picture of the window too. With `at`, up to six times that this device
 	// told it of, such as `22:08:21.4`, it wants pictures of how the window
-	// looked then, and with `from` and `to` some between two such times. A
+	// looked then, and with `from` and `to` some between two such times, or both. A
 	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
@@ -26533,7 +26534,7 @@ type ClientWithResponsesInterface interface {
 	// the tool call that made it, and with `picture: true` the agent wants a
 	// picture of the window too. With `at`, up to six times that this device
 	// told it of, such as `22:08:21.4`, it wants pictures of how the window
-	// looked then, and with `from` and `to` some between two such times. A
+	// looked then, and with `from` and `to` some between two such times, or both. A
 	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
@@ -37721,7 +37722,7 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // the tool call that made it, and with `picture: true` the agent wants a
 // picture of the window too. With `at`, up to six times that this device
 // told it of, such as `22:08:21.4`, it wants pictures of how the window
-// looked then, and with `from` and `to` some between two such times. A
+// looked then, and with `from` and `to` some between two such times, or both. A
 // device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
@@ -37849,7 +37850,7 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // the tool call that made it, and with `picture: true` the agent wants a
 // picture of the window too. With `at`, up to six times that this device
 // told it of, such as `22:08:21.4`, it wants pictures of how the window
-// looked then, and with `from` and `to` some between two such times. A
+// looked then, and with `from` and `to` some between two such times, or both. A
 // device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
