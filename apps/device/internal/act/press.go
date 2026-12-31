@@ -174,6 +174,20 @@ func (w *Worker) menu(ctx context.Context, path string) error {
 	return w.either(ctx, v, r, deed{it: command, what: "Chose " + quote(command.Name)})
 }
 
+// sameEverywhere are shortcuts that do the same wherever they are taken: undo, redo, copy, cut, paste, select all
+// and going to a folder. A page or a drawing takes them before the menu does, and has an undo of its own. So
+// they are pressed as keys. Of any other a page may make what it likes, such as to send, and nobody would be
+// asked: these go by the command of the menu, which has a name.
+var sameEverywhere = []steps.Keys{
+	{Key: "z", Mods: steps.Main},
+	{Key: "z", Mods: steps.Main | steps.Shift},
+	{Key: "c", Mods: steps.Main},
+	{Key: "x", Mods: steps.Main},
+	{Key: "v", Mods: steps.Main},
+	{Key: "a", Mods: steps.Main},
+	{Key: "g", Mods: steps.Main | steps.Shift},
+}
+
 // keys presses a shortcut or a single key. Return goes to the field that was
 // typed in last, or the one with the cursor, and is asked about as it is there.
 //
@@ -195,7 +209,7 @@ func (w *Worker) keys(ctx context.Context, s, why string) error {
 		return fmt.Errorf("nobody can tell what %s does there, so it was not pressed: %w", k, err)
 	case ok:
 		r, d := pressingKeys(k, command.Name, w.allSaid()), deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)}
-		if r == free { // a page or a drawing may take them before the menu does, as an undo of its own
+		if r == free && slices.Contains(sameEverywhere, k) {
 			d.it, d.keys = screen.Item{}, k
 		}
 		return w.either(ctx, v, r, d)

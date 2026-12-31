@@ -731,20 +731,27 @@ func TestKeysReachTheApp(t *testing.T) {
 }
 
 // A page and a drawing have an undo of their own, which the menu of the app around them knows nothing of. So the keys
-// themselves are pressed, as a hand does. What they are asked about is the command that they said yes to.
+// themselves are pressed, as a hand does. Of other keys a page may make what it likes: these go by the command of the
+// menu, and so does what they are asked about.
 func TestAShortcutIsPressedAsKeys(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		command     string
-		keys, press int
-	}{"one that loses nothing": {"Undo", 1, 0}, "one that they are asked about": {"Send", 0, 1}} {
+		command, hint string
+		keys, press   int
+	}{
+		"undo":                       {"Undo", "cmd+z", 1, 0},
+		"to a folder":                {"Find Previous", "shift+cmd+g", 1, 0},
+		"what a page may take":       {"Find Previous", "cmd+e", 0, 1},
+		"what they are asked about":  {"Send", "cmd+e", 0, 1},
+		"and by keys known for else": {"Send", "cmd+z", 0, 1},
+	} {
 		synctest.Test(t, func(t *testing.T) {
 			keys, pressed := 0, 0
 			app := window(act.App{Name: "Slides"}, "Talk", func() []screen.Item { return []screen.Item{item(0, screen.Text, strings.Repeat("x", keys+pressed+1))} })
-			app.Menus = screen.Menus{{Kind: screen.MenuName, Name: "Edit", Parent: -1, Enabled: true}, {Kind: screen.Command, Name: c.command, Hint: "cmd+z", Enabled: true}}
+			app.Menus = screen.Menus{{Kind: screen.MenuName, Name: "Edit", Parent: -1, Enabled: true}, {Kind: screen.Command, Name: c.command, Hint: c.hint, Enabled: true}}
 			app.Keys = func(askeys.Keys) { keys++ }
 			app.Press = func(screen.Item) { pressed++ }
-			run(t, pretend.New(app), &person{}, nil, app.App, "take that back", `key "cmd+z"`)
+			run(t, pretend.New(app), &person{}, nil, app.App, "go on", `key "`+c.hint+`"`)
 			if keys != c.keys || pressed != c.press {
 				t.Errorf("%s: the keys were pressed %d times and the command %d, want %d and %d", name, keys, pressed, c.keys, c.press)
 			}
