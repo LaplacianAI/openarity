@@ -412,6 +412,10 @@ a name that it does not answer to is refused.
   It reads what was said, the text of the window and the last few messages, so
   those go to this model as well. It has no tools and no memory, and does not
   know the agent's own instructions.
+- **While somebody still talks:** an app sends the first words at a pause, ending
+  in `…`, and the model begins on them. It may scroll, search in a search field,
+  and go to what they named in full, and nothing else. Then it looks, and where
+  no more comes with that the agent has the work.
 - **What it hands on:** whatever is more than that, asks for an answer in words, or
   was not meant for the computer. The agent goes on in the same conversation and
   knows each step that was done.
