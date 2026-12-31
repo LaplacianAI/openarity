@@ -381,10 +381,10 @@ INSERT INTO team_settings (
     COALESCE($48::smallint, 500),
     COALESCE($49::integer, 2048),
     COALESCE($50::integer, 200),
-    -- Null keeps what is stored, or the default on a first save: on, five
+    -- Null keeps what is stored, or the default on a first save: on, ten
     -- per chain (db.DefaultMaxHandovers, which a test holds this to).
     COALESCE($51::bool, true),
-    COALESCE($52::integer, 5)
+    COALESCE($52::integer, 10)
 )
 ON CONFLICT (team_id) DO UPDATE SET
     model_name          = EXCLUDED.model_name,

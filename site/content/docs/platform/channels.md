@@ -942,7 +942,8 @@ another: its `reply` names the other agent in `hand_to`, and writes
 `@Ledger` in its words. Ledger takes it up in the same conversation, as its
 own bot, having caught up on what was said, and its answer follows. Scout is
 not kept waiting: a hand-over is not a delegation, and Scout carries on or
-ends.
+ends. Scout can ask for the work back: Ledger then names Scout in its own
+`hand_to`, and Scout starts again with what Ledger found.
 
 ```text
 priya  @scout find the unpaid Globex invoices from November
@@ -963,9 +964,10 @@ whatever the agent's delegation setting is, which still decides whom it may
 delegate to. On the dashboard, an agent that has `graph` in a team with more
 than ten others is told to look there, and none are named. One whose bot has
 not been heard from in the chat is marked so, and checked when it is handed
-to: it is refused if its bot is not there. Which to do is the agent's own
-choice: hand over when another agent should own the work and answer you
-itself, delegate when it needs the result for its own answer.
+to: it is refused if its bot is not there. Agents are told to hand work over
+here rather than delegate it, so that you can follow it and step in, and to
+delegate only what is private or a small check they need before going on.
+Which to do is still the agent's own choice.
 
 No agent is named where nothing could be handed over (a direct chat on Slack,
 Telegram or WhatsApp, hand-overs off, a chain that was stopped, is at its limit
@@ -1088,8 +1090,8 @@ the list. No list of people is given in a
 direct chat, on a custom webhook or on the dashboard.
 
 **Chains.** What is handed on from one person's message is a chain. It takes
-5 hand-overs, a tag back included; the next is a mention, and the chat is
-told once "Stopped after 5 hand-overs, so Ledger was not asked. Reply here to
+10 hand-overs, a tag back included; the next is a mention, and the chat is
+told once "Stopped after 10 hand-overs, so Ledger was not asked. Reply here to
 carry on.". The chain shares its first run's token budget: a run handed over
 starts with what is left, and a hand-over with nothing left is refused. Only
 the agent answering the chat hands over; a delegate's tag is a mention.
@@ -1128,7 +1130,7 @@ limit counts the hand-overs that were taken up.
 
 **The setting.** A team turns hand-overs off, or changes how many a chain
 takes (1 to 20), with `oa teams settings set <team> --handovers off` or
-`--max-handovers 8`, or under **Hand-overs** in the dashboard's General
+`--max-handovers 6`, or under **Hand-overs** in the dashboard's General
 settings. Off, every tag is a mention. A chain keeps the limit it
 began with.
 

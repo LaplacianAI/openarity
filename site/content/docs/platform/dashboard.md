@@ -68,7 +68,7 @@ When an agent [hands work to another](channels.md#handing-work-to-another-agent)
 a line under its message says what became of it: "Handed to ledger · running",
 linked to that run and following it to its end; "joined its run" when Ledger
 was already working there; or why it was not taken up, or was only a mention.
-The turn it started says "Handed over by scout · 1 of 5". While a chain is at
+The turn it started says "Handed over by scout · 1 of 10". While a chain is at
 work, a line over the conversation shows the agents it went through, its
 hand-overs and its tokens, and **Stop chain**, if you may start runs: it asks
 once, then every run in the chain ends within 15 seconds and nothing more is
