@@ -629,7 +629,7 @@ func TestARequestHasTheOtherWindowsToo(t *testing.T) {
 	}
 }
 
-// A model that thinks before it calls left its steps in its thoughts: 23 of 36 answers of a run looked and
+// A model that thinks before it calls left its steps in its thoughts: 24 of 36 answers of a run looked and
 // did nothing. So the look takes the steps as well, and has them done in their order, before it looks.
 func TestALookDoesTheStepsThatItIsGiven(t *testing.T) {
 	t.Parallel()
@@ -719,12 +719,15 @@ func TestALookWithNoStepIsToldToAct(t *testing.T) {
 func TestTheRulesOfGoingOnEndAtANo(t *testing.T) {
 	t.Parallel()
 	for _, says := range []string{
-		"unless one of the next three rules says to stop", "Their no ends that work at once", "never reach what they refused in another way",
-		"their computer tells you to stop", "find no way around it", "is not done twice: look first", "ask that one thing", "write no more steps and say what is left",
+		"unless they still talk or a rule below says to stop", "Their no ends that work at once", "never reach what they refused in another way",
+		"their computer tells you to stop", "find no way around it", "is not done twice, in this way or another: look first", "ask that one thing", "write no more steps either, and say what is left",
 	} {
 		if !strings.Contains(computerRules, says) {
 			t.Errorf("an agent is not told %q", says)
 		}
+	}
+	if !strings.Contains(fastRules, "asked them about a step and they refused it or did not answer") || !strings.Contains(fastRules, "try no other way: your one line is: agent") {
+		t.Error("the fast model may take a no for a way that failed")
 	}
 }
 
