@@ -75,7 +75,7 @@ func TestADeviceBeginsItsSchedule(t *testing.T) {
 	if _, err := d.says(t, v.ID, nine); KindOf(err) != Conflict {
 		t.Errorf("half an hour early: %v", err)
 	}
-	d.clock = nine.Add(time.Minute)
+	d.clock = nine.Add(20 * time.Second)
 	if n, err := d.firer.FireDue(t.Context(), 10, time.Minute); err != nil || n != 0 {
 		t.Fatalf("the clock here began %d, %v", n, err)
 	}

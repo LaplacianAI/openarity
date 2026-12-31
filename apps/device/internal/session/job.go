@@ -94,7 +94,9 @@ type job struct {
 	w     *act.Worker
 	list  screen.List // what its agent's numbers are of
 	since time.Time   // since when the step goes on, but for what the person took
-	done  []string    // what was done that the agent was not told of
+	// looked is when its agent was shown the window last, or the job began.
+	looked time.Time
+	done   []string // what was done that the agent was not told of
 	// failed is why nothing more is done until the agent was told, by a look: what
 	// it wrote after that counted on it.
 	failed string
@@ -402,11 +404,12 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	}
 	var sight act.Sight
 	var err error
+	began := time.Now()
 	if len(a.Done) == 0 && a.Problem == "" && !sees && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
 		a.Done = []string{nothingNew}
 	}
 	if j.s.allowed() {
-		began := time.Now()
+		began = time.Now()
 		sight, err = j.worker(ctx).Look(ctx, sees)
 		j.s.took("a look", began)
 		if sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
@@ -420,6 +423,10 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
+		news, said := j.s.between(sight.App, j.looked)
+		if window = news + window; said && slices.Equal(a.Done, []string{nothingNew}) {
+			a.Done = nil // something came, and is gone again
+		}
 		a.Screen, a.Picture = &window, picture
 	}
 	a.Problem = cut(a.Problem, lineMost)
@@ -428,6 +435,7 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	}
 	if a.Screen != nil {
 		j.worker(ctx).Told(sight)
+		j.looked = began
 	}
 	j.list, j.done, j.failed, j.heard, j.unread = sight.List, nil, "", "", nil
 }

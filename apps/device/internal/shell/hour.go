@@ -57,6 +57,19 @@ func (c *choices) setKeeps(minutes int) error {
 	return c.keep()
 }
 
+func (c *choices) moments() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Moments
+}
+
+func (c *choices) setMoments(yes bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Moments = yes
+	return c.keep()
+}
+
 // watches keeps the last while of the screen until ctx ends: while they are not muted, and of apps
 // that agents may see alone.
 func (s *Shell) watches(ctx context.Context) {
@@ -66,7 +79,7 @@ func (s *Shell) watches(ctx context.Context) {
 	if err := s.o.Reel.Keeps(time.Duration(s.choices.keeps()) * time.Minute); err != nil {
 		s.notKept(err)
 	}
-	w := reel.Watch{Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour, Sees: s.maySee, While: s.listening}
+	w := reel.Watch{Reel: s.o.Reel, On: s.on, Failed: s.notKept, Began: s.tellsOfHour, Sees: s.maySee, While: s.listening, Quick: s.quickly, Tells: s.choices.moments}
 	var telling sync.WaitGroup
 	defer telling.Wait()
 	if s.o.Matters != nil {
@@ -76,11 +89,48 @@ func (s *Shell) watches(ctx context.Context) {
 	_ = s.o.Reel.Forget() // nobody could read it any more
 }
 
+// quickly is whether the screen is looked at often: while something moves there or an agent is at work, if
+// agents are told what comes and goes.
+func (s *Shell) quickly(moves bool) bool {
+	if !s.choices.moments() {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return moves || s.busy()
+}
+
+// moments is what came and went on their screen (session.News).
+type moments struct{ *Shell }
+
+var _ session.News = moments{}
+
+// momentsMost is how many an agent is told of with a look.
+const momentsMost = 8
+
+func (m moments) Since(app act.App, since time.Time) (lines []string, said bool) {
+	if !m.choices.moments() || !m.listening() || !m.maySee(app) {
+		return nil, false
+	}
+	all := m.o.Reel.Moments(app.Name, since)
+	some := reel.Telling(all, momentsMost)
+	for _, is := range some {
+		lines, said = append(lines, is.String()), said || len(is.Came)+len(is.Went) > 0
+	}
+	switch more := len(all) - len(some); {
+	case more == 1:
+		lines = append(lines, "and one change more")
+	case more > 1:
+		lines = append(lines, fmt.Sprintf("and %d changes more", more))
+	}
+	return lines, said
+}
+
 // tellsOfHour tells them that this is kept, as they did not ask for it, until they put that away.
 func (s *Shell) tellsOfHour() {
 	s.change(func() {
 		if s.choices.tellsKeeps() && !slices.ContainsFunc(s.now.Talk, onceNote) {
-			s.notes(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It stays on this computer, so that you can ask about it. The settings have less, more, or none of it.", Do: DoTold})
+			s.notes(Entry{Title: "What is on your screen is kept", Text: "The last ten minutes, of the apps that agents may see. It is kept on this computer, so that you can ask about it. The settings have less, more, or none of it.", Do: DoTold})
 		}
 	})
 }
@@ -102,7 +152,7 @@ func (s *Shell) hourNow() *Hour {
 	if s.o.Reel == nil {
 		return nil
 	}
-	return &Hour{Minutes: s.choices.keeps()}
+	return &Hour{Minutes: s.choices.keeps(), Moments: s.choices.moments()}
 }
 
 // keepsFor is how much of it they want kept, in minutes. forgets has all of it gone, and it goes on.

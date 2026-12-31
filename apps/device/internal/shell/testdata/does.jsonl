@@ -17,6 +17,7 @@
 {"do":"asks","text":"full","yes":true}
 {"do":"keeps","text":"60"}
 {"do":"forgets"}
+{"do":"moments","yes":true}
 {"do":"pictures"}
 {"do":"hear","yes":true}
 {"do":"hear"}

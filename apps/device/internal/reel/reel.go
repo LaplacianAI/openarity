@@ -31,15 +31,21 @@ type Shot struct {
 	Until time.Time // when it was last seen like this
 	App   string
 	Title string
+	// Window is which one of its app's it is, as its system knows it.
+	Window uint64
 	// Says are the words in the window, as far as it has names.
 	Says string
+	// Texts are the first of these, one by one, where an agent is told what came and went (Watch.Tells).
+	Texts []string
 
 	bytes int64
 }
 
 const (
-	// most is how many there are at most: one a second, for an hour.
-	most = 3600
+	// most is how many there are at most: one a second, for an hour. Those that came faster go first, but
+	// none that is fresh, as what just happened is asked about most.
+	most  = 3600
+	fresh = 2 * time.Minute
 	// bytesMost is how much of the disk they take at most.
 	bytesMost = 1 << 30
 	ending    = ".shot"
@@ -173,18 +179,38 @@ func (r *Reel) add(s Shot, picture []byte, epoch uint64) (int, error) {
 func (r *Reel) flush() (err error) {
 	since := r.now().Add(-r.keeps)
 	for len(r.shots) > 0 {
-		if s := r.shots[0]; r.keeps > 0 && !s.Until.Before(since) && len(r.shots) <= most && r.bytes <= bytesMost {
-			return err
+		i := 0
+		if r.keeps > 0 && !r.shots[0].Until.Before(since) {
+			if len(r.shots) <= most && r.bytes <= bytesMost {
+				return err
+			}
+			i = r.spare()
 		}
-		err = errors.Join(err, r.drop())
+		err = errors.Join(err, r.drop(i))
 	}
 	return err
 }
 
-// drop takes the oldest one away. The lock is held.
-func (r *Reel) drop() error {
-	s := r.shots[0]
-	r.shots, r.bytes = r.shots[1:], r.bytes-s.bytes
+// spare is which one goes where there are too many: the oldest that came within a second of the one kept before
+// it, so that to look often does not shorten how far back it goes, or else the oldest. The lock is held.
+func (r *Reel) spare() int {
+	old := r.now().Add(-fresh)
+	for i := 1; i < len(r.shots) && !r.shots[i].At.After(old); i++ {
+		if r.shots[i].At.Sub(r.shots[i-1].At) < each {
+			return i
+		}
+	}
+	return 0
+}
+
+// drop takes one away. The lock is held.
+func (r *Reel) drop(i int) error {
+	s := r.shots[i]
+	if r.bytes -= s.bytes; i == 0 {
+		r.shots = r.shots[1:]
+	} else {
+		r.shots = slices.Delete(r.shots, i, i+1)
+	}
 	if err := os.Remove(r.path(s.ID)); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -197,7 +223,7 @@ func (r *Reel) Forget() (err error) {
 	defer r.mu.Unlock()
 	r.epoch++
 	for len(r.shots) > 0 {
-		err = errors.Join(err, r.drop())
+		err = errors.Join(err, r.drop(0))
 	}
 	return err
 }
