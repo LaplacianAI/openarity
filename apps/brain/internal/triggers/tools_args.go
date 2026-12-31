@@ -117,6 +117,17 @@ func (t heldRun) targetOf(name string) (Target, error) {
 	return Target{}, refuse(Invalid, "target is here or me")
 }
 
+// scheduleTarget is targetOf, or the person's computer that the run works.
+func (t heldRun) scheduleTarget(name string) (Target, error) {
+	if name != TargetDevice {
+		return t.targetOf(name)
+	}
+	if t.Device == nil {
+		return Target{}, refuse(Invalid, "you work no computer of theirs in this conversation, so target is here or me")
+	}
+	return Target{Kind: TargetDevice, DeviceID: *t.Device}, nil
+}
+
 // whenOf is the time the arguments ask for, nil when they name none. A local
 // time is read in zone, the team's when empty.
 func (s *Service) whenOf(ctx context.Context, t heldRun, a toolArgs, zone string) (*When, error) {

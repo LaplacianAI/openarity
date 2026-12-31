@@ -37,6 +37,8 @@ export function pausedSays(
       return "Paused: its maker left the team.";
     case "no_agent":
       return "Paused: it has no agent to run it.";
+    case "device_gone":
+      return "Paused: the device it runs on was signed out. Delete it, and make another on one that is linked.";
     default:
       return "Paused.";
   }
@@ -53,7 +55,7 @@ const FIRES: Record<string, Outcome> = {
   started: { look: "running", says: "Started" },
   late: { look: "waiting", says: "Started late" },
   catch_up: { look: "waiting", says: "Ran once for the times it missed" },
-  missed: { look: "missed", says: "Missed: the brain was down; one catch-up ran for it" },
+  missed: { look: "missed", says: "Missed: the brain, or the device it runs on, was off" },
   skipped_busy: { look: "skipped", says: "Skipped: its conversation was busy" },
   skipped_cap: { look: "skipped", says: "Skipped: the team's runs an hour were used" },
   skipped_maker: { look: "skipped", says: "Skipped: its maker may not run it now" },

@@ -84,6 +84,11 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 	// theirs, and their yes or no to what an agent asks.
 	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore)
 	decide := decider{store: d.dbStore, resumer: d.starter}
+	// A schedule's place is looked up on its platform with the channel's own
+	// credentials, through the same reach as replies.
+	times := triggers.NewService(d.dbStore, d.starter, logger).
+		WithChats(gateway.NewChats(d.secretStore, d.registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))).
+		WithSecrets(channelSecrets{d.secretStore, d.secretWriter})
 	routers := []server.Router{
 		start,
 		callback,
@@ -99,11 +104,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		loops.New(logger, runtime.Loops()),
 		runs.New(logger, runStore{d.dbStore}, d.authorizer, d.starter),
 		approvals.New(logger, d.dbStore, d.authorizer, decide),
-		schedules.New(logger, d.dbStore, d.authorizer, triggers.NewService(d.dbStore, d.starter, logger).WithChats(
-			// A schedule's place is looked up on its platform with the
-			// channel's own credentials, through the same reach as replies.
-			gateway.NewChats(d.secretStore, d.registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))).
-			WithSecrets(channelSecrets{d.secretStore, d.secretWriter}), cfg.WebhookPublicURL),
+		schedules.New(logger, d.dbStore, d.authorizer, times, cfg.WebhookPublicURL),
 		improvements.New(logger, d.dbStore, d.authorizer, proposals.NewDecider(d.dbStore, d.attachments, runtime.Loops())),
 		memories.New(logger, d.dbStore, d.authorizer, memory.New(d.dbStore)),
 		teamgraph.New(logger, d.graphs),
@@ -118,7 +119,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 			// the brain on a connection of their own.
 			appCalls{runtime.NewAppCaller(d.dbStore, d.reach, logger)}),
 		authconfig.New(logger, cfg),
-		device.New(logger, d.dbStore, said, decide, func(session uuid.UUID) stream.Log { return sessions.LogOf(d.dbStore, session) }),
+		device.New(logger, d.dbStore, said, decide, func(session uuid.UUID) stream.Log { return sessions.LogOf(d.dbStore, session) }, times),
 		device.NewChannels(logger, d.dbStore),
 		ui.New(logger),
 	}

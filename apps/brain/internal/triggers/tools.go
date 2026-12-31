@@ -62,6 +62,9 @@ type ToolRun struct {
 	// another; nil for the built-in orchestrator, which is none, so each it
 	// makes must name one.
 	Self *uuid.UUID
+	// Device is the person's computer that the run may work, nil for none: what
+	// a schedule done at their computer runs on.
+	Device *uuid.UUID
 	// Agent is an agent the run may hand work to, found by its name. An
 	// *Error is said to the model; any other error is a failure.
 	Agent func(ctx context.Context, name string) (uuid.UUID, error)
@@ -164,7 +167,7 @@ func probeRun(ctx context.Context, q *db.Queries, r ToolRun) (heldRun, string, e
 // a run's are. A replay never calls them.
 func (s *Service) StandIns() []agent.Tool {
 	return []agent.Tool{
-		{Name: ScheduleToolName, Description: scheduleToolDescription, Schema: json.RawMessage(scheduleSchema(true))},
+		{Name: ScheduleToolName, Description: scheduleToolDescription, Schema: json.RawMessage(scheduleSchema(true, false))},
 		{Name: WatchToolName, Description: watchToolDescription, Schema: json.RawMessage(watchSchema(true))},
 	}
 }
@@ -204,7 +207,7 @@ func heldOf(name string, code *string, revised, deleted bool, change string) hel
 }
 
 func (s *Service) scheduleTool(t heldRun) agent.Tool {
-	return s.tool(t, ScheduleToolName, scheduleToolDescription, scheduleSchema(t.Self != nil), s.scheduleOps())
+	return s.tool(t, ScheduleToolName, scheduleToolDescription, scheduleSchema(t.Self != nil, t.Device != nil), s.scheduleOps())
 }
 
 func (s *Service) watchTool(t heldRun) agent.Tool {
@@ -446,7 +449,7 @@ func (s *Service) toolCreateSchedule(ctx context.Context, t heldRun, a toolArgs)
 	if err != nil {
 		return "", err
 	}
-	target, err := t.targetOf(a.Target)
+	target, err := t.scheduleTarget(a.Target)
 	if err != nil {
 		return "", err
 	}

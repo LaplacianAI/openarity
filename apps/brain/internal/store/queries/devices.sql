@@ -144,7 +144,9 @@ WHERE EXISTS (SELECT 1 FROM came_of(work.id) AS came(id)
               JOIN message_asks a ON a.consumed_by = t.id
               JOIN messages m ON m.id = a.message_id AND m.device_id = work.device)
    OR EXISTS (SELECT 1 FROM message_asks a JOIN messages m ON m.id = a.message_id AND m.device_id = work.device
-              WHERE a.transcript = work.transcript AND a.consumed_by IS NULL);
+              WHERE a.transcript = work.transcript AND a.consumed_by IS NULL)
+   -- One that a schedule began there took no words.
+   OR EXISTS (SELECT 1 FROM came_of(work.id) AS came(id) JOIN runs t ON t.root_run_id = came.id AND t.device_id = work.device);
 
 -- Whether a run carries on work of one that took words said on a device that
 -- was signed out since: what was begun there hands nothing on. Asked before
@@ -316,3 +318,15 @@ SELECT sqlc.embed(b), a.name AS agent_name
 FROM bots b JOIN agents a ON a.id = b.agent_id AND a.team_id = b.team_id
 WHERE b.channel_id = ANY (sqlc.arg('channel_ids')::uuid[])
 ORDER BY b.channel_id, b.trigger_word NULLS FIRST, b.id;
+
+-- A device that is linked, by whose it is: what a schedule on it is made with.
+-- name: GetLinkedDevice :one
+SELECT d.id, d.name, d.channel_id, c.name AS channel_name FROM devices d
+JOIN channels c ON c.id = d.channel_id
+WHERE d.id = sqlc.arg('id')::uuid AND d.team_id = sqlc.arg('team_id')::uuid AND d.user_id = sqlc.arg('user_id')::uuid
+  AND d.key_hash IS NOT NULL;
+
+-- A linked device held until the run it begins names it, and taken before the
+-- schedule: a sign-out takes the two in the same order (devices_pause_schedules).
+-- name: HoldLinkedDevice :one
+SELECT id FROM devices WHERE id = sqlc.arg('id')::uuid AND key_hash IS NOT NULL FOR KEY SHARE;

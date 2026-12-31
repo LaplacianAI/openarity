@@ -961,6 +961,7 @@ type Schedule struct {
 	PendingIn           *uuid.UUID
 	PendingAt           *time.Time
 	YesCode             *string
+	DeviceID            *uuid.UUID
 }
 
 type ScheduleFire struct {

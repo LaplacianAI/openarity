@@ -25,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -34,6 +35,12 @@ var errDown = errors.New("connection reset by peer")
 // fake is everything the routes ask, for one linked device and its person.
 type fake struct {
 	mu sync.Mutex
+
+	times    []triggers.DeviceSchedule
+	timesErr error
+	due      []triggers.DeviceCall
+	begun    triggers.Begun
+	dueErr   error
 
 	key       string // what the device's app holds
 	row       db.DeviceByKeyRow
@@ -375,7 +382,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 // serve is the routes on a server of their own, read as an app reads them.
 func (f *fake) serve(t *testing.T) *httptest.Server {
 	t.Helper()
-	h := newHandler(quiet(), f, f, f, func(s uuid.UUID) stream.Log { return logOf{f, s} })
+	h := newHandler(quiet(), f, f, f, func(s uuid.UUID) stream.Log { return logOf{f, s} }, f)
 	h.answering, h.quiet, h.check = 5*time.Millisecond, 5*time.Millisecond, f.check
 	mux := http.NewServeMux()
 	h.routes().Register(mux, nil) // public: no guard is asked

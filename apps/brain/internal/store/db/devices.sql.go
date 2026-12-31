@@ -391,6 +391,52 @@ func (q *Queries) FromSignedOutDevice(ctx context.Context, runID uuid.UUID) (boo
 	return signed_out, err
 }
 
+const getLinkedDevice = `-- name: GetLinkedDevice :one
+SELECT d.id, d.name, d.channel_id, c.name AS channel_name FROM devices d
+JOIN channels c ON c.id = d.channel_id
+WHERE d.id = $1::uuid AND d.team_id = $2::uuid AND d.user_id = $3::uuid
+  AND d.key_hash IS NOT NULL
+`
+
+type GetLinkedDeviceParams struct {
+	ID     uuid.UUID
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+type GetLinkedDeviceRow struct {
+	ID          uuid.UUID
+	Name        string
+	ChannelID   uuid.UUID
+	ChannelName string
+}
+
+// A device that is linked, by whose it is: what a schedule on it is made with.
+func (q *Queries) GetLinkedDevice(ctx context.Context, arg GetLinkedDeviceParams) (GetLinkedDeviceRow, error) {
+	row := q.db.QueryRow(ctx, getLinkedDevice, arg.ID, arg.TeamID, arg.UserID)
+	var i GetLinkedDeviceRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ChannelID,
+		&i.ChannelName,
+	)
+	return i, err
+}
+
+const holdLinkedDevice = `-- name: HoldLinkedDevice :one
+SELECT id FROM devices WHERE id = $1::uuid AND key_hash IS NOT NULL FOR KEY SHARE
+`
+
+// A linked device held until the run it begins names it, and taken before the
+// schedule: a sign-out takes the two in the same order (devices_pause_schedules).
+func (q *Queries) HoldLinkedDevice(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, holdLinkedDevice, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const listDeviceBots = `-- name: ListDeviceBots :many
 SELECT b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at, a.name AS agent_name
 FROM bots b JOIN agents a ON a.id = b.agent_id AND a.team_id = b.team_id
@@ -645,6 +691,8 @@ WHERE EXISTS (SELECT 1 FROM came_of(work.id) AS came(id)
               JOIN messages m ON m.id = a.message_id AND m.device_id = work.device)
    OR EXISTS (SELECT 1 FROM message_asks a JOIN messages m ON m.id = a.message_id AND m.device_id = work.device
               WHERE a.transcript = work.transcript AND a.consumed_by IS NULL)
+   -- One that a schedule began there took no words.
+   OR EXISTS (SELECT 1 FROM came_of(work.id) AS came(id) JOIN runs t ON t.root_run_id = came.id AND t.device_id = work.device)
 `
 
 type ListSignedOutDeviceWorkRow struct {
