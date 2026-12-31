@@ -1618,6 +1618,29 @@ func (q *Queries) WatcherIDsByYesCode(ctx context.Context, arg WatcherIDsByYesCo
 	return items, nil
 }
 
+const watcherLooksAgain = `-- name: WatcherLooksAgain :execrows
+WITH there AS (
+    SELECT d.id FROM devices d
+    WHERE d.id = (SELECT w.device_id FROM watchers w WHERE w.id = $1) AND d.key_hash IS NOT NULL
+    FOR KEY SHARE
+)
+UPDATE watchers SET status = 'active', paused_reason = NULL, updated_at = now()
+WHERE watchers.id = $1 AND status = 'paused' AND paused_reason = 'found'
+  AND device_id IN (SELECT there.id FROM there)
+`
+
+// One that found the one thing it looks for looks again where its run told its
+// person nothing: it was not that, or the run failed. The device first, as a
+// sign-out takes the two (devices_pause_schedules); on one that is signed out it
+// stays as it is.
+func (q *Queries) WatcherLooksAgain(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, watcherLooksAgain, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const watchersReadyToRelease = `-- name: WatchersReadyToRelease :many
 SELECT w.id, w.team_id FROM watchers w
 WHERE w.source = 'webhook' AND w.status = 'active' AND w.id > $1::uuid

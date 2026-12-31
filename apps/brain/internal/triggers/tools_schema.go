@@ -87,7 +87,7 @@ func watchSchema(self, device bool) string {
     "url": {"type": "string", "description": "The page or feed, for web_page and feed."},
     "selector": {"type": "string", "description": "A CSS selector, for a web_page: only what it matches is compared. Empty clears it."},
     "every": {"type": "string", "description": "How often it looks, such as 1h; the team's minimum unless given. On their computer 1m unless given, and 10s at the least."},
-    "cooldown": {"type": "string", "description": "How long after a run a change waits, such as 1h, the default."}
+    "cooldown": {"type": "string", "description": "How long after a run a change waits, such as 1h, the default; 5m with once."}
   },
   "required": ["action"],
   "additionalProperties": false

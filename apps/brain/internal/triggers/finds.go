@@ -29,7 +29,7 @@ const (
 	SourceWindow = "window"
 	SourceFolder = "folder"
 	// Found is why one that looks for one thing is paused: it found that. Resumed,
-	// it looks again.
+	// it looks again, as it does where its run found that it was something else.
 	Found = "found"
 )
 
@@ -38,7 +38,10 @@ const (
 	// often at most: it costs that device's battery, and no server's time.
 	deviceEvery    = time.Minute
 	minDeviceEvery = 10 * time.Second
-	maxPlace       = 500
+	// onceCooldown is how long one that looks for one thing rests where it was not
+	// that: an hour would have them told an hour late.
+	onceCooldown = 5 * time.Minute
+	maxPlace     = 500
 	// MaxFound is the most a device says of what it found, in bytes.
 	MaxFound = 4 << 10
 )
@@ -49,6 +52,9 @@ func onDevice(source string) bool { return source == SourceWindow || source == S
 // looked checks what a watcher on a device is made with.
 func looked(in WatcherInput) (poll, error) {
 	p := poll{every: deviceEvery, cooldown: defaultCooldown}
+	if in.Once {
+		p.cooldown = onceCooldown
+	}
 	switch {
 	case in.Target.Kind != TargetDevice:
 		return p, refuse(Invalid, "a window or a folder is watched on a person's device, so its target is device")

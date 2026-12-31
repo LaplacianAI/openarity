@@ -95,6 +95,54 @@ func TestADeviceFindsWhatAWatcherLooksFor(t *testing.T) {
 	}
 }
 
+// A small model on the device takes something for what they wait for that is not it. Its run then says nothing,
+// or fails, and it looks on: else they would never hear of the real one. What told them something, or was
+// stopped by them, ends it, and so does a device that is signed out.
+func TestAWatcherLooksOnWhereItWasNotThat(t *testing.T) {
+	t.Parallel()
+
+	for name, is := range map[string]struct {
+		status, output string
+		out            bool // signed out before the run ends
+		want           string
+	}{
+		"it was not that":        {"succeeded", " [silent]\n", false, Active},
+		"its run failed":         {"failed", "", false, Active},
+		"they are told":          {"succeeded", "The export is done.", false, Paused},
+		"they stopped it":        {"cancelled", "", false, Paused},
+		"nobody is there to see": {"succeeded", "[silent]", true, Paused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			d := newDesk(t)
+			v := d.looksFor(t, "Export", true)
+			got, err := d.finds(t, v.ID, "k1")
+			if err != nil || got.Run == uuid.Nil {
+				t.Fatalf("ItFound = %+v, %v", got, err)
+			}
+			if is.out {
+				d.signsOut(t, d.device)
+			}
+			d.finish(t, got.Run, is.status, is.output)
+			after, err := d.service.Watcher(t.Context(), d.who(), Ref{ID: v.ID})
+			if err != nil || after.Status != is.want || (after.Status == Paused) != (deref(after.PausedReason) == Found) {
+				t.Fatalf("it is %s for %q, %v", after.Status, deref(after.PausedReason), err)
+			}
+			if is.want == Paused {
+				return
+			}
+			if got, err := d.finds(t, v.ID, "k2"); err != nil || got.Outcome != "held" {
+				t.Errorf("at once after it: %+v, %v", got, err)
+			}
+			d.clock = d.clock.Add(5 * time.Minute)
+			if got, err := d.finds(t, v.ID, "k2"); err != nil || got.Run == uuid.Nil {
+				t.Errorf("the real one, a little later: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 // One that tells each time rests for its cooldown, and what comes within that is not lost with its key: the
 // device looks again then. The same find said twice begins once.
 func TestAWatcherOnADeviceRestsBetweenRuns(t *testing.T) {
@@ -183,6 +231,10 @@ func TestWhatAWatcherOnADeviceIsMadeWith(t *testing.T) {
 		if err == nil && (how.every < minDeviceEvery || how.cooldown != defaultCooldown) {
 			t.Errorf("%s: %+v", name, how)
 		}
+	}
+
+	if how, err := looked(WatcherInput{Source: SourceWindow, Place: "Mail", Once: true, Target: there}); err != nil || how.cooldown != onceCooldown {
+		t.Errorf("one that looks for one thing rests %s, %v", how.cooldown, err)
 	}
 
 	d := newDesk(t)

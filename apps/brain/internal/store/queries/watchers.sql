@@ -251,6 +251,20 @@ UPDATE watcher_checks SET outcome = sqlc.arg('outcome')
 WHERE run_id = sqlc.arg('run_id') AND outcome IN ('changed', 'delivered')
 RETURNING watcher_id;
 
+-- One that found the one thing it looks for looks again where its run told its
+-- person nothing: it was not that, or the run failed. The device first, as a
+-- sign-out takes the two (devices_pause_schedules); on one that is signed out it
+-- stays as it is.
+-- name: WatcherLooksAgain :execrows
+WITH there AS (
+    SELECT d.id FROM devices d
+    WHERE d.id = (SELECT w.device_id FROM watchers w WHERE w.id = sqlc.arg('id')) AND d.key_hash IS NOT NULL
+    FOR KEY SHARE
+)
+UPDATE watchers SET status = 'active', paused_reason = NULL, updated_at = now()
+WHERE watchers.id = sqlc.arg('id') AND status = 'paused' AND paused_reason = 'found'
+  AND device_id IN (SELECT there.id FROM there);
+
 -- A watcher's run's end counted: a success clears the failures, a failure
 -- adds one and the fifth in a row pauses one still active. A cancelled run is
 -- neither.
