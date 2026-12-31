@@ -114,7 +114,11 @@ func TestTheProxyPageHoldsItsChecks(t *testing.T) {
 		`e.source === app.contentWindow`,
 		`window.parent.postMessage(m, dashboard)`,
 		`app.contentWindow.addEventListener("keydown", escape);`,
-		`if (e.key !== "Escape" || !e.isTrusted || e.defaultPrevented) return;`,
+		`if (e.key !== "Escape" || !e.isTrusted || e.repeat || e.isComposing || e.keyCode === 229 || spent(e)) return;`,
+		`t.localName === "input" && t.type === "search" && t.value !== ""`,
+		`'dialog:modal:not([closedby="none" i])'`,
+		`all(root, ":popover-open").some((p) => p.popover !== "manual")`,
+		`if (!e.defaultPrevented) window.parent.postMessage(`,
 		`method: "ui/notifications/sandbox-escape", params: {} }, dashboard);`,
 	} {
 		if !strings.Contains(page, want) {

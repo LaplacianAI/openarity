@@ -127,8 +127,9 @@ export class AppHost {
         });
         return;
       case "ui/notifications/sandbox-escape":
-        // Escape pressed inside the app's frame, as the proxy tells it. An app
-        // can send this itself, and gains nothing: it only leaves full screen.
+        // Escape pressed inside the app's frame, as the proxy tells it: an
+        // Openarity extension, not part of MCP Apps. An app can send this itself,
+        // and gains nothing: it only leaves full screen.
         this.handlers.inline();
         return;
       case "ui/notifications/initialized": {
