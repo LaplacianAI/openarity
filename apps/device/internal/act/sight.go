@@ -741,6 +741,7 @@ func (w *Worker) wheels(ctx context.Context, v screen.View, up bool, lives alive
 		if touched, err := w.touched(ctx, since); err != nil || touched {
 			return false, nil, err
 		}
+		app := w.app
 		_, then, err := w.hand(ctx, before, Mouse{Do: steps.Scroll, Up: up, Window: before.Window, X: at.X, Y: at.Y})
 		if then != nil {
 			return true, then, nil
@@ -751,8 +752,8 @@ func (w *Worker) wheels(ctx context.Context, v screen.View, up bool, lives alive
 			}
 			continue
 		}
-		if w.otherThan(ctx, before, lives) {
-			return true, nil, nil
+		if w.app != app || w.otherWindow(ctx, before) || w.otherThan(ctx, before, lives) {
+			return true, nil, nil // where something else came up, v tells nothing of where to go on
 		}
 	}
 	return false, nil, nil
@@ -782,6 +783,9 @@ func lives(a, b Picture) alive {
 		return out
 	}
 	each(a, b, func(at image.Point) {
+		if len(out)*partSide*partSide*2 > a.Image.Bounds().Dx()*a.Image.Bounds().Dy() {
+			return // more than half of it: it still moves, or is a film, and would hide whatever comes
+		}
 		for y := -1; y <= 1; y++ { // and what is next to it, where it may go on
 			for x := -1; x <= 1; x++ {
 				out[at.Div(partSide).Add(image.Pt(x, y))] = true
@@ -800,6 +804,12 @@ func each(a, b Picture, do func(image.Point)) {
 	}
 }
 
+// otherWindow is whether another window is in front than the one in a picture.
+func (w *Worker) otherWindow(ctx context.Context, before Picture) bool {
+	now, err := w.picture(ctx)
+	return errors.Is(err, errOther) || err == nil && now.Window != before.Window
+}
+
 // otherThan is whether the same window looks other than before, but for what changes by itself.
 func (w *Worker) otherThan(ctx context.Context, before Picture, by alive) bool {
 	now, err := w.picture(ctx)
@@ -807,6 +817,9 @@ func (w *Worker) otherThan(ctx context.Context, before Picture, by alive) bool {
 		return false
 	}
 	other := 0
+	if len(by)*partSide*partSide*2 > before.Image.Bounds().Dx()*before.Image.Bounds().Dy() {
+		by = nil
+	}
 	each(before, now, func(at image.Point) {
 		if !by[at.Div(partSide)] {
 			other++

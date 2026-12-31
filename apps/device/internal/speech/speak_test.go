@@ -237,6 +237,25 @@ func TestOneMessageAfterTheOther(t *testing.T) {
 	})
 }
 
+// The last sentence of a message is known to be whole only once nothing more comes of it for a moment. By then a newer
+// message may have begun, and that one is still to be said.
+func TestALateSentenceMakesNothingOld(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &loud{takes: 100 * time.Millisecond}
+		s, _ := speaking(l)
+		s.Writes("a", "One is said late.")
+		passes(100 * time.Millisecond)
+		s.Writes("b", "Two is ")
+		passes(500 * time.Millisecond)
+		s.Writes("b", "newer.\n")
+		passes(20 * time.Second)
+		if got := l.words(); len(got) == 0 || got[len(got)-1] != "Two is newer." {
+			t.Errorf("it said %q, want the newer one too", got)
+		}
+	})
+}
+
 // What comes next may be nothing to say, such as code. What was written before it is still the newest then.
 func TestWhatIsNotSaidMakesNothingOld(t *testing.T) {
 	t.Parallel()

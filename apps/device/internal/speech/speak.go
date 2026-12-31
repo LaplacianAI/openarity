@@ -146,17 +146,23 @@ func (s *Speaking) goes() {
 	go s.says(s.on)
 }
 
-// quiets has nothing more said of what was written so far, but for one message. The lock is
-// held.
-func (s *Speaking) quiets(but string) {
-	for i := range s.said {
-		s.said[i].mute = s.said[i].mute || s.said[i].id != but
+// quiets has nothing more said of the messages that are older than one, or of all of them where there is no
+// such one. The last sentence of an old message may come late, and what is newer than that stays. The lock is held.
+func (s *Speaking) quiets(than string) {
+	i := slices.IndexFunc(s.said, func(m message) bool { return m.id == than })
+	if i < 0 {
+		i = len(s.said)
 	}
+	for j := range s.said[:i] {
+		s.said[j].mute = true
+	}
+	newer := s.said[i:]
 	s.line = slices.DeleteFunc(s.line, func(l line) bool {
-		if l.of != but {
+		old := !slices.ContainsFunc(newer, func(m message) bool { return m.id == l.of })
+		if old {
 			l.drop()
 		}
-		return l.of != but
+		return old
 	})
 }
 
