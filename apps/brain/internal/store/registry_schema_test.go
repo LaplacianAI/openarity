@@ -892,12 +892,10 @@ func TestDeletingAnAgentDropsItsGrantsAndNothingElse(t *testing.T) {
 	}
 }
 
-// A team delete reaches servers and grants through two cascades, and RESTRICT
-// refuses if a server goes while a grant still names it. It passes only
-// because agents was created before mcp_servers and skills, so Postgres runs
-// the agents cascade — which takes the grants — first. This test is what
-// fails if a later migration ever reorders them; NO ACTION would not help,
-// since each cascade is checked when it finishes.
+// RESTRICT refuses if a server goes while a grant still names it, and a team
+// delete takes both. It passes because a grant goes with its team by a key of
+// its own, whatever order Postgres runs the cascades in
+// (TestATeamIsDeletedWhateverTheOrderOfItsCascades).
 func TestDeletingATeamWithGrantsSucceeds(t *testing.T) {
 	t.Parallel()
 
