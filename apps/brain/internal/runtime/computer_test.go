@@ -548,6 +548,17 @@ func TestTheRulesOfAComputerNameNoApp(t *testing.T) {
 	}
 }
 
+// An agent that was shown only the words of a window said that it cannot see, and that it cannot drag:
+// how to is told with a picture alone. So the rules that it always has say that there is one to ask for.
+func TestTheRulesTellOfAPictureWithoutOne(t *testing.T) {
+	t.Parallel()
+	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Do not ask whether to begin", "whatever you said of it earlier"} {
+		if !strings.Contains(computerRules, says) {
+			t.Errorf("an agent is not told %q", says)
+		}
+	}
+}
+
 // What they mean may be in a window that is not in front any more: a photo to draw from, a table to
 // copy. So its picture goes too, and how to point goes with that of now alone.
 func TestARequestHasTheOtherWindowsToo(t *testing.T) {
