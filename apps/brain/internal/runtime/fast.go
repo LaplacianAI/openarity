@@ -76,8 +76,8 @@ nothing                 it was not meant for the computer, or asks for nothing: 
 // fastHalf goes with the first words of something, and with nothing else: among the rules it had the model
 // look once more after whole sentences too.
 const fastHalf = "\n\n[They still talk: this is only the beginning of what they say. Do what is sure already: open or go to what they named, " +
-	"search for it. Type to nobody, and change, send or delete nothing yet. Then your last line is: look. It waits until they are done, " +
-	"and you get the rest with it. Where nothing is sure yet, look at once.]"
+	"search for it. Type to nobody, and change, send or delete nothing yet. Then your last line is: look. You get the rest " +
+	"once they are done. Where nothing is sure yet, look at once.]"
 
 // fastLane is the fast model of one run, until its agent has the work.
 type fastLane struct {
@@ -213,10 +213,13 @@ func (l *fastLane) takes(ctx context.Context, client agent.ModelClient, req agen
 		return nil
 	}
 	back := looked(req.Messages)
+	heard, talks := says(req.Messages, l.half)
+	if talks != "" && back {
+		return nil // it looked, and no more came: whether that was all is for its agent to see
+	}
 	asking, stop := context.WithTimeout(ctx, l.whole)
 	late := time.AfterFunc(l.within, stop)
 	defer late.Stop()
-	heard, talks := says(req.Messages, l.half)
 	if heard != l.heard {
 		l.idle, l.heard = false, heard
 	}
@@ -266,9 +269,6 @@ func (l *fastLane) began(said string) {
 // they are done.
 func says(msgs []agent.Message, half string) (often int, talks string) {
 	for _, m := range msgs {
-		if m.Role == agent.RoleTool {
-			talks = "" // an app answers a look once they are done
-		}
 		if m.Role != agent.RoleUser || m.Attached {
 			continue
 		}
@@ -286,7 +286,8 @@ func says(msgs []agent.Message, half string) (often int, talks string) {
 	return often, talks
 }
 
-// halfSaid is what an app ends the first words with, while its person still talks.
+// halfSaid is what an app ends the first words with, while its person still talks (goesOn in the app's
+// internal/shell/voice.go).
 const halfSaid = "…"
 
 func isHalf(said string) bool { return strings.HasSuffix(strings.TrimSpace(said), halfSaid) }
@@ -395,34 +396,43 @@ const (
 )
 
 var (
-	// fastGoes is what loses nothing whatever they say next, and names one is what they have to have named.
-	fastGoes = regexp.MustCompile(`(?i)^(?:scroll (?:up|down)|(?:type|enter) (?:"search\b[^"\\]*"|“search\b[^”]*”)(?: ` + fastQuoted + `)?` +
-		`|(?:open|press) (?:"([^"\\]*)"|“([^”]*)”|([^\s"“”\d#][^"“”]*)))[.;]?$`)
+	// fastGoes is what loses nothing whatever they say next: to scroll, to search in a field that does
+	// nothing else, and to go to a name, which they have to have said in full.
+	fastGoes = regexp.MustCompile(`(?i)^(?:scroll (?:up|down)` +
+		`|(?:type|enter) (?:"` + fastSearch + `"|“` + fastSearch + `”)(?: (?:"((?:[^"\\]|\\.)*)"|“([^”]*)”))?` +
+		`|(?:open|press) (?:"([^"\\]*)"|“([^”]*)”|([^"“”]*)))[.;]?$`)
+	// fastAddress is a text that such a field may take for an address: something of theirs could go out with it.
+	fastAddress = regexp.MustCompile(`(?i)://|^\s*(?:www\.)?[^\s/]+\.[a-z]{2,}(?:[/?:#]\S*)?\s*$`)
 	// fastActs are names of what does something for good, though they may have said it.
-	fastActs = regexp.MustCompile(`(?i)\b(?:send|reply|forward|post|publish|share|submit|confirm|ok|yes|accept|agree|allow|sign|delete|remove|discard|archive|clear|cancel|close|quit|pay|buy|order|book|subscribe|transfer|call|save|replace|move)\b`)
+	fastActs = regexp.MustCompile(`(?i)\b(?:send|reply|forward|post|publish|share|submit|confirm|ok|yes|accept|agree|allow|block|sign|log|delete|remove|discard|archive|clear|empty|trash|cancel|close|quit|pay|buy|order|book|subscribe|unsubscribe|transfer|call|save|replace|move|reset|restart|install|run)\b`)
 )
 
+const fastSearch = `(?:search|search (?:bar|field|box)|address and search bar|search or (?:type|enter) (?:an? )?(?:web ?)?(?:address|url|website name|site)|search (?:google )?or type a url)`
+
 // sureOn is whether a step may be done on the first words of what they still say: to scroll, to search, or
-// to go to what they named. A press on anything else, a text or a key waits until they are done, whatever
-// the model makes of it. So does an address, as what they said may go out with it.
+// to go to what they named in full. A press on anything else, a text or a key waits until they are done,
+// whatever the model makes of it. So does an address, as what they said may go out with it.
 func sureOn(said, step string) bool {
 	is := fastGoes.FindStringSubmatch(step)
-	if is == nil {
+	if is == nil || fastAddress.MatchString(is[1]+is[2]) {
 		return false
 	}
-	name := strings.ToLower(strings.TrimSpace(is[1] + is[2] + is[3]))
-	return name == "" || !fastActs.MatchString(name) && sharesWord(strings.ToLower(said), name)
+	verb, _, _ := strings.Cut(strings.ToLower(step), " ")
+	if verb != "open" && verb != "press" {
+		return true
+	}
+	name := is[3] + is[4] + is[5]
+	return !fastActs.MatchString(name) && saidAll(said, name)
 }
 
-// sharesWord is whether they said a word of the name: a window calls a tab "untitled drawing".
-func sharesWord(said, name string) bool {
+// saidAll is whether they said every word of a name. A number is none.
+func saidAll(said, name string) bool {
 	of := func(s string) []string {
-		return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	}
-	every := []string{"the", "and", "for", "you", "can", "this", "that", "with", "from", "into", "please", "open", "show", "look", "find", "search", "all", "new"}
-	words := of(said)
-	return slices.ContainsFunc(of(name), func(w string) bool {
-		return len([]rune(w)) > 2 && !slices.Contains(every, w) && slices.Contains(words, w)
+	words, all := of(said), of(name)
+	return len(all) > 0 && !slices.ContainsFunc(all, func(w string) bool {
+		return !slices.Contains(words, w) || strings.IndexFunc(w, unicode.IsLetter) < 0
 	})
 }
 
