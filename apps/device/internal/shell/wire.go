@@ -333,9 +333,11 @@ type Asks struct {
 	Until int64 `json:"until,omitempty"`
 }
 
-// Hour is how many Minutes of what was on the screen are kept, on this computer alone. 0 is none.
+// Hour is how many Minutes of what was on the screen are kept, on this computer alone. 0 is none. Moments
+// is that agents are told what came and went between two looks, from that.
 type Hour struct {
-	Minutes int `json:"minutes"`
+	Minutes int  `json:"minutes"`
+	Moments bool `json:"moments"`
 }
 
 // Does is something they did.
@@ -381,7 +383,8 @@ const (
 	// of it is forgotten.
 	DoKeeps   = "keeps"
 	DoForgets = "forgets"
-	DoHear    = "hear" // it hears them, or is muted
+	DoMoments = "moments" // agents are told what came and went between two looks, or are not
+	DoHear    = "hear"    // it hears them, or is muted
 	// DoPictures shows them where the system lets this app take pictures.
 	DoPictures = "pictures"
 	DoMic      = "mic" // they are shown where the system lets this app hear them

@@ -33,6 +33,8 @@ type Shot struct {
 	Title string
 	// Says are the words in the window, as far as it has names.
 	Says string
+	// Texts are the first of these, one by one.
+	Texts []string
 
 	bytes int64
 }

@@ -99,6 +99,7 @@ type Session struct {
 	homes Homes // or none
 	alone alone // what was opened last with no agent
 	past  Past  // or none
+	news  News  // or none
 	// stepped is when an agent did something here last, and stirred when one was told of something
 	// new (Stirs).
 	stepped, stirred time.Time
@@ -893,7 +894,7 @@ func (s *Session) hearsOf(run string, now early) {
 }
 
 func (s *Session) begin(run, agent string, from words) *job {
-	j := &job{s: s, run: run, agent: agent, app: from.app}
+	j := &job{s: s, run: run, agent: agent, app: from.app, looked: time.Now()}
 	j.begins(&from)
 	j.wishes(&from)
 	j.first(func(context.Context) { j.learns() })
