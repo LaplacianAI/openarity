@@ -997,6 +997,41 @@ func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
 	}
 }
 
+// The wheel may bring up a window of its own. It is not turned over that as well: nobody has seen it.
+func TestTheWheelStopsAtANewWindow(t *testing.T) {
+	t.Parallel()
+	for name, other := range map[string]bool{"a window of the same app": false, "another app": true} {
+		synctest.Test(t, func(t *testing.T) {
+			wheels := 0
+			mail := pretend.NewMail()
+			d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+			d.Shapes, d.Scroll = nil, func(bool) {}
+			d.on = pretend.New(&d.Program, &mail.Program)
+			mouse := d.Mouse
+			d.Mouse = func(m act.Mouse) {
+				if m.Do != askeys.Scroll {
+					mouse(m)
+					return
+				}
+				if wheels++; other {
+					go d.on.Switch(&mail.Program)
+				} else {
+					d.Window++
+				}
+			}
+			d.w = act.New(d.on, d.sam, &judge{}, d.App, "scroll down")
+			if _, err := d.w.Look(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			d.does(t, `click 100,500 "the list"`)
+			d.does(t, "scroll down")
+			if wheels != 1 {
+				t.Errorf("%s: the wheel was turned %d times", name, wheels)
+			}
+		})
+	}
+}
+
 // Many pages scroll in a part of their own, or in a box over them, and stand still where the window is scrolled. The
 // wheel is turned there then, as a hand does: where the last step was done, and else in the middle.
 func TestAPartThatScrollsOnItsOwn(t *testing.T) {
