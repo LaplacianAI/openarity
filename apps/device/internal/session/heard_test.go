@@ -464,3 +464,56 @@ func TestAPictureGoesWithTheirWords(t *testing.T) {
 		})
 	}
 }
+
+// "Write that Friday works… but not to her": nothing is written on half a sentence, whoever wrote the step
+// and whatever they gave leave for. To go to what they named loses nothing. Once they are done the agent
+// hears the rest before it writes anything.
+func TestNothingIsWrittenOnHalfASentence(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		step    string
+		goesOn  bool
+		done    bool
+		problem string
+	}{
+		"it goes somewhere":     {`press "one"`, true, true, ""},
+		"it writes":             {`type "Message" "Friday works"`, true, false, theySpoke},
+		"it adds":               {`add "Message" "Friday works"`, true, false, theySpoke},
+		"it presses a key":      {`key "cmd+return"`, true, false, theySpoke},
+		"they never come to it": {`type "Message" "Friday works"`, false, false, stillTalk},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			app := board("Board", "one")
+			var after time.Duration
+			var got agents.Answer
+			b := newBrain(func(r *run) {
+				if r.id != "run1" {
+					return
+				}
+				began := time.Now()
+				r.does(c.step)
+				got, _ = r.sees()
+				after = time.Since(began)
+			})
+			on := pretend.New(app)
+			s := New(b, mac, on, &person{}, calm{}, &minds{})
+			s.Allow(true)
+			talk, sends := s.Begin("Write that Friday…")
+			talk.GoesOn()
+			wait := later(4*time.Second, func() {
+				if c.goesOn {
+					if err := talk.End(t.Context(), "…works but not to her", "Write that Friday works but not to her"); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			if err := sends(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wait()
+			if (len(on.Did()) > 0) != c.done || !strings.Contains(got.Problem, c.problem) || c.problem == "" && got.Problem != "" || after < 3*time.Second {
+				t.Errorf("%s: it did %q, and is told %q after %s", name, on.Did(), got.Problem, after)
+			}
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
@@ -32,6 +33,7 @@ const (
 	saidElse  = "They said something else instead, which you get as their next words."
 	saidOther = "They did not say yes, but spoke to someone else."
 	theySpoke = "They said something before that was done, which you get as their next words."
+	stillTalk = "They still talk. Wait for the rest of it, with a look."
 	noLeave   = "They do not let agents use this computer."
 	// heardOtherwise is why a question from a misheard line is withdrawn.
 	heardOtherwise = "What they said was heard wrong, so that was not done."
@@ -228,6 +230,14 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 
 // step does one step, unless one before it was not done.
 func (j *job) step(ctx context.Context, do string, late bool) {
+	if j.failed == "" && writes(do) {
+		switch done, more := j.hearsOut(ctx); {
+		case !done:
+			j.failed = stillTalk
+		case more: // it was written before that was known
+			j.failed = theySpoke
+		}
+	}
 	switch {
 	case j.failed != "":
 		return
@@ -387,7 +397,9 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 		a.Done = append(a.Done, cut(did, lineMost))
 	}
 	j.list = screen.List{}
-	j.hearsOut(ctx)
+	if done, _ := j.hearsOut(ctx); !done && j.failed == "" {
+		a.Problem = stillTalk
+	}
 	var sight act.Sight
 	var err error
 	if len(a.Done) == 0 && a.Problem == "" && !sees && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
@@ -423,20 +435,56 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 // talksMost is how long an agent waits at most for the rest of what they say.
 const talksMost = 20 * time.Second
 
-// hearsOut waits until they said all of what the job began on, and that is with its agent: a look
-// before that would have it go on with half a sentence.
-func (j *job) hearsOut(ctx context.Context) {
+// writes is whether a step puts something somewhere, or does more than go to a place: on half a sentence
+// that waits, whoever wrote it. To search is to go somewhere. A press that sends or deletes is asked about,
+// which waits as well.
+func writes(do string) bool {
+	s, err := steps.Parse(do)
+	if err != nil {
+		return false
+	}
+	switch s.Verb { //nolint:exhaustive // the others go somewhere, or look
+	case steps.Type, steps.Enter:
+		return !strings.HasPrefix(strings.ToLower(s.On.Name), "search")
+	case steps.Add, steps.Key, steps.Menu, steps.Drag:
+		return true
+	}
+	return false
+}
+
+// hearsOut waits until they said all of what the job goes by, and that is with its agent: with half a
+// sentence it would go on wrongly. It tells whether they are done, and whether more came as it waited.
+func (j *job) hearsOut(ctx context.Context) (over, more bool) {
 	ctx, done := context.WithTimeout(ctx, talksMost)
 	defer done()
 	defer context.AfterFunc(ctx, j.s.stir)()
 	j.s.mu.Lock()
 	defer j.s.mu.Unlock()
-	if !j.s.halves[j.from.key] {
-		return
-	}
-	for ctx.Err() == nil && !j.ended && (j.s.halves[j.from.key] || len(j.s.aloft) > 0) {
+	for first := j.half(); first != nil; first = j.half() {
+		if ctx.Err() != nil || j.ended {
+			return false, false
+		}
 		j.s.turn.Wait()
+		more = more || first.more
 	}
+	return true, more
+}
+
+// half is the first words it goes by, where they still go on with them or the rest is on its way, or none.
+// The lock is held.
+func (j *job) half() *words {
+	mine := func(w *words) bool { return w != nil && (w.key == j.from.key || slices.Contains(w.runs, j.run)) }
+	for _, w := range j.s.halves {
+		if mine(w) {
+			return w
+		}
+	}
+	for _, w := range j.s.aloft {
+		if mine(w.on) {
+			return w.on
+		}
+	}
+	return nil
 }
 
 // hasNews is whether something came that is to be done before anything else.
