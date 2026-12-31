@@ -204,6 +204,29 @@ func TestADeviceThatSlept(t *testing.T) {
 	}
 }
 
+// "Not today" leaves out one time, and the next stays: an hourly one would lose a day if its device only said
+// nothing.
+func TestOneTimeIsLeftOut(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.daily(t, "Report")
+	d.clock = nine
+	call := DeviceCall{Team: d.team, Device: d.device, Schedule: v.ID, For: nine, Skip: true}
+	if got, err := d.service.ItIsTime(t.Context(), call); err != nil || got.Run != uuid.Nil || got.Outcome != "missed" {
+		t.Fatalf("ItIsTime = %+v, %v", got, err)
+	}
+	if got := d.fires(t, v.ID); got["missed"] != 1 || len(got) != 1 || d.runs.count() != 0 {
+		t.Errorf("recorded %v, and %d runs began", got, d.runs.count())
+	}
+	if _, err := d.says(t, v.ID, nine); KindOf(err) != Conflict {
+		t.Errorf("begun after all: %v", err)
+	}
+	if list, err := d.service.DeviceSchedules(t.Context(), d.device); err != nil || len(list) != 1 || !list[0].NextFireAt.Equal(nine.Add(24*time.Hour)) {
+		t.Errorf("next it is to begin %+v, %v", list, err)
+	}
+}
+
 // While its agent is at work in the chat the device is to say it again, and no time is lost by that.
 func TestItIsSaidAgainOnceItsAgentIsFree(t *testing.T) {
 	t.Parallel()

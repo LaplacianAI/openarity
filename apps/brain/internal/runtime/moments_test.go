@@ -82,18 +82,20 @@ func TestLookingBackTwiceInARowIsToWait(t *testing.T) {
 	t.Parallel()
 
 	const back, step, picture = `{"steps":[],"at":["22:08:21.4"]}`, `{"steps":["press 4"],"at":["22:08:21.4"]}`, `{"steps":[],"picture":true}`
+	const wrote = `{"steps":[],"picture":true }` // beside a step in the answer itself
 	for name, c := range map[string]struct {
 		calls []string
 		acts  []bool // whether each is told to
 	}{
-		"once":                  {[]string{back}, []bool{false}},
-		"twice":                 {[]string{back, back}, []bool{false, true}},
-		"with a step between":   {[]string{back, step, back}, []bool{false, false, false}},
-		"after a picture":       {[]string{picture, back}, []bool{false, false}},
-		"two pictures as ever":  {[]string{picture, picture}, []bool{false, true}},
-		"a picture between":     {[]string{back, picture, back}, []bool{false, true, true}},
-		"it waited between":     {[]string{back, `{"steps":[]}`, back}, []bool{false, false, false}},
-		"with a step each time": {[]string{step, step}, []bool{false, false}},
+		"once":                   {[]string{back}, []bool{false}},
+		"twice":                  {[]string{back, back}, []bool{false, true}},
+		"with a step between":    {[]string{back, step, back}, []bool{false, false, false}},
+		"after a picture":        {[]string{picture, back}, []bool{false, false}},
+		"two pictures as ever":   {[]string{picture, picture}, []bool{false, true}},
+		"a picture between":      {[]string{back, picture, back}, []bool{false, true, true}},
+		"it waited between":      {[]string{back, `{"steps":[]}`, back}, []bool{false, false, false}},
+		"with one in its answer": {[]string{back, wrote, back}, []bool{false, false, false}},
+		"with a step each time":  {[]string{step, step}, []bool{false, false}},
 	} {
 		s := answersWith()
 		comp := aComputer(s)
@@ -101,7 +103,7 @@ func TestLookingBackTwiceInARowIsToWait(t *testing.T) {
 		look := comp.tool(func(context.Context, devicePayload) error { return nil })
 		for i, call := range c.calls {
 			s.unread = []db.TakeLooksRow{{ID: uuid.New(), Look: "l", Shows: true, Pictured: true, MomentsAt: []string{"22:08:21.4"}}}
-			if call == step {
+			if call == step || call == wrote {
 				s.unread[0].Done = []string{"Pressed “Reply”"}
 			}
 			got, err := look.Result(t.Context(), json.RawMessage(call))

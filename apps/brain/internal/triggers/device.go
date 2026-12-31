@@ -46,8 +46,11 @@ func (s *Service) DeviceSchedules(ctx context.Context, device uuid.UUID) ([]Devi
 type DeviceCall struct {
 	Team, Device, Schedule uuid.UUID
 	For                    time.Time
-	Screen                 string
-	Picture                []byte
+	// Skip is that its person does not want it this time: nothing begins, and
+	// it moves on to its next.
+	Skip    bool
+	Screen  string
+	Picture []byte
 }
 
 // Begun is what came of that: the run, or none and why, in the words of a
@@ -101,6 +104,9 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 		}
 		out = Begun{Outcome: string(when.Missed)}
 		if _, err := advance(ctx, q, s.logger, row, now, func(row *db.Schedule, _ when.Rule, slot when.Slot) (started, error) {
+			if c.Skip {
+				return lapse(ctx, q, row, slot, now)
+			}
 			row.LastFiredAt = &now
 			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: c.For.Add(lapsesAfter)})
 			switch {
@@ -135,7 +141,7 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 	return out, nil
 }
 
-// lapse records the time of a schedule whose device did not say that it came.
+// lapse records the time of a schedule that its device did not begin.
 func lapse(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time) (started, error) {
 	if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
 		ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: slot.ScheduledFor, FiredAt: now, Outcome: string(when.Missed),

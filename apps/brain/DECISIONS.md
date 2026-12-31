@@ -3291,6 +3291,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     JPEGs, six at most, in the look's row and with a reference each (`moment:`).
     They are in a request until the next look, and deleted as the run ends. To
     look back is no step: after a second time in a row the agent is told to act.
+  - *A schedule on a device is begun by that device* (`triggers/device.go`). Only it
+    knows whether it is asleep, or its person is in the middle of something, so it
+    keeps the time and says that it came. What the times are is worked out here:
+    it is told the next one, and needs no calendar, whatever system it has. A time
+    begins one run, however often it is said, and the minute tick leaves such a
+    schedule alone until its time is a day old. Then it is missed. Turned down:
+    the brain begins it and the device waits for it, as one that slept would find
+    a run that gave up long ago.
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:
     written once more they would be done twice.

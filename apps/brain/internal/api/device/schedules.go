@@ -31,6 +31,9 @@ type dueRequest struct {
 	// Computer is the leave of its person for the run to work it, with the
 	// window in front there.
 	Computer *computer `json:"computer"`
+	// Skip is that its person does not want it this time. It comes without
+	// Computer.
+	Skip bool `json:"skip"`
 }
 
 // begun is the run that a time led to, or none and why.
@@ -69,9 +72,10 @@ func (h *handler) due(w http.ResponseWriter, r *http.Request, s speaker) {
 	case req.For.IsZero():
 		http.Error(w, "for is the time it is for, as the list has it", http.StatusBadRequest)
 		return
-	case c == nil:
-		http.Error(w, "computer is needed: without leave to work this device there is nothing to begin", http.StatusBadRequest)
+	case (c == nil) != req.Skip:
+		http.Error(w, "computer is needed to begin it, or skip, and not both", http.StatusBadRequest)
 		return
+	case c == nil:
 	case badScreen(&c.Screen):
 		http.Error(w, screenRule, http.StatusBadRequest)
 		return
@@ -79,9 +83,11 @@ func (h *handler) due(w http.ResponseWriter, r *http.Request, s speaker) {
 		http.Error(w, pictureRule, http.StatusBadRequest)
 		return
 	}
-	got, err := h.times.ItIsTime(r.Context(), triggers.DeviceCall{
-		Team: s.Device.TeamID, Device: s.Device.ID, Schedule: id, For: req.For, Screen: req.Computer.Screen, Picture: orNone(req.Computer.Picture),
-	})
+	call := triggers.DeviceCall{Team: s.Device.TeamID, Device: s.Device.ID, Schedule: id, For: req.For, Skip: req.Skip}
+	if req.Computer != nil {
+		call.Screen, call.Picture = req.Computer.Screen, orNone(req.Computer.Picture)
+	}
+	got, err := h.times.ItIsTime(r.Context(), call)
 	if err != nil {
 		h.notBegun(w, r, err)
 		return

@@ -83,6 +83,8 @@ func TestADeviceSaysThatItIsTime(t *testing.T) {
 		"the store is away":           {shown, triggers.Begun{}, errDown, 500, "internal server error", true},
 		"with no time":                {`"computer":{}`, triggers.Begun{}, nil, 400, "for is", false},
 		"with no leave":               {`"for":"2027-01-04T03:30:00Z"`, triggers.Begun{}, nil, 400, "computer is needed", false},
+		"not this time":               {`"for":"2027-01-04T03:30:00Z","skip":true`, triggers.Begun{Outcome: "missed"}, nil, 200, `{"outcome":"missed"}`, true},
+		"both":                        {shown + `,"skip":true`, triggers.Begun{}, nil, 400, "not both", false},
 		"with no words for a picture": {`"for":"2027-01-04T03:30:00Z","computer":{"picture":"` + base64.StdEncoding.EncodeToString(picture) + `"}`, triggers.Begun{}, nil, 400, "picture must", false},
 		"with a NUL":                  {`"for":"2027-01-04T03:30:00Z","computer":{"screen":"a\u0000b"}`, triggers.Begun{}, nil, 400, "NUL", false},
 		"with something else":         {shown + `,"device_id":"` + uuid.NewString() + `"`, triggers.Begun{}, nil, 400, "invalid", false},

@@ -8595,7 +8595,8 @@ components:
     BeginScheduleRequest:
       type: object
       additionalProperties: false
-      required: [for, computer]
+      required: [for]
+      description: With `computer` it begins, and with `skip` it is left out this once. One of the two is needed.
       properties:
         for:
           type: string
@@ -8603,6 +8604,9 @@ components:
           description: The time it is for, `next_at` as it was listed
         computer:
           $ref: "#/components/schemas/AllowedComputer"
+        skip:
+          type: boolean
+          description: Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
 
     BegunSchedule:
       type: object

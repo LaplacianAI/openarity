@@ -108,8 +108,8 @@ type computer struct {
 	// pictured is whether the last window that the run was shown came with its
 	// picture. Its calls to look run one at a time.
 	pictured bool
-	// back is whether it looked back since anything was done, or it waited for
-	// something new.
+	// back is whether it looked back, and nothing was done since. To wait for
+	// something new counts as well: there may be more to look back at then.
 	back bool
 }
 
@@ -316,6 +316,9 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	var window, moments []agent.Content
 	idle := again
 	for _, l := range looks {
+		if len(l.Done) > 0 { // also a step that was written in the answer
+			c.back = false
+		}
 		told, window, moments = append(told, wasDone(l.Done, l.Problem)), nil, momentsOf(l.ID, l.MomentsAt)
 		if l.Shows {
 			window = windowOf(l.ID, l.Pictured)

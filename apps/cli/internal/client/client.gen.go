@@ -2898,13 +2898,16 @@ type AuthConfig struct {
 // whether a shared token is even worth trying.
 type AuthConfigEnvironment string
 
-// BeginScheduleRequest defines model for BeginScheduleRequest.
+// BeginScheduleRequest With `computer` it begins, and with `skip` it is left out this once. One of the two is needed.
 type BeginScheduleRequest struct {
 	// Computer The computer something is said on, which the agent may work for it. Left out, it may not.
-	Computer AllowedComputer `json:"computer" yaml:"computer"`
+	Computer *AllowedComputer `json:"computer,omitempty" yaml:"computer,omitempty"`
 
 	// For The time it is for, `next_at` as it was listed
 	For time.Time `json:"for" yaml:"for"`
+
+	// Skip Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
+	Skip *bool `json:"skip,omitempty" yaml:"skip,omitempty"`
 }
 
 // BegunSchedule defines model for BegunSchedule.
