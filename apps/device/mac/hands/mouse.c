@@ -16,10 +16,12 @@ static double last(void) { return now() - CGEventSourceSecondsSinceLastEventType
 // ours is how long after one of ours macOS may count it.
 static const double ours = .06;
 
-// held is whether they hold a button down, which says nothing more until it is let go. None of ours
-// is as this is asked.
+// pressed is that the left button is down by ours: between two places of a way others have the first thread.
+static bool pressed;
+
+// held is whether they hold a button down, which says nothing more until it is let go.
 static bool held(void) {
-	for (CGMouseButton b = kCGMouseButtonLeft; b <= kCGMouseButtonCenter; b++)
+	for (CGMouseButton b = pressed ? kCGMouseButtonRight : kCGMouseButtonLeft; b <= kCGMouseButtonCenter; b++)
 		if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, b)) return true;
 	return false;
 }
@@ -77,15 +79,28 @@ int mouse_down(uint32_t window, CGPoint at, bool holds) {
 	post(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
 	usleep(16000);
 	post(kCGEventLeftMouseDown, at, kCGMouseButtonLeft, 1);
+	pressed = true;
 	usleep(holds ? 40000 : 16000);
 	return 0;
 }
 
-int mouse_on(uint32_t window, CGPoint from, CGPoint to) {
+// came is where the pointer is, once the last event had the time to move it: it comes after that.
+static CGPoint came(CGPoint at) {
 	CGPoint is = pointer();
-	if (hypot(is.x - from.x, is.y - from.y) > 3) usleep(12000); // the pointer comes after the event
+	if (hypot(is.x - at.x, is.y - at.y) <= 3) return is;
+	usleep(12000);
+	return pointer();
+}
+
+int mouse_on(uint32_t window, CGPoint from, CGPoint to) {
+	came(from);
 	if (taken(from)) return 2;
-	if (!isfree(window, to)) return 1;
+	int looks = 1 + (int)(hypot(to.x - from.x, to.y - from.y) / 40);
+	if (looks > 30) looks = 30;
+	for (int k = 1; k <= looks; k++) {
+		double by = (double)k / looks;
+		if (!isfree(window, CGPointMake(from.x + (to.x - from.x) * by, from.y + (to.y - from.y) * by))) return 1;
+	}
 	int parts = 1 + (int)(hypot(to.x - from.x, to.y - from.y) / 12); // so that a bend is one
 	if (parts > 80) parts = 80;
 	for (int k = 1; k <= parts; k++) {
@@ -97,11 +112,16 @@ int mouse_on(uint32_t window, CGPoint from, CGPoint to) {
 }
 
 // It lets go where it came to, and not where the person may have moved the pointer: nobody has looked
-// at what is there.
-void mouse_up(CGPoint at, bool holds) {
+// at what is there. The event takes the pointer along, so they get it back where they had it.
+bool mouse_up(CGPoint at, bool holds) {
 	usleep(holds ? 40000 : 16000);
+	CGPoint is = came(at);
+	bool took = taken(at);
 	post(kCGEventLeftMouseUp, at, kCGMouseButtonLeft, 1);
+	pressed = false;
 	usleep(16000);
+	if (took) mouse_goes(is);
+	return took || taken(at);
 }
 
 int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by) {

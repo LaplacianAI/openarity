@@ -493,6 +493,11 @@ func (a asker) Still(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slept := s.sleeps()
+	defer context.AfterFunc(ctx, func() { // whoever waits here hears of it
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.turn.Broadcast()
+	})()
 	for len(s.aloft) > 0 && ctx.Err() == nil {
 		s.turn.Wait()
 	}

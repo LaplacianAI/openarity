@@ -32,8 +32,8 @@ const scrollsBy = 400
 var (
 	errMoves   = errors.New("its window moves, or macOS does not answer: look again")
 	errCovered = act.Held("another window lies on top of that place, so nothing was done: look again")
-	errPartly  = act.Held("another window lies on top of some of the way, so only the first lines are done: look, and go on from there")
-	errTheirs  = act.Held("they took the mouse on the way, so only the first lines are done: look, and go on from there")
+	errPartly  = act.Held("another window lies on top of some of the way, so only a part of it is done: look, and go on from there")
+	errTheirs  = act.Held("they took the mouse on the way, so only a part of it is done: look, and go on from there")
 )
 
 // SeeAllowed is whether macOS lets this app take pictures of windows, and AskToSee has it ask the
@@ -158,7 +158,9 @@ func along(ctx context.Context, m act.Mouse) error {
 		switch {
 		case err != nil:
 			return err
-		case how == mouseTaken:
+		case how == mouseLeft && i == len(m.Lines)-1:
+			return nil // all of it is done, and the pointer is theirs
+		case how == mouseTaken, how == mouseLeft:
 			return errTheirs
 		case how == mouseCovered && i == 0:
 			return errCovered
@@ -169,13 +171,14 @@ func along(ctx context.Context, m act.Mouse) error {
 	return first(ctx, func() { C.mouse_goes(back) })
 }
 
-// How a line ended: it was gone along, another window lay over its first place, they took the mouse, or
-// another window came over a later one.
+// How a line ended: it was gone along, another window lay over its first place, they took the mouse,
+// another window came over the way, or they took the mouse once all of the line was gone along.
 const (
 	mouseDone = iota
 	mouseCovered
 	mouseTaken
 	mousePartly
+	mouseLeft
 )
 
 func one(ctx context.Context, window C.uint32_t, line []act.Spot, holds C.bool) (how int, err error) {
@@ -187,7 +190,12 @@ func one(ctx context.Context, window C.uint32_t, line []act.Spot, holds C.bool) 
 	if !down {
 		return mouseCovered, nil
 	}
-	defer enterAndWait(func() { C.mouse_up(at, holds) }) // also once they stopped it
+	defer func() { // also once they stopped it
+		took := false
+		if enterAndWait(func() { took = bool(C.mouse_up(at, holds)) }); took && how == mouseDone && err == nil {
+			how = mouseLeft
+		}
+	}()
 	for _, next := range line[1:] {
 		to, went := place(next), C.int(0)
 		if err := first(ctx, func() { went = C.mouse_on(window, at, to) }); err != nil {

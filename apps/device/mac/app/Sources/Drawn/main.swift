@@ -79,13 +79,23 @@ let steps = [
 let send = Ask(id: 7, title: "“Friday works for me.” Send it to Priya Nair?", yes: "Send", no: "No")
 
 /// A button as this Mac sees it that knows its picture alone.
-@MainActor func publish() -> Data? {
-	let image = NSImage(size: NSSize(width: 320, height: 200), flipped: false) { all in
-		NSColor(white: 0.24, alpha: 1).setFill()
-		all.fill()
-		NSColor(srgbRed: 0.3, green: 0.45, blue: 1, alpha: 1).setFill()
-		NSBezierPath(roundedRect: NSRect(x: 100, y: 74, width: 120, height: 52), xRadius: 8, yRadius: 8).fill()
-		("Publish" as NSString).draw(at: NSPoint(x: 121, y: 86), withAttributes: [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white])
+@MainActor func publish(_ names: String...) -> Data? {
+	let high = 208 * names.count - 8
+	let image = NSImage(size: NSSize(width: 320, height: high), flipped: false) { _ in
+		for (i, name) in names.enumerated() {
+			let y = CGFloat(high - 200 - 208 * i)
+			NSColor(white: 0.24, alpha: 1).setFill()
+			NSRect(x: 0, y: y, width: 320, height: 200).fill()
+			NSColor(srgbRed: 0.3, green: 0.45, blue: 1, alpha: 1).setFill()
+			NSBezierPath(roundedRect: NSRect(x: 100, y: y + 74, width: 120, height: 52), xRadius: 8, yRadius: 8).fill()
+			(name as NSString).draw(at: NSPoint(x: 121, y: y + 86), withAttributes: [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white])
+			let ring = NSBezierPath(ovalIn: NSRect(x: 94, y: y + 34, width: 132, height: 132))
+			for (colour, wide) in [(NSColor(srgbRed: 0.02, green: 0.13, blue: 0.11, alpha: 1), 8.0), (NSColor(srgbRed: 0.37, green: 0.83, blue: 0.74, alpha: 1), 4.0)] {
+				colour.setStroke()
+				ring.lineWidth = wide
+				ring.stroke()
+			}
+		}
 		return true
 	}
 	return image.tiffRepresentation
@@ -101,7 +111,8 @@ let blender = [
 @MainActor func sights() -> [(String, Model)] { [
 	("At work", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.aim = Aim(id: 9, x: 1, y: 1) }),
 	("They touch it", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.waits = Waits(who: "Max", app: "Blender") }),
-	("It asks", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Click “Publish” in Figma?", yes: "Click it", no: "No", spot: publish()) }),
+	("It asks", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Click “Publish” in Figma?", yes: "Click it", no: "No", spot: publish("Publish")) }),
+	("Two places", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Drag it “onto the list” in Figma?", yes: "Drag it", no: "No", spot: publish("Card 4", "Delete")) }),
 	("To see an app", with { $0.ask = Ask(id: 8, title: "Let agents see Safari?", body: [.init(text: "Max needs more than the names in its window. With a picture of it they also work with your mouse there.")], small: "The picture shows this window alone. It goes to your team’s model, and Openarity deletes it some minutes after they are done. Deleting, sending and paying ask you each time.", yes: "Let them see it", no: "Not now", app: "Safari") }),
 	("Not sent", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 5, kind: .note, title: "Not sent", text: "“Yeah. Hi.” did not sound like it was for your agents.", do: "say", of: "Yeah. Hi.")] }),
 	("macOS too", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 5, kind: .note, title: "The system has to allow pictures too", text: "Switch Openarity on in the list that opens. It records no sound.", do: "pictures")] }),

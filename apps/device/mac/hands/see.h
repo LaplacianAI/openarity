@@ -33,18 +33,17 @@ int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int
 // A drag along some places is made of parts, so that it can end between any two. mouse_down begins it, with
 // 1 where another window is on top at the place, so that nothing was done. mouse_on goes on to the next
 // place, with 1 for the same and 2 where they have the mouse by now, and has not gone there then.
-// mouse_up lets go where it came to, whatever happened. holds is that it rests at both ends, as for
-// something that is dropped there.
-// 0 is done, 1 that another window is on top somewhere on the way, so that nothing was, and 2 that they
-// have the mouse by now. The pointer stays where the line ends: mouse_goes puts it back.
+// mouse_up lets go where it came to, whatever happened, and tells whether they have the mouse by now. holds
+// is that it rests at both ends, as for something that is dropped there. The pointer stays where the line
+// ends: mouse_goes puts it back.
 int mouse_down(uint32_t window, CGPoint at, bool holds);
 int mouse_on(uint32_t window, CGPoint from, CGPoint to);
-void mouse_up(CGPoint at, bool holds);
+bool mouse_up(CGPoint at, bool holds);
 CGPoint mouse_at(void);
 void mouse_goes(CGPoint at);
 // mouse_rests is for how many seconds the person has touched neither mouse nor keys, and none while
-// they hold a button. This and mouse_does are for the first thread alone. What was done by
-// mouse_does or with keys of ours does not count.
+// they hold a button. All of these are for the first thread alone. What was done by them, or with
+// keys of ours, does not count.
 double mouse_rests(void);
 void mouse_ours(void); // an event of ours is about to be sent
 
