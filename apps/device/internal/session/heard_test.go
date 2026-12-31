@@ -480,14 +480,17 @@ func TestAYesOnHalfASentenceWaitsForTheRest(t *testing.T) {
 		"handed, and never finished": {"handed", "", false, stillTalk},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			var got agents.Answer
+			told := make(chan agents.Answer, 1)
 			b := newBrain(func(r *run) {
 				if r.id == "run1" && c.run != "run1" {
+					r.b.mu.Lock()
 					r.b.begins(r.ctx, c.run, message{"", "go on with this"})
+					r.b.mu.Unlock()
 				}
 				if r.id == c.run {
 					r.does(`press "Delete"`)
-					got, _ = r.sees()
+					got, _ := r.sees()
+					told <- got
 				}
 			})
 			on := pretend.New(board("Board", "Delete"))
@@ -509,8 +512,7 @@ func TestAYesOnHalfASentenceWaitsForTheRest(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait()
-			time.Sleep(time.Second) // the one that was handed the work is nobody's to wait for
-			if len(on.Did()) > 0 || !strings.Contains(got.Problem, c.problem) {
+			if got := <-told; len(on.Did()) > 0 || !strings.Contains(got.Problem, c.problem) {
 				t.Errorf("%s: it did %q, and is told %q", name, on.Did(), got.Problem)
 			}
 		})
