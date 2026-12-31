@@ -234,7 +234,7 @@ func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
 	})
 	defer hands.WindowIn(5 * time.Millisecond)()
 	v, err := on.Read(t.Context(), p.App)
-	if err != nil || v.Title() != "A window" || !act.Bare(v) {
+	if err != nil || v.Title() != "A window" || !act.Bare(v) || !v.Cut() {
 		t.Fatalf("it is read as (%v):\n%.400s", err, v.List().Text)
 	}
 	if w := v[0]; w.W < 40 || w.H < 40 || w.Kind != screen.Window {
@@ -272,6 +272,104 @@ func TestTheWindowOfAnAppThatHangsIsKnown(t *testing.T) {
 	if _, err := hands.Titled(act.App{Name: "None", PID: 999999}); err == nil {
 		t.Error("an app that is not there has a window")
 	}
+	p.Kind = act.Browser
+	if v, err := hands.Titled(p.App); err == nil {
+		t.Errorf("that of a browser, which may be a private one, is given: %+v", v)
+	}
+}
+
+// That one window was slow says nothing of another of its app, and nothing of itself for ever.
+func TestAnotherWindowOfASlowAppIsReadInFull(t *testing.T) {
+	besides(t)
+	defer hands.WindowIn(time.Minute)()
+	closed := false
+	p := program(func() []screen.Item {
+		out := []screen.Item{}
+		for i := range 300 {
+			out = append(out, thing(0, screen.Button, fmt.Sprintf("Button %d", i), ""))
+		}
+		return out
+	})
+	all := p.Draw
+	p.Draw = func() []screen.Item {
+		if closed {
+			return nil
+		}
+		return all()
+	}
+	on := show(t, p)
+	item(t, on, p.App, "Button 299")
+	began := time.Now()
+	if _, err := on.Read(t.Context(), p.App); err != nil {
+		t.Fatal(err)
+	}
+	third := time.Since(began) / 3 // of the time that all of it takes: some of it is read, and never all
+	slowed := func() {
+		t.Helper()
+		defer hands.WindowIn(third)()
+		soon(t, "it is too slow", func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && v.Cut() && v[0].Ref != nil })
+	}
+	full := func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && !v.Cut() && len(v) > 300 }
+
+	undo := hands.Slow(third, time.Minute)
+	defer func() { undo() }()
+	slowed()
+	if full() {
+		t.Error("all of a window that is known to be slow is read again at once")
+	}
+	on.Change(func() { closed = true })
+	on.Change(func() { closed = false })
+	soon(t, "another window is read in full", full)
+
+	slowed()
+	undo()
+	undo = hands.Slow(third, 0)
+	if !full() {
+		t.Error("a window that was slow once is not tried again")
+	}
+}
+
+// What has the cursor in a web page is typed in by the ways of a page, though the page was not read that far.
+func TestAPageThatIsTooSlowIsTypedIn(t *testing.T) {
+	besides(t)
+	defer hands.WindowIn(time.Minute)()
+	defer hands.Slow(time.Minute, 0)()
+	const styled = "Dear <b>Priya</b>, <i>hi</i>"
+	holds := ""
+	p := program(func() []screen.Item {
+		out := []screen.Item{thing(0, screen.Page, "Mail", "https://shop.example/mail")}
+		for i := range 60 {
+			out = append(out, thing(1, screen.Button, fmt.Sprintf("Button %d", i), ""))
+		}
+		mail := thing(1, screen.Document, "Mail", styled)
+		mail.Hint = "styled"
+		return append(out, mail)
+	})
+	p.Write = func(_ screen.Item, s string) { holds = s }
+	on := show(t, p)
+	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Mail"), 14, "\nFriday works."); err != nil { // which puts the cursor there
+		t.Fatal(err)
+	}
+	var v screen.View
+	at := -1
+	for try := 0; at < 0 && try < 400; try++ {
+		undo := hands.WindowIn(time.Duration(1+try%20) * time.Millisecond)
+		v, _ = on.Read(t.Context(), p.App)
+		undo()
+		if v.Cut() {
+			at = slices.IndexFunc(v, func(t screen.Item) bool { return t.Focused && t.Kind.TakesText() })
+		}
+	}
+	if at < 0 {
+		t.Fatal("where the cursor is was never told of a page that is too slow")
+	}
+	if err := on.Write(t.Context(), p.App, v[at], utf8.RuneCountInString(v[at].Lines), " Bye."); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "it is typed", func() (ok bool) {
+		on.Change(func() { ok = strings.Contains(holds, "Bye.") && strings.Contains(holds, "<b>Priya</b>") })
+		return ok
+	})
 }
 
 // Some apps draw what they show themselves, and it offers nothing by its name. It is

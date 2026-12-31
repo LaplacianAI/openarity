@@ -65,5 +65,12 @@ func WindowIn(d time.Duration) (undo func()) {
 	return func() { windowIn = was }
 }
 
+// Slow has a window that is known to be slow be read for so long, and be taken for that so long, until undo.
+func Slow(glance, again time.Duration) (undo func()) {
+	was, was2 := glancesIn, againIn
+	glancesIn, againIn = glance, again
+	return func() { glancesIn, againIn = was, was2 }
+}
+
 // Titled is the front window of an app as macOS lists it.
 func Titled(app act.App) (screen.View, error) { return named(app, errStuck) }

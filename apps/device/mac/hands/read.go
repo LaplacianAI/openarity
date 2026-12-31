@@ -11,6 +11,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -46,14 +47,8 @@ func kindOf(it C.ax_item) screen.Kind {
 // none at all, is given as one that has none, and is worked by a picture then, as a drawing is.
 func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 	r, err := h.window(ctx, app)
-	if errors.Is(err, errStuck) {
-		if r.of.n > 0 {
-			return r.unnamed(), nil
-		}
-		return named(app, err)
-	}
 	if err != nil {
-		return nil, err
+		return r.short(app, err)
 	}
 	v := r.view()
 	if v.First(screen.Page) < 0 && h.wake(ctx, app) {
@@ -61,15 +56,38 @@ func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 			if err := pause(ctx, 50*time.Millisecond); err != nil {
 				return nil, err
 			}
-			if r, err = h.window(ctx, app); errors.Is(err, errStuck) && r.of.n > 0 {
-				return r.unnamed(), nil
-			} else if err != nil {
-				return nil, err
+			if r, err = h.window(ctx, app); err != nil {
+				return r.short(app, err)
 			}
 			v = r.view()
 		}
 	}
 	return v, nil
+}
+
+// short is what there is of a window that was not read to its end, or why there is nothing.
+func (r *reading) short(app act.App, err error) (screen.View, error) {
+	switch {
+	case !errors.Is(err, errStuck):
+		return nil, err
+	case r.of.n > 0:
+		return r.unnamed(), nil
+	}
+	return named(app, err)
+}
+
+// slow is a window that took too long to read, as far as it was read, and when that was.
+type slow struct {
+	at time.Time
+	in *reading
+}
+
+// is whether another reading is of the same window. One that told nothing may have been of any.
+func (s slow) is(r *reading) bool {
+	if s.in.of.n == 0 || r.of.n == 0 {
+		return s.in.of.n == r.of.n
+	}
+	return C.CFEqual(C.CFTypeRef(s.in.items()[0].el), C.CFTypeRef(r.items()[0].el)) != 0
 }
 
 // window reads the window in front of an app. macOS slows down one that lies
@@ -79,16 +97,23 @@ func (h *Hands) window(ctx context.Context, app act.App) (r *reading, err error)
 	for try := range 2 {
 		known := false
 		if r, err = look(ctx, func() *reading {
-			within, was := windowIn, h.slow[app.PID]
-			known = !was.IsZero() && time.Since(was) < againIn
-			if known {
-				within = min(within, glancesIn)
+			maps.DeleteFunc(h.slow, func(_ int, s slow) bool { return time.Since(s.at) >= againIn })
+			was, slowed := h.slow[app.PID]
+			if slowed {
+				r := newReading(C.ax_window(C.int(app.PID), C.double(min(windowIn, glancesIn).Seconds())))
+				if known = was.is(r); known || !errors.Is(r.whole(), errStuck) {
+					if known && !errors.Is(r.whole(), errStuck) {
+						delete(h.slow, app.PID)
+					}
+					return r
+				}
 			}
-			r := newReading(C.ax_window(C.int(app.PID), C.double(within.Seconds())))
-			if stuck := errors.Is(r.whole(), errStuck); !stuck {
+			r := newReading(C.ax_window(C.int(app.PID), C.double(windowIn.Seconds())))
+			switch {
+			case !errors.Is(r.whole(), errStuck):
 				delete(h.slow, app.PID)
-			} else if !known && (try > 0 || r.of.n >= awake) {
-				h.slow[app.PID] = time.Now()
+			case try > 0 || r.of.n >= awake:
+				h.slow[app.PID] = slow{time.Now(), r}
 			}
 			return r
 		}); err != nil {
@@ -116,22 +141,26 @@ func (r *reading) unnamed() screen.View {
 		if i > 0 && (!t.Focused || !t.Kind.TakesText()) && t.Kind != screen.Password {
 			continue
 		}
-		t.Parent, t.Ref = min(i, 1)-1, hold{r, i}
+		t.Parent, t.Ref, t.Cut = min(i, 1)-1, hold{r, i}, i == 0
 		items = append(items, t)
 	}
 	return screen.New(items)
 }
 
 // named is the window in front of an app that does not answer at all, as macOS lists it: where it is, and its
-// title, without which nobody can tell whether it is a private one.
+// title, without which nobody can tell whether it is a private one. A browser may say that of a window by its
+// names alone, so of one that does not answer nothing is given.
 func named(app act.App, no error) (screen.View, error) {
+	if app.Kind == act.Browser {
+		return nil, no
+	}
 	var at C.CGRect
 	title := text(C.see_title(C.int(app.PID), &at))
 	if title == "" {
 		return nil, no
 	}
 	return screen.New([]screen.Item{{
-		Kind: screen.Window, Name: title, Parent: -1, Enabled: true,
+		Kind: screen.Window, Name: title, Parent: -1, Enabled: true, Cut: true,
 		X: float64(at.origin.x), Y: float64(at.origin.y), W: float64(at.size.width), H: float64(at.size.height),
 	}}), nil
 }

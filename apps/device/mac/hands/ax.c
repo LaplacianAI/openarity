@@ -231,6 +231,36 @@ static void walk(ax_items *all, AXUIElementRef el, int parent, CGRect seen, int 
 	CFRelease(got);
 }
 
+// cursorToo adds what has the cursor to a reading that was cut before it came there, with the web page it stands
+// in, as a page is typed in by ways of its own. Where nobody can tell whether it stands in one, it is left out.
+static void cursorToo(ax_items *all) {
+	CFTypeRef say[EACH];
+	int error, page = -1, far = 0, known = 0;
+	CFArrayRef got = fill(all, (AXUIElementRef)all->cursor, 0, say, &error);
+	if (!got) return;
+	CFRelease(got);
+	int me = all->n - 1;
+	for (CFTypeRef at = CFRetain(all->cursor), up; at; at = up) {
+		CFTypeRef role = ask((AXUIElementRef)at, kAXRoleAttribute);
+		int web = role && CFEqual(role, CFSTR("AXWebArea"));
+		known = web || (role && (CFEqual(role, kAXWindowRole) || CFEqual(role, kAXApplicationRole)));
+		if (role) CFRelease(role);
+		if (web) {
+			for (int i = 0; page < 0 && i < all->n; i++) if (CFEqual(all->list[i].el, at)) page = i;
+			if (page < 0 && (got = fill(all, (AXUIElementRef)at, 0, say, &error))) {
+				CFRelease(got);
+				page = all->n - 1;
+				all->list[page].page = page;
+			}
+			known = page >= 0;
+		}
+		up = known || web || ++far > deepest ? NULL : ask((AXUIElementRef)at, kAXParentAttribute);
+		CFRelease(at);
+	}
+	if (known) all->list[me].page = page;
+	else drop(all); // it is the last: no page was added
+}
+
 ax_items ax_window(int pid, double most) {
 	ax_items all = {.until = CFAbsoluteTimeGetCurrent() + most};
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
@@ -255,12 +285,7 @@ ax_items ax_window(int pid, double most) {
 		CFRelease(w);
 		int has = !all.cut || !all.n || !all.cursor;
 		for (int i = 0; !has && i < all.n; i++) has = all.list[i].focused;
-		if (!has) { // where the cursor is can be told all the same
-			CFTypeRef say[EACH];
-			int error;
-			CFArrayRef got = fill(&all, (AXUIElementRef)all.cursor, 0, say, &error);
-			if (got) CFRelease(got);
-		}
+		if (!has) cursorToo(&all); // where the cursor is can be told all the same
 	} else if (all.error == kAXErrorNoValue || all.error == kAXErrorAttributeUnsupported) all.error = 0;
 	CFRelease(app);
 	return all;
@@ -677,6 +702,21 @@ int ax_click(int pid, AXUIElementRef what, double x, double y, int times) {
 	usleep(8000);
 	CGWarpMouseCursorPosition(back);
 	return 0;
+}
+
+// ax_turns is whether the wheel would change something at a place of an app's window, or nobody can tell.
+int ax_turns(int pid, double x, double y) {
+	static const char *const turning[] = {"AXSlider", "AXIncrementor", "AXTextField", "AXComboBox", "AXPopUpButton", NULL};
+	AXUIElementRef app = AXUIElementCreateApplication(pid), there = NULL;
+	CFTypeRef role = NULL;
+	if (AXUIElementCopyElementAtPosition(app, x, y, &there) == kAXErrorSuccess && there) role = ask(there, kAXRoleAttribute);
+	char *is_ = text(role);
+	int yes = !is_ || is(is_, turning);
+	free(is_);
+	if (role) CFRelease(role);
+	if (there) CFRelease(there);
+	CFRelease(app);
+	return yes;
 }
 
 void ax_wheel(int pid, double x, double y, int by) {

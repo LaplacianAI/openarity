@@ -721,9 +721,9 @@ func (w *Worker) hand(ctx context.Context, before Picture, m Mouse) (changed boo
 
 // wheels scrolls with the mouse, as a hand does, where a window did not by itself: a part of it, or a box in
 // it, may scroll on its own. It begins where the last step was done, and goes on in the middle, but never over
-// what the wheel would change. since is when the step began: once they are at the mouse, or elsewhere, it is theirs.
+// what the wheel would change, nor where nobody knows what stands there. since is when the step began: once they are at the mouse, or elsewhere, it is theirs.
 func (w *Worker) wheels(ctx context.Context, v screen.View, up bool, lives alive, since time.Time) (changed bool, then, err error) {
-	if len(v) == 0 || !w.on.Pictures() || !w.who.Sees(w.app) {
+	if len(v) == 0 || v.Cut() || !w.on.Pictures() || !w.who.Sees(w.app) {
 		return false, nil, nil
 	}
 	in, spots := v[0], []Spot{{v[0].X + v[0].W/2, v[0].Y + v[0].H/2}}
