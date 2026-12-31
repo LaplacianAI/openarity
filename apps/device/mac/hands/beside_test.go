@@ -298,7 +298,7 @@ func TestAnotherWindowOfASlowAppIsReadInFull(t *testing.T) {
 		return all()
 	}
 	on := show(t, p)
-	item(t, on, p.App, "Button 299")
+	item(t, on, p.App, "Button 9") // those further down are asked as well, and left out, as nobody can see them
 	began := time.Now()
 	if _, err := on.Read(t.Context(), p.App); err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestAnotherWindowOfASlowAppIsReadInFull(t *testing.T) {
 		defer hands.WindowIn(third)()
 		soon(t, "it is too slow", func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && v.Cut() && v[0].Ref != nil })
 	}
-	full := func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && !v.Cut() && len(v) > 300 }
+	full := func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && !v.Cut() && len(v) > 9 }
 
 	undo := hands.Slow(third, time.Minute)
 	defer func() { undo() }()
@@ -347,10 +347,23 @@ func TestAPageThatIsTooSlowIsTypedIn(t *testing.T) {
 	})
 	p.Write = func(_ screen.Item, s string) { holds = s }
 	on := show(t, p)
+	var v screen.View
+	soon(t, "the page is loaded", func() bool {
+		v, _ = on.Read(t.Context(), p.App)
+		page := v.First(screen.Page)
+		if page < 0 {
+			return false
+		}
+		is, err := on.Page(t.Context(), p.App, v[page])
+		return err == nil && is.Loaded && strings.Contains(is.Words, "Priya")
+	})
 	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Mail"), 14, "\nFriday works."); err != nil { // which puts the cursor there
 		t.Fatal(err)
 	}
-	var v screen.View
+	soon(t, "the first of it is typed", func() (ok bool) {
+		on.Change(func() { ok = strings.Contains(holds, "Friday works.") })
+		return ok
+	})
 	at := -1
 	for try := 0; at < 0 && try < 400; try++ {
 		undo := hands.WindowIn(time.Duration(1+try%20) * time.Millisecond)
