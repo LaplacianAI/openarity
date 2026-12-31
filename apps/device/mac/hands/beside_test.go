@@ -210,14 +210,15 @@ func TestKeysThatNobodyTakesAreTheMenus(t *testing.T) {
 	soon(t, "the command is chosen", func() (ok bool) { on.Change(func() { ok = chosen == "Undo" }); return ok })
 }
 
-// A window with thousands of things in it takes too long to read. It is one that tells nothing then, but for its
+// A window with very much in it takes too long to read. It is one that tells nothing then, but for its
 // title and where the cursor is: half of the names would be no names to go by. It is typed in there all the same.
 func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
 	besides(t)
+	defer hands.WindowIn(time.Minute)() // however slow this Mac is, all of it is read at first
 	holds := ""
 	p := program(func() []screen.Item {
 		out := []screen.Item{thing(0, screen.Field, "Ask", holds)}
-		for i := range 1500 {
+		for i := range 300 {
 			out = append(out, thing(0, screen.Button, fmt.Sprintf("Button %d", i), ""))
 		}
 		return out
