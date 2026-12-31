@@ -14,7 +14,7 @@ import (
 // left out where the words are not about it: the agent looks if they are.
 type Computer struct {
 	Screen string `json:"screen,omitempty"`
-	// Picture is that window as a JPEG, where it tells nothing and they let agents see it.
+	// Picture is that window as a JPEG, where they let agents see it.
 	Picture []byte `json:"picture,omitempty"`
 }
 

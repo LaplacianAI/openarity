@@ -8,8 +8,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 )
 
-// Where an app names nothing, agents work by a picture of its window and with the person's mouse.
-// This is what the person is asked and shown of that.
+// Wherever they let agents see an app, a picture of its window goes along. Where it names nothing, agents
+// work by that alone, and with the person's mouse. This is what the person is asked and shown of it.
 
 // aimsFor is how long a ring shows where the mouse did something.
 const aimsFor = 1500 * time.Millisecond

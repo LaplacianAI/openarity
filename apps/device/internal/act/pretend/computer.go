@@ -43,6 +43,8 @@ type Program struct {
 	Mouse func(m act.Mouse)
 	// Over is a window that lies on top of it, also one of its own: that gets each click.
 	Over uint64
+	// Above is what a field of it has open over it, as a window of its own, if anything.
+	Above func() act.Picture
 }
 
 // Computer is a computer with some programs, the first of them in front.
@@ -128,7 +130,7 @@ func (c *Computer) Bare(ctx context.Context, app act.App) (bool, error) {
 	return act.Bare(v), err
 }
 
-func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
+func (c *Computer) See(ctx context.Context, app act.App, of func(act.Picture) bool) (act.Picture, error) {
 	c.mu.Lock()
 	paints := c.paints
 	c.mu.Unlock()
@@ -153,6 +155,11 @@ func (c *Computer) See(ctx context.Context, app act.App) (act.Picture, error) {
 		return act.Picture{}, act.ErrNoLeave
 	}
 	c.seen[app.Name]++
+	if p.Above != nil { // that lies on top
+		if above := p.Above(); of == nil || of(above) {
+			return above, nil
+		}
+	}
 	return p.Look(), nil
 }
 

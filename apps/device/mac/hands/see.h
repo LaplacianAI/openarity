@@ -6,6 +6,7 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef struct {
 	uint8_t *dots; // four bytes a dot, red first, a line after the other. NULL is none
@@ -20,7 +21,7 @@ enum { see_no_leave = -1, see_no_window = -2, see_too_late = -3 };
 
 // see_window is the front window of a program as it looks, in as many dots as seeFits says. It waits
 // for macOS, for so many seconds at most, and is no call for the first thread.
-see_picture see_window(int pid, double seconds);
+see_picture see_window(int pid, double seconds, uintptr_t wanted); // which of them seePick knows by that
 int see_allowed(void);
 uint32_t see_whose(CGPoint at); // the window that a click there is for, or 0
 void see_ask(void);

@@ -79,7 +79,7 @@ func (w *Watch) once(ctx context.Context) error {
 	if app != w.app {
 		w.was = "" // of another one, which agents may not see any more
 	}
-	p, err := w.On.See(ctx, app)
+	p, err := w.On.See(ctx, app, nil)
 	if errors.Is(err, act.ErrNoLeave) {
 		w.id = 0
 		return err // they take it that this is kept

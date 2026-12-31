@@ -77,6 +77,7 @@ const (
 	spotWide = 320             // and that they, or the small model, are shown of it
 	spotHigh = 200
 	fewNames = 3 // a window with fewer tells nothing
+	fewDots  = 5 // of a thousand: a button that is marked changes no more of a window, and what comes up does
 	// besideIn is how long a picture may take that nobody asked for: the names do not wait longer for it.
 	besideIn = 700 * time.Millisecond
 )
@@ -116,6 +117,28 @@ type pictured struct {
 	// each line of a drawing. They are of this one picture alone. A yes is none: it is for the one step
 	// that they were asked about.
 	looked []image.Point
+	// saw is the picture as the agent has it, kept once Image is brought up to date (leaves), and clicked
+	// the places of it that were clicked since.
+	saw     *image.RGBA
+	clicked []image.Point
+}
+
+// turned is whether a step clicks again where something else is by now than what the agent saw there: a
+// trash can that asks to be sure in its own place. The one beside it is farther off than a third of a spot.
+func (p *pictured) turned(s steps.Step, now Picture) bool {
+	if !clicking(s.Verb) {
+		return false
+	}
+	to, saw := image.Pt(int(s.On.X), int(s.On.Y)), p.Picture
+	saw.Image = p.saw
+	return slices.ContainsFunc(p.clicked, func(was image.Point) bool {
+		d := to.Sub(was)
+		return max(d.X, -d.X, d.Y, -d.Y) <= spotSide/3 && !same(saw, now, s.On)
+	})
+}
+
+func clicking(v steps.Verb) bool {
+	return v == steps.Click || v == steps.DoubleClick || v == steps.RightClick
 }
 
 // had is whether the small model saw a place, now being how it looks: one next to it, or one on the same
@@ -218,7 +241,7 @@ func (w *Worker) picture(ctx context.Context) (Picture, error) {
 	if !w.who.Sees(w.app) {
 		return Picture{}, unusableError("the person does not want " + w.app.Name + " seen")
 	}
-	p, err := w.on.See(ctx, w.app)
+	p, err := w.on.See(ctx, w.app, func(p Picture) bool { return p.of(v) })
 	if err != nil {
 		return Picture{}, err
 	}
@@ -325,7 +348,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 		return errOther
 	case slices.ContainsFunc(goesBy(s), func(at steps.Target) bool { return !was.has(at) }):
 		return fmt.Errorf("the picture is %d by %d dots, and that is outside of it", b.Dx(), b.Dy())
-	case s.Text == "" && s.Verb != steps.Scroll && s.Verb != steps.Hover:
+	case s.Text == "" && s.Verb != steps.Scroll && s.Verb != steps.Hover && s.Way == "": // of a way each end is looked at in any case
 		return errors.New(`say what is there too, as in: click 412,300 "the red ball"`)
 	}
 	v, now, err := w.ready(ctx, was, s, was.at)
@@ -338,6 +361,9 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 		q := Question{Text: "Click " + quote(name) + " in " + w.app.Name + "?", Yes: "Click it"}
 		if s.Verb == steps.Drag {
 			q.Text, q.Yes = "Drag it "+quote(name)+" in "+w.app.Name+"?", "Drag it"
+			if name == "" {
+				q.Text = "Drag along there in " + w.app.Name + "?"
+			}
 		}
 		if q.Spot, err = packed(now.showing(asks), pictureMost); err != nil {
 			return err
@@ -359,7 +385,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 		x, y := now.point(s.On.X, s.On.Y)
 		w.since.meant, _ = v.At(x, y) // none is no field
 	}
-	if err := w.clicks(ctx, now, s); err != nil || s.Way == "" {
+	if err := w.clicks(ctx, now, s); err != nil {
 		return err
 	}
 	w.leaves(ctx, s)
@@ -386,24 +412,41 @@ func presses(s steps.Step) (all []steps.Target) {
 }
 
 // leaves has the picture that the agent points in look, where it went, as it does by now. Else what it
-// left there itself would keep it from going on.
+// left there itself would keep it from going on: a tool that it chose is marked, and the one beside it
+// is not any more. Where more than that changed it has to look.
 func (w *Worker) leaves(ctx context.Context, s steps.Step) {
+	if w.shown != nil {
+		if w.shown.saw == nil {
+			w.shown.saw = image.NewRGBA(w.shown.Image.Bounds())
+			draw.Draw(w.shown.saw, w.shown.saw.Bounds(), w.shown.Image, w.shown.saw.Bounds().Min, draw.Src)
+		}
+		if clicking(s.Verb) {
+			w.shown.clicked = append(w.shown.clicked, image.Pt(int(s.On.X), int(s.On.Y)))
+		}
+	}
 	now, err := w.picture(ctx)
 	if err != nil || w.shown == nil || now.Window != w.shown.Window || now.Image.Bounds() != w.shown.Image.Bounds() {
 		return // the next step tells what is wrong
+	}
+	if s.Way == "" && changed(w.shown.Picture, now) > fewDots {
+		return
 	}
 	// What looks different now has to be looked at anew, though it be by what was drawn there.
 	w.shown.looked = slices.DeleteFunc(w.shown.looked, func(was image.Point) bool {
 		return !same(w.shown.Picture, now, steps.Target{Point: true, X: float64(was.X), Y: float64(was.Y)})
 	})
-	for _, line := range s.Lines() { // close by it alone: what came up elsewhere nobody has seen
+	lines, wide := [][]steps.Target{{s.On}}, spotSide // so that the one beside a button is in it
+	if s.Verb == steps.Drag {
+		lines, wide = s.Lines(), spotSide/2
+	}
+	for _, line := range lines { // close by it alone: what came up elsewhere nobody has seen
 		for i, to := range line {
 			from := line[max(0, i-1)]
 			n := 1 + int(math.Hypot(to.X-from.X, to.Y-from.Y))/(spotSide/4)
 			for k := range n + 1 {
 				by := float64(k) / float64(n)
 				x, y := int(from.X+(to.X-from.X)*by), int(from.Y+(to.Y-from.Y)*by)
-				at := image.Rect(x-spotSide/2, y-spotSide/2, x+spotSide/2, y+spotSide/2).Intersect(now.Image.Bounds())
+				at := image.Rect(x-wide, y-wide, x+wide, y+wide).Intersect(now.Image.Bounds())
 				draw.Draw(w.shown.Image, at, now.Image, at.Min, draw.Src)
 			}
 		}
@@ -471,7 +514,7 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 			return nil, now, err
 		case now.Window != was.Window:
 			return nil, now, errOther
-		case slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }):
+		case slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }), was.turned(s, now):
 			return nil, now, errDifferent
 		}
 		v, err := w.look(ctx)
@@ -667,6 +710,18 @@ func (w *Worker) shows(ctx context.Context, before Picture) (changed bool, then 
 		}
 	}
 	return changed, nil
+}
+
+// changed is what part of a window looks other than it did, in thousandths.
+func changed(a, b Picture) int {
+	other, all := 0, 0
+	for i := 0; i+2 < min(len(a.Image.Pix), len(b.Image.Pix)); i += 4 * 3 { // every third dot tells enough
+		all++
+		if differ(color.RGBA{a.Image.Pix[i], a.Image.Pix[i+1], a.Image.Pix[i+2], 0}, color.RGBA{b.Image.Pix[i], b.Image.Pix[i+1], b.Image.Pix[i+2], 0}) > 24 {
+			other++
+		}
+	}
+	return other * 1000 / max(1, all)
 }
 
 // looksLike is whether two pictures look the same, but for a few dots.

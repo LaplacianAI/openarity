@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime/cgo"
 	"slices"
 	"time"
 	"unsafe"
@@ -53,12 +54,13 @@ func seeFits(wide, high C.double, w, h *C.int) {
 }
 
 //export seePick
-func seePick(all *C.CGRect, n C.int) C.int {
+func seePick(all *C.CGRect, n C.int, wanted C.uintptr_t) C.int {
 	frames := make([]frame, n)
 	for i, r := range unsafe.Slice(all, int(n)) {
 		frames[i] = frame{float64(r.origin.x), float64(r.origin.y), float64(r.size.width), float64(r.size.height)}
 	}
-	return C.int(pick(frames))
+	of, _ := cgo.Handle(wanted).Value().(func(act.Picture) bool)
+	return C.int(pick(frames, of))
 }
 
 // frame is where a window is, in points from the top left of the screen.
@@ -66,8 +68,17 @@ type frame struct{ x, y, w, h float64 }
 
 // pick is which of an app's windows, from the front, people see as its window: the first that is no
 // bar, or -1. In full screen an app may have its tabs and its address in windows of their own, over the
-// one with the page.
-func pick(all []frame) int {
+// one with the page. Where of is given and true of one, it is that: a field may have what it suggests open
+// over its window.
+func pick(all []frame, of func(act.Picture) bool) int {
+	for _, bars := range []bool{false, true} { // exactly that one first: one that lies over it may begin as low as one under bars
+		if of == nil {
+			break
+		}
+		if at := slices.IndexFunc(all, func(f frame) bool { return of(act.Picture{X: f.x, Y: f.y, W: f.w, H: f.h, Bars: bars}) }); at >= 0 {
+			return at
+		}
+	}
 	return slices.IndexFunc(all, func(bar frame) bool {
 		return bar.h >= act.BarsMost || !slices.ContainsFunc(all, bar.goesOn)
 	})
@@ -87,7 +98,7 @@ func (h *Hands) Bare(ctx context.Context, app act.App) (bool, error) {
 
 // See is the front window of an app, taken alone: what lies on it is not in the picture, nor what is
 // behind it.
-func (*Hands) See(ctx context.Context, app act.App) (act.Picture, error) {
+func (*Hands) See(ctx context.Context, app act.App, of func(act.Picture) bool) (act.Picture, error) {
 	if err := ctx.Err(); err != nil {
 		return act.Picture{}, err
 	}
@@ -95,7 +106,9 @@ func (*Hands) See(ctx context.Context, app act.App) (act.Picture, error) {
 	if ends, is := ctx.Deadline(); is {
 		within = min(within, time.Until(ends))
 	}
-	p := C.see_window(C.int(app.PID), C.double(max(0, within.Seconds())))
+	wanted := cgo.NewHandle(of)
+	defer wanted.Delete()
+	p := C.see_window(C.int(app.PID), C.double(max(0, within.Seconds())), C.uintptr_t(wanted))
 	defer C.free(unsafe.Pointer(p.dots))
 	switch p.error {
 	case 0:

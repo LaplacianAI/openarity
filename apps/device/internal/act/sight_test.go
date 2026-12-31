@@ -498,7 +498,7 @@ func TestAPlaceOfNoPicture(t *testing.T) {
 		t.Errorf("with none it ended %d with %q", got.Next, got.Text)
 	}
 	d = drawing(t, nil, nil)
-	for line, says := range map[string]string{`click 800,10 "x"`: "800 by 600", `drag 10,10 10,600 "x"`: "800 by 600", `click 10,10`: "say what is there", `drag 10,10 900,20 "x"`: "800 by 600", `drag 10,10 900,20 40,20 "x"`: "800 by 600", `drag 10,10 20,20 30,30`: "say what is there", `click 3 "x"`: "a place of the picture"} {
+	for line, says := range map[string]string{`click 800,10 "x"`: "800 by 600", `drag 10,10 10,600 "x"`: "800 by 600", `click 10,10`: "say what is there", `drag 10,10 900,20 "x"`: "800 by 600", `drag 10,10 900,20 40,20 "x"`: "800 by 600", `click 3 "x"`: "a place of the picture"} {
 		if got := d.does(t, line); got.Next != act.Failed || !strings.Contains(got.Text, says) || len(d.on.Did()) != 0 {
 			t.Errorf("%s: it ended %d with %q, and did %q", line, got.Next, got.Text, d.on.Did())
 		}
@@ -760,4 +760,111 @@ func TestAWayIsStoppedOnIt(t *testing.T) {
 			t.Errorf("after %s it ended %d with %q", time.Since(began), got.Next, got.Text)
 		}
 	})
+}
+
+// What a field suggests lies over its window, in one of its own. The picture is that of the window which
+// was read, and no reason for none.
+func TestWhatLiesOverAWindowIsNotInItsPicture(t *testing.T) {
+	t.Parallel()
+	d := &drawn{Drawing: pretend.NewDrawing(), sam: &person{}}
+	d.Above = func() act.Picture {
+		return act.Picture{Image: image.NewRGBA(image.Rect(0, 0, 200, 90)), X: 90, Y: 60, W: 200, H: 90, Window: 99}
+	}
+	d.on = pretend.New(&d.Program)
+	sight, err := act.New(d.on, d.sam, nil, d.App, "").Look(t.Context(), true)
+	if err != nil || sight.Picture == nil || sight.Picture.Window != d.Window {
+		t.Errorf("it is shown %+v, and told %q (%v)", sight.Picture, sight.NoPicture, err)
+	}
+}
+
+// A tool that it chose is marked, and the one beside it is not any more. That is its own doing, and no
+// reason to stop. What comes up over much of the window is one.
+func TestItsOwnClickDoesNotStopIt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		comes bool
+		next  act.Next
+		did   int
+	}{"the tool is marked": {false, act.More, 2}, "a box comes up there": {true, act.Failed, 1}} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{}, nil)
+			look, tool := d.Look, 0
+			mark := func(m *image.RGBA, at image.Rectangle) { draw.Draw(m, at, image.White, image.Point{}, draw.Src) }
+			d.Look = func() act.Picture {
+				p := look()
+				mark(p.Image, image.Rect(10, 20+22*tool, 34, 42+22*tool))
+				if c.comes && tool == 1 {
+					mark(p.Image, image.Rect(0, 0, 400, 300))
+				}
+				return p
+			}
+			mouse := d.Mouse
+			d.Mouse = func(m act.Mouse) { mouse(m); tool = 1 }
+			if _, err := d.w.Look(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			got := d.does(t, `click 22,53 "the second tool"`, `click 22,75 "the third tool"`)
+			if got.Next != c.next || len(d.on.Did()) != c.did {
+				t.Errorf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, d.on.Did())
+			}
+		})
+	}
+}
+
+// An agent forgets to say what a line is for. Its ends are looked at in any case, so it is drawn.
+func TestAWayNeedsNoName(t *testing.T) {
+	t.Parallel()
+	for risky, asked := range map[bool][]string{false: nil, true: {"Drag along there in Blender?"}} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{risky: risky}, nil)
+			if got := d.does(t, `drag 400,100 420,120 440,140`); got.Next != act.More || len(d.Lines) != 1 {
+				t.Errorf("it ended %d with %q", got.Next, got.Text)
+			}
+			equal(t, "they are asked", d.sam.asked, asked)
+		})
+	}
+}
+
+// What turned into something else under its own click is not clicked again: the agent has not seen it.
+func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
+	t.Parallel()
+	faint := color.RGBA{0xE0, 0xE0, 0xE0, 0xFF}
+	for name, c := range map[string]struct {
+		becomes color.Color // nil is that the click changes nothing
+		again   string
+		next    act.Next
+		did     int
+	}{
+		"another control":          {color.Black, `click 200,200 "the bin"`, act.Failed, 1},
+		"a little beside it":       {color.Black, `click 210,206 "the bin"`, act.Failed, 1},
+		"with the other button":    {color.Black, `right-click 200,200 "the bin"`, act.Failed, 1},
+		"a button that stays":      {nil, `click 200,200 "plus"`, act.More, 2},
+		"a faint mark of pressing": {faint, `click 200,200 "plus"`, act.More, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := drawing(t, &judge{}, func(d *drawn) { d.Shapes = nil })
+				look, pressed := d.Look, false
+				d.Look = func() act.Picture {
+					p := look()
+					is := color.Color(color.White)
+					if pressed && c.becomes != nil {
+						is = c.becomes
+					}
+					draw.Draw(p.Image, image.Rect(190, 190, 210, 210), image.NewUniform(is), image.Point{}, draw.Src)
+					return p
+				}
+				mouse := d.Mouse
+				d.Mouse = func(m act.Mouse) { mouse(m); pressed = true }
+				if _, err := d.w.Look(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				got := d.does(t, `click 200,200 "the bin"`, c.again)
+				if got.Next != c.next || len(d.on.Did()) != c.did {
+					t.Errorf("it ended %d with %q, and did %q", got.Next, got.Text, d.on.Did())
+				}
+			})
+		})
+	}
 }
