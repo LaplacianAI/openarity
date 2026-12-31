@@ -100,7 +100,7 @@ func TestWhatAFastModelTakes(t *testing.T) {
 		"steps":                      {0, []string{"press \"Pri", "ya\"\ntype 7 \"hi\"", "\npress 8"}, "stop", nil, "k7> press \"Priya\"\nk7> type 7 \"hi\"\nk7> press 8", false, false, true},
 		"dressed up":                 {0, []string{"```\n- `press 1`\n* press 2\n```\n"}, "stop", nil, "k7> press 1\nk7> press 2", false, false, true},
 		"a look after them":          {0, []string{"press 1\nlook\n"}, "stop", nil, "k7> press 1", true, false, true},
-		"a look alone":               {0, []string{"Look"}, "stop", nil, "", true, false, true},
+		"a look alone":               {0, []string{"Look"}, "stop", nil, "", true, true, true}, // and no second one with nothing done since
 		"then its agent":             {0, []string{"open \"Notes\"\nagent"}, "stop", nil, "k7> open \"Notes\"", true, true, true},
 		"then nothing":               {0, []string{"press 1\nnothing\npress 2\n"}, "stop", nil, "k7> press 1", false, false, true},
 		"its agent":                  {0, []string{"agent\npress 1\n"}, "stop", nil, "the agent", false, true, true},
@@ -315,6 +315,71 @@ func TestNothingIsAnEndOnlyAfterALook(t *testing.T) {
 	}
 }
 
+// They still talk: whatever it says of half a sentence, what follows is a look, which waits until they
+// are done. After that, and for what was said to its end, a word is what it says.
+func TestAFastModelBeginsOnHalfASentence(t *testing.T) {
+	t.Parallel()
+	const half = "Search for the trek photos…"
+	came := agent.Message{Role: agent.RoleTool, ToolCallID: "c", Content: []agent.Content{textPart("Done: Opened")}}
+	rest := agent.Message{Role: agent.RoleUser, Content: []agent.Content{textPart("…and open the first one.")}}
+	for name, c := range map[string]struct {
+		msgs   []agent.Message
+		writes string
+		text   string
+		looks  bool
+	}{
+		"what is sure":        {[]agent.Message{said(half)}, "type \"Search\" \"trek photos\"\nlook", `k7> type "Search" "trek photos"`, true},
+		"nothing is sure":     {[]agent.Message{said(half)}, "wait", "", true},
+		"one for its agent":   {[]agent.Message{said(half)}, "agent", "", true},
+		"nobody is meant":     {[]agent.Message{said(half)}, "nothing", "", true},
+		"and the rest":        {[]agent.Message{said(half), came, rest}, "press 1", "k7> press 1", false},
+		"the rest is for it":  {[]agent.Message{said(half), came, rest}, "agent", "the agent", false},
+		"that was all of it":  {[]agent.Message{said(half), came}, "nothing", fastDone, false},
+		"or all of it is not": {[]agent.Message{said(half), came}, "agent", "the agent", false},
+		"said to its end":     {[]agent.Message{said("Search for the trek photos")}, "wait", "the agent", false},
+	} {
+		p := &pieces{writes: []string{c.writes}, finish: "stop"}
+		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+		text, final := reads(t, client, withFast(t.Context(), lane()), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: c.msgs})
+		asked := p.asked[0].Messages[0].Content
+		if told := asked[len(asked)-1].Text == fastHalf; told != (len(c.msgs) == 1 && c.msgs[0].Text() == half) {
+			t.Errorf("%s: it is told that they still talk: %v", name, told)
+		}
+		if strings.TrimSpace(text) != c.text || (len(final.Message.ToolCalls) == 1) != c.looks {
+			t.Errorf("%s: it wrote %q, want %q, and calls %+v", name, text, c.text, final.Message.ToolCalls)
+		}
+	}
+}
+
+// One look may be too early for what they see. A second one in a row with nothing done and nothing
+// said is not knowing what to do: that is for its agent.
+func TestAFastModelDoesNotGoRound(t *testing.T) {
+	t.Parallel()
+	p := &pieces{writes: []string{"look"}, finish: "stop"}
+	client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+	came := agent.Message{Role: agent.RoleTool, ToolCallID: "c", Content: []agent.Content{textPart("Nothing was done")}}
+	req := agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: []agent.Message{said("Check now")}}
+	ctx := withFast(t.Context(), lane())
+	asks := func(what, want string, more ...agent.Message) {
+		t.Helper()
+		req.Messages = append(req.Messages, more...)
+		if text, _ := reads(t, client, ctx, req); text != want {
+			t.Errorf("%s: %q, want %q", what, text, want)
+		}
+	}
+	asks("a look", "")
+	p.writes = []string{"press 1\nlook"}
+	asks("a step", "k7> press 1\n", came)
+	p.writes = []string{"look"}
+	asks("a look at that", "", came)
+	asks("they said more, and it looks", "", came, agent.Message{Role: agent.RoleUser, Content: []agent.Content{textPart("Now?")}})
+	asks("and looks again", "the agent", came)
+}
+
+func lane() *fastLane {
+	return &fastLane{model: fastName, mark: "k7>", log: slog.New(slog.DiscardHandler), within: time.Minute, whole: time.Minute, most: fastTurns, spend: func(context.Context, agent.UsageEvent) error { return nil }}
+}
+
 // Its answers are steps of the run: it leaves its agent at least half of them.
 func TestAFastModelLeavesStepsForItsAgent(t *testing.T) {
 	t.Parallel()
@@ -367,7 +432,7 @@ func TestWhenNoFastModelIsAsked(t *testing.T) {
 		"a summary":       {lane(), fastTools, agent.WithSummaryCall, 0},
 		"again and again": {lane(), fastTools, nil, fastTurns},
 	} {
-		p := &pieces{writes: []string{"look"}, finish: "stop"}
+		p := &pieces{writes: []string{"press 1\nlook"}, finish: "stop"}
 		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
 		ctx := t.Context()
 		if c.lane != nil {
