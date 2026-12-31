@@ -60,18 +60,18 @@ func TestAnAgentHearsWhatCameAndWent(t *testing.T) {
 			t.Errorf("%s: the next time it is %v", name, !on)
 		}
 		if is, app := (moments{a.Shell}), (act.App{Name: "Blender"}); on {
-			if len(is.Since(app, time.Now().Add(-time.Minute))) == 0 {
+			if got, said := is.Since(app, time.Now().Add(-time.Minute)); len(got) == 0 || !said {
 				t.Error("it knows of nothing")
 			}
 			a.does(Does{Do: DoHear})
 			a.until("it is muted", func(now Shows) bool { return !now.Voice.On })
-			if got := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
+			if got, _ := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("while it is muted it tells %q", got)
 			}
 			a.does(Does{Do: DoHear, Yes: true})
 			a.until("it hears them again", func(now Shows) bool { return now.Voice.On })
 			a.does(Does{Do: DoSees, Text: "Blender"})
-			if got := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
+			if got, _ := is.Since(app, time.Now().Add(-time.Minute)); got != nil {
 				t.Errorf("of an app that agents may not see any more it tells %q", got)
 			}
 		}

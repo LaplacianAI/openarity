@@ -17,8 +17,13 @@ type Moment struct {
 	// Came and Went are the words of the window that were new then, and that were there no more. It has none
 	// where only how it looks changed, or where one of the two could not be read.
 	Came, Went []string
-	// Gone is that something that came is not there any more, and Now that this is how things look.
+	// Gone is that something that came is not in its window any more, and Now that this is how things look.
 	Gone, Now bool
+	// first is that nobody saw the window before, so that what it says may have been there for long, and away
+	// that another one is in front since: it may be closed, as a box is.
+	first, away bool
+	// tick is that it is one step of a count that went on.
+	tick bool
 }
 
 const (
@@ -44,37 +49,51 @@ func (r *Reel) Moments(app string, since time.Time) []Moment {
 	now := r.now().Sub(last.Until) <= lately // else they went elsewhere, or are muted
 	var out []Moment
 	had := map[uint64][]string{all[0].Window: all[0].Texts} // what each window said last
+	step := map[uint64]int{}                                // and which of out is its last with words
 	for i, s := range all[1:] {                             // of the first nobody knows what was there before
 		texts, seen := had[s.Window]
 		had[s.Window] = s.Texts
 		if s.At.Before(since) {
 			continue
 		}
-		m, was := Moment{Shot: s, Now: now && s.ID == last.ID}, all[i]
+		m, was := Moment{Shot: s, Now: now && s.ID == last.ID, away: s.Window != last.Window}, all[i]
 		switch {
-		case !seen: // a window that was not there before, such as a box with an error
-			m.Came = s.Texts
+		case !seen:
+			m.Came, m.first = s.Texts, true
 		case len(texts) > 0 && len(s.Texts) > 0:
 			if m.Came, m.Went = without(s.Texts, texts), without(texts, s.Texts); m.wordless() && s.Window != was.Window {
 				continue // they only went back to it
 			}
 		}
-		m.Gone = len(last.Texts) > 0 && m.lost(last.Texts)
-		if k := len(out) - 1; k >= 0 && m.wordless() && out[k].wordless() && s.Window == was.Window && s.Title == was.Title { // it goes on
+		if k := len(out) - 1; k >= 0 && m.wordless() && out[k].wordless() && s.Window == out[k].Window && s.Title == out[k].Title { // it goes on
 			out[k].Until, out[k].Now = m.Until, m.Now
 			continue
 		}
+		if !m.wordless() {
+			if k, is := step[s.Window]; is {
+				out[k].tick = out[k].counts(m)
+			}
+			step[s.Window] = len(out)
+		}
 		out = append(out, m)
+	}
+	for i, m := range out {
+		end := had[m.Window] // another window tells nothing of this one
+		out[i].Gone = len(end) > 0 && m.lost(end)
 	}
 	return out
 }
 
 // Telling are n of these at most. Those of which something is gone again come before the others, as a look does
-// not show it, and then the newest.
+// not show it, and so do windows that may be closed, and then the newest. The steps of a count are the first to
+// be left out.
 func Telling(all []Moment, n int) []Moment {
 	all = slices.Clone(all)
 	for len(all) > n {
-		i := max(0, slices.IndexFunc(all, func(m Moment) bool { return !m.Gone }))
+		i := slices.IndexFunc(all, func(m Moment) bool { return m.tick })
+		if i < 0 {
+			i = max(0, slices.IndexFunc(all, func(m Moment) bool { return !m.Gone && (!m.first || !m.away) }))
+		}
 		all = slices.Delete(all, i, i+1)
 	}
 	return all
@@ -84,14 +103,32 @@ func (m Moment) wordless() bool { return len(m.Came)+len(m.Went) == 0 }
 
 var number = regexp.MustCompile(`[0-9]+`)
 
-// lost is whether something that came is not in now. A count that goes on is not lost: one like it but for its
-// numbers went as it came, and one is there still.
-func (m Moment) lost(now []string) bool {
+// alike are those of some texts that are like this one but for its numbers.
+func alike(s string, of []string) (out []string) {
 	shape := func(s string) string { return number.ReplaceAllLiteralString(s, "#") }
-	like := func(s string, of []string) bool {
-		return slices.ContainsFunc(of, func(o string) bool { return shape(o) == shape(s) })
+	for _, o := range of {
+		if shape(o) == shape(s) {
+			out = append(out, o)
+		}
 	}
-	return slices.ContainsFunc(without(m.Came, now), func(s string) bool { return !like(s, m.Went) || !like(s, now) })
+	return out
+}
+
+// lost is whether something that came is not in now. A count that goes on is not lost: one like it went as it
+// came, and one is there still. It is where what it took the place of is back: "500", between two "200".
+func (m Moment) lost(now []string) bool {
+	return slices.ContainsFunc(without(m.Came, now), func(s string) bool {
+		was := alike(s, m.Went)
+		return len(was) == 0 || len(alike(s, now)) == 0 || len(without(was, now)) < len(was)
+	})
+}
+
+// counts is whether all that came was a step of a count, which next goes on with.
+func (m Moment) counts(next Moment) bool {
+	return len(m.Came) > 0 && !slices.ContainsFunc(m.Came, func(s string) bool {
+		on := alike(s, next.Came)
+		return len(alike(s, m.Went)) == 0 || !slices.Contains(next.Went, s) || len(on) == 0 || len(without(on, m.Went)) < len(on)
+	})
 }
 
 // without are those of a that are not in b.
@@ -132,6 +169,9 @@ func (m Moment) String() string {
 	}{{"came", m.Came}, {"went", m.Went}} {
 		if len(p.of) == 0 {
 			continue
+		}
+		if m.first {
+			p.what = "first seen, with"
 		}
 		told := make([]string, 0, partsMost)
 		for _, s := range p.of[:min(len(p.of), partsMost)] {

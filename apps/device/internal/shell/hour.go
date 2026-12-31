@@ -108,19 +108,22 @@ var _ session.News = moments{}
 // momentsMost is how many an agent is told of with a look.
 const momentsMost = 8
 
-func (m moments) Since(app act.App, since time.Time) (lines []string) {
+func (m moments) Since(app act.App, since time.Time) (lines []string, said bool) {
 	if !m.choices.moments() || !m.listening() || !m.maySee(app) {
-		return nil
+		return nil, false
 	}
 	all := m.o.Reel.Moments(app.Name, since)
 	some := reel.Telling(all, momentsMost)
 	for _, is := range some {
-		lines = append(lines, is.String())
+		lines, said = append(lines, is.String()), said || len(is.Came)+len(is.Went) > 0
 	}
-	if more := len(all) - len(some); more > 0 {
+	switch more := len(all) - len(some); {
+	case more == 1:
+		lines = append(lines, "and one change more")
+	case more > 1:
 		lines = append(lines, fmt.Sprintf("and %d changes more", more))
 	}
-	return lines
+	return lines, said
 }
 
 // tellsOfHour tells them that this is kept, as they did not ask for it, until they put that away.

@@ -38,6 +38,7 @@ type Watch struct {
 	looks  []uint8
 	id     int
 	was    string
+	texts  bool // whether its texts were kept one by one
 
 	quick bool      // whether it looks often
 	began time.Time // since when something moves
@@ -130,7 +131,7 @@ func (w *Watch) once(ctx context.Context) error {
 	if tells {
 		least = few
 	}
-	if app == w.app && p.Window == w.window && same(w.looks, now, least) && w.Reel.still(w.id) {
+	if app == w.app && p.Window == w.window && (w.texts || !tells) && same(w.looks, now, least) && w.Reel.still(w.id) {
 		w.tells()
 		return nil
 	}
@@ -166,7 +167,7 @@ func (w *Watch) once(ctx context.Context) error {
 	}
 	w.owed, w.moved = &s, time.Now()
 	w.tells()
-	w.app, w.window, w.looks, w.was, w.id = app, p.Window, now, s.App+": "+s.Title+". "+s.Says, id
+	w.texts, w.app, w.window, w.looks, w.was, w.id = tells, app, p.Window, now, s.App+": "+s.Title+". "+s.Says, id
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -187,14 +188,17 @@ func TestTwoWindowsOfAnApp(t *testing.T) {
 	shows(2, "Error", "No space left", "OK")
 	shows(1, "Inbox", "the rent is due", "three")
 	want := []string{
-		"17:00:01.0, for 1.0 s, in “Error”: came “No space left”, “OK”",
+		"17:00:01.0, for 1.0 s, in “Error”: first seen, with “No space left”, “OK”",
 		"17:00:04.0, and still so, in “Inbox”: came “three”; went “two”",
 	}
 	if got := lines(r.Moments("Mail", began)); !slices.Equal(got, want) {
 		t.Errorf("it is told\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if all := r.Moments("Mail", began); !all[0].Gone {
-		t.Error("the error is not taken to be gone")
+	if all := r.Moments("Mail", began); all[0].Gone || !all[0].away {
+		t.Error("the box is taken to be gone, or in front, and nobody saw either")
+	}
+	if some := Telling(r.Moments("Mail", began), 1); len(some) != 1 || some[0].Title != "Error" {
+		t.Errorf("of the two it is told %v, and a look shows the other", lines(some))
 	}
 	// They went to another app: nobody knows whether it still looks like that.
 	passes(lately + time.Second)
@@ -261,6 +265,9 @@ func TestAFewWordsAreAChange(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			stop()
 			<-over
+			if n := len(r.shots); tells && n != 3 {
+				t.Errorf("%s: it has %d pictures of three windows", name, n)
+			}
 			if last := r.shots[len(r.shots)-1]; last.Window != 8 || last.Title != "Another" {
 				t.Errorf("%s: another window that looks the same is taken for %q", name, last.Title)
 			}
@@ -332,12 +339,17 @@ func TestLookingOftenKeepsTheHour(t *testing.T) {
 		}
 	}
 	add(10, time.Second)
-	add(most+1000, quickly) // a quarter of an hour
+	add(6000, quickly) // twenty minutes without a rest
 	if n, _ := r.Has(); n != most {
 		t.Fatalf("it keeps %d", n)
 	}
 	if !r.shots[9].At.Equal(first.Add(9 * time.Second)) {
 		t.Errorf("the tenth is of %s, and what came slowly is gone", r.shots[9].At)
+	}
+	for i, s := range r.shots[1:] {
+		if gap := s.At.Sub(r.shots[i].At); gap > each {
+			t.Fatalf("for %s it has nothing", gap)
+		}
 	}
 	n := 0
 	for _, s := range r.shots {
@@ -357,4 +369,89 @@ func TestLookingOftenKeepsTheHour(t *testing.T) {
 	if n := len(r.shots) - slices.IndexFunc(r.shots, func(s Shot) bool { return s.ID > before }); n != 300 {
 		t.Errorf("of the last minute it has %d, want all 300", n)
 	}
+}
+
+// Once a count is over all of its steps are gone, and still none of them comes before the error. A number that
+// is there for a moment, between two that are the same, is no count.
+func TestACountThatIsOver(t *testing.T) {
+	t.Parallel()
+	r, passes, _ := kept(t)
+	shows := func(window uint64, texts ...string) {
+		t.Helper()
+		if err := r.Add(Shot{App: "Copy", Window: window, Title: "Copying", Texts: texts}, []byte("a picture")); err != nil {
+			t.Fatal(err)
+		}
+		passes(time.Second)
+	}
+	began := r.now()
+	shows(1, "HTTP 200", "0 files")
+	shows(1, "HTTP 500", "0 files")
+	shows(1, "HTTP 200", "0 files")
+	shows(1, "HTTP 200", "0 files", "Error 5")
+	for i := range 20 {
+		shows(1, "HTTP 200", strconv.Itoa(i+1)+" files")
+	}
+	shows(1, "HTTP 200", "Done")
+	if first := r.Moments("Copy", began)[0]; !first.Gone {
+		t.Errorf("%q is not taken to be gone", first)
+	}
+	some := strings.Join(lines(Telling(r.Moments("Copy", began), 6)), "\n")
+	for _, want := range []string{"came “HTTP 500”", "came “Error 5”", "came “Done”"} {
+		if !strings.Contains(some, want) {
+			t.Errorf("%s is not in\n%s", want, some)
+		}
+	}
+
+	// What is still there behind another window is not gone.
+	shows(1, "HTTP 200", "Done", "Error 7")
+	shows(2, "Preferences")
+	all := r.Moments("Copy", r.now().Add(-2*time.Second))
+	if len(all) != 2 || all[0].Gone || !strings.Contains(all[1].String(), "first seen, with “Preferences”") {
+		t.Errorf("behind another window: %q, gone %v", lines(all), all[0].Gone)
+	}
+}
+
+// Two windows that only look different are two moments, though they have the same title.
+func TestTwoWindowsThatLookDifferent(t *testing.T) {
+	t.Parallel()
+	r, passes, _ := kept(t)
+	began := r.now()
+	for _, window := range []uint64{1, 1, 2, 2, 2} {
+		if err := r.Add(Shot{App: "Draw", Window: window, Title: "Untitled"}, []byte("a picture")); err != nil {
+			t.Fatal(err)
+		}
+		passes(time.Second)
+	}
+	if got := r.Moments("Draw", began); len(got) != 2 || got[0].Window != 1 || got[1].Window != 2 {
+		t.Errorf("it is told %q", lines(got))
+	}
+}
+
+// Switched on over a window that stands still, its words are read, or the first change would tell none.
+func TestSwitchedOnOverAStillWindow(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		d := pretend.NewDrawing()
+		d.Items = []screen.Item{{Kind: screen.Text, Value: "Saving", Enabled: true}}
+		on := pretend.New(&d.Program)
+		r, err := New(filepath.Join(folder, "hour"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Keeps(time.Hour)
+		var tells atomic.Bool
+		w := &Watch{Reel: r, On: on, Sees: func(act.App) bool { return true }, While: func() bool { return true }, Tells: tells.Load}
+		ctx, stop := context.WithCancel(t.Context())
+		over := make(chan struct{})
+		go func() { defer close(over); w.Run(ctx) }()
+		time.Sleep(2100 * time.Millisecond)
+		tells.Store(true)
+		time.Sleep(3 * time.Second)
+		stop()
+		<-over
+		if n := len(r.shots); n != 2 || len(r.shots[1].Texts) == 0 {
+			t.Errorf("it has %d pictures, the last with the texts %q", n, r.shots[n-1].Texts)
+		}
+	})
 }

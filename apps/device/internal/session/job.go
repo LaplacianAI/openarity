@@ -423,8 +423,8 @@ func (j *job) look(ctx context.Context, look string, sees bool) {
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
-		news := j.s.between(sight.App, j.looked)
-		if window = news + window; news != "" && slices.Equal(a.Done, []string{nothingNew}) {
+		news, said := j.s.between(sight.App, j.looked)
+		if window = news + window; said && slices.Equal(a.Done, []string{nothingNew}) {
 			a.Done = nil // something came, and is gone again
 		}
 		a.Screen, a.Picture = &window, picture

@@ -191,16 +191,12 @@ func (r *Reel) flush() (err error) {
 	return err
 }
 
-// spare is which one goes where there are too many: the oldest that another followed within a second, so that
-// to look often does not shorten how far back it goes, or else the oldest. The lock is held.
+// spare is which one goes where there are too many: the oldest that came within a second of the one kept before
+// it, so that to look often does not shorten how far back it goes, or else the oldest. The lock is held.
 func (r *Reel) spare() int {
 	old := r.now().Add(-fresh)
-	for i := range len(r.shots) - 1 {
-		next := r.shots[i+1].At
-		if next.After(old) {
-			break
-		}
-		if next.Sub(r.shots[i].At) < each {
+	for i := 1; i < len(r.shots) && !r.shots[i].At.After(old); i++ {
+		if r.shots[i].At.Sub(r.shots[i-1].At) < each {
 			return i
 		}
 	}
