@@ -854,6 +854,89 @@ func TestAKillAfterDeathKeepsTheReason(t *testing.T) {
 	}
 }
 
+// brokenPipe is a child's input that no write reaches: each fails with err,
+// and says that it was made.
+type brokenPipe struct {
+	err   error
+	wrote chan struct{}
+}
+
+func (p brokenPipe) Write([]byte) (int, error) {
+	close(p.wrote)
+	return 0, p.err
+}
+func (brokenPipe) Close() error { return nil }
+
+// A child killed for its memory while a result is sent to it is told as
+// memory, though the write finds it gone before its end is read.
+func TestAWriteToADyingChildLeavesTheReasonToItsDeath(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.CommandContext(t.Context(), "true")
+	_ = cmd.Run()
+	pipe := brokenPipe{err: syscall.EPIPE, wrote: make(chan struct{})}
+	k := &child{cmd: cmd, in: pipe, exited: make(chan struct{}), memory: 256 << 20}
+	sent := make(chan error, 1)
+	go func() { sent <- k.send(message{Kind: kindResult, Cell: 1}) }()
+	<-pipe.wrote
+	select {
+	case err := <-sent:
+		t.Errorf("the write ended before how the child died was known: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	k.mu.Lock()
+	k.dead, k.why, k.ofMemory = true, "was killed by the system, most likely", true
+	k.mu.Unlock()
+	close(k.exited)
+	select {
+	case err := <-sent:
+		if !errors.Is(err, syscall.EPIPE) {
+			t.Errorf("the write failed with %v", err)
+		}
+	case <-time.After(writeWithin / 2):
+		t.Error("the write waited on after the child's end was known")
+	}
+	if got := k.death(false); got.Status != agent.CellLimit {
+		t.Errorf("got %s %+v", got.Status, got.Error)
+	}
+}
+
+// A write whose time ran out has waited already: the child is killed at once.
+func TestAWriteOutOfTimeWaitsNoLonger(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.CommandContext(t.Context(), "true")
+	_ = cmd.Run()
+	k := &child{cmd: cmd, in: brokenPipe{err: os.ErrDeadlineExceeded, wrote: make(chan struct{})}, exited: make(chan struct{})}
+	began := time.Now()
+	if err := k.send(message{Kind: kindResult, Cell: 1}); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if took := time.Since(began); took > writeWithin/2 {
+		t.Errorf("waited %s more", took)
+	}
+	if got := k.death(false); !strings.Contains(got.Error.Message, readingReason) {
+		t.Errorf("got %s %+v", got.Status, got.Error)
+	}
+}
+
+// A child that closes its input and lives on is killed, and not told as one
+// that ran out of memory.
+func TestAChildThatClosesItsInputIsKilled(t *testing.T) {
+	t.Parallel()
+
+	p := fakeChild(t, `exec 0<&-; echo '{"k":"ready"}'; exec sleep 60`)
+	began := time.Now()
+	res, err := p.Run(t.Context(), cell(`return 1`, 30*time.Second), echo)
+	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, readingReason) {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
+	}
+	if took := time.Since(began); took > writeWithin+5*time.Second {
+		t.Errorf("held %s", took)
+	}
+}
+
 // A done behind a call still in the inbox is the cell's end.
 func TestADoneBehindACallIsFound(t *testing.T) {
 	t.Parallel()
