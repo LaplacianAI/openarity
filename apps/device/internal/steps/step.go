@@ -57,6 +57,9 @@ type Step struct {
 	// down for a scroll, or what the agent sees at a point.
 	Text string
 	Why  string // what keys do, where the agent says so
+	// Way is what the mouse is dragged along, where that is more than from one place to another: one line
+	// after the other, as Lines reads them. On is where the first begins, and To where the last ends.
+	Way string
 }
 
 var (
@@ -172,7 +175,7 @@ var shapes = map[Verb]func(rest string) (Step, error){
 	Press: onItem, Enter: inField,
 	Type: intoItem, Add: intoItem,
 	Click: atPlace, DoubleClick: atPlace, RightClick: atPlace, Hover: atPlace,
-	Drag: fromTo, Open: opens, Scroll: scrolls, Menu: menu, Key: key, Web: address,
+	Drag: drags, Open: opens, Scroll: scrolls, Menu: menu, Key: key, Web: address,
 	Look: stops, See: stops, Say: says,
 }
 
@@ -311,6 +314,87 @@ func fromTo(rest string) (Step, error) {
 		return Step{}, ErrUnclear
 	}
 	return out, nil
+}
+
+// drags reads where from and where to, or a longer way.
+func drags(rest string) (Step, error) {
+	out, err := fromTo(rest)
+	if err != nil && point.MatchString(rest) {
+		return along(rest)
+	}
+	if err == nil && out.On.Point && out.On == out.To { // that would be a click
+		return Step{}, ErrUnclear
+	}
+	return out, err
+}
+
+// pointsMost is through how many places one drag goes at most.
+const pointsMost = 1000
+
+// between is what stands between two lines, where the button is let go.
+var between = regexp.MustCompile(`^[/|]\s*`)
+
+// next is a place of a way, and what may stand right after one.
+var (
+	next  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?`)
+	after = regexp.MustCompile(`^(?:\s|[/|.;]|$)`)
+)
+
+// along reads lines, a place after the other, and what they are.
+func along(rest string) (Step, error) {
+	out, n, open := Step{}, 0, true
+	var begins Target // of this line
+	moves := false    // it does: else it would be a click
+	var way []string
+	for {
+		if at := between.FindString(rest); at != "" {
+			if open || !moves { // a line with no place in it, or one alone
+				return Step{}, ErrUnclear
+			}
+			way, rest, open, moves = append(way, "/"), rest[len(at):], true, false
+			continue
+		}
+		at := next.FindString(rest)
+		if at == "" || !after.MatchString(rest[len(at):]) {
+			break
+		}
+		on, _, _ := place(at)
+		if n++; n > pointsMost {
+			return Step{}, ErrUnclear
+		}
+		if n == 1 {
+			out.On = on
+		}
+		if open {
+			begins = on
+		}
+		moves = moves || on != begins
+		way, out.To, rest, open = append(way, on.String()), on, strings.TrimSpace(rest[len(at):]), false
+	}
+	out.Text, rest, _ = quotedOr(rest)
+	if out.Way = strings.Join(way, " "); open || !moves || !period.MatchString(rest) {
+		return Step{}, ErrUnclear
+	}
+	return out, nil
+}
+
+// Lines is what a drag goes along, each line by its places.
+func (s Step) Lines() (lines [][]Target) {
+	if s.Way == "" {
+		return [][]Target{{s.On, s.To}}
+	}
+	for line := range strings.SplitSeq(s.Way, "/") {
+		var one []Target
+		for at := range strings.FieldsSeq(line) {
+			if on, _, err := place(at); err == nil && on.Point {
+				one = append(one, on)
+			}
+		}
+		if len(one) > 0 {
+			lines = append(lines, one)
+		}
+	}
+	return lines
 }
 
 func opens(rest string) (Step, error) {
@@ -492,6 +576,13 @@ func quote(s string) string {
 // String is the step as an agent writes it.
 func (s Step) String() string {
 	out := string(s.Verb)
+	if s.Way != "" {
+		out += " " + s.Way
+		if s.Text != "" {
+			out += " " + quote(s.Text)
+		}
+		return out
+	}
 	if s.On != (Target{}) {
 		out += " " + s.On.String()
 	}

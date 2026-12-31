@@ -32,6 +32,9 @@ type Drawing struct {
 	Window uint64
 	Items  []screen.Item // what it names all the same, if anything
 	Clicks []act.Mouse
+	Lines  [][]act.Spot // that were dragged along on it
+	// OnLines is what comes of that, if anything.
+	OnLines func()
 }
 
 // The colours of its shapes.
@@ -62,6 +65,16 @@ func (d *Drawing) look() act.Picture {
 		}
 		draw.Draw(m, image.Rect(2*(s.X-s.R), 2*(s.Y-s.R), 2*(s.X+s.R), 2*(s.Y+s.R)), image.NewUniform(s.Color), image.Point{}, draw.Src)
 	}
+	for _, line := range d.Lines {
+		for i, to := range line {
+			from := line[max(0, i-1)]
+			n := max(1, int(math.Hypot(to.X-from.X, to.Y-from.Y)))
+			for k := range n + 1 {
+				x, y := int(2*(from.X+(to.X-from.X)*float64(k)/float64(n)-d.X)), int(2*(from.Y+(to.Y-from.Y)*float64(k)/float64(n)-d.Y))
+				draw.Draw(m, image.Rect(x-4, y-4, x+4, y+4), image.White, image.Point{}, draw.Src)
+			}
+		}
+	}
 	return act.Picture{Image: m, X: d.X, Y: d.Y, W: float64(d.W), H: float64(d.H), Window: d.Window}
 }
 
@@ -70,6 +83,13 @@ func (d *Drawing) mouse(m act.Mouse) {
 	s := d.at(m.X, m.Y)
 	if m.Do == steps.Click || m.Do == steps.DoubleClick {
 		d.Picked = s
+	}
+	if len(m.Lines) > 0 {
+		d.Lines = append(d.Lines, m.Lines...)
+		if d.OnLines != nil {
+			d.OnLines()
+		}
+		return
 	}
 	if m.Do == steps.Drag && s != nil {
 		s.X, s.Y = int(m.ToX-d.X), int(m.ToY-d.Y)

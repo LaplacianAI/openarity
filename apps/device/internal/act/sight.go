@@ -2,6 +2,7 @@ package act
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ type Picture struct {
 	// Window which one of its app's it is, as its system knows it.
 	X, Y, W, H float64
 	Window     uint64
+	// Bars is that the window has bars at its top that are windows of their own, and not in the picture.
+	Bars bool
 }
 
 // SideMost is how wide and high a picture is at most, and pictureMost of how many bytes: what
@@ -35,6 +38,8 @@ type Picture struct {
 const (
 	SideMost    = 1280
 	pictureMost = 512 << 10
+	// BarsMost is how high bars at the top of a window are at most, in points (Picture.Bars).
+	BarsMost = 150
 )
 
 // Mouse is one thing to do with the mouse, at a place of the screen.
@@ -43,10 +48,16 @@ type Mouse struct {
 	X, Y     float64
 	ToX, ToY float64 // where a drag ends
 	Up       bool    // which way a scroll goes
+	// Lines are what a drag goes along, where that is more than from one place to another, each by its
+	// places. X and Y are where the first begins, and ToX and ToY where the last ends.
+	Lines [][]Spot
 	// Window is the one in the picture (Picture.Window). Where another one is on top at the place,
 	// also of the same app, nothing is done.
 	Window uint64
 }
+
+// Spot is a place of the screen.
+type Spot struct{ X, Y float64 }
 
 var (
 	// ErrNoPicture is a system that takes none.
@@ -99,6 +110,39 @@ type pictured struct {
 	Picture
 	app App
 	at  time.Time
+	// looked are the places of it that the small model saw to be harmless, so that it is not asked about
+	// each line of a drawing. They are of this one picture alone. A yes is none: it is for the one step
+	// that they were asked about.
+	looked []image.Point
+}
+
+// had is whether the small model saw a place, now being how it looks: one next to it, or one on the same
+// empty ground, as on a sheet of paper.
+func (p *pictured) had(at steps.Target, now Picture) bool {
+	to := image.Pt(int(at.X), int(at.Y))
+	return slices.ContainsFunc(p.looked, func(was image.Point) bool {
+		d := to.Sub(was)
+		return max(d.X, -d.X, d.Y, -d.Y) <= spotSide/2 || now.empty(was, to)
+	})
+}
+
+// empty is whether there is nothing between two places, nor around them.
+func (p Picture) empty(a, b image.Point) bool {
+	box := image.Rectangle{Min: a, Max: b}.Canon().Inset(-spotSide).Intersect(p.Image.Bounds())
+	is := p.Image.RGBAAt(a.X, a.Y)
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		for x := box.Min.X; x < box.Max.X; x++ {
+			if differ(is, p.Image.RGBAAt(x, y)) > 6 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func differ(a, b color.RGBA) int {
+	of := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
+	return max(of(a.R, b.R), of(a.G, b.G), of(a.B, b.B))
 }
 
 // sees takes a picture for the agent, where the window tells nothing or it asked for one, and
@@ -125,7 +169,7 @@ func (w *Worker) sees(ctx context.Context, v screen.View, wants bool) (*Picture,
 	if err != nil {
 		return nil, "No picture: " + err.Error() + "."
 	}
-	w.shown = &pictured{p, w.app, at}
+	w.shown = &pictured{Picture: p, app: w.app, at: at}
 	return &p, ""
 }
 
@@ -164,11 +208,13 @@ func (w *Worker) picture(ctx context.Context) (Picture, error) {
 }
 
 // of is whether the picture is of the window that was read, or of a box on it: what lies on top of
-// that is a window of its own, which nobody has looked at.
+// that is a window of its own, which nobody has looked at. In full screen the bars at the top of one may
+// be windows of their own as well: then it is the rest of it.
 func (p Picture) of(v screen.View) bool {
 	near := func(a, b float64) bool { return math.Abs(a-b) <= 2 }
 	return slices.ContainsFunc(v, func(t screen.Item) bool {
-		return (t.Kind == screen.Window || t.Kind == screen.Dialog) && near(t.X, p.X) && near(t.Y, p.Y) && near(t.W, p.W) && near(t.H, p.H)
+		return (t.Kind == screen.Window || t.Kind == screen.Dialog) && near(t.X, p.X) && near(t.W, p.W) && near(t.Y+t.H, p.Y+p.H) &&
+			(near(t.Y, p.Y) || p.Bars && t.Kind == screen.Window && p.Y > t.Y && p.Y-t.Y <= BarsMost)
 	})
 }
 
@@ -230,14 +276,6 @@ func same(was, now Picture, t steps.Target) bool {
 	return other*100 <= 6*spotSide*spotSide
 }
 
-// aims is the place that tells what a step does: where a drag ends, and else where it is.
-func aims(s steps.Step) steps.Target {
-	if s.Verb == steps.Drag {
-		return s.To
-	}
-	return s.On
-}
-
 // sighted are the steps that point in a picture, in words for the person once they are done.
 var sighted = map[steps.Verb]string{
 	steps.Click: "Clicked", steps.DoubleClick: "Double-clicked", steps.RightClick: "Right-clicked", steps.Hover: "Pointed at", steps.Drag: "Dragged", steps.Scroll: "Scrolled",
@@ -254,7 +292,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 	switch b := was.Image.Bounds(); {
 	case was.app != w.app:
 		return errOther
-	case !was.has(s.On), s.Verb == steps.Drag && !was.has(s.To):
+	case slices.ContainsFunc(goesBy(s), func(at steps.Target) bool { return !was.has(at) }):
 		return fmt.Errorf("the picture is %d by %d dots, and that is outside of it", b.Dx(), b.Dy())
 	case s.Text == "" && s.Verb != steps.Scroll && s.Verb != steps.Hover:
 		return errors.New(`say what is there too, as in: click 412,300 "the red ball"`)
@@ -265,14 +303,13 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 	}
 	since := time.Now()
 	name, asks, judged := w.asksAt(ctx, v, now, s)
-	if asks {
-		spot, err := packed(now.around(aims(s).X, aims(s).Y, spotWide, spotHigh), pictureMost)
-		if err != nil {
-			return err
-		}
-		q := Question{Text: "Click " + quote(name) + " in " + w.app.Name + "?", Yes: "Click it", Spot: spot}
+	if len(asks) > 0 {
+		q := Question{Text: "Click " + quote(name) + " in " + w.app.Name + "?", Yes: "Click it"}
 		if s.Verb == steps.Drag {
 			q.Text, q.Yes = "Drag it "+quote(name)+" in "+w.app.Name+"?", "Drag it"
+		}
+		if q.Spot, err = packed(now.showing(asks), pictureMost); err != nil {
+			return err
 		}
 		q.about = q.Text
 		if err := w.once(ctx, q); err != nil {
@@ -282,7 +319,7 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 		since = time.Now()
 	}
 	// A yes and the judge both take time, in which they or the window may move.
-	if asks || judged {
+	if len(asks) > 0 || judged {
 		if v, now, err = w.ready(ctx, was, s, since); err != nil {
 			return err
 		}
@@ -291,7 +328,99 @@ func (w *Worker) point(ctx context.Context, s steps.Step) error {
 		x, y := now.point(s.On.X, s.On.Y)
 		w.since.meant, _ = v.At(x, y) // none is no field
 	}
-	return w.clicks(ctx, now, s)
+	if err := w.clicks(ctx, now, s); err != nil || s.Way == "" {
+		return err
+	}
+	w.leaves(ctx, s)
+	return nil
+}
+
+// goesBy is every place of the picture that a step goes by, and presses those where the button of the
+// mouse goes down or up.
+func goesBy(s steps.Step) (all []steps.Target) {
+	if s.Verb == steps.Drag {
+		return slices.Concat(s.Lines()...)
+	}
+	return presses(s)
+}
+
+func presses(s steps.Step) (all []steps.Target) {
+	if s.Verb != steps.Drag {
+		return []steps.Target{s.On}
+	}
+	for _, line := range s.Lines() { // where one ends tells most
+		all = append(all, line[len(line)-1], line[0])
+	}
+	return all
+}
+
+// leaves has the picture that the agent points in look, where it went, as it does by now. Else what it
+// left there itself would keep it from going on.
+func (w *Worker) leaves(ctx context.Context, s steps.Step) {
+	now, err := w.picture(ctx)
+	if err != nil || w.shown == nil || now.Window != w.shown.Window || now.Image.Bounds() != w.shown.Image.Bounds() {
+		return // the next step tells what is wrong
+	}
+	// What looks different now has to be looked at anew, though it be by what was drawn there.
+	w.shown.looked = slices.DeleteFunc(w.shown.looked, func(was image.Point) bool {
+		return !same(w.shown.Picture, now, steps.Target{Point: true, X: float64(was.X), Y: float64(was.Y)})
+	})
+	for _, line := range s.Lines() { // close by it alone: what came up elsewhere nobody has seen
+		for i, to := range line {
+			from := line[max(0, i-1)]
+			n := 1 + int(math.Hypot(to.X-from.X, to.Y-from.Y))/(spotSide/4)
+			for k := range n + 1 {
+				by := float64(k) / float64(n)
+				x, y := int(from.X+(to.X-from.X)*by), int(from.Y+(to.Y-from.Y)*by)
+				at := image.Rect(x-spotSide/2, y-spotSide/2, x+spotSide/2, y+spotSide/2).Intersect(now.Image.Bounds())
+				draw.Draw(w.shown.Image, at, now.Image, at.Min, draw.Src)
+			}
+		}
+	}
+}
+
+// showing is what of the picture is around some places, with a ring at each: one part below the other,
+// or all of the picture where that would be too many.
+func (p Picture) showing(all []steps.Target) *image.RGBA {
+	const most, between = 4, 8
+	var parts []image.Rectangle
+	for _, at := range all {
+		x, y := int(at.X), int(at.Y)
+		if !slices.ContainsFunc(parts, func(r image.Rectangle) bool { return image.Pt(x, y).In(r.Inset(spotSide)) }) {
+			parts = append(parts, image.Rect(x-spotWide/2, y-spotHigh/2, x+spotWide/2, y+spotHigh/2))
+		}
+	}
+	if len(parts) > most {
+		parts = []image.Rectangle{p.Image.Bounds()}
+	}
+	out := image.NewRGBA(image.Rect(0, 0, parts[0].Dx(), len(parts)*(parts[0].Dy()+between)-between))
+	for i, part := range parts {
+		in := image.Rectangle{Max: part.Size()}.Add(image.Pt(0, i*(part.Dy()+between)))
+		draw.Draw(out, in, p.Image, part.Min, draw.Src)
+		for _, at := range all {
+			if to := image.Pt(int(at.X), int(at.Y)); to.In(part) {
+				ring(out, in, to.Sub(part.Min).Add(in.Min))
+			}
+		}
+	}
+	return out
+}
+
+// ring marks a place inside of a part, so that it is seen on whatever is there. It is wide, as they are to
+// read what stands there.
+func ring(m *image.RGBA, in image.Rectangle, at image.Point) {
+	const wide = 70
+	for y := -wide; y <= wide; y++ {
+		for x := -wide; x <= wide; x++ {
+			switch far := math.Hypot(float64(x), float64(y)); {
+			case !at.Add(image.Pt(x, y)).In(in):
+			case far > wide-6 && far <= wide-2:
+				m.SetRGBA(at.X+x, at.Y+y, color.RGBA{0x5F, 0xD3, 0xBC, 0xFF})
+			case far > wide-8 && far <= wide:
+				m.SetRGBA(at.X+x, at.Y+y, color.RGBA{0x06, 0x21, 0x1C, 0xFF})
+			}
+		}
+	}
 }
 
 // ready is the window and how it looks, once they leave the mouse and the keys alone and the place
@@ -308,7 +437,7 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 			return nil, now, err
 		case now.Window != was.Window:
 			return nil, now, errOther
-		case !same(was.Picture, now, s.On), s.Verb == steps.Drag && !same(was.Picture, now, s.To):
+		case slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }):
 			return nil, now, errDifferent
 		}
 		v, err := w.look(ctx)
@@ -366,41 +495,47 @@ func (w *Worker) handsOff(ctx context.Context, since time.Time) error {
 	return fmt.Errorf("they used their mouse, or another app, for %s: say what is not done, and stop", waitsFor)
 }
 
-// asksAt is whether to ask before a step at a place, and what it is called in the question. The
-// agent's words go by the rules, and so does the name of what the system knows to be there, if it
-// knows. The agent's words can only have them asked: where the rules do not, the small model looks
-// at the place itself, and is told none of those words. judged is that it did, which takes time.
+// asksAt is at which places of a step they are to be asked first, if at any, and what it is called in
+// the question. The agent's words go by the rules, and so does the name of what the system knows to be
+// there, if it knows. The agent's words can only have them asked: where the rules do not, the small model
+// looks at each place itself, and is told none of those words. judged is that it did, which takes time.
 // What is only pointed at, scrolled, or opens a menu loses nothing.
-func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps.Step) (name string, asks, judged bool) {
+func (w *Worker) asksAt(ctx context.Context, v screen.View, now Picture, s steps.Step) (name string, asks []steps.Target, judged bool) {
 	if s.Verb != steps.Click && s.Verb != steps.DoubleClick && s.Verb != steps.Drag {
-		return s.Text, false, false
+		return s.Text, nil, false
 	}
-	ends := []steps.Target{aims(s)}
-	if s.Verb == steps.Drag { // what is dragged away tells as much as where it ends
-		ends = append(ends, s.On)
-	}
-	for _, at := range ends {
+	all := presses(s) // what is dragged away tells as much as where it ends
+	for _, at := range all {
 		x, y := now.point(at.X, at.Y)
 		if it, ok := v.At(x, y); ok && pressing(it, w.allSaid()) == ask {
-			return it.Label(), true, false
+			asks, name = append(asks, at), cmp.Or(name, it.Label())
 		}
 	}
+	name = cmp.Or(name, s.Text)
 	if pressing(screen.Item{Kind: screen.Button, Name: s.Text}, w.allSaid()) == ask {
-		return s.Text, true, false
+		return name, all, false
 	}
-	if w.judge == nil {
-		return s.Text, true, false
-	}
-	for _, at := range ends {
+	for _, at := range all {
+		if slices.Contains(asks, at) || s.Verb == steps.Drag && w.shown.had(at, now) {
+			continue
+		}
+		if w.judge == nil {
+			asks = append(asks, at)
+			continue
+		}
+		judged = true
 		spot, err := packed(now.around(at.X, at.Y, spotWide, spotHigh), pictureMost)
-		if err != nil {
-			return s.Text, true, true
+		risky := err != nil
+		if !risky {
+			risky, err = w.judge.RiskyAt(ctx, w.app, spot)
 		}
-		if risky, err := w.judge.RiskyAt(ctx, w.app, spot); risky || err != nil {
-			return s.Text, true, true
+		if risky || err != nil { // the others are looked at too: they say yes to all of it at once
+			asks = append(asks, at)
+		} else {
+			w.shown.looked = append(w.shown.looked, image.Pt(int(at.X), int(at.Y)))
 		}
 	}
-	return s.Text, false, true
+	return name, asks, judged
 }
 
 // clicks does the step, and waits a moment for what comes of it.
@@ -409,6 +544,15 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 	m.X, m.Y = before.point(s.On.X, s.On.Y)
 	if s.Verb == steps.Drag {
 		m.ToX, m.ToY = before.point(s.To.X, s.To.Y)
+	}
+	if s.Way != "" {
+		for _, line := range s.Lines() {
+			spots := make([]Spot, len(line))
+			for i, at := range line {
+				spots[i].X, spots[i].Y = before.point(at.X, at.Y)
+			}
+			m.Lines = append(m.Lines, spots)
+		}
 	}
 	if err := w.still(ctx); err != nil {
 		return err
@@ -420,7 +564,13 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 		return Held("the person does not want " + w.app.Name + " seen")
 	}
 	w.who.Aims(m)
-	if err := w.on.Mouse(ctx, w.app, m); isHeld(err) {
+	on, over := w.whileStill(ctx, len(m.Lines) > 0)
+	err := w.on.Mouse(on, w.app, m)
+	over()
+	if stopped := context.Cause(on); err != nil && isHeld(stopped) {
+		return Held(stopped.Error() + ". Some of the way may be done")
+	}
+	if isHeld(err) {
 		return err
 	} else if err != nil {
 		return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
@@ -435,6 +585,24 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 	}
 	w.did(what)
 	return then
+}
+
+// whileStill is a time that ends as they stop the work, which a long way is not to outlast.
+func (w *Worker) whileStill(ctx context.Context, long bool) (on context.Context, over func()) {
+	on, stop := context.WithCancelCause(ctx)
+	if !long {
+		return on, func() { stop(nil) }
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for pause(on, lookEvery) == nil {
+			if err := w.still(on); err != nil && on.Err() == nil {
+				stop(err)
+			}
+		}
+	}()
+	return on, func() { stop(nil); <-ended }
 }
 
 // shows waits until the window looks other than before and then holds still, or another app came to

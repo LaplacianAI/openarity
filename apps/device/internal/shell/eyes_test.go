@@ -45,7 +45,7 @@ func TestADrawingAppIsWorked(t *testing.T) {
 	a := starts(t, s, func(o *Options) { o.Hands, o.Judge = on, harmless{} })
 	a.does(Does{Do: DoSay, Text: "Click the red ball"})
 	ask := a.asked("Let agents use Blender?")
-	if !strings.Contains(ask.Body[0].Text, "work by a picture of it, and with your mouse") || !strings.Contains(ask.Small, "deletes it when they are done") {
+	if !strings.Contains(ask.Body[0].Text, "work by a picture of it, and with your mouse") || !strings.Contains(ask.Small, "deletes it some minutes after they are done") {
 		t.Errorf("they are asked %+v", ask)
 	}
 	a.does(Does{Do: DoAnswer, Ask: ask.ID, Yes: true, MS: 900})

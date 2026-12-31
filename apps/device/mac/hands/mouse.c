@@ -16,10 +16,12 @@ static double last(void) { return now() - CGEventSourceSecondsSinceLastEventType
 // ours is how long after one of ours macOS may count it.
 static const double ours = .06;
 
-// held is whether they hold a button down, which says nothing more until it is let go. None of ours
-// is as this is asked.
+// pressed is that the left button is down by ours: between two places of a way others have the first thread.
+static bool pressed;
+
+// held is whether they hold a button down, which says nothing more until it is let go.
 static bool held(void) {
-	for (CGMouseButton b = kCGMouseButtonLeft; b <= kCGMouseButtonCenter; b++)
+	for (CGMouseButton b = pressed ? kCGMouseButtonRight : kCGMouseButtonLeft; b <= kCGMouseButtonCenter; b++)
 		if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, b)) return true;
 	return false;
 }
@@ -53,6 +55,73 @@ static CGPoint pointer(void) {
 	CGPoint at = CGEventGetLocation(e);
 	CFRelease(e);
 	return at;
+}
+
+CGPoint mouse_at(void) { return pointer(); }
+
+void mouse_goes(CGPoint at) {
+	CGWarpMouseCursorPosition(at);
+	CGAssociateMouseAndMouseCursorPosition(1); // or macOS holds their own mouse still for a moment
+	sent = now();
+}
+
+// taken is whether they moved the mouse from where it was left.
+static bool taken(CGPoint left) {
+	CGPoint is = pointer();
+	if (fabs(is.x - left.x) <= 3 && fabs(is.y - left.y) <= 3) return false;
+	theirs = now(), sent = 0; // they have it
+	return true;
+}
+
+int mouse_down(uint32_t window, CGPoint at, bool holds) {
+	if (!isfree(window, at)) return 1;
+	mouse_ours();
+	post(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
+	usleep(16000);
+	post(kCGEventLeftMouseDown, at, kCGMouseButtonLeft, 1);
+	pressed = true;
+	usleep(holds ? 40000 : 16000);
+	return 0;
+}
+
+// came is where the pointer is, once the last event had the time to move it: it comes after that.
+static CGPoint came(CGPoint at) {
+	CGPoint is = pointer();
+	if (hypot(is.x - at.x, is.y - at.y) <= 3) return is;
+	usleep(12000);
+	return pointer();
+}
+
+int mouse_on(uint32_t window, CGPoint from, CGPoint to) {
+	came(from);
+	if (taken(from)) return 2;
+	int looks = 1 + (int)(hypot(to.x - from.x, to.y - from.y) / 40);
+	if (looks > 30) looks = 30;
+	for (int k = 1; k <= looks; k++) {
+		double by = (double)k / looks;
+		if (!isfree(window, CGPointMake(from.x + (to.x - from.x) * by, from.y + (to.y - from.y) * by))) return 1;
+	}
+	int parts = 1 + (int)(hypot(to.x - from.x, to.y - from.y) / 12); // so that a bend is one
+	if (parts > 80) parts = 80;
+	for (int k = 1; k <= parts; k++) {
+		double by = (double)k / parts;
+		post(kCGEventLeftMouseDragged, CGPointMake(from.x + (to.x - from.x) * by, from.y + (to.y - from.y) * by), kCGMouseButtonLeft, 1);
+		usleep(4000);
+	}
+	return 0;
+}
+
+// It lets go where it came to, and not where the person may have moved the pointer: nobody has looked
+// at what is there. The event takes the pointer along, so they get it back where they had it.
+bool mouse_up(CGPoint at, bool holds) {
+	usleep(holds ? 40000 : 16000);
+	CGPoint is = came(at);
+	bool took = taken(at);
+	post(kCGEventLeftMouseUp, at, kCGMouseButtonLeft, 1);
+	pressed = false;
+	usleep(16000);
+	if (took) mouse_goes(is);
+	return took || taken(at);
 }
 
 int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int by) {
@@ -102,13 +171,6 @@ int mouse_does(uint32_t window, int what, CGPoint at, CGPoint to, int times, int
 		return 0; // what comes up under the pointer goes with it, so it stays
 	}
 	usleep(16000);
-	CGPoint left = what == mouse_drag ? to : at, is = pointer();
-	if (fabs(is.x - left.x) > 3 || fabs(is.y - left.y) > 3) { // they moved it meanwhile, and have it
-		theirs = now(), sent = 0;
-		return 0;
-	}
-	CGWarpMouseCursorPosition(back);
-	CGAssociateMouseAndMouseCursorPosition(1); // or macOS holds their own mouse still for a moment
-	sent = now();
+	if (!taken(what == mouse_drag ? to : at)) mouse_goes(back);
 	return 0;
 }
