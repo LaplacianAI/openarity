@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers/when"
 )
@@ -181,8 +182,8 @@ func TestADeviceThatSlept(t *testing.T) {
 	if err != nil || !slices.ContainsFunc(list, func(s DeviceSchedule) bool { return s.ID == long.ID && s.NextFireAt.Equal(nine.Add(24*time.Hour)) }) {
 		t.Errorf("next it is to begin %+v, %v", list, err)
 	}
-	if _, err := d.says(t, long.ID, nine); KindOf(err) != Conflict {
-		t.Errorf("for a time that is over: %v", err)
+	if got, err := d.says(t, long.ID, nine); err != nil || got.Run != uuid.Nil || got.Outcome != "missed" {
+		t.Errorf("for a time that is over: %+v, %v", got, err)
 	}
 	d.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()`)
 	if got, err := d.says(t, long.ID, nine.Add(24*time.Hour)); err != nil || got.Run == uuid.Nil || got.Outcome != "late" {
@@ -204,6 +205,160 @@ func TestADeviceThatSlept(t *testing.T) {
 	}
 }
 
+// What a device says of a time that the schedule is past is answered with what that time led to, and never with
+// the run of another one.
+func TestATimeIsAnsweredWithItsOwn(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.daily(t, "Report")
+	day := 24 * time.Hour
+	d.clock = nine
+	if _, err := d.service.ItIsTime(t.Context(), DeviceCall{Team: d.team, Device: d.device, Schedule: v.ID, For: nine, Skip: true}); err != nil {
+		t.Fatal(err)
+	}
+	d.clock = nine.Add(day)
+	second, err := d.says(t, v.ID, d.clock)
+	if err != nil || second.Run == uuid.Nil {
+		t.Fatalf("the second day: %+v, %v", second, err)
+	}
+	d.finish(t, second.Run, "succeeded", "Done.")
+	d.clock = nine.Add(4*day + time.Hour) // the third and the fourth day passed, and the newest is caught up
+	third, err := d.says(t, v.ID, nine.Add(2*day))
+	if err != nil || third.Run == uuid.Nil || third.Outcome != "late" && third.Outcome != "catch_up" {
+		t.Fatalf("days later: %+v, %v", third, err)
+	}
+	for name, c := range map[string]struct {
+		at      time.Time
+		run     uuid.UUID
+		outcome string
+	}{
+		"the one that was left out":   {nine, uuid.Nil, "skipped_person"},
+		"one that ran, and is over":   {nine.Add(day), second.Run, "started"},
+		"one caught up with a later":  {nine.Add(2 * day), third.Run, "catch_up"},
+		"the later one that ran then": {nine.Add(4 * day), third.Run, "started"},
+	} {
+		if got, err := d.says(t, v.ID, c.at); err != nil || got.Run != c.run || got.Outcome != c.outcome {
+			t.Errorf("%s: %+v, %v, want %s %s", name, got, err, c.run, c.outcome)
+		}
+	}
+	if _, err := d.says(t, v.ID, nine.Add(-day)); KindOf(err) != Conflict {
+		t.Errorf("one that never was: %v", err)
+	}
+}
+
+// A time that is over a day old is missed, also where the device says it before the clock here came to it.
+func TestADayLateIsMissed(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.make(t, ScheduleInput{
+		AgentID: quill, Name: "Report", Objective: "Export it.", When: When{Kind: when.Cron, Cron: "0 9 1 * *"}, // once a month
+		Target: Target{Kind: TargetDevice, DeviceID: d.device},
+	})
+	d.clock = nine.Add(24*time.Hour + time.Minute)
+	if got, err := d.says(t, v.ID, nine); err != nil || got.Run != uuid.Nil || got.Outcome != "missed" || d.runs.count() != 0 {
+		t.Errorf("a day and a minute late: %+v, %v, and %d runs", got, err, d.runs.count())
+	}
+	if list, err := d.service.DeviceSchedules(t.Context(), d.device); err != nil || len(list) != 1 || !list[0].NextFireAt.After(d.clock) {
+		t.Errorf("next it is to begin %+v, %v", list, err)
+	}
+}
+
+// A sign-out that is on its way is waited for: else what is made or resumed meanwhile stays active on a device
+// that is signed out, and is missed each time for ever.
+func TestNoneIsActiveOnADeviceThatSignsOut(t *testing.T) {
+	t.Parallel()
+
+	for name, does := range map[string]func(d *desk, v ScheduleView) error{
+		"resumed": func(d *desk, v ScheduleView) error {
+			_, err := d.service.Resume(t.Context(), d.who(), Ref{ID: v.ID})
+			return err
+		},
+		"made": func(d *desk, _ ScheduleView) error {
+			_, err := d.service.CreateSchedule(t.Context(), d.who(), Origin{}, ScheduleInput{
+				AgentID: quill, Name: "Another", Objective: "Export it.", When: When{Kind: when.Cron, Cron: "0 9 * * *"},
+				Target: Target{Kind: TargetDevice, DeviceID: d.device},
+			})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			d := newDesk(t)
+			v := d.daily(t, "Report")
+			if _, err := d.service.Pause(t.Context(), d.who(), Ref{ID: v.ID}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := pgx.Connect(t.Context(), d.dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = out.Close(t.Context()) }()
+			tx, err := out.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(t.Context(), `UPDATE devices SET spent_key_hash = key_hash, key_hash = NULL, signed_out_at = now() WHERE id = $1`, d.device); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- does(d, v) }()
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				var waits bool
+				d.scan(t, &waits, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`)
+				if waits {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("it did not wait for the sign-out: %v", err)
+				default:
+				}
+				if time.Now().After(end) {
+					t.Fatal("it neither waits nor ends")
+				}
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			kindIs(t, <-done, Conflict, "signed out")
+			if n := d.count(t, `SELECT count(*) FROM schedules WHERE status = 'active'`); n != 0 {
+				t.Errorf("%d are active on a device that is signed out", n)
+			}
+		})
+	}
+}
+
+// One that is active all the same is paused as its time lapses, and what a run on that device hands on goes nowhere.
+func TestASignedOutDeviceIsNoticed(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.daily(t, "Report")
+	d.clock = nine
+	got, err := d.says(t, v.ID, nine)
+	if err != nil || got.Run == uuid.Nil {
+		t.Fatalf("ItIsTime = %+v, %v", got, err)
+	}
+	if out, err := d.store.FromSignedOutDevice(t.Context(), got.Run); err != nil || out {
+		t.Errorf("while it is linked: %v, %v", out, err)
+	}
+	d.signsOut(t, d.device)
+	if out, err := d.store.FromSignedOutDevice(t.Context(), got.Run); err != nil || !out {
+		t.Errorf("once it is signed out: %v, %v", out, err)
+	}
+	d.exec(t, `UPDATE schedules SET status = 'active', paused_reason = NULL, next_fire_at = $2 WHERE id = $1`, v.ID, nine.Add(24*time.Hour))
+	d.clock = nine.Add(49 * time.Hour)
+	if _, err := d.firer.FireDue(t.Context(), 10, time.Minute); err != nil {
+		t.Fatalf("FireDue: %v", err)
+	}
+	if got, err := d.service.Schedule(t.Context(), d.who(), Ref{ID: v.ID}); err != nil || got.Status != Paused || deref(got.PausedReason) != DeviceGone {
+		t.Errorf("it is %s for %q, %v", got.Status, deref(got.PausedReason), err)
+	}
+}
+
 // "Not today" leaves out one time, and the next stays: an hourly one would lose a day if its device only said
 // nothing.
 func TestOneTimeIsLeftOut(t *testing.T) {
@@ -213,14 +368,14 @@ func TestOneTimeIsLeftOut(t *testing.T) {
 	v := d.daily(t, "Report")
 	d.clock = nine
 	call := DeviceCall{Team: d.team, Device: d.device, Schedule: v.ID, For: nine, Skip: true}
-	if got, err := d.service.ItIsTime(t.Context(), call); err != nil || got.Run != uuid.Nil || got.Outcome != "missed" {
+	if got, err := d.service.ItIsTime(t.Context(), call); err != nil || got.Run != uuid.Nil || got.Outcome != "skipped_person" {
 		t.Fatalf("ItIsTime = %+v, %v", got, err)
 	}
-	if got := d.fires(t, v.ID); got["missed"] != 1 || len(got) != 1 || d.runs.count() != 0 {
+	if got := d.fires(t, v.ID); got["skipped_person"] != 1 || len(got) != 1 || d.runs.count() != 0 {
 		t.Errorf("recorded %v, and %d runs began", got, d.runs.count())
 	}
-	if _, err := d.says(t, v.ID, nine); KindOf(err) != Conflict {
-		t.Errorf("begun after all: %v", err)
+	if got, err := d.says(t, v.ID, nine); err != nil || got.Run != uuid.Nil || got.Outcome != "skipped_person" {
+		t.Errorf("begun after all: %+v, %v", got, err)
 	}
 	if list, err := d.service.DeviceSchedules(t.Context(), d.device); err != nil || len(list) != 1 || !list[0].NextFireAt.Equal(nine.Add(24*time.Hour)) {
 		t.Errorf("next it is to begin %+v, %v", list, err)

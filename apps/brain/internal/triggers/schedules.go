@@ -176,6 +176,10 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 		if at != nil {
 			session.ChannelID, session.ProviderRef, session.Kind, session.UserID = at.channel, at.ref, at.kind, at.user
 			target, label, device = at.target, at.label, at.device
+			// Held now: it may have been signed out since it was found.
+			if err := deviceLinked(ctx, q, trigger{noun: "schedule", target: target, device: device}); err != nil {
+				return err
+			}
 		} else {
 			ch, err := q.DashboardChannel(ctx, who.Team)
 			if err != nil {

@@ -22,9 +22,11 @@ import (
 
 // The outcomes a fire is recorded with, beside when's.
 const (
-	skippedBusy   = "skipped_busy"
-	skippedCap    = "skipped_cap"
-	skippedMaker  = "skipped_maker"
+	skippedBusy  = "skipped_busy"
+	skippedCap   = "skipped_cap"
+	skippedMaker = "skipped_maker"
+	// skippedPerson is a time that its person did not want, said on their device.
+	skippedPerson = "skipped_person"
 	skippedTarget = "skipped_target"
 )
 
@@ -181,13 +183,13 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 
 		// Of one on a device what lapsed is over, and what is due since is still
 		// that device's to begin.
-		until := now
+		cutoff := now
 		if row.Target == TargetDevice {
-			until = now.Add(-lapsesAfter)
+			cutoff = now.Add(-lapsesAfter)
 		}
-		st, err := advance(ctx, q, f.logger, row, until, func(row *db.Schedule, rule when.Rule, slot when.Slot) (started, error) {
+		st, err := advance(ctx, q, f.logger, row, cutoff, func(row *db.Schedule, rule when.Rule, slot when.Slot) (started, error) {
 			if row.Target == TargetDevice {
-				return lapse(ctx, q, row, slot, now)
+				return passes(ctx, q, row, slot, now, string(when.Missed))
 			}
 			row.LastFiredAt = &now
 			l, err := LimitsOf(q.GetTeamSettings(ctx, row.TeamID))
@@ -197,8 +199,8 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 			// A busy chat is waited for within the fire's grace, as a late
 			// fire runs within it: tried again until then, then skipped. A
 			// catch-up whose newest time is past its grace is skipped at once.
-			until := slot.ScheduledFor.Add(when.Grace(rule, slot.ScheduledFor))
-			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: until})
+			graceEnd := slot.ScheduledFor.Add(when.Grace(rule, slot.ScheduledFor))
+			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: graceEnd})
 			if err != nil || !st.deferred {
 				return st, err
 			}
@@ -206,8 +208,8 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 			// time due, late by then. Missed times written before stay.
 			// The last try is at the grace's end itself.
 			retry := now.Add(retryAfter)
-			if retry.After(until) {
-				retry = until
+			if retry.After(graceEnd) {
+				retry = graceEnd
 			}
 			if err := q.DeferBusyFire(ctx, db.DeferBusyFireParams{ID: row.ID, RetryAt: retry}); err != nil {
 				return st, fmt.Errorf("put off schedule %s while its chat is busy: %w", row.ID, err)
@@ -368,7 +370,11 @@ func Input(row db.Schedule, slot when.Slot) string {
 	case when.Late:
 		b.WriteString(", running late")
 	case when.CatchUp:
-		b.WriteString(", running late: earlier times it was due were missed while the team was not running")
+		off := "the team was not running"
+		if row.Target == TargetDevice {
+			off = "their computer was asleep or off"
+		}
+		b.WriteString(", running late: earlier times it was due were missed while " + off)
 	}
 	b.WriteString(".\n")
 	if row.Target == TargetDevice {

@@ -1782,6 +1782,7 @@ const (
 	ScheduleFireOutcomeSkippedBusy   ScheduleFireOutcome = "skipped_busy"
 	ScheduleFireOutcomeSkippedCap    ScheduleFireOutcome = "skipped_cap"
 	ScheduleFireOutcomeSkippedMaker  ScheduleFireOutcome = "skipped_maker"
+	ScheduleFireOutcomeSkippedPerson ScheduleFireOutcome = "skipped_person"
 	ScheduleFireOutcomeSkippedTarget ScheduleFireOutcome = "skipped_target"
 	ScheduleFireOutcomeStarted       ScheduleFireOutcome = "started"
 )
@@ -1808,6 +1809,8 @@ func (e ScheduleFireOutcome) Valid() bool {
 	case ScheduleFireOutcomeSkippedCap:
 		return true
 	case ScheduleFireOutcomeSkippedMaker:
+		return true
+	case ScheduleFireOutcomeSkippedPerson:
 		return true
 	case ScheduleFireOutcomeSkippedTarget:
 		return true
@@ -2914,7 +2917,8 @@ type BeginScheduleRequest struct {
 type BegunSchedule struct {
 	// Outcome `started`, `late` or `catch_up` with a run; without one `missed`,
 	// `skipped_busy`, `skipped_cap` (the team's limit for an hour),
-	// `skipped_maker` or `skipped_target`, as a schedule's fires have them.
+	// `skipped_maker`, `skipped_target` or `skipped_person`, as a schedule's
+	// fires have them.
 	Outcome string `json:"outcome" yaml:"outcome"`
 
 	// RunID The run; absent where none began
@@ -6106,7 +6110,8 @@ type ScheduleFire struct {
 	// `skipped_busy` found its last run still working; `skipped_cap`
 	// was over the team's hourly limit; `skipped_maker` found its maker
 	// could no longer start runs, or post where it answers; `skipped_target` found its agent
-	// deleted.
+	// deleted; `skipped_person` was not wanted that time, which its maker
+	// said on the device it runs on.
 	Outcome      ScheduleFireOutcome `json:"outcome" yaml:"outcome"`
 	RunID        *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
 	ScheduledFor time.Time           `json:"scheduled_for" yaml:"scheduled_for"`
@@ -6118,7 +6123,8 @@ type ScheduleFire struct {
 // `skipped_busy` found its last run still working; `skipped_cap`
 // was over the team's hourly limit; `skipped_maker` found its maker
 // could no longer start runs, or post where it answers; `skipped_target` found its agent
-// deleted.
+// deleted; `skipped_person` was not wanted that time, which its maker
+// said on the device it runs on.
 type ScheduleFireOutcome string
 
 // ScheduleFirePage defines model for ScheduleFirePage.
@@ -8758,8 +8764,8 @@ type ClientInterface interface {
 	// The active schedules that are done on this device, the next first. The
 	// device keeps the time, as it may be asleep or without a network when that
 	// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
-	// the list again after that, and whenever one may have changed. It need
-	// not work out any time itself.
+	// the list again after that, after each run on it, and every five minutes:
+	// nothing tells it of a change. It need not work out any time itself.
 	//
 	// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
 	ListDeviceSchedules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8770,13 +8776,14 @@ type ClientInterface interface {
 	// chat, where the stream brings it. The app says it once its person lets
 	// it begin: when they are in the middle of something it asks them first.
 	//
-	// Each time counts once: the same `for` said again is answered with the run
-	// it led to. Of several times that passed the newest runs, and the others
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
 	// are missed. It may be said up to a day late, as after a sleep; then the
 	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
 	// says why.
 	//
-	// A 409 is that it is not due then: read the list again. A 503 is that its
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
 	// agent is at work just now: say it again in a minute.
 	//
 	// Takes any type of body and a specified content type.
@@ -8790,13 +8797,14 @@ type ClientInterface interface {
 	// chat, where the stream brings it. The app says it once its person lets
 	// it begin: when they are in the middle of something it asks them first.
 	//
-	// Each time counts once: the same `for` said again is answered with the run
-	// it led to. Of several times that passed the newest runs, and the others
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
 	// are missed. It may be said up to a day late, as after a sleep; then the
 	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
 	// says why.
 	//
-	// A 409 is that it is not due then: read the list again. A 503 is that its
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
 	// agent is at work just now: say it again in a minute.
 	//
 	// Takes a body of the `application/json` content type.
@@ -12544,8 +12552,8 @@ func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, bod
 // The active schedules that are done on this device, the next first. The
 // device keeps the time, as it may be asleep or without a network when that
 // comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
-// the list again after that, and whenever one may have changed. It need
-// not work out any time itself.
+// the list again after that, after each run on it, and every five minutes:
+// nothing tells it of a change. It need not work out any time itself.
 //
 // Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
 func (c *Client) ListDeviceSchedules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12566,13 +12574,14 @@ func (c *Client) ListDeviceSchedules(ctx context.Context, reqEditors ...RequestE
 // chat, where the stream brings it. The app says it once its person lets
 // it begin: when they are in the middle of something it asks them first.
 //
-// Each time counts once: the same `for` said again is answered with the run
-// it led to. Of several times that passed the newest runs, and the others
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
 // are missed. It may be said up to a day late, as after a sleep; then the
 // time is recorded as missed. Without `run_id` nothing began, and `outcome`
 // says why.
 //
-// A 409 is that it is not due then: read the list again. A 503 is that its
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
 // agent is at work just now: say it again in a minute.
 //
 // Takes any type of body and a specified content type.
@@ -12596,13 +12605,14 @@ func (c *Client) BeginScheduleOnDeviceWithBody(ctx context.Context, schedule ope
 // chat, where the stream brings it. The app says it once its person lets
 // it begin: when they are in the middle of something it asks them first.
 //
-// Each time counts once: the same `for` said again is answered with the run
-// it led to. Of several times that passed the newest runs, and the others
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
 // are missed. It may be said up to a day late, as after a sleep; then the
 // time is recorded as missed. Without `run_id` nothing began, and `outcome`
 // says why.
 //
-// A 409 is that it is not due then: read the list again. A 503 is that its
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
 // agent is at work just now: say it again in a minute.
 //
 // Takes a body of the `application/json` content type.
@@ -26810,8 +26820,8 @@ type ClientWithResponsesInterface interface {
 	// The active schedules that are done on this device, the next first. The
 	// device keeps the time, as it may be asleep or without a network when that
 	// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
-	// the list again after that, and whenever one may have changed. It need
-	// not work out any time itself.
+	// the list again after that, after each run on it, and every five minutes:
+	// nothing tells it of a change. It need not work out any time itself.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -26824,13 +26834,14 @@ type ClientWithResponsesInterface interface {
 	// chat, where the stream brings it. The app says it once its person lets
 	// it begin: when they are in the middle of something it asks them first.
 	//
-	// Each time counts once: the same `for` said again is answered with the run
-	// it led to. Of several times that passed the newest runs, and the others
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
 	// are missed. It may be said up to a day late, as after a sleep; then the
 	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
 	// says why.
 	//
-	// A 409 is that it is not due then: read the list again. A 503 is that its
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
 	// agent is at work just now: say it again in a minute.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -26844,13 +26855,14 @@ type ClientWithResponsesInterface interface {
 	// chat, where the stream brings it. The app says it once its person lets
 	// it begin: when they are in the middle of something it asks them first.
 	//
-	// Each time counts once: the same `for` said again is answered with the run
-	// it led to. Of several times that passed the newest runs, and the others
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
 	// are missed. It may be said up to a day late, as after a sleep; then the
 	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
 	// says why.
 	//
-	// A 409 is that it is not due then: read the list again. A 503 is that its
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
 	// agent is at work just now: say it again in a minute.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -38295,8 +38307,8 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, param
 // The active schedules that are done on this device, the next first. The
 // device keeps the time, as it may be asleep or without a network when that
 // comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
-// the list again after that, and whenever one may have changed. It need
-// not work out any time itself.
+// the list again after that, after each run on it, and every five minutes:
+// nothing tells it of a change. It need not work out any time itself.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -38315,13 +38327,14 @@ func (c *ClientWithResponses) ListDeviceSchedulesWithResponse(ctx context.Contex
 // chat, where the stream brings it. The app says it once its person lets
 // it begin: when they are in the middle of something it asks them first.
 //
-// Each time counts once: the same `for` said again is answered with the run
-// it led to. Of several times that passed the newest runs, and the others
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
 // are missed. It may be said up to a day late, as after a sleep; then the
 // time is recorded as missed. Without `run_id` nothing began, and `outcome`
 // says why.
 //
-// A 409 is that it is not due then: read the list again. A 503 is that its
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
 // agent is at work just now: say it again in a minute.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -38341,13 +38354,14 @@ func (c *ClientWithResponses) BeginScheduleOnDeviceWithBodyWithResponse(ctx cont
 // chat, where the stream brings it. The app says it once its person lets
 // it begin: when they are in the middle of something it asks them first.
 //
-// Each time counts once: the same `for` said again is answered with the run
-// it led to. Of several times that passed the newest runs, and the others
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
 // are missed. It may be said up to a day late, as after a sleep; then the
 // time is recorded as missed. Without `run_id` nothing began, and `outcome`
 // says why.
 //
-// A 409 is that it is not due then: read the list again. A 503 is that its
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
 // agent is at work just now: say it again in a minute.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
