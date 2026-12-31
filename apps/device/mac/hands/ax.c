@@ -253,6 +253,14 @@ ax_items ax_window(int pid, double most) {
 		all.cursor = ask(app, kAXFocusedUIElementAttribute);
 		walk(&all, (AXUIElementRef)w, -1, CGRectZero, -1, 0);
 		CFRelease(w);
+		int has = !all.cut || !all.n || !all.cursor;
+		for (int i = 0; !has && i < all.n; i++) has = all.list[i].focused;
+		if (!has) { // where the cursor is can be told all the same
+			CFTypeRef say[EACH];
+			int error;
+			CFArrayRef got = fill(&all, (AXUIElementRef)all.cursor, 0, say, &error);
+			if (got) CFRelease(got);
+		}
 	} else if (all.error == kAXErrorNoValue || all.error == kAXErrorAttributeUnsupported) all.error = 0;
 	CFRelease(app);
 	return all;

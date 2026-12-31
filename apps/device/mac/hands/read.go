@@ -4,6 +4,7 @@ package hands
 
 /*
 #include "ax.h"
+#include "see.h"
 */
 import "C"
 
@@ -41,9 +42,16 @@ func kindOf(it C.ax_item) screen.Kind {
 	return screen.Group
 }
 
-// Read is the window in front of an app, on whatever desktop it is.
+// Read is the window in front of an app, on whatever desktop it is. One that tells its names too slowly, or
+// none at all, is given as one that has none, and is worked by a picture then, as a drawing is.
 func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 	r, err := h.window(ctx, app)
+	if errors.Is(err, errStuck) {
+		if r.of.n > 0 {
+			return r.unnamed(), nil
+		}
+		return named(app, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +61,9 @@ func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 			if err := pause(ctx, 50*time.Millisecond); err != nil {
 				return nil, err
 			}
-			if r, err = h.window(ctx, app); err != nil {
+			if r, err = h.window(ctx, app); errors.Is(err, errStuck) && r.of.n > 0 {
+				return r.unnamed(), nil
+			} else if err != nil {
 				return nil, err
 			}
 			v = r.view()
@@ -67,10 +77,23 @@ func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 // awake.
 func (h *Hands) window(ctx context.Context, app act.App) (r *reading, err error) {
 	for range 2 {
-		if r, err = look(ctx, func() *reading { return newReading(C.ax_window(C.int(app.PID), C.double(readsIn.Seconds()))) }); err != nil {
+		if r, err = look(ctx, func() *reading {
+			within, was := windowIn, h.slow[app.PID]
+			known := !was.IsZero() && time.Since(was) < againIn
+			if known {
+				within = min(within, glancesIn)
+			}
+			r := newReading(C.ax_window(C.int(app.PID), C.double(within.Seconds())))
+			if stuck := errors.Is(r.whole(), errStuck); !stuck {
+				delete(h.slow, app.PID)
+			} else if !known && r.of.n > 0 {
+				h.slow[app.PID] = time.Now()
+			}
+			return r
+		}); err != nil {
 			return nil, err
 		}
-		if err = r.whole(); !errors.Is(err, errStuck) {
+		if err = r.whole(); !errors.Is(err, errStuck) || r.of.n >= awake {
 			break
 		}
 	}
@@ -78,6 +101,38 @@ func (h *Hands) window(ctx context.Context, app act.App) (r *reading, err error)
 		err = act.ErrNoWindow
 	}
 	return r, err
+}
+
+// awake is how many things an app told of that does not sleep: it would be as slow once more.
+const awake = 20
+
+// unnamed is a reading that was cut, as a window that tells nothing. Of one half of the names nobody knows what
+// the other half is, so none is given but where the cursor is, to type there, and what a picture has to hide.
+func (r *reading) unnamed() screen.View {
+	var items []screen.Item
+	for i, it := range r.items() {
+		t := item(it)
+		if i > 0 && (!t.Focused || !t.Kind.TakesText()) && t.Kind != screen.Password {
+			continue
+		}
+		t.Parent, t.Ref = min(i, 1)-1, hold{r, i}
+		items = append(items, t)
+	}
+	return screen.New(items)
+}
+
+// named is the window in front of an app that does not answer at all, as macOS lists it: where it is, and its
+// title, without which nobody can tell whether it is a private one.
+func named(app act.App, no error) (screen.View, error) {
+	var at C.CGRect
+	title := text(C.see_title(C.int(app.PID), &at))
+	if title == "" {
+		return nil, no
+	}
+	return screen.New([]screen.Item{{
+		Kind: screen.Window, Name: title, Parent: -1, Enabled: true,
+		X: float64(at.origin.x), Y: float64(at.origin.y), W: float64(at.size.width), H: float64(at.size.height),
+	}}), nil
 }
 
 // whole is why a reading cannot be gone by. Of one that was cut nobody knows

@@ -135,6 +135,9 @@ func orClick(app act.App, it screen.Item, el C.AXUIElementRef, err error, times 
 // Scrolls is as act.Computer says.
 func (h *Hands) Scrolls(ctx context.Context, app act.App) (bool, error) {
 	r, err := h.window(ctx, app)
+	if errors.Is(err, errStuck) { // nobody can tell what comes up as it goes down
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -159,7 +162,7 @@ func (r *reading) scrolls(v screen.View) (at int, area bool) {
 
 func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
 	r, err := h.window(ctx, app)
-	if err != nil {
+	if err != nil && (!errors.Is(err, errStuck) || r.of.n == 0) {
 		return err
 	}
 	v := r.view()

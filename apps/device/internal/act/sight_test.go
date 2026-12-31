@@ -522,6 +522,7 @@ func TestAKeyInADrawing(t *testing.T) {
 		"return, and so on":               {`key "return" "cancel"`, nil, []string{"Press return to “cancel” in Blender?"}},
 		"a shortcut":                      {`key "shift+x" "zoom in"`, nil, []string{"Press shift+x to “zoom in” in Blender?"}},
 		"it does not say":                 {`key "g"`, nil, []string{"Press g in Blender?"}},
+		"where the cursor is in a field":  {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Document, Name: "Notes", X: 60, Y: 60, W: 90, H: 90, Enabled: true, Focused: true}}, []string{"Press g in Blender?"}},
 		"it has names":                    {`key "g" "zoom in"`, []screen.Item{{Kind: screen.Button, Name: "a"}, {Kind: screen.Button, Name: "b"}, {Kind: screen.Button, Name: "c"}}, []string{"Press g in Blender?"}},
 	} {
 		synctest.Test(t, func(t *testing.T) {

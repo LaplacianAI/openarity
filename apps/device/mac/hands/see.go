@@ -59,7 +59,10 @@ func seePick(all *C.CGRect, n C.int, wanted C.uintptr_t) C.int {
 	for i, r := range unsafe.Slice(all, int(n)) {
 		frames[i] = frame{float64(r.origin.x), float64(r.origin.y), float64(r.size.width), float64(r.size.height)}
 	}
-	of, _ := cgo.Handle(wanted).Value().(func(act.Picture) bool)
+	var of func(act.Picture) bool
+	if wanted != 0 {
+		of, _ = cgo.Handle(wanted).Value().(func(act.Picture) bool)
+	}
 	return C.int(pick(frames, of))
 }
 

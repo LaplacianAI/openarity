@@ -4,6 +4,7 @@ package hands
 
 import (
 	"context"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
@@ -56,3 +57,13 @@ func CutShort() error {
 	r.of.cut = 1
 	return r.whole()
 }
+
+// WindowIn has windows read for so long at most, until undo.
+func WindowIn(d time.Duration) (undo func()) {
+	was := windowIn
+	windowIn = d
+	return func() { windowIn = was }
+}
+
+// Titled is the front window of an app as macOS lists it.
+func Titled(app act.App) (screen.View, error) { return named(app, errStuck) }

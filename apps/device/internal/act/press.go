@@ -218,7 +218,7 @@ func (w *Worker) keys(ctx context.Context, s, why string) error {
 		return w.enter(ctx, v[at], k)
 	}
 	d, r := deed{keys: k, what: "Pressed " + k.String()}, pressingKeys(k, "", w.allSaid())
-	if why != "" && r != free && Bare(v) && w.who.Sees(w.app) {
+	if why != "" && r != free && Bare(v) && w.cursor(v) < 0 && w.who.Sees(w.app) { // in a field a letter is one
 		d.why, d.what = why, d.what+", "+quote(why)
 		if k.Mods == 0 && utf8.RuneCountInString(k.Key) == 1 && !w.asks(ctx, pressing(screen.Item{Kind: screen.Button, Name: why}, w.allSaid()), why) {
 			r = free

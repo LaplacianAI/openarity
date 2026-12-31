@@ -210,6 +210,64 @@ func TestKeysThatNobodyTakesAreTheMenus(t *testing.T) {
 	soon(t, "the command is chosen", func() (ok bool) { on.Change(func() { ok = chosen == "Undo" }); return ok })
 }
 
+// A window with thousands of things in it takes too long to read. It is one that tells nothing then, but for its
+// title and where the cursor is: half of the names would be no names to go by. It is typed in there all the same.
+func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
+	besides(t)
+	holds := ""
+	p := program(func() []screen.Item {
+		out := []screen.Item{thing(0, screen.Field, "Ask", holds)}
+		out[0].Focused = true
+		for i := range 1500 {
+			out = append(out, thing(0, screen.Button, fmt.Sprintf("Button %d", i), ""))
+		}
+		return out
+	})
+	p.Write = func(_ screen.Item, s string) { holds = s }
+	on := show(t, p)
+	item(t, on, p.App, "Ask")
+	defer hands.WindowIn(5 * time.Millisecond)()
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil || v.Title() != "A window" || !act.Bare(v) {
+		t.Fatalf("it is read as (%v):\n%.400s", err, v.List().Text)
+	}
+	if w := v[0]; w.W < 40 || w.H < 40 || w.Kind != screen.Window {
+		t.Errorf("the window is %+v", w)
+	}
+	at := slices.IndexFunc(v, func(t screen.Item) bool { return t.Focused })
+	if at < 0 || len(v) != 2 {
+		t.Fatalf("the cursor is nowhere among %d things", len(v))
+	}
+	if err := on.Write(t.Context(), p.App, v[at], 0, "/compact"); err != nil {
+		t.Error(err)
+	}
+	soon(t, "it is typed", func() (ok bool) { on.Change(func() { ok = holds == "/compact" }); return ok })
+	began := time.Now()
+	if _, err := on.Read(t.Context(), p.App); err != nil || time.Since(began) > time.Second {
+		t.Errorf("it is read again after %s (%v)", time.Since(began), err)
+	}
+}
+
+// Of an app that does not answer macOS itself knows the window. Its title is told only where pictures are allowed.
+func TestTheWindowOfAnAppThatHangsIsKnown(t *testing.T) {
+	besides(t)
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hello")} })
+	on := show(t, p)
+	item(t, on, p.App, "A window")
+	v, err := hands.Titled(p.App)
+	switch {
+	case !hands.SeeAllowed():
+		if err == nil && v.Title() == "" {
+			t.Error("a window with no title is given, which may be a private one")
+		}
+	case err != nil || v.Title() != "A window" || v[0].W < 40 || !act.Bare(v):
+		t.Errorf("it is %+v (%v)", v, err)
+	}
+	if _, err := hands.Titled(act.App{Name: "None", PID: 999999}); err == nil {
+		t.Error("an app that is not there has a window")
+	}
+}
+
 // Some apps draw what they show themselves, and it offers nothing by its name. It is
 // clicked where it stands, and typed in. The pointer is the person's, and goes back.
 func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {

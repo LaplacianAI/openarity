@@ -34,9 +34,16 @@ const (
 	// answersIn is how long an app may take over one question. One that takes
 	// longer counts as stuck.
 	answersIn = 1500 * time.Millisecond
-	// readsIn is how long it may take to read a window, or an app's menus.
+	// readsIn is how long it may take to read an app's menus.
 	readsIn = 2 * time.Second
+	// glancesIn is how long a window is read of which it is known that all of it takes too long, and
+	// againIn how long that is taken for so, until all of it is tried once more.
+	glancesIn = 150 * time.Millisecond
+	againIn   = time.Minute
 )
+
+// windowIn is how long it may take to read a window.
+var windowIn = 2 * time.Second
 
 // Hands are the hands of the Mac this runs on. All they do is done on the first
 // thread, one thing after the other, in the order it is asked for: macOS wants
@@ -46,6 +53,7 @@ const (
 type Hands struct {
 	woken map[int]bool      // the apps that were asked to tell what is on their pages
 	kinds map[string]traits // what is known of an app, by where it is
+	slow  map[int]time.Time // the apps whose window took too long to read, and when
 }
 
 var _ act.Computer = (*Hands)(nil)
@@ -66,7 +74,7 @@ func Main(do func()) {
 
 // New are hands that have done nothing yet. Close them when they are done with.
 func New() *Hands {
-	return &Hands{woken: map[int]bool{}, kinds: map[string]traits{}}
+	return &Hands{woken: map[int]bool{}, kinds: map[string]traits{}, slow: map[int]time.Time{}}
 }
 
 // Close lets the apps be as they were.
