@@ -67,8 +67,11 @@ func traced(t *testing.T, photo []byte, canvas image.Rectangle) (steps []string)
 			case is && from < 0:
 				from = x
 			case !is && from >= 0:
-				if x-from >= across { // as wide as a line is at least
-					ways = append(ways, fmt.Sprintf("%d,%d %d,%d %d,%d", from+across/2, y, (from+x)/2, y, x-across/2, y))
+				switch wide := x - from; {
+				case wide >= 2*across:
+					ways = append(ways, fmt.Sprintf("%d,%d %d,%d", from+across/2, y, x-across/2, y))
+				case wide >= across/2: // no wider than the brush: a dot
+					ways = append(ways, fmt.Sprintf("%d,%d", (from+x)/2, y))
 				}
 				from = -1
 			}
@@ -143,6 +146,15 @@ func TestItPaintsAPortraitInOneGo(t *testing.T) {
 		painted, err := jpeg.Decode(bytes.NewReader(after.Picture))
 		if err != nil {
 			t.Fatalf("it is not shown what it painted: %v", err)
+		}
+		dots := 0
+		for _, line := range canvas.Lines {
+			if line[0] == line[len(line)-1] {
+				dots++
+			}
+		}
+		if dots == 0 {
+			t.Error("no dot is in it, as in the narrow parts of a face")
 		}
 		found, right := alike(seen, painted, func(c color.Color) bool { r, g, b, _ := c.RGBA(); return min(r, g, b) > 0xB000 })
 		if found < .85 || right < .85 {
