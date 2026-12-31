@@ -659,7 +659,9 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	// None is said too, as ctx may be that of a run with one.
 	var fast *fastLane
 	if !resuming {
-		fast = e.fastFor(row.ID, built, msgs)
+		if fast = e.fastFor(row.ID, built, msgs); fast != nil {
+			fast.began(row.Input)
+		}
 	}
 	runCtx = withFast(runCtx, fast)
 	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, rec.events)
