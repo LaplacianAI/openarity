@@ -391,9 +391,9 @@ func TestTheMigrationsGiveBotsWhereTheGatewayLooksForThem(t *testing.T) {
 
 // A team's delete takes its agents with the rows that name them, in one
 // statement. A bot's agent and a custom channel's default hold an agent
-// against its own delete (NO ACTION, checked at the statement's end, so a
-// cascade that takes both rows passes), never against its team's; a
-// conversation's agent is nulled by the agent's delete and never holds.
+// against its own delete (NO ACTION), never against its team's, which takes
+// those rows by their own team_id before the key is checked; a conversation's
+// agent is nulled by the agent's delete and never holds.
 func TestATeamsDeleteTakesTheAgentsItsRowsName(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)

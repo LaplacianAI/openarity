@@ -375,7 +375,7 @@ func busyInChat(ctx context.Context, q *db.Queries, t trigger, own uuid.UUID, ch
 // already there (a Telegram or WhatsApp group's), as on Slack each post
 // starts a thread of its own and the top level has no conversation. false is
 // its own, on the dashboard or a Slack channel's top level. The targets that
-// join a chat are trigger_chat's too (migration 20261231097600): change the
+// join a chat are trigger_chat's too (migration 20270101090200): change the
 // two together.
 //
 // The open is the gate's one wait: ON CONFLICT waits for a message's
