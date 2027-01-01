@@ -254,6 +254,12 @@ func TestTheTeamsLimitsHoldPerPersonAndPerTeam(t *testing.T) {
 	_, err = w.service.CreateSchedule(t.Context(), other, Origin{}, hourly("theirs too"))
 	kindIs(t, err, Limit, "which is its limit")
 
+	// Where the two are the same, raising one alone is refused.
+	w.exec(t, `UPDATE team_settings SET schedules_per_team = 2 WHERE team_id = $1`, w.team)
+	_, err = w.service.CreateSchedule(t.Context(), w.who(), Origin{}, hourly("three"))
+	kindIs(t, err, Limit, "an admin can raise both in Team settings")
+	w.exec(t, `UPDATE team_settings SET schedules_per_team = 3 WHERE team_id = $1`, w.team)
+
 	// A deleted one no longer counts.
 	if err := w.service.Delete(t.Context(), w.who(), Ref{Name: "one"}); err != nil {
 		t.Fatalf("Delete: %v", err)

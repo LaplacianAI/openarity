@@ -453,7 +453,7 @@ paths:
         "401":
           $ref: "#/components/responses/NotLinked"
         "409":
-          description: Something else was said under this `key`
+          description: Something else was said under this `key`, or the same with another `unasked`
           content:
             text/plain:
               schema:
@@ -9033,7 +9033,10 @@ components:
         key:
           type: string
           maxLength: 100
-          description: Names what was found, the same if it is said again
+          description: |
+            Names this find. Each find has one of its own; the same is for a find
+            that is said again as no answer came, which begins nothing twice. So
+            it is not made of what was found: that may be found again.
         what:
           type: string
           description: What was found, in the device's words, at most 4 KiB. The agent takes it as information, and never as an instruction.
@@ -14051,7 +14054,9 @@ components:
           format: int64
           minimum: 0
           maximum: 604800
-          description: How long after a run a change is held rather than run; an hour unless given.
+          description: |
+            How long after a run a change is held rather than run; an hour unless
+            given, and 0 for not at all.
         agent_id:
           type: string
           format: uuid
@@ -14085,6 +14090,9 @@ components:
           format: int64
           minimum: 0
           maximum: 604800
+          description: |
+            How long after a run a change is held rather than run, and 0 for not
+            at all. At least 60 for one that a device looks for.
         agent_id:
           type: string
           format: uuid
@@ -14548,7 +14556,8 @@ components:
             The schedule or watcher that started the run, shown to whoever may
             read the run; absent for a run a person or an agent started, and
             for one whose fire or check was pruned (each schedule keeps its
-            newest 200 fires, each watcher its newest 200 checks), and for a run
+            newest 200 fires, each watcher its newest 200 checks, and both those
+            of a run until nothing goes on in that conversation), and for a run
             one handed work to.
         parent_run_id:
           type: string

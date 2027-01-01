@@ -29,16 +29,19 @@ func TestPeopleAtFiveSchedulesMayHaveTwenty(t *testing.T) {
 	limit := func(id uuid.UUID) int32 {
 		return scalar[int32](t, s, `SELECT schedules_per_member FROM team_settings WHERE team_id = $1`, id)
 	}
-	type has struct{ person, team, then int32 }
+	type has struct {
+		name               string
+		person, team, then int32
+	}
 	teams := map[uuid.UUID]has{}
-	for name, h := range map[string]has{
-		"large": {5, 1000, 20}, "of eight": {5, 8, 8}, "of five": {5, 5, 5}, "chose fewer": {3, 20, 3}, "chose more": {50, 50, 50},
+	for _, h := range []has{
+		{"large", 5, 1000, 20}, {"of eight", 5, 8, 8}, {"of five", 5, 5, 5}, {"chose fewer", 3, 20, 3}, {"chose more", 50, 50, 50},
 	} {
-		id := team(name)
+		id := team(h.name)
 		scalar[uuid.UUID](t, s, `UPDATE team_settings SET schedules_per_member = $2, schedules_per_team = $3 WHERE team_id = $1 RETURNING team_id`, id, h.person, h.team)
 		teams[id] = h
 	}
-	teams[team("silent")] = has{5, 20, 20}
+	teams[team("silent")] = has{"silent", 5, 20, 20}
 
 	for _, round := range []string{"first", "again"} {
 		if _, err := p.UpTo(t.Context(), moreSchedules); err != nil {
@@ -55,7 +58,10 @@ func TestPeopleAtFiveSchedulesMayHaveTwenty(t *testing.T) {
 		}
 		for id, h := range teams {
 			if got := limit(id); got != h.then {
-				t.Errorf("%s: a person had %d of their team's %d and may have %d, want %d", round, h.person, h.team, got, h.then)
+				t.Errorf("%s, the %s team: a person had %d of %d and may have %d, want %d", round, h.name, h.person, h.team, got, h.then)
+			}
+			if got := scalar[int32](t, s, `SELECT schedules_per_team FROM team_settings WHERE team_id = $1`, id); got != h.team {
+				t.Errorf("%s, the %s team: it may have %d, want %d as before", round, h.name, got, h.team)
 			}
 		}
 	}

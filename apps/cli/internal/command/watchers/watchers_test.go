@@ -174,6 +174,7 @@ func TestUpdateSendsOnlyWhatIsGiven(t *testing.T) {
 		"on a device":          {[]string{"update", "acme", watcherID, "--every", "90s"}, `{"every_seconds":90}`},
 		"an agent":             {[]string{"update", "acme", watcherID, "--agent", "triage"}, `{"agent_id":"` + agentID + `"}`},
 		"no cooldown":          {[]string{"update", "acme", watcherID, "--cooldown", "0"}, `{"cooldown_seconds":0}`},
+		"a minute and a half":  {[]string{"update", "acme", watcherID, "--cooldown", "90s"}, `{"cooldown_seconds":90}`},
 		"the longest cooldown": {[]string{"update", "acme", watcherID, "--cooldown", "7d"}, `{"cooldown_seconds":604800}`},
 		"pause":                {[]string{"pause", "acme", watcherID}, `{"status":"paused"}`},
 		"resume":               {[]string{"resume", "acme", watcherID}, `{"status":"active"}`},
@@ -199,7 +200,8 @@ func TestAnUpdateIsReadBeforeAnythingIsAsked(t *testing.T) {
 		"an empty name":      {[]string{"--name", " "}, "--name is empty"},
 		"an empty agent":     {[]string{"--agent", ""}, "--agent is empty"},
 		"an empty objective": {[]string{"--every", "2h", "--objective", ""}, "the objective is empty"},
-		"part of a minute":   {[]string{"--cooldown", "90s"}, "whole minutes"},
+		"part of a second":   {[]string{"--cooldown", "1500ms"}, "--cooldown is a length"},
+		"less than none":     {[]string{"--cooldown", "-1m"}, "--cooldown is a length"},
 		"a cooldown past 7d": {[]string{"--cooldown", "8d"}, "--cooldown is at most 7d"},
 		"the hub":            {[]string{"--hub"}, "unknown flag: --hub"},
 	} {

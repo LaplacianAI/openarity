@@ -3758,7 +3758,8 @@ type CreateWatcherRequest struct {
 	// AgentID The agent it runs. It must be able to answer in `target`, as a schedule's must.
 	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
 
-	// CooldownSeconds How long after a run a change is held rather than run; an hour unless given.
+	// CooldownSeconds How long after a run a change is held rather than run; an hour unless
+	// given, and 0 for not at all.
 	CooldownSeconds *int64 `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
 
 	// EverySeconds web_page and feed, which need it. How often to look, in whole
@@ -4131,7 +4132,9 @@ type FoundOnDeviceRequest struct {
 	// Computer The computer something is said on, which the agent may work for it. Left out, it may not.
 	Computer AllowedComputer `json:"computer" yaml:"computer"`
 
-	// Key Names what was found, the same if it is said again
+	// Key Names this find. Each find has one of its own; the same is for a find
+	// that is said again as no answer came, which begins nothing twice. So
+	// it is not made of what was found: that may be found again.
 	Key string `json:"key" yaml:"key"`
 
 	// What What was found, in the device's words, at most 4 KiB. The agent takes it as information, and never as an instruction.
@@ -5751,7 +5754,8 @@ type Run struct {
 	// Trigger The schedule or watcher that started the run, shown to whoever may
 	// read the run; absent for a run a person or an agent started, and
 	// for one whose fire or check was pruned (each schedule keeps its
-	// newest 200 fires, each watcher its newest 200 checks), and for a run
+	// newest 200 fires, each watcher its newest 200 checks, and both those
+	// of a run until nothing goes on in that conversation), and for a run
 	// one handed work to.
 	Trigger *RunTrigger `json:"trigger,omitempty" yaml:"trigger,omitempty"`
 
@@ -7305,8 +7309,11 @@ type UpdateScheduleRequestStatus string
 // UpdateWatcherRequest defines model for UpdateWatcherRequest.
 type UpdateWatcherRequest struct {
 	// AgentID Refused when its bot cannot answer where this one does, which never moves.
-	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	CooldownSeconds *int64              `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// CooldownSeconds How long after a run a change is held rather than run, and 0 for not
+	// at all. At least 60 for one that a device looks for.
+	CooldownSeconds *int64 `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
 
 	// EverySeconds A page or a feed in whole minutes, no more often than the team's
 	// minimum; a window or a folder in seconds, 10 at the least.

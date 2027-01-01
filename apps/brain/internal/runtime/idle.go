@@ -40,10 +40,8 @@ func withoutIdleLooks(model string, msgs []agent.Message) []agent.Message {
 func addsWithoutIdle(out, msgs []agent.Message) []agent.Message {
 	often := 0 // in a row
 	for i := 0; i < len(msgs); i++ {
-		if !idleAt(msgs, i) {
-			if msgs[i].Role == agent.RoleAssistant {
-				often = 0
-			}
+		if !idleAt(msgs, i) { // a step, by whichever model, or a word of theirs
+			often = 0
 			out = append(out, msgs[i])
 			continue
 		}
