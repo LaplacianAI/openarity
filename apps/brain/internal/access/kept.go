@@ -4,13 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -47,7 +44,7 @@ func KeptOf(ctx context.Context, s KeptStore, team uuid.UUID) (Kept, error) {
 			return Kept{}, fmt.Errorf("reading what reaches %s: %w", r.Name, err)
 		}
 		for _, ref := range refs {
-			k.secrets[pathOf(ref)] = r.Name
+			k.secrets[PathOf(ref)] = r.Name
 		}
 	}
 	return k, nil
@@ -75,9 +72,9 @@ func Refs(token, client *string, env []byte) ([]string, error) {
 	return out, nil
 }
 
-// pathOf is a reference's secret, without the key in it: a secret is written
+// PathOf is a reference's secret, without the key in it: a secret is written
 // whole, and another key of it may be the same account's.
-func pathOf(ref string) string {
+func PathOf(ref string) string {
 	path, _, _ := strings.Cut(ref, "#")
 	return path
 }
@@ -89,37 +86,35 @@ func (k Kept) Why(server uuid.UUID, refs ...string) string {
 		return fmt.Sprintf("%s is kept to admins, or one of its tools is, so changing it takes %s", name, Settings)
 	}
 	for _, ref := range refs {
-		if name, ok := k.secrets[pathOf(ref)]; ok {
+		if name, ok := k.secrets[PathOf(ref)]; ok {
 			return fmt.Sprintf("that secret reaches %s, which is kept to admins, so using it takes %s", name, Settings)
 		}
 	}
 	return ""
 }
 
-// A Guard refuses a change of what a team keeps to its admins to anyone else,
-// for every route that can make one.
-type Guard struct {
-	logger *slog.Logger
-	store  KeptStore
-	authz  api.Authorizer
-}
-
-func NewGuard(logger *slog.Logger, s KeptStore, a api.Authorizer) Guard {
-	return Guard{logger: logger, store: s, authz: a}
-}
-
-// Refused answers the caller and is true when they may not make the change.
-func (g Guard) Refused(w http.ResponseWriter, r *http.Request, team, server uuid.UUID, refs ...string) bool {
-	u := api.Caller(r)
-	kept, err := KeptOf(r.Context(), g.store, team)
+// WhyNot is why person may not change a server, or have one name these
+// secrets, as Why says it; "" when they may. It is for a change that no
+// request of theirs is behind, whose permissions could be asked of.
+func WhyNot(ctx context.Context, s interface {
+	KeptStore
+	Store
+}, team uuid.UUID, person *uuid.UUID, server uuid.UUID, refs ...string,
+) (string, error) {
+	kept, err := KeptOf(ctx, s, team)
 	if err != nil {
-		api.Fail(w, g.logger, u, "failed to check whose the server is to change", err)
-		return true
+		return "", err
 	}
 	why := kept.Why(server, refs...)
-	if why == "" || api.Can(r, g.logger, g.authz, u, team, Settings) {
-		return false
+	if why == "" {
+		return "", nil
 	}
-	http.Error(w, why, http.StatusForbidden)
-	return true
+	held, err := Of(ctx, s, team, person)
+	if err != nil {
+		return "", err
+	}
+	if held.May(Admins) {
+		return "", nil
+	}
+	return why, nil
 }

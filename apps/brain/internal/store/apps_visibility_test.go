@@ -21,6 +21,8 @@ var notOffered = map[string]string{
 	"ListServersUsedBy":    "how many tools a server has, as an admin sees it",
 	"ListToolsUsedBy":      "the tools set apart from their server, an app's too, as its call is asked for as well",
 	"SetToolUsedBy":        "whether the tool set apart is one the server has",
+	"ClearToolUsedBy":      "whether the tool put back is one the server has",
+	"ListToolsKeptFrom":    "what is taken from a run's reach, never added to it",
 	"ListGraphEntities":    "the graph's projection; what a run may reach is ListTeamReach's",
 }
 

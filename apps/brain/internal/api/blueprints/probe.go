@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -21,7 +22,9 @@ var ErrProbe = errors.New("the server could not be asked for its tools")
 // A secret goes only where the team already sends it: to a server of the
 // team's at that same address holding that same secret. Otherwise a page the
 // builder read could steer one of the team's tokens to a host of its choosing.
-func (ws *Workshop) ToolsOf(ctx context.Context, teamID uuid.UUID, url string, authSecret *string) ([]discovery.Tool, error) {
+// A secret that reaches a server kept to admins is sent for none but them:
+// person is whom the builder works for, nil for nobody.
+func (ws *Workshop) ToolsOf(ctx context.Context, teamID uuid.UUID, person *uuid.UUID, url string, authSecret *string) ([]discovery.Tool, error) {
 	if ws.discoverer == nil {
 		return nil, fmt.Errorf("%w: this brain does not discover MCP servers", ErrProbe)
 	}
@@ -37,6 +40,13 @@ func (ws *Workshop) ToolsOf(ctx context.Context, teamID uuid.UUID, url string, a
 		if !ok {
 			return nil, fmt.Errorf("%w: a secret is sent only to a server the team already has at that address with that secret; "+
 				"ask without auth_secret, or propose the server and let the person apply it", ErrProbe)
+		}
+		why, err := access.WhyNot(ctx, ws.store, teamID, person, uuid.Nil, *f.AuthSecretRef)
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			return nil, fmt.Errorf("%w: %s", ErrProbe, why)
 		}
 	}
 

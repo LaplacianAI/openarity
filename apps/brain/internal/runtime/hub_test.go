@@ -74,6 +74,11 @@ func (f *fakeReach) ListTeamReach(_ context.Context, arg db.ListTeamReachParams)
 	return db.ListTeamReachRow{AgentIds: f.teamAgents, ToolIds: f.teamTools, SkillIds: f.teamSkills}, f.teamErr
 }
 
+func (f *fakeReach) ListToolsKeptFrom(_ context.Context, arg db.ListToolsKeptFromParams) ([]uuid.UUID, error) {
+	f.keptAsked = append(f.keptAsked, arg)
+	return f.kept, f.keptErr
+}
+
 // --- the fixture's run, made the hub's ---
 
 // teamModel is the model a team's settings give its built-in orchestrator.

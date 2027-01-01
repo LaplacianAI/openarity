@@ -24,6 +24,7 @@ import (
 type AccessStore interface {
 	access.Store
 	MayUseServerTool(ctx context.Context, arg db.MayUseServerToolParams) (bool, error)
+	MayUseWholeServer(ctx context.Context, arg db.MayUseWholeServerParams) (bool, error)
 	MayUseSandbox(ctx context.Context, arg db.MayUseSandboxParams) (bool, error)
 }
 
@@ -110,7 +111,7 @@ func (k *keptBack) told() string {
 // server's tool: a role or a level changed while a run works holds from its
 // next call, and for one approved meanwhile.
 func (b *Builder) stillTheirs(run db.Run, t agent.Tool, server uuid.UUID, tool string) agent.Tool {
-	return ifTheyMay(t, func(ctx context.Context, _ json.RawMessage) (bool, error) {
+	return ifTheyMay(t, func(ctx context.Context) (bool, error) {
 		return b.mayUseTool(ctx, run, server, tool)
 	})
 }
@@ -125,43 +126,55 @@ func (b *Builder) mayUseTool(ctx context.Context, run db.Run, server uuid.UUID, 
 
 // stillInRoom is stillTheirs for the sandbox.
 func (b *Builder) stillInRoom(run db.Run, t agent.Tool) agent.Tool {
-	return ifTheyMay(t, func(ctx context.Context, _ json.RawMessage) (bool, error) {
+	return ifTheyMay(t, func(ctx context.Context) (bool, error) {
 		return b.store.MayUseSandbox(ctx, db.MayUseSandboxParams{Person: run.UserID, TeamID: run.TeamID})
 	})
 }
 
-// stillKeeps is stillTheirs for keep_file: the workspace is the sandbox's,
-// and a command server's room is the whole server's.
-func (b *Builder) stillKeeps(run db.Run, t agent.Tool, servers map[string]db.McpServer) agent.Tool {
-	return ifTheyMay(t, func(ctx context.Context, args json.RawMessage) (bool, error) {
-		var from struct {
-			Server string `json:"server"`
-		}
-		if err := json.Unmarshal(args, &from); err != nil {
-			return false, err
-		}
-		if s, ok := servers[from.Server]; ok {
-			return b.mayUseTool(ctx, run, s.ID, "")
+// mayUseWhole is whether the run's person may use all of a server: it, and
+// each tool set apart from it.
+func (b *Builder) mayUseWhole(ctx context.Context, run db.Run, server uuid.UUID) (bool, error) {
+	may, err := b.store.MayUseWholeServer(ctx, db.MayUseWholeServerParams{Person: run.UserID, ServerID: server})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // The server was deleted.
+	}
+	return may, err
+}
+
+// mayKeep is what keep_file asks of the room a file is in: the workspace is
+// the sandbox's, and a command server's room is the whole server's, as any
+// of its tools may have written there.
+func (b *Builder) mayKeep(run db.Run) func(context.Context, *db.McpServer) (bool, error) {
+	return func(ctx context.Context, server *db.McpServer) (bool, error) {
+		if server != nil {
+			return b.mayUseWhole(ctx, run, server.ID)
 		}
 		return b.store.MayUseSandbox(ctx, db.MayUseSandboxParams{Person: run.UserID, TeamID: run.TeamID})
-	})
+	}
+}
+
+// theirs is why a call to tool is not made, from whether its person may make
+// it; nil to make it.
+func theirs(tool string, ok bool, err error) error {
+	if err != nil {
+		return fmt.Errorf("not made: whether the person may use %s could not be read: %w", tool, err)
+	}
+	if !ok {
+		return errNoLonger
+	}
+	return nil
 }
 
 // ifTheyMay is t made only if may says so now, answering as t does.
-func ifTheyMay(t agent.Tool, may func(ctx context.Context, args json.RawMessage) (bool, error)) agent.Tool {
-	check := func(ctx context.Context, args json.RawMessage) error {
-		ok, err := may(ctx, args)
-		if err != nil {
-			return fmt.Errorf("not made: whether the person may use %s could not be read: %w", t.Name, err)
-		}
-		if !ok {
-			return errNoLonger
-		}
-		return nil
+func ifTheyMay(t agent.Tool, may func(ctx context.Context) (bool, error)) agent.Tool {
+	name := t.Name
+	check := func(ctx context.Context) error {
+		ok, err := may(ctx)
+		return theirs(name, ok, err)
 	}
 	if invoke := t.Invoke; invoke != nil {
 		t.Invoke = func(ctx context.Context, args json.RawMessage) (string, error) {
-			if err := check(ctx, args); err != nil {
+			if err := check(ctx); err != nil {
 				return "", err
 			}
 			return invoke(ctx, args)
@@ -169,7 +182,7 @@ func ifTheyMay(t agent.Tool, may func(ctx context.Context, args json.RawMessage)
 	}
 	if result := t.Result; result != nil {
 		t.Result = func(ctx context.Context, args json.RawMessage) (agent.ToolResult, error) {
-			if err := check(ctx, args); err != nil {
+			if err := check(ctx); err != nil {
 				return agent.ToolResult{}, err
 			}
 			return result(ctx, args)

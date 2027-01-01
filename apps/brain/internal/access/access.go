@@ -7,6 +7,7 @@ package access
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -15,7 +16,7 @@ import (
 
 // Level is who can use something, each holding those after it. They are
 // permissions and not roles: whoever may write to agents, whoever holds
-// tool:use, and whoever holds team:settings.
+// tool:use or team:settings, and whoever holds team:settings.
 type Level string
 
 const (
@@ -29,6 +30,9 @@ var Levels = []Level{Everyone, Members, Admins}
 
 // Known is whether l is one of them.
 func (l Level) Known() bool { return l == Everyone || l == Members || l == Admins }
+
+// Wider is whether l is for more people than than is.
+func (l Level) Wider(than Level) bool { return slices.Index(Levels, l) < slices.Index(Levels, than) }
 
 // Store reads what someone may use.
 type Store interface {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -49,6 +50,37 @@ func (f *fakeStore) MayUseServerTool(_ context.Context, arg db.MayUseServerToolP
 	for _, g := range f.grants {
 		if g.McpServer.ID == arg.ServerID {
 			return !f.theirs.lost[g.McpServer.Name+"/"+arg.Tool], f.theirs.err
+		}
+	}
+	return true, f.theirs.err
+}
+
+// MayUseWholeServer is, as the query is, of the server's level and of every
+// tool's set apart from it.
+func (f *fakeStore) MayUseWholeServer(_ context.Context, arg db.MayUseWholeServerParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.theirs.asked = append(f.theirs.asked, arg.Person)
+	if f.theirs.gone {
+		return false, pgx.ErrNoRows
+	}
+	as := cmp.Or(f.theirs.as, access.Admins)
+	for _, g := range f.grants {
+		if g.McpServer.ID != arg.ServerID {
+			continue
+		}
+		for lost := range f.theirs.lost {
+			if strings.HasPrefix(lost, g.McpServer.Name+"/") {
+				return false, f.theirs.err
+			}
+		}
+		if level := cmp.Or(access.Level(g.McpServer.UsedBy), access.Members); as.Wider(level) {
+			return false, f.theirs.err
+		}
+	}
+	for _, t := range f.catalogue {
+		if t.McpServerID == arg.ServerID && as.Wider(cmp.Or(access.Level(t.UsedBy), access.Members)) {
+			return false, f.theirs.err
 		}
 	}
 	return true, f.theirs.err
@@ -219,52 +251,117 @@ func TestWhatIsLostIsLostFromTheNextCall(t *testing.T) {
 	}
 }
 
-// A command server's room is the whole server's: someone with only some of
-// its tools is not handed its files.
-func TestAServersFilesAreForWhoMayUseTheServer(t *testing.T) {
-	for _, as := range []access.Level{access.Everyone, access.Members} {
-		f, _ := accessFixture(as)
+// A command server's room is the whole server's, and any of its tools may
+// have written there: someone without one of them is not handed its files,
+// whichever way round the tool and its server are set.
+func TestAServersFilesAreForWhoMayUseAllOfIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		as           access.Level
+		server, tool access.Level
+		theirs       bool
+	}{
+		"a guest, a tool opened to them":        {access.Everyone, access.Members, access.Everyone, false},
+		"a member, all of it theirs":            {access.Members, access.Members, access.Everyone, true},
+		"a member, a tool kept to admins":       {access.Members, access.Members, access.Admins, false},
+		"a member, a tool opened of an admins'": {access.Members, access.Admins, access.Members, false},
+		"an admin, a tool kept to admins":       {access.Admins, access.Members, access.Admins, true},
+	} {
+		f, _ := accessFixture(c.as)
 		tools := commandServer("tools")
+		tools.McpServer.UsedBy = string(c.server)
 		f.store.grants = []db.ListGrantedMCPServersRow{tools}
-		f.store.catalogue = []db.ListGrantedMCPToolsRow{{ID: uuid.New(), McpServerID: tools.McpServer.ID, Name: "export", InputSchema: []byte(`{"type":"object"}`), UsedBy: string(access.Everyone)}}
+		row := func(name string, by access.Level) db.ListGrantedMCPToolsRow {
+			return db.ListGrantedMCPToolsRow{ID: uuid.New(), McpServerID: tools.McpServer.ID, Name: name, InputSchema: []byte(`{"type":"object"}`), UsedBy: string(by)}
+		}
+		f.store.catalogue = []db.ListGrantedMCPToolsRow{row("status", access.Everyone), row("export", c.tool)}
 		built := Built{servers: &runServers{b: f.builder}, answerable: map[string]agent.Tool{}, reads: map[string]bool{}}
 		may, err := access.Of(t.Context(), f.store, f.run.TeamID, f.run.UserID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		held, err := f.builder.tools(t.Context(), f.run, f.agent.ID, may, nil, reservedFor{}, nil, &built)
-		if err != nil || len(held.tools) != 1 {
-			t.Fatalf("%s: tools = %d, %v; want the one", as, len(held.tools), err)
+		if err != nil || len(held.tools) == 0 {
+			t.Fatalf("%s: tools = %d, %v", name, len(held.tools), err)
 		}
-		if _, files := held.commands["tools"]; files != (as == access.Members) {
-			t.Errorf("%s: its files are theirs: %t", as, files)
+		if _, files := held.commands["tools"]; files != c.theirs {
+			t.Errorf("%s: its files are theirs: %t, want %t", name, files, c.theirs)
 		}
 	}
 }
 
-// keep_file asks again of the room it is from: the sandbox, or the server.
+// keep_file asks again of the room it reads: the sandbox, or the server with
+// every tool of it, named as the model named it.
 func TestKeepingAFileAsksOfItsRoom(t *testing.T) {
-	f, _ := accessFixture(access.Admins)
-	s := commandServer("tools")
-	f.store.grants = append(f.store.grants, s)
-	kept := 0
-	t1 := agent.Tool{Name: KeepFileToolName, Invoke: func(context.Context, json.RawMessage) (string, error) { kept++; return "kept", nil }}
-	keep := answering(f.builder.stillKeeps(f.run, t1, map[string]db.McpServer{"tools": s.McpServer}))
 	for _, c := range []struct {
 		lost, args string
 		want       bool
 	}{
-		{"sandbox", `{"path":"a"}`, false},
+		{"", `{"path":"a","server":"tools"}`, true},
 		{"sandbox", `{"path":"a","server":"tools"}`, true},
 		{"tools/", `{"path":"a","server":"tools"}`, false},
-		{"tools/", `{"path":"a"}`, true},
-		{"", `"a"`, false},
+		{"tools/export", `{"path":"a","server":"tools"}`, false},
+		{"tools/", `{"path":"a","server":" tools "}`, false},
+		{"gone", `{"path":"a","server":"tools"}`, false},
+		{"unknown", `{"path":"a","server":"tools"}`, false},
 	} {
-		f.store.theirs.lost = map[string]bool{c.lost: true}
-		before := kept
-		_, err := keep.Invoke(t.Context(), json.RawMessage(c.args))
-		if made := kept > before; made != c.want || (err == nil) != c.want {
-			t.Errorf("having lost %s, %s was kept %t, %v; want %t", c.lost, c.args, made, err, c.want)
+		f, _ := accessFixture(access.Admins)
+		s := commandServer("tools")
+		f.store.grants = append(f.store.grants, s)
+		f.store.theirs.lost, f.store.theirs.gone = map[string]bool{c.lost: true}, c.lost == "gone"
+		if c.lost == "unknown" {
+			f.store.theirs.err = errors.New("away")
+		}
+		rooms := newServerRooms(t)
+		rooms.files["tools"] = map[string]string{"a": "x"}
+		k := &keepFile{
+			keep: stubKeeper{err: errEmpty}, servers: map[string]db.McpServer{"tools": s.McpServer},
+			rooms: rooms, client: testhttp.IsolatedClient(t), one: make(chan struct{}, 1), may: f.builder.mayKeep(f.run),
+		}
+		_, err := k.invoke(t.Context(), json.RawMessage(c.args))
+		if read := len(rooms.asked) > 0; read != c.want || strings.Contains(err.Error(), "not made") == c.want {
+			t.Errorf("having lost %q, the room of %s was read %t, %v; want %t", c.lost, c.args, read, err, c.want)
+		}
+	}
+}
+
+// The workspace is the sandbox's: one lost meanwhile is not read from.
+func TestKeepingAWorkspaceFileAsksOfTheSandbox(t *testing.T) {
+	f, _ := accessFixture(access.Admins)
+	k := &keepFile{ws: &runWorkspace{}, may: f.builder.mayKeep(f.run)}
+	if _, err := k.reader(t.Context(), ""); err != nil {
+		t.Errorf("theirs, it is refused: %v", err)
+	}
+	f.store.theirs.lost = map[string]bool{"sandbox": true}
+	if _, err := k.reader(t.Context(), ""); !errors.Is(err, errNoLonger) {
+		t.Errorf("lost, it answers %v", err)
+	}
+}
+
+// The graph does not show an agent a tool its person may not use: not to the
+// orchestrator either. The builder sees the whole team, which it designs.
+func TestTheGraphLeavesOutWhatIsNotTheirs(t *testing.T) {
+	for name, c := range map[string]struct {
+		run  db.Run
+		left int
+	}{
+		"an agent": {db.Run{}, 1}, "the orchestrator": {db.Run{Hub: true}, 1}, "the builder": {db.Run{Builder: true}, 2},
+	} {
+		f, person := accessFixture(access.Everyone)
+		theirs, kept := uuid.New(), uuid.New()
+		reach := &fakeReach{tools: []uuid.UUID{theirs, kept}, teamTools: []uuid.UUID{theirs, kept}, kept: []uuid.UUID{kept}}
+		f.builder.graph = &GraphDeps{Store: reach}
+		c.run.TeamID, c.run.UserID = f.run.TeamID, person
+		got, err := f.builder.reach(c.run, db.Agent{ID: f.agent.ID})(t.Context())
+		if err != nil || len(got.Tools) != c.left || got.Tools[0] != theirs {
+			t.Errorf("%s reaches %v, %v; want %d", name, got.Tools, err, c.left)
+		}
+		if c.left == 1 && (len(reach.keptAsked) != 1 || reach.keptAsked[0].Person != person || reach.keptAsked[0].TeamID != f.run.TeamID) {
+			t.Errorf("%s: asked of %+v", name, reach.keptAsked)
+		}
+		if reach.keptErr = errors.New("away"); c.left == 1 {
+			if _, err := f.builder.reach(c.run, db.Agent{ID: f.agent.ID})(t.Context()); err == nil {
+				t.Errorf("%s: what is kept cannot be read, and the graph is searched", name)
+			}
 		}
 	}
 }

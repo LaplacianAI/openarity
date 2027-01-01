@@ -11,10 +11,16 @@ import (
 	"github.com/google/uuid"
 )
 
-const clearToolUsedBy = `-- name: ClearToolUsedBy :execrows
-DELETE FROM mcp_tool_access a USING mcp_servers s
-WHERE a.mcp_server_id = s.id AND s.id = $1 AND s.team_id = $2
-  AND a.tool = $3::text
+const clearToolUsedBy = `-- name: ClearToolUsedBy :one
+WITH gone AS (
+    DELETE FROM mcp_tool_access a USING mcp_servers s
+    WHERE a.mcp_server_id = s.id AND s.id = $1::uuid AND s.team_id = $2::uuid
+      AND a.tool = $3::text
+    RETURNING 1
+)
+SELECT (EXISTS (SELECT 1 FROM gone)
+     OR EXISTS (SELECT 1 FROM mcp_tools t JOIN mcp_servers s ON s.id = t.mcp_server_id
+        WHERE s.id = $1::uuid AND s.team_id = $2::uuid AND t.name = $3::text))::bool AS known
 `
 
 type ClearToolUsedByParams struct {
@@ -23,12 +29,14 @@ type ClearToolUsedByParams struct {
 	Tool     string
 }
 
-func (q *Queries) ClearToolUsedBy(ctx context.Context, arg ClearToolUsedByParams) (int64, error) {
-	result, err := q.db.Exec(ctx, clearToolUsedBy, arg.ServerID, arg.TeamID, arg.Tool)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// Puts a tool back with its server, where it may be already. known is
+// whether the server has it, or had it set apart: a name never heard of
+// changed nothing, and is not to read as done.
+func (q *Queries) ClearToolUsedBy(ctx context.Context, arg ClearToolUsedByParams) (bool, error) {
+	row := q.db.QueryRow(ctx, clearToolUsedBy, arg.ServerID, arg.TeamID, arg.Tool)
+	var known bool
+	err := row.Scan(&known)
+	return known, err
 }
 
 const getSandboxUsedBy = `-- name: GetSandboxUsedBy :one
@@ -117,16 +125,19 @@ func (q *Queries) ListAdminsServers(ctx context.Context, teamID uuid.UUID) ([]Li
 }
 
 const listServersUsedBy = `-- name: ListServersUsedBy :many
-SELECT s.id, s.name, s.used_by,
+SELECT s.id, s.name, s.used_by, s.auth_secret_ref, s.oauth_client_secret_ref, s.env,
        (SELECT count(*) FROM mcp_tools t WHERE t.mcp_server_id = s.id)::int AS tools
 FROM mcp_servers s WHERE s.team_id = $1 ORDER BY s.name
 `
 
 type ListServersUsedByRow struct {
-	ID     uuid.UUID
-	Name   string
-	UsedBy string
-	Tools  int32
+	ID                   uuid.UUID
+	Name                 string
+	UsedBy               string
+	AuthSecretRef        *string
+	OauthClientSecretRef *string
+	Env                  []byte
+	Tools                int32
 }
 
 func (q *Queries) ListServersUsedBy(ctx context.Context, teamID uuid.UUID) ([]ListServersUsedByRow, error) {
@@ -142,11 +153,49 @@ func (q *Queries) ListServersUsedBy(ctx context.Context, teamID uuid.UUID) ([]Li
 			&i.ID,
 			&i.Name,
 			&i.UsedBy,
+			&i.AuthSecretRef,
+			&i.OauthClientSecretRef,
+			&i.Env,
 			&i.Tools,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listToolsKeptFrom = `-- name: ListToolsKeptFrom :many
+SELECT t.id FROM mcp_tools t
+JOIN mcp_servers s ON s.id = t.mcp_server_id
+LEFT JOIN mcp_tool_access a ON a.mcp_server_id = s.id AND a.tool = t.name
+WHERE s.team_id = $1::uuid
+  AND NOT may_use(coalesce(a.used_by, s.used_by), s.team_id, $2::uuid)
+`
+
+type ListToolsKeptFromParams struct {
+	TeamID uuid.UUID
+	Person *uuid.UUID
+}
+
+// The team's tools that someone may not use: what the graph leaves out for
+// them, as their agents are not given it.
+func (q *Queries) ListToolsKeptFrom(ctx context.Context, arg ListToolsKeptFromParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listToolsKeptFrom, arg.TeamID, arg.Person)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -231,6 +280,29 @@ type MayUseServerToolParams struct {
 // is a server gone.
 func (q *Queries) MayUseServerTool(ctx context.Context, arg MayUseServerToolParams) (bool, error) {
 	row := q.db.QueryRow(ctx, mayUseServerTool, arg.Person, arg.Tool, arg.ServerID)
+	var may bool
+	err := row.Scan(&may)
+	return may, err
+}
+
+const mayUseWholeServer = `-- name: MayUseWholeServer :one
+SELECT (may_use(s.used_by, s.team_id, $1::uuid)
+    AND NOT EXISTS (SELECT 1 FROM mcp_tool_access a
+        WHERE a.mcp_server_id = s.id AND NOT may_use(a.used_by, s.team_id, $1::uuid)))::bool AS may
+FROM mcp_servers s
+WHERE s.id = $2::uuid
+`
+
+type MayUseWholeServerParams struct {
+	Person   *uuid.UUID
+	ServerID uuid.UUID
+}
+
+// Whether someone may use the whole of a server: it, and every tool set
+// apart from it, one the server has dropped included. A command server's
+// room, and the files in it, are for whoever may. No row is a server gone.
+func (q *Queries) MayUseWholeServer(ctx context.Context, arg MayUseWholeServerParams) (bool, error) {
+	row := q.db.QueryRow(ctx, mayUseWholeServer, arg.Person, arg.ServerID)
 	var may bool
 	err := row.Scan(&may)
 	return may, err

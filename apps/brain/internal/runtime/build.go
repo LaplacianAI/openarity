@@ -623,7 +623,6 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	if ok {
-		keep = b.stillKeeps(run, keep, held.commands)
 		built.answerable[keep.Name] = keep
 		class := approval.ClassFor(approval.Room, actor)
 		if len(held.commands) > 0 && (b.replay || len(b.serverRooms(held.commands)) > 0) {
@@ -860,8 +859,14 @@ func (b *Builder) tools(ctx context.Context, run db.Run, agentID uuid.UUID, may 
 			out.groups = append(out.groups, group)
 			// Its room's files are the whole server's: not for someone with
 			// only some of its tools.
-			if s.Url == nil && may.May(access.Level(s.UsedBy)) {
-				out.commands[s.Name] = s
+			if s.Url == nil {
+				whole, err := b.mayUseWhole(ctx, run, s.ID)
+				if err != nil {
+					return catalogue{}, fmt.Errorf("reading whether the run's person may use all of %s: %w", s.Name, err)
+				}
+				if whole {
+					out.commands[s.Name] = s
+				}
 			}
 		}
 	}

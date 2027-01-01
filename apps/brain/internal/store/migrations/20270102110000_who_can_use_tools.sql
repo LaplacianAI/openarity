@@ -34,8 +34,10 @@ CREATE TABLE mcp_tool_access (
 
 -- Whether someone may have agents use what a level names, in a team. The one
 -- place it is decided. Levels are permissions, so a team's own roles have
--- them too. Nobody, or someone not in the team, may use what everyone may; a
--- super admin may use everything, as they may do everything else.
+-- them too, and team:settings holds the members' level as well: whoever may
+-- use the more may use the less. Nobody, or someone not in the team, may use
+-- what everyone may; a super admin may use everything, as they may do
+-- everything else.
 -- +goose StatementBegin
 CREATE FUNCTION may_use(level text, team uuid, person uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$
@@ -45,7 +47,7 @@ LANGUAGE sql STABLE AS $$
             SELECT 1 FROM team_members tm
             JOIN role_permissions rp ON rp.role = tm.role
             WHERE tm.team_id = team AND tm.user_id = person
-              AND rp.action = CASE level WHEN 'members' THEN 'tool:use' ELSE 'team:settings' END)
+              AND (rp.action = 'team:settings' OR (level = 'members' AND rp.action = 'tool:use')))
 $$;
 -- +goose StatementEnd
 

@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -121,7 +122,7 @@ func (w *world) room(t *testing.T, who *uuid.UUID) bool {
 func (w *world) call(t *testing.T, role, method, path, body string) (*httptest.ResponseRecorder, view) {
 	t.Helper()
 	rs := authz.NewRoutes()
-	settings := string(Settings)
+	settings := string(access.Settings)
 	for p, perm := range map[string]*string{
 		"GET /teams/{id}/access": nil, "PUT /teams/{id}/access/sandbox": &settings,
 		"PUT /teams/{id}/access/servers/{serverID}": &settings, "PUT /teams/{id}/access/servers/{serverID}/tools/{tool}": &settings,
@@ -242,21 +243,28 @@ func TestWhatIsRefused(t *testing.T) {
 	var elsewhere uuid.UUID
 	w.scan(t, &elsewhere, `WITH t AS (INSERT INTO teams (name) VALUES ('other') RETURNING id)
 		INSERT INTO mcp_servers (team_id, name, url) SELECT id, 'theirs', 'https://x.example/mcp' FROM t RETURNING id`)
+	w.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) SELECT id, team_id, 'read' FROM mcp_servers WHERE id = $1`, elsewhere)
 	mail := "/servers/" + w.mail.String()
 	for name, c := range map[string]struct {
 		role, path, body string
 		want             int
 	}{
-		"by an approver":        {"approver", "/sandbox", `{"used_by":"everyone"}`, http.StatusForbidden},
-		"by a member":           {"member", mail, `{"used_by":"everyone"}`, http.StatusForbidden},
-		"a tool, by a member":   {"member", mail + "/tools/read", `{"used_by":"everyone"}`, http.StatusForbidden},
-		"a level unknown":       {"admin", mail, `{"used_by":"owners"}`, http.StatusBadRequest},
-		"no level":              {"admin", "/sandbox", `{}`, http.StatusBadRequest},
-		"a server set to none":  {"admin", mail, `{"used_by":null}`, http.StatusBadRequest},
-		"another team's server": {"admin", "/servers/" + elsewhere.String(), `{"used_by":"everyone"}`, http.StatusNotFound},
-		"its tool":              {"admin", "/servers/" + elsewhere.String() + "/tools/read", `{"used_by":"everyone"}`, http.StatusNotFound},
-		"a tool never heard of": {"admin", mail + "/tools/raed", `{"used_by":"everyone"}`, http.StatusNotFound},
-		"no server's id":        {"admin", "/servers/mail", `{"used_by":"everyone"}`, http.StatusBadRequest},
+		"by an approver":                     {"approver", "/sandbox", `{"used_by":"everyone"}`, http.StatusForbidden},
+		"by a member":                        {"member", mail, `{"used_by":"everyone"}`, http.StatusForbidden},
+		"a tool, by a member":                {"member", mail + "/tools/read", `{"used_by":"everyone"}`, http.StatusForbidden},
+		"a level unknown":                    {"admin", mail, `{"used_by":"owners"}`, http.StatusBadRequest},
+		"no level":                           {"admin", "/sandbox", `{}`, http.StatusBadRequest},
+		"a server set to none":               {"admin", mail, `{"used_by":null}`, http.StatusBadRequest},
+		"another team's server":              {"admin", "/servers/" + elsewhere.String(), `{"used_by":"everyone"}`, http.StatusNotFound},
+		"its tool":                           {"admin", "/servers/" + elsewhere.String() + "/tools/read", `{"used_by":"everyone"}`, http.StatusNotFound},
+		"a tool never heard of":              {"admin", mail + "/tools/raed", `{"used_by":"everyone"}`, http.StatusNotFound},
+		"a tool given nothing":               {"admin", mail + "/tools/read", `{}`, http.StatusBadRequest},
+		"a misspelt field":                   {"admin", mail + "/tools/read", `{"usedby":"admins"}`, http.StatusBadRequest},
+		"a level not a word":                 {"admin", mail + "/tools/read", `{"used_by":3}`, http.StatusBadRequest},
+		"putting back a tool never heard of": {"admin", mail + "/tools/raed", `{"used_by":null}`, http.StatusNotFound},
+		"putting back another team's":        {"admin", "/servers/" + elsewhere.String() + "/tools/read", `{"used_by":null}`, http.StatusNotFound},
+		"putting back a server's gone":       {"admin", "/servers/" + uuid.NewString() + "/tools/read", `{"used_by":null}`, http.StatusNotFound},
+		"no server's id":                     {"admin", "/servers/mail", `{"used_by":"everyone"}`, http.StatusBadRequest},
 	} {
 		if rec, _ := w.call(t, c.role, http.MethodPut, c.path, c.body); rec.Code != c.want {
 			t.Errorf("%s: %d %s, want %d", name, rec.Code, rec.Body, c.want)
@@ -307,6 +315,141 @@ func TestWhatSomeoneMayUse(t *testing.T) {
 	}
 }
 
+// Nobody is asked about who is not in the team, a super admin least of all:
+// the answer would say that they are one. They may ask about themselves.
+func TestOnlyTheTeamsOwnAreAskedAbout(t *testing.T) {
+	w := newWorld(t)
+	var super uuid.UUID
+	w.scan(t, &super, `INSERT INTO users (issuer, subject, is_super_admin) VALUES ('dev', 'root', true) RETURNING id`)
+	for _, who := range []uuid.UUID{super, uuid.New()} {
+		if rec, _ := w.call(t, "member", http.MethodGet, "?user_id="+who.String(), ""); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "may") {
+			t.Errorf("one not in the team: %d %s", rec.Code, rec.Body)
+		}
+	}
+	w.people["admin"] = super
+	if rec, v := w.call(t, "admin", http.MethodGet, "?user_id="+super.String(), ""); rec.Code != http.StatusOK || len(v.May) != 3 {
+		t.Errorf("a super admin about themselves: %d %+v", rec.Code, v.May)
+	}
+}
+
+// All of a server is someone's when it is and so is every tool set apart
+// from it, one it dropped included, whose files may still be there.
+func TestWhoMayUseAllOfAServer(t *testing.T) {
+	w := newWorld(t)
+	for name, c := range map[string]struct {
+		server, tool, apart access.Level
+		who                 []string
+	}{
+		"nothing set apart":       {access.Members, "", "", []string{"admin", "member"}},
+		"a tool for admins":       {access.Members, "delete", access.Admins, []string{"admin"}},
+		"one dropped, for admins": {access.Members, "gone", access.Admins, []string{"admin"}},
+		"a tool for more people":  {access.Members, "read", access.Everyone, []string{"admin", "member"}},
+		"an open one's for some":  {access.Everyone, "delete", access.Members, []string{"admin", "member"}},
+		"opened of an admins'":    {access.Admins, "read", access.Everyone, []string{"admin"}},
+		"everyone's":              {access.Everyone, "", "", []string{"admin", "member", "guest", "nobody"}},
+	} {
+		w.exec(t, `DELETE FROM mcp_tool_access`)
+		w.exec(t, `UPDATE mcp_servers SET used_by = $1 WHERE id = $2`, c.server, w.mail)
+		if c.tool != "" {
+			w.exec(t, `INSERT INTO mcp_tool_access VALUES ($1, $2, $3)`, w.mail, c.tool, c.apart)
+		}
+		for _, who := range []string{"admin", "member", "guest", "nobody"} {
+			var person *uuid.UUID
+			if id, ok := w.people[who]; ok {
+				person = &id
+			}
+			got, err := w.store.MayUseWholeServer(t.Context(), db.MayUseWholeServerParams{Person: person, ServerID: w.mail})
+			if err != nil || got != slices.Contains(c.who, who) {
+				t.Errorf("%s: %s may use all of it %t, %v", name, who, got, err)
+			}
+		}
+	}
+	if _, err := w.store.MayUseWholeServer(t.Context(), db.MayUseWholeServerParams{ServerID: uuid.New()}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a server gone: %v", err)
+	}
+}
+
+// What the graph leaves out for someone is what they may not use, in their
+// team alone.
+func TestTheToolsKeptFromSomeone(t *testing.T) {
+	w := newWorld(t)
+	w.exec(t, `INSERT INTO mcp_tool_access VALUES ($1, 'read', 'everyone'), ($1, 'delete', 'admins')`, w.mail)
+	w.exec(t, `WITH t AS (INSERT INTO teams (name) VALUES ('other') RETURNING id),
+		s AS (INSERT INTO mcp_servers (team_id, name, url) SELECT id, 'theirs', 'https://x.example/mcp' FROM t RETURNING id, team_id)
+		INSERT INTO mcp_tools (mcp_server_id, team_id, name) SELECT id, team_id, 'theirs' FROM s`)
+	for role, want := range map[string][]string{"admin": {}, "member": {"delete"}, "guest": {"delete", "list"}, "nobody": {"delete", "list"}} {
+		var person *uuid.UUID
+		if id, ok := w.people[role]; ok {
+			person = &id
+		}
+		ids, err := w.store.ListToolsKeptFrom(t.Context(), db.ListToolsKeptFromParams{TeamID: w.team, Person: person})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		w.scan(t, &names, `SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM mcp_tools WHERE id = ANY ($1)`, ids)
+		if !slices.Equal(names, want) {
+			t.Errorf("kept from %s: %v, want %v", role, names, want)
+		}
+	}
+}
+
+// A role of the team's own that holds team:settings alone may use what
+// members may as well: a level holds those after it, whatever asks.
+func TestWhoeverMayUseTheMoreMayUseTheLess(t *testing.T) {
+	w := newWorld(t)
+	w.exec(t, `INSERT INTO roles (name) VALUES ('keeper'), ('helper')`)
+	w.exec(t, `INSERT INTO role_permissions (role, action) VALUES ('keeper', 'team:settings'), ('helper', 'tool:use')`)
+	for role, want := range map[string][]access.Level{"keeper": access.Levels, "helper": {access.Everyone, access.Members}} {
+		who := w.person(t, role)
+		held, err := access.Of(t.Context(), w.store, w.team, &who)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range access.Levels {
+			w.exec(t, `UPDATE mcp_servers SET used_by = $1 WHERE id = $2`, l, w.mail)
+			if should := slices.Contains(want, l); w.may(t, &who, w.mail, "read") != should || held.May(l) != should {
+				t.Errorf("a %s at %s: may not match %t", role, l, should)
+			}
+		}
+	}
+}
+
+// A server that holds another's secret and is for more people is named
+// beside it: an agent reaches the same account through it.
+func TestASecretHeldByAWiderServerIsSaid(t *testing.T) {
+	w := newWorld(t)
+	notes, third := w.server(t, "notes"), w.server(t, "third")
+	w.exec(t, `UPDATE mcp_servers SET auth_secret_ref = 'acct#a' WHERE id = ANY ($1)`, []uuid.UUID{w.mail, third})
+	w.exec(t, `UPDATE mcp_servers SET env = '{"T":"acct#b","U":"acct#a"}', url = NULL, command = '{x}' WHERE id = $1`, notes)
+	said := func() map[string]string {
+		_, v := w.call(t, "admin", http.MethodGet, "", "")
+		out := map[string]string{}
+		for _, s := range v.Servers {
+			if s.SecretAlsoOn == nil {
+				t.Errorf("%s: no list, want an empty one", s.Name)
+			}
+			if len(s.SecretAlsoOn) > 0 {
+				out[s.Name] = strings.Join(s.SecretAlsoOn, " ")
+			}
+		}
+		return out
+	}
+	if got := said(); len(got) != 0 {
+		t.Errorf("all at one level: %v", got)
+	}
+	w.exec(t, `UPDATE mcp_servers SET used_by = 'admins' WHERE id = $1`, w.mail)
+	if got := said(); len(got) != 1 || got["mail"] != "notes third" {
+		t.Errorf("one kept to admins: %v", got)
+	}
+	w.exec(t, `UPDATE mcp_servers SET used_by = 'admins' WHERE id = $1`, third)
+	w.exec(t, `UPDATE mcp_servers SET used_by = 'members' WHERE id = $1`, w.mail)
+	w.exec(t, `INSERT INTO mcp_tool_access VALUES ($1, 'delete', 'admins')`, w.mail)
+	if got := said(); len(got) != 2 || got["mail"] != "notes" || got["third"] != "mail notes" {
+		t.Errorf("one with a tool kept: %v", got)
+	}
+}
+
 // The servers kept to admins are those at that level, or with one tool at
 // it, each with every secret that reaches it.
 func TestTheServersKeptToAdmins(t *testing.T) {
@@ -316,7 +459,7 @@ func TestTheServersKeptToAdmins(t *testing.T) {
 	w.exec(t, `UPDATE mcp_servers SET env = '{"T":"calendar#b"}', url = NULL, command = '{x}' WHERE id = $1`, w.calendar)
 	open := w.server(t, "notes")
 	w.exec(t, `UPDATE mcp_servers SET auth_secret_ref = 'notes#c' WHERE id = $1`, open)
-	k, err := KeptOf(t.Context(), w.store, w.team)
+	k, err := access.KeptOf(t.Context(), w.store, w.team)
 	if err != nil {
 		t.Fatal(err)
 	}

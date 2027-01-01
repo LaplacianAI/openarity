@@ -20,10 +20,14 @@ A member has one role in a team. Each role can do what the one before it can:
 
 Letting senders in is its own permission, apart from connecting channels, so an
 approver can let people in without being able to rewire a channel or reach its
-signing secret. What agents may use for each role is set server by server: see
-[Who can use it](mcp-servers.md#who-can-use-it). An approver cannot bind a sender to an admin. See
-[Channels](channels.md). Pass the role when adding someone, and see it in the
-top bar and on the **Teams** page of the dashboard:
+signing secret. An approver cannot bind a sender to an admin. See
+[Channels](channels.md).
+
+What agents may use for each role is set server by server: see
+[Who can use it](mcp-servers.md#who-can-use-it).
+
+Pass the role when adding someone, and see it in the top bar and on the
+**Teams** page of the dashboard:
 
 ```sh
 oa teams members add platform erik --role approver

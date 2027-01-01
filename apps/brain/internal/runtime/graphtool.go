@@ -92,6 +92,7 @@ type ReachStore interface {
 	ListGrantedToolIDs(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListAgentSkills(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListTeamReach(ctx context.Context, arg db.ListTeamReachParams) (db.ListTeamReachRow, error)
+	ListToolsKeptFrom(ctx context.Context, arg db.ListToolsKeptFromParams) ([]uuid.UUID, error)
 }
 
 type GraphDeps struct {
@@ -492,6 +493,23 @@ func hubReach(s ReachStore, team uuid.UUID, hub *uuid.UUID) ReachSource {
 			return graph.Reach{}, fmt.Errorf("reading the skills the hub holds: %w", err)
 		}
 		return reach, nil
+	}
+}
+
+// theirReach is reach without the tools the run's person may not use: an
+// agent shown one would look for a way to it, and there is none.
+func theirReach(s ReachStore, team uuid.UUID, person *uuid.UUID, reach ReachSource) ReachSource {
+	return func(ctx context.Context) (graph.Reach, error) {
+		r, err := reach(ctx)
+		if err != nil || len(r.Tools) == 0 {
+			return r, err
+		}
+		kept, err := s.ListToolsKeptFrom(ctx, db.ListToolsKeptFromParams{TeamID: team, Person: person})
+		if err != nil {
+			return graph.Reach{}, fmt.Errorf("reading the tools the run's person may not use: %w", err)
+		}
+		r.Tools = slices.DeleteFunc(slices.Clone(r.Tools), func(id uuid.UUID) bool { return slices.Contains(kept, id) })
+		return r, nil
 	}
 }
 

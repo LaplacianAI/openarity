@@ -2122,11 +2122,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - **A tool's level is kept by its name,** apart from `mcp_tools`, whose rows go
     when a discovery does not find the tool: it would come back as open as its
     server.
-  - **A command server's files are for who may use the whole server.** `keep_file`
-    reads any file in its room, whichever tool wrote it.
+  - **A command server's files are for who may use the whole server,** with every
+    tool set apart from it: `keep_file` reads any file in its room, whichever tool
+    wrote it. It asks at each call, of the room it is about to read.
+  - **A level holds those after it, in SQL as well:** `team:settings` is enough for
+    the members' level, so a role of a team's own cannot have the more and not the
+    less.
+  - **The graph leaves out a tool that is not theirs,** or the agent would look for a
+    way to it. The builder's does not, as it designs the team and calls none of it.
   - **A server for admins is theirs to change too,** by every route: an edit, a
     blueprint, a sign-in, and a secret that reaches it, named or written. Someone
     with `tool:write` could otherwise point it, or its key, at a place of their own.
+    A sign-in asks again as it ends, of whoever began it. Another server that already
+    holds the key is said (`secret_also_on`) and not refused: two servers may share
+    an account on purpose.
+  - **A blueprint carries no levels yet.** A server it creates is its team's members',
+    which the docs say; carrying them would take `team:settings` to apply.
   - **The agent is told with the message,** not in the system prompt, which
     everyone's runs share the cache of.
   - **Not covered yet:** a message, or work handed on, that joins a run at work for

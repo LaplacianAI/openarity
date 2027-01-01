@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
@@ -31,6 +32,7 @@ const (
 type Store interface {
 	Reads
 	Proposals
+	access.Store
 	harness.Reserver
 	InTx(ctx context.Context, fn func(Queries) error) error
 }

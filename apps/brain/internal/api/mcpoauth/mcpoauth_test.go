@@ -17,8 +17,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
+	apiaccess "github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
@@ -39,6 +40,16 @@ type fakeStore struct {
 	insertErr error
 	clients   map[uuid.UUID]db.McpOauthClient
 	forgotten []string
+	// admins is who holds team:settings, as the callback asks of whoever
+	// began the sign-in.
+	admins    map[uuid.UUID]bool
+	accessErr error
+}
+
+func (s *fakeStore) GetToolAccess(_ context.Context, arg db.GetToolAccessParams) (db.GetToolAccessRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return db.GetToolAccessRow{Members: true, Admins: arg.Person != nil && s.admins[*arg.Person]}, s.accessErr
 }
 
 // ListAdminsServers is the servers whose level is admins.
@@ -285,7 +296,7 @@ func (w *world) mux(t *testing.T) *http.ServeMux {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewJSONHandler(&w.logged, nil))
-	start, callback := New(logger, w.store, w.disc, w.secrets, w.refresher, w.publicURL, access.NewGuard(logger, w.store, w.may()))
+	start, callback := New(logger, w.store, w.disc, w.secrets, w.refresher, w.publicURL, apiaccess.NewGuard(logger, w.store, w.may()))
 	mux := http.NewServeMux()
 	g := api.NewGuard(rs, w.may(), liveTeams{}, logger)
 	start.Register(mux, g)
@@ -609,6 +620,34 @@ func TestSigningInAnAdminsServerIsAnAdmins(t *testing.T) {
 		}
 		if member && len(w.store.pending)+len(w.store.forgotten) != 0 {
 			t.Error("a refused change was made")
+		}
+	}
+}
+
+// A server kept to admins after a member began to sign it in is not signed
+// in with the member's account: no code is exchanged and nothing is kept. An
+// admin who began it ends it.
+func TestASignInEndsOnlyForWhoMayStillMakeIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		admin bool
+		err   error
+		want  string
+	}{
+		"a member": {false, nil, outcomeRefused}, "an admin": {true, nil, outcomeConnected}, "not known": {true, errors.New("away"), outcomeFailed},
+	} {
+		w := newWorld(t)
+		state := w.begun(t)
+		w.edit(func(s *db.McpServer) { s.UsedBy = "admins" })
+		w.store.accessErr, w.store.admins = c.err, map[uuid.UUID]bool{}
+		for _, p := range w.store.pending {
+			w.store.admins[p.StartedBy] = c.admin
+		}
+		got, _ := w.callback(t, signedIn(state))
+		if got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+		if made := len(w.disc.exchanged) + len(w.store.connected); (made > 0) != (c.want == outcomeConnected) {
+			t.Errorf("%s: %d exchanges and connections were made", name, made)
 		}
 	}
 }

@@ -139,6 +139,10 @@ func (w *world) ListAdminsServers(ctx context.Context, id uuid.UUID) ([]db.ListA
 	return w.store.ListAdminsServers(ctx, id)
 }
 
+func (w *world) GetToolAccess(ctx context.Context, arg db.GetToolAccessParams) (db.GetToolAccessRow, error) {
+	return w.store.GetToolAccess(ctx, arg)
+}
+
 func (w *world) ListApprovalRules(ctx context.Context, id uuid.UUID) ([]db.ApprovalRule, error) {
 	return w.store.ListApprovalRules(ctx, id)
 }

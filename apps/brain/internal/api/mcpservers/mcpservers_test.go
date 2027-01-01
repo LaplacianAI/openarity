@@ -19,8 +19,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
+	apiaccess "github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
@@ -428,7 +429,7 @@ func callWith(t *testing.T, s *fakeStore, d *fakeDiscoverer, logger *slog.Logger
 	t.Helper()
 
 	mux := http.NewServeMux()
-	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}, access.NewGuard(logger, s, a)).Register(mux, api.NewGuard(serverRoutes(t), a, liveTeams{}, discardLogger()))
+	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}, apiaccess.NewGuard(logger, s, a)).Register(mux, api.NewGuard(serverRoutes(t), a, liveTeams{}, discardLogger()))
 
 	var in io.Reader = http.NoBody
 	switch b := body.(type) {

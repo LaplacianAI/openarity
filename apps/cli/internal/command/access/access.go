@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -21,7 +20,7 @@ import (
 const (
 	settingsPermission = "team:settings"
 	// sandboxName is what the sandbox is called beside the servers. A server
-	// of that name is set by its id.
+	// of that name is set by its id, which the help says.
 	sandboxName = "sandbox"
 	// asServer puts a tool back with its server.
 	asServer = "server"
@@ -71,7 +70,11 @@ func New(opts *cli.Options) *cobra.Command {
 			if person != "" {
 				return printPerson(opts, person, a)
 			}
-			return printTeam(opts, a)
+			if err := printTeam(opts, a); err != nil {
+				return err
+			}
+			sayShared(opts, a, nil)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&person, "person", "", "what agents may use for one person, by subject or id")
@@ -83,22 +86,58 @@ func New(opts *cli.Options) *cobra.Command {
 func printTeam(opts *cli.Options, a *client.ToolAccess) error {
 	return opts.Out.Print(a, printer.Options{Table: func(t *printer.Table) {
 		head(opts, t, "WHAT", "EVERYONE", "MEMBERS", "ADMINS", "EXCEPTIONS")
-		row := func(what string, by client.AccessLevel, apart int) {
+		row := func(what string, by client.AccessLevel, apart []client.ToolException) {
 			cells := []string{cli.Line(what)}
 			for _, l := range levels {
 				cells = append(cells, yes(opts, holds(l, by)))
 			}
-			note := opts.Styles.Muted.Render("-")
-			if apart > 0 {
-				note = counted(apart, "tool")
-			}
-			t.Row(append(cells, note)...)
+			t.Row(append(cells, setApart(opts, apart))...)
 		}
-		row(sandboxName, a.Sandbox, 0)
+		row(sandboxName, a.Sandbox, nil)
 		for _, s := range a.Servers {
-			row(s.Name, s.UsedBy, len(s.Exceptions))
+			row(s.Name, s.UsedBy, s.Exceptions)
 		}
 	}})
+}
+
+// mostApart is how many tools of one server are named in the table.
+const mostApart = 3
+
+// setApart is a server's tools with a level of their own, each with it. One
+// the server dropped keeps its level, and says so.
+func setApart(opts *cli.Options, apart []client.ToolException) string {
+	if len(apart) == 0 {
+		return opts.Styles.Muted.Render("-")
+	}
+	var out []string
+	for i, e := range apart {
+		if i == mostApart {
+			out = append(out, fmt.Sprintf("and %d more", len(apart)-i))
+			break
+		}
+		what := cli.Line(e.Tool) + ": " + string(e.UsedBy)
+		if !e.Found {
+			what += " (not there now)"
+		}
+		out = append(out, what)
+	}
+	return strings.Join(out, ", ")
+}
+
+// sayShared is a note for each server whose account more people reach through
+// another, as it holds the same secret. Of one server, or of all for nil.
+func sayShared(opts *cli.Options, a *client.ToolAccess, of *uuid.UUID) {
+	for _, s := range a.Servers {
+		if len(s.SecretAlsoOn) == 0 || of != nil && s.ID != *of {
+			continue
+		}
+		others := make([]string, len(s.SecretAlsoOn))
+		for i, name := range s.SecretAlsoOn {
+			others[i] = cli.Line(name)
+		}
+		opts.Out.Note("More people reach " + cli.Line(s.Name) + "'s account through " + strings.Join(others, ", ") +
+			", with the same secret. Set that too, if they should not.")
+	}
 }
 
 func head(opts *cli.Options, t *printer.Table, cells ...string) {
@@ -118,13 +157,6 @@ func yes(opts *cli.Options, is bool) string {
 		return "yes"
 	}
 	return opts.Styles.Muted.Render("no")
-}
-
-func counted(n int, what string) string {
-	if n != 1 {
-		what += "s"
-	}
-	return strconv.Itoa(n) + " " + what
 }
 
 // printPerson is what agents working for someone may use.
@@ -171,7 +203,8 @@ func newSetCmd(opts *cli.Options) *cobra.Command {
 		Long: "It holds from the next call an agent makes. With --tool, one tool is set\n" +
 			"apart from its server, and --to server puts it back. A server kept to\n" +
 			"admins, or with a tool that is, is theirs to change too, with the\n" +
-			"secrets that reach it. Needs team:settings.\n\n" +
+			"secrets that reach it. An MCP server named sandbox is set by its id.\n" +
+			"Needs team:settings.\n\n" +
 			"    oa access set platform mail --to admins\n" +
 			"    oa access set platform github --tool merge_pull_request --to admins\n" +
 			"    oa access set platform github --tool merge_pull_request --to server\n" +
@@ -214,7 +247,11 @@ func newSetCmd(opts *cli.Options) *cobra.Command {
 					return err
 				}
 				a, err := cli.Result(api.SetServerAccessWithResponse(cmd.Context(), team, server, client.SetServerAccessJSONRequestBody{UsedBy: client.AccessLevel(to)}))
-				return done(opts, a, err, to, args[1])
+				if err := done(opts, a, err, to, args[1]); err != nil {
+					return err
+				}
+				sayShared(opts, a, &server)
+				return nil
 			}
 			return setTool(cmd, opts, api, team, server, args[1], tool, to, back, sure)
 		},
@@ -242,7 +279,11 @@ func setTool(
 	}
 	a, err := cli.Result(api.SetServerToolAccessWithResponse(cmd.Context(), team, server, tool, client.SetServerToolAccessJSONRequestBody{UsedBy: by}))
 	if err != nil || !back {
-		return done(opts, a, err, to, what)
+		if err := done(opts, a, err, to, what); err != nil {
+			return err
+		}
+		sayShared(opts, a, &server)
+		return nil
 	}
 	if err := opts.Out.Print(a, printer.Options{}); err != nil {
 		return err
@@ -256,6 +297,9 @@ func setTool(
 func askFirst(cmd *cobra.Command, opts *cli.Options, sure bool, to, what, risk string) error {
 	if to != string(everyone) || sure {
 		return nil
+	}
+	if opts.NonInteractive {
+		return fmt.Errorf("letting everyone use %s asks first — pass --yes to skip that", cli.Line(what))
 	}
 	fmt.Fprintf(opts.Stderr, "%s %s\nLet everyone use %s? [y/N] ", opts.Styles.Warn.Render("Guests included."), risk, cli.Line(what))
 	line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')

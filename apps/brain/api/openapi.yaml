@@ -7276,7 +7276,9 @@ paths:
       parameters:
         - name: user_id
           in: query
-          description: Whose `may` to answer with, the caller's when left out.
+          description: |
+            Whose `may` to answer with, the caller's when left out. Someone
+            else has to be in the team, or it is a 404.
           schema:
             type: string
             format: uuid
@@ -7389,7 +7391,10 @@ paths:
       description: |
         Requires `team:settings` in this team. The level is kept by the
         tool's name: a tool its server drops, and has again later, comes back
-        with it. `used_by` null puts the tool back with its server.
+        with it, and one its server renames is another tool, as its server
+        is. `used_by` null puts the tool back with its server; left out, it
+        is a 400. A tool the server does not have, and never had set apart,
+        is a 404 either way.
       requestBody:
         required: true
         content:
@@ -10737,8 +10742,8 @@ components:
       enum: [everyone, members, admins]
       description: |
         Who can have agents use something, each level holding those after it:
-        `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-        whoever holds `team:settings`.
+        `everyone`, guests too; `members`, whoever holds `tool:use` or
+        `team:settings`; `admins`, whoever holds `team:settings`.
     ToolAccess:
       type: object
       required: [sandbox, servers, may]
@@ -10756,7 +10761,7 @@ components:
             $ref: "#/components/schemas/AccessLevel"
     ServerAccess:
       type: object
-      required: [id, name, used_by, tools, exceptions]
+      required: [id, name, used_by, tools, exceptions, secret_also_on]
       properties:
         id:
           type: string
@@ -10774,6 +10779,14 @@ components:
           description: The tools with a level of their own.
           items:
             $ref: "#/components/schemas/ToolException"
+        secret_also_on:
+          type: array
+          description: |
+            The team's other servers that hold a secret of this one's and are
+            for more people than it, or one of its tools, is. An agent
+            reaches the same account through them, so set those too.
+          items:
+            type: string
     ToolException:
       type: object
       required: [tool, used_by, found]

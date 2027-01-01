@@ -2395,8 +2395,8 @@ func (e ListWatchersParamsStatus) Valid() bool {
 }
 
 // AccessLevel Who can have agents use something, each level holding those after it:
-// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-// whoever holds `team:settings`.
+// `everyone`, guests too; `members`, whoever holds `tool:use` or
+// `team:settings`; `admins`, whoever holds `team:settings`.
 type AccessLevel string
 
 // AddBotRequest defines model for AddBotRequest.
@@ -5115,8 +5115,8 @@ type MCPServer struct {
 	URL *string `json:"url,omitempty" yaml:"url,omitempty"`
 
 	// UsedBy Who can have agents use something, each level holding those after it:
-	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-	// whoever holds `team:settings`.
+	// `everyone`, guests too; `members`, whoever holds `tool:use` or
+	// `team:settings`; `admins`, whoever holds `team:settings`.
 	UsedBy *AccessLevel `json:"used_by,omitempty" yaml:"used_by,omitempty"`
 
 	// Vars A command server's plain settings, set as they are in its room. Absent when there are none.
@@ -6592,12 +6592,17 @@ type ServerAccess struct {
 	ID         openapi_types.UUID `json:"id" yaml:"id"`
 	Name       string             `json:"name" yaml:"name"`
 
+	// SecretAlsoOn The team's other servers that hold a secret of this one's and are
+	// for more people than it, or one of its tools, is. An agent
+	// reaches the same account through them, so set those too.
+	SecretAlsoOn []string `json:"secret_also_on" yaml:"secret_also_on"`
+
 	// Tools How many tools it has.
 	Tools int32 `json:"tools" yaml:"tools"`
 
 	// UsedBy Who can have agents use something, each level holding those after it:
-	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-	// whoever holds `team:settings`.
+	// `everyone`, guests too; `members`, whoever holds `tool:use` or
+	// `team:settings`; `admins`, whoever holds `team:settings`.
 	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
 }
 
@@ -7256,8 +7261,8 @@ type ToolAccess struct {
 	May []AccessLevel `json:"may" yaml:"may"`
 
 	// Sandbox Who can have agents use something, each level holding those after it:
-	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-	// whoever holds `team:settings`.
+	// `everyone`, guests too; `members`, whoever holds `tool:use` or
+	// `team:settings`; `admins`, whoever holds `team:settings`.
 	Sandbox AccessLevel    `json:"sandbox" yaml:"sandbox"`
 	Servers []ServerAccess `json:"servers" yaml:"servers"`
 }
@@ -7269,8 +7274,8 @@ type ToolException struct {
 	Tool  string `json:"tool" yaml:"tool"`
 
 	// UsedBy Who can have agents use something, each level holding those after it:
-	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-	// whoever holds `team:settings`.
+	// `everyone`, guests too; `members`, whoever holds `tool:use` or
+	// `team:settings`; `admins`, whoever holds `team:settings`.
 	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
 }
 
@@ -7785,23 +7790,24 @@ type ListTeamsParams struct {
 
 // GetToolAccessParams defines parameters for GetToolAccess.
 type GetToolAccessParams struct {
-	// UserID Whose `may` to answer with, the caller's when left out.
+	// UserID Whose `may` to answer with, the caller's when left out. Someone
+	// else has to be in the team, or it is a 404.
 	UserID *openapi_types.UUID `form:"user_id,omitempty" json:"user_id,omitempty" yaml:"user_id,omitempty"`
 }
 
 // SetSandboxAccessJSONBody defines parameters for SetSandboxAccess.
 type SetSandboxAccessJSONBody struct {
 	// UsedBy Who can have agents use something, each level holding those after it:
-	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-	// whoever holds `team:settings`.
+	// `everyone`, guests too; `members`, whoever holds `tool:use` or
+	// `team:settings`; `admins`, whoever holds `team:settings`.
 	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
 }
 
 // SetServerAccessJSONBody defines parameters for SetServerAccess.
 type SetServerAccessJSONBody struct {
 	// UsedBy Who can have agents use something, each level holding those after it:
-	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
-	// whoever holds `team:settings`.
+	// `everyone`, guests too; `members`, whoever holds `tool:use` or
+	// `team:settings`; `admins`, whoever holds `team:settings`.
 	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
 }
 
@@ -9499,7 +9505,10 @@ type ClientInterface interface {
 	//
 	// Requires `team:settings` in this team. The level is kept by the
 	// tool's name: a tool its server drops, and has again later, comes back
-	// with it. `used_by` null puts the tool back with its server.
+	// with it, and one its server renames is another tool, as its server
+	// is. `used_by` null puts the tool back with its server; left out, it
+	// is a 400. A tool the server does not have, and never had set apart,
+	// is a 404 either way.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9510,7 +9519,10 @@ type ClientInterface interface {
 	//
 	// Requires `team:settings` in this team. The level is kept by the
 	// tool's name: a tool its server drops, and has again later, comes back
-	// with it. `used_by` null puts the tool back with its server.
+	// with it, and one its server renames is another tool, as its server
+	// is. `used_by` null puts the tool back with its server; left out, it
+	// is a 400. A tool the server does not have, and never had set apart,
+	// is a 404 either way.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -13810,7 +13822,10 @@ func (c *Client) SetServerAccess(ctx context.Context, id TeamID, serverID Server
 //
 // Requires `team:settings` in this team. The level is kept by the
 // tool's name: a tool its server drops, and has again later, comes back
-// with it. `used_by` null puts the tool back with its server.
+// with it, and one its server renames is another tool, as its server
+// is. `used_by` null puts the tool back with its server; left out, it
+// is a 400. A tool the server does not have, and never had set apart,
+// is a 404 either way.
 //
 // Takes any type of body and a specified content type.
 //
@@ -13831,7 +13846,10 @@ func (c *Client) SetServerToolAccessWithBody(ctx context.Context, id TeamID, ser
 //
 // Requires `team:settings` in this team. The level is kept by the
 // tool's name: a tool its server drops, and has again later, comes back
-// with it. `used_by` null puts the tool back with its server.
+// with it, and one its server renames is another tool, as its server
+// is. `used_by` null puts the tool back with its server; left out, it
+// is a 400. A tool the server does not have, and never had set apart,
+// is a 404 either way.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -28951,7 +28969,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `team:settings` in this team. The level is kept by the
 	// tool's name: a tool its server drops, and has again later, comes back
-	// with it. `used_by` null puts the tool back with its server.
+	// with it, and one its server renames is another tool, as its server
+	// is. `used_by` null puts the tool back with its server; left out, it
+	// is a 400. A tool the server does not have, and never had set apart,
+	// is a 404 either way.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -28962,7 +28983,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `team:settings` in this team. The level is kept by the
 	// tool's name: a tool its server drops, and has again later, comes back
-	// with it. `used_by` null puts the tool back with its server.
+	// with it, and one its server renames is another tool, as its server
+	// is. `used_by` null puts the tool back with its server; left out, it
+	// is a 400. A tool the server does not have, and never had set apart,
+	// is a 404 either way.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -41498,7 +41522,10 @@ func (c *ClientWithResponses) SetServerAccessWithResponse(ctx context.Context, i
 //
 // Requires `team:settings` in this team. The level is kept by the
 // tool's name: a tool its server drops, and has again later, comes back
-// with it. `used_by` null puts the tool back with its server.
+// with it, and one its server renames is another tool, as its server
+// is. `used_by` null puts the tool back with its server; left out, it
+// is a 400. A tool the server does not have, and never had set apart,
+// is a 404 either way.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -41515,7 +41542,10 @@ func (c *ClientWithResponses) SetServerToolAccessWithBodyWithResponse(ctx contex
 //
 // Requires `team:settings` in this team. The level is kept by the
 // tool's name: a tool its server drops, and has again later, comes back
-// with it. `used_by` null puts the tool back with its server.
+// with it, and one its server renames is another tool, as its server
+// is. `used_by` null puts the tool back with its server; left out, it
+// is a 400. A tool the server does not have, and never had set apart,
+// is a 404 either way.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
