@@ -614,9 +614,15 @@ func TestANoticeOfWorkNobodyAskedForIsStoredAsThat(t *testing.T) {
 		if _, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil {
 			t.Fatal(err)
 		}
-		if got, stored := a.store.stored[a.ch.ID.String()+"/"+id]; !stored || got.Unasked != unasked {
-			t.Errorf("%s is stored as %+v, want unasked %v", id, got, unasked)
+		if got, stored := a.store.stored[a.ch.ID.String()+"/"+id]; !stored || !got.Notice || got.Unasked != unasked {
+			t.Errorf("%s is stored as %+v, want a notice, unasked %v", id, got, unasked)
 		}
+	}
+	if _, err := a.inbox.DeliverOne(t.Context(), a.ch, delivery("m-3", "I work in IST.")); err != nil {
+		t.Fatal(err)
+	}
+	if got, stored := a.store.stored[a.ch.ID.String()+"/m-3"]; !stored || got.Notice {
+		t.Errorf("what a person said is stored as %+v, want no notice", got)
 	}
 }
 

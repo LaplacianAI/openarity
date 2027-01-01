@@ -655,6 +655,7 @@ type Message struct {
 	Choice   []byte
 	DeviceID *uuid.UUID
 	Unasked  bool
+	Notice   bool
 }
 
 type MessageAsk struct {

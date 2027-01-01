@@ -190,7 +190,8 @@ oa teams settings set acme --memory-learn on
   something private yourself.
 
 Not read: chats with a schedule, a watcher or the builder, custom webhooks, private
-chats of guests, and whatever was said before this was turned on. To keep your own
+chats of guests, what an app tells an agent by itself, and whatever was said before
+this was turned on. To keep your own
 private chats out of it, whatever the team does:
 
 ```sh

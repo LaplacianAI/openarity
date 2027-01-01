@@ -142,6 +142,12 @@ func (w *world) says(t *testing.T, session uuid.UUID, ago, text string) int64 {
 	return seq
 }
 
+// tells is what their app told an agent some time ago, which nobody said.
+func (w *world) tells(t *testing.T, session uuid.UUID, ago, text string) {
+	t.Helper()
+	w.exec(t, `UPDATE messages SET notice = true WHERE session_id = $1 AND session_seq = $2`, session, w.says(t, session, ago, text))
+}
+
 // replies is an agent's answer some time ago.
 func (w *world) replies(t *testing.T, session uuid.UUID, ago, text string) int64 {
 	t.Helper()
@@ -224,6 +230,15 @@ func TestWhatIsRead(t *testing.T) {
 			return w.chat
 		}, false},
 		"only an agent spoke": {func(t *testing.T, w *world) uuid.UUID { w.replies(t, w.chat, "4 hours", "Hello."); return w.chat }, false},
+		"only their app spoke": {func(t *testing.T, w *world) uuid.UUID {
+			w.tells(t, w.chat, "4 hours", "[From this computer] The build is done.")
+			return w.chat
+		}, false},
+		"one their app told something since": {func(t *testing.T, w *world) uuid.UUID {
+			quiet(t, w)
+			w.tells(t, w.chat, "1 minute", "[From this computer] The build is done.")
+			return w.chat
+		}, true},
 		"only a yes to a question": {func(t *testing.T, w *world) uuid.UUID {
 			quiet(t, w)
 			w.exec(t, `UPDATE messages SET answer = true`)
@@ -332,6 +347,19 @@ func TestEachStretchIsReadOnce(t *testing.T) {
 	w.reading(t, w.chat)
 	if got := w.model.last(); strings.Contains(got, "I work in IST") || !strings.Contains(got, "review on Mondays") {
 		t.Errorf("the next stretch is not only what came after:\n%s", got)
+	}
+}
+
+// What an app told an agent stands under its person's name, and they never said
+// it: the reader is not shown it.
+func TestWhatAnAppToldAnAgentIsNotTheirWords(t *testing.T) {
+	w := newWorld(t)
+	w.says(t, w.chat, "5 hours", "I work in IST.")
+	w.tells(t, w.chat, "5 hours", "[From this computer] Something new is on their screen.")
+	w.replies(t, w.chat, "4 hours", "I see it.")
+	w.reading(t, w.chat)
+	if got := w.model.last(); strings.Contains(got, "From this computer") || !strings.Contains(got, "I work in IST") || !strings.Contains(got, "I see it") {
+		t.Errorf("the reader is shown\n%s\nwant what they said and the answer, and not what their app told", got)
 	}
 }
 

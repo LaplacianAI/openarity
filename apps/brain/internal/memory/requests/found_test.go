@@ -254,6 +254,25 @@ func TestAnUpdateIsASuggestionOfItsOwn(t *testing.T) {
 	}
 }
 
+// An update takes the mark of an outsider with the place of what waited,
+// whoever spoke in its own chat, so an approver is still told.
+func TestAnUpdateKeepsTheMarkOfAnOutsider(t *testing.T) {
+	for _, outsider := range []bool{true, false} {
+		w := newWorld(t)
+		w.learns(t)
+		read := w.waits(t, saidFact{scope: "team", text: "Invoices over 50,000 need approval."})
+		w.exec(t, `UPDATE memory_requests SET outsider = $2 WHERE id = $1`, read, outsider)
+		update := w.find(t, saidFact{scope: "team", text: "Invoices over 60,000 need approval."})
+		w.answers(t, keep(relationReplaces, "Invoices over 60,000 need approval.", "w1"))
+		w.sort(t, update)
+		var marked bool
+		w.scan(t, &marked, `SELECT outsider FROM memory_requests WHERE id = $1`, update)
+		if got := w.status(t, update); got != "waiting" || marked != outsider {
+			t.Errorf("the update is %s with outsider %t, want waiting with %t", got, marked, outsider)
+		}
+	}
+}
+
 // What waits for one person is shown to no model sorting another's, or a
 // group's.
 func TestWhatWaitsForOneIsNotShownBesideAnothers(t *testing.T) {
