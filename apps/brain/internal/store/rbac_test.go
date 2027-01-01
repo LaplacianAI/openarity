@@ -341,7 +341,7 @@ func TestARoleInTheFileGetsExactlyTheGrantsItLists(t *testing.T) {
 
 	want := []string{
 		"agent:write", "approval:read", "approval:self", "memory:read", "memory:write", "run:write",
-		"schedule:read", "schedule:write", "skill:write", "tool:write",
+		"schedule:read", "schedule:write", "skill:write", "tool:use", "tool:write",
 	}
 	if got := grantsOf(t, s, "member"); !slices.Equal(got, want) {
 		t.Errorf("member grants = %v, want %v", got, want)
