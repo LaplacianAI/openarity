@@ -103,6 +103,10 @@ type GraphDeps struct {
 	Logger   *slog.Logger
 }
 
+// searchesMemories is whether a run can search for memories with graph: no
+// graph is built without an embedding model.
+func (d *GraphDeps) searchesMemories() bool { return d != nil && d.Memories != nil && d.Own != nil }
+
 type ReachSource func(ctx context.Context) (graph.Reach, error)
 
 type graphArgs struct {
@@ -188,7 +192,7 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 		if !g.owners.on {
 			return nil, errors.New("kinds: this run keeps no memory, so memories cannot be searched")
 		}
-		if g.deps.Memories == nil || g.deps.Own == nil {
+		if !g.deps.searchesMemories() {
 			return nil, errors.New("kinds: memories cannot be searched on this brain")
 		}
 	}

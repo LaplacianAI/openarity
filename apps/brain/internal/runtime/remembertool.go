@@ -85,7 +85,7 @@ func (b *Builder) rememberFor(run db.Run, a db.Agent, sess *db.GetMemorySessionR
 		return agent.Tool{}, false
 	}
 	if b.replay {
-		return (&rememberTool{run: run}).tool(), true
+		return (&rememberTool{run: run, maxChars: int(set.MemoryMaxChars), user: set.MemoryUser}).tool(), true
 	}
 	t := &rememberTool{
 		store: b.memoryRequests, run: run, sess: sess, here: here,
@@ -103,7 +103,8 @@ func (t *rememberTool) tool() agent.Tool {
 	return agent.Tool{
 		Name: RememberToolName,
 		Description: "Ask for one fact to be remembered in later runs: something stated, decided or corrected " +
-			"that will still hold, not what happened in this task. scope says whose memory it becomes: user, the " +
+			"that will still hold, not what happened in this task. " + t.unasked() +
+			"Not for a fix to this task alone. scope says whose memory it becomes: user, the " +
 			"person's own, only in their own chat; conversation, this group conversation's; agent, yours; team, " +
 			"every agent's. In a group chat, about says instead whom the fact is about, for this chat alone: someone " +
 			"in it other than your team's agents, by name, and what they do, as when one says who approves payouts or " +
@@ -113,9 +114,10 @@ func (t *rememberTool) tool() agent.Tool {
 			"then kept without approval, and every other once a person approves it. " +
 			"Set always for a fact every prompt needs, and correction when something you were told is wrong (the " +
 			"text then says what is true, or is empty when nothing replaces it). Never a secret, a key or a password. " +
-			fmt.Sprintf("At most %d a run.", requestsPerRun),
+			fmt.Sprintf("At most %d characters, or %d with about, so ask for each fact on its own, and at most %d a run.",
+				t.maxChars, memory.LongestOf(memory.About, t.maxChars), requestsPerRun),
 		Schema: json.RawMessage(`{"type":"object","properties":{` +
-			`"text":{"type":"string","maxLength":2000,"description":"the fact, in a sentence, clear on its own"},` +
+			fmt.Sprintf(`"text":{"type":"string","maxLength":%d,"description":"the fact, in a sentence, clear on its own"},`, t.maxChars) +
 			`"scope":{"type":"string","enum":["user","conversation","agent","team"],"description":"whose memory it becomes; left out with about"},` +
 			`"about":{"type":"string","maxLength":200,"description":"who in this group chat it is about, by name, instead of scope"},` +
 			`"always":{"type":"boolean","description":"in every prompt it reaches, rather than found when needed"},` +
@@ -123,6 +125,20 @@ func (t *rememberTool) tool() agent.Tool {
 			`"required":["text"],"additionalProperties":false}`),
 		Invoke: t.invoke,
 	}
+}
+
+// unasked is when to remember without being told to. What someone says of
+// themselves is asked for only where the team keeps people's own memory, as
+// it is refused anywhere else. It goes by the team's setting and not by who is
+// speaking, as tools are cached for every chat of the agent.
+func (t *rememberTool) unasked() string {
+	if !t.user {
+		return "Use it unasked, in the same turn, when someone corrects such a fact. "
+	}
+	return "Use it unasked, in the same turn, when someone corrects such a fact or, in their own chat, tells you " +
+		"something lasting about themselves that changes how to work with them: what they know or are new to, how " +
+		"they like to be answered, when they are away. Leave out what is private, such as their health, family or " +
+		"pay, and why they are away, unless they ask you to remember it. "
 }
 
 type rememberArgs struct {

@@ -182,8 +182,8 @@ apps/brain/
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
     takers.go          who is in the chat, after a message: the agents that can take work, the people and other bots with what is known of each; said again only when it changed
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
-    remembertool.go    remember(text, scope or about, always?, correction?): who may ask for whose memory, or say what someone in the chat does, at most 10 a run, queued for the memory job and kicked
-    remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached
+    remembertool.go    remember(text, scope or about, always?, correction?): who may ask for whose memory, or say what someone in the chat does, at most 10 a run and as long as the team allows, which its description says, queued for the memory job and kicked
+    remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached; each says when there is more to search for
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
     job.go             the run queue and the one for answers at someone's computer (LiveQueue), the sweep that takes over stale runs, expires unanswered requests and wakes a root whose background delegates were lost, the Enqueuer; Drain, the background delegates stopped and waited for as the worker stops

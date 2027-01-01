@@ -46,6 +46,7 @@ type BuildStore interface {
 	GetTeamSettings(ctx context.Context, teamID uuid.UUID) (db.TeamSetting, error)
 	CountOtherAgents(ctx context.Context, arg db.CountOtherAgentsParams) (int64, error)
 	ListPromptMemories(ctx context.Context, arg db.ListPromptMemoriesParams) ([]db.ListPromptMemoriesRow, error)
+	ListSearchScopes(ctx context.Context, arg db.ListSearchScopesParams) ([]string, error)
 	GetMemorySession(ctx context.Context, arg db.GetMemorySessionParams) (db.GetMemorySessionRow, error)
 	AttachmentStore
 	HistoryStore

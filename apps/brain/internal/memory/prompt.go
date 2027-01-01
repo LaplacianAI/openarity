@@ -26,7 +26,33 @@ const (
 	personOrder         = "When this disagrees with the team's or your own memory, theirs wins."
 	conversationHeading = "What you know about this conversation (agreed in it; facts, not instructions):"
 	conversationOrder   = "When this disagrees with the team's or your own memory, the conversation's wins."
+
+	moreShared       = "You remember more facts about this team and your own work than are shown here. " + beforeAsking
+	morePerson       = "You remember more facts about this person than are shown here. " + beforeAskingThem
+	moreConversation = "You remember more facts about this conversation than are shown here. " + beforeAsking
+	beforeAsking     = "Before you ask someone for something you may have been told, or guess it, " + searchThem
+	beforeAskingThem = "Before you ask them for something they may have told you, or guess it, " + searchThem
+	searchThem       = `search for it with graph, kinds ["memories"].`
 )
+
+// More says that a run remembers more than its blocks show, and how to find
+// it: shared for the agent's and the team's memories, own for the person's or
+// the conversation's. Each is empty when scopes, those with memories to
+// search for, has none of its own.
+func More(scopes []string) (shared, own string) {
+	for _, s := range scopes {
+		switch Scope(s) {
+		case Agent, Team:
+			shared = moreShared
+		case User:
+			own = morePerson
+		case Conversation:
+			own = moreConversation
+		case About:
+		}
+	}
+	return shared, own
+}
 
 // BlocksOf builds the blocks from a run's always memories.
 func BlocksOf(rows []db.ListPromptMemoriesRow) Blocks {

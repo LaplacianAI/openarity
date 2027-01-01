@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ type fakeMemories struct {
 	rows     []db.Memory
 	sessions map[uuid.UUID]db.GetMemorySessionRow
 	asked    []db.ListPromptMemoriesParams
+	// searched is whose memories a run was asked to have more of.
+	searched []db.ListSearchScopesParams
 }
 
 func (f *fakeStore) memories() *fakeMemories {
@@ -60,6 +63,26 @@ func (f *fakeStore) ListPromptMemories(_ context.Context, p db.ListPromptMemorie
 			(r.Scope == "user" && same(r.UserID, p.UserID))
 		if ok {
 			out = append(out, db.ListPromptMemoriesRow{ID: r.ID, Scope: r.Scope, Text: r.Text})
+		}
+	}
+	return out, nil
+}
+
+// ListSearchScopes filters as the query does.
+func (f *fakeStore) ListSearchScopes(_ context.Context, p db.ListSearchScopesParams) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.memories()
+	m.searched = append(m.searched, p)
+	same := func(a, b *uuid.UUID) bool { return a != nil && b != nil && *a == *b }
+	var out []string
+	for _, r := range m.rows {
+		ok := r.Scope == "team" ||
+			(r.Scope == "agent" && same(r.AgentID, p.AgentID)) ||
+			(r.Scope == "conversation" && same(r.SessionID, p.SessionID)) ||
+			(r.Scope == "user" && same(r.UserID, p.UserID))
+		if ok && r.TeamID == p.TeamID && r.Status == "active" && !r.Always && !slices.Contains(out, r.Scope) {
+			out = append(out, r.Scope)
 		}
 	}
 	return out, nil
@@ -250,6 +273,162 @@ func TestADelegateGetsNoPersonsOrConversationsMemory(t *testing.T) {
 	}
 }
 
+// searchable adds a memory found by search, never in the prompt.
+func (f *memoryFixture) searchable(scope string, set func(*db.Memory)) {
+	r := db.Memory{ID: uuid.New(), TeamID: f.run.TeamID, Scope: scope, Text: "Found by search.", Status: "active"}
+	set(&r)
+	m := f.store.memories()
+	m.rows = append(m.rows, r)
+}
+
+const remembersMore = "You remember more facts about"
+
+// A run that can search for more than its prompt shows is told so, in the
+// block it is about: the team's in the one every run shares, the person's or
+// the conversation's in its own.
+func TestARunIsToldItRemembersMoreThanItIsShown(t *testing.T) {
+	persons := func(f *memoryFixture) {
+		f.searchable("user", func(r *db.Memory) { r.UserID = &f.person })
+	}
+	conversations := func(f *memoryFixture) {
+		f.searchable("conversation", func(r *db.Memory) { r.SessionID = &f.group })
+	}
+	someoneElses := func(f *memoryFixture) {
+		f.searchable("user", func(r *db.Memory) { r.UserID = &f.other })
+	}
+	for name, tc := range map[string]struct {
+		add    func(*memoryFixture)
+		group  bool
+		own    string
+		leaves func(*memoryFixture)
+		// unless is what keeps the run from the person's memory.
+		unless func(*memoryFixture)
+	}{
+		"the person's":                       {add: persons, own: "about this person than are shown here."},
+		"the conversation's":                 {add: conversations, group: true, own: "about this conversation than are shown here."},
+		"someone else's":                     {add: someoneElses},
+		"the person's, in a group":           {add: persons, group: true},
+		"the person's, with none always had": {add: persons, own: "about this person than are shown here.", leaves: onlySearched},
+		"the person's, for a delegate":       {add: persons, unless: asDelegate},
+		"the person's, with theirs off":      {add: persons, unless: peoplesMemoryOff},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMemoryFixture()
+			f.runIn(f.direct, &f.person)
+			if tc.group {
+				f.runIn(f.group, &f.person)
+			}
+			tc.add(f)
+			if tc.leaves != nil {
+				tc.leaves(f)
+			}
+			if tc.unless != nil {
+				tc.unless(f)
+			}
+
+			b := f.build(t)
+
+			if n := strings.Count(shared(b), remembersMore+" this team and your own work than are shown here."); n != 1 {
+				t.Errorf("the shared blocks say there is more of the team's %d times, want once:\n%s", n, shared(b))
+			}
+			if n := strings.Count(shared(b), remembersMore); n != 1 {
+				t.Errorf("a block every run shares says there is more of this run's own:\n%s", shared(b))
+			}
+			if tc.own == "" {
+				if strings.Contains(own(b), remembersMore) {
+					t.Errorf("own block = %q, want nothing of more", own(b))
+				}
+			} else if !strings.Contains(own(b), remembersMore+" "+strings.TrimPrefix(tc.own, "about ")) {
+				t.Errorf("own block = %q, want it to say there is more %s", own(b), tc.own)
+			}
+			if strings.Contains(systemText(b), "Found by search.") {
+				t.Errorf("a memory to be searched for is in the prompt:\n%s", systemText(b))
+			}
+		})
+	}
+}
+
+func asDelegate(f *memoryFixture) { f.run.ParentRunID = new(uuid.New()) }
+
+func peoplesMemoryOff(f *memoryFixture) {
+	s := defaultTeamSettings()
+	s.TeamID, s.MemoryUser = f.run.TeamID, false
+	f.store.settings = &s
+}
+
+// onlySearched takes every always memory away.
+func onlySearched(f *memoryFixture) {
+	m := f.store.memories()
+	m.rows = slices.DeleteFunc(m.rows, func(r db.Memory) bool { return r.Always })
+}
+
+// What the line tells a run to call is a tool it holds, with a kind that
+// tool takes.
+func TestWhatFindsMoreIsAToolTheRunHolds(t *testing.T) {
+	f := newMemoryFixture()
+	f.runIn(f.direct, &f.person)
+
+	b := f.build(t)
+
+	if want := "with " + GraphToolName + `, kinds ["memories"]`; !strings.Contains(shared(b), want) {
+		t.Errorf("the shared blocks do not say to search %q:\n%s", want, shared(b))
+	}
+	if len(graphTools(b)) != 1 || kindOf["memories"] == "" {
+		t.Error("the run is told of a tool, or a kind, there is not")
+	}
+}
+
+func TestARunWithNothingMoreToFindIsNotToldOfIt(t *testing.T) {
+	f := newMemoryFixture()
+	f.runIn(f.direct, &f.person)
+	m := f.store.memories()
+	m.rows = slices.DeleteFunc(m.rows, func(r db.Memory) bool { return !r.Always })
+
+	if b := f.build(t); strings.Contains(systemText(b), remembersMore) {
+		t.Errorf("the prompt says there is more to find:\n%s", systemText(b))
+	}
+}
+
+// With no embedding model there is no graph tool, so nothing to find more
+// with, and the store is not asked.
+func TestARunThatCannotSearchIsNotToldOfMore(t *testing.T) {
+	for name, without := range map[string]func(*memoryFixture){
+		"no graph":              func(f *memoryFixture) { f.builder.graph = nil },
+		"no search of memories": func(f *memoryFixture) { f.builder.graph.Memories = nil },
+		"no search of its own":  func(f *memoryFixture) { f.builder.graph.Own = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMemoryFixture()
+			f.runIn(f.direct, &f.person)
+			without(f)
+
+			b := f.build(t)
+
+			if strings.Contains(systemText(b), remembersMore) || len(f.store.memories().searched) != 0 {
+				t.Errorf("told of more with nothing to find it with (asked %d times):\n%s", len(f.store.memories().searched), systemText(b))
+			}
+			if !strings.Contains(shared(b), "Prod runs on GCP.") {
+				t.Errorf("its always memories went too:\n%s", shared(b))
+			}
+		})
+	}
+}
+
+// The line's being there, not a count, so what is remembered as a
+// conversation goes on does not change the prompt before it each time.
+func TestOneMoreMemoryToFindChangesNoPrompt(t *testing.T) {
+	f := newMemoryFixture()
+	f.runIn(f.direct, &f.person)
+	add := func() { f.searchable("user", func(r *db.Memory) { r.UserID = &f.person }) }
+	add()
+	before := systemText(f.build(t))
+	add()
+
+	if after := systemText(f.build(t)); after != before {
+		t.Errorf("the prompt changed with a second memory:\n%s\n\nwas:\n%s", after, before)
+	}
+}
+
 func TestTheBuilderRemembersNothing(t *testing.T) {
 	f := newMemoryFixture()
 	f.runIn(f.direct, &f.person)
@@ -289,9 +468,7 @@ func TestMemoryOffLeavesEveryBlockOut(t *testing.T) {
 func TestPeoplesMemoryOffLeavesOnlyThePersonsOut(t *testing.T) {
 	f := newMemoryFixture()
 	f.runIn(f.direct, &f.person)
-	s := defaultTeamSettings()
-	s.TeamID, s.MemoryUser = f.run.TeamID, false
-	f.store.settings = &s
+	peoplesMemoryOff(f)
 
 	b := f.build(t)
 
