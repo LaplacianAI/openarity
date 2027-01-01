@@ -329,7 +329,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	objective.Bind(cmd)
 	cmd.Flags().StringVar(&selector, "selector", "", "a new CSS selector; empty compares the whole page")
 	cmd.Flags().StringVar(&every, "every", "", "how often it looks, such as 1h; from 10s for one on a device")
-	cmd.Flags().StringVar(&cooldown, "cooldown", "", "how long after a run a change waits, up to 7d; 0 for none")
+	cmd.Flags().StringVar(&cooldown, "cooldown", "", "how long after a run a change waits, up to 7d; 0 for none, and 1m at least for one on a device")
 	agent.Bind(cmd)
 	return cmd
 }

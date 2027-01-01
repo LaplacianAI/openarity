@@ -165,6 +165,32 @@ func TestThoughtsFollowOnWhatTheyFollowedOn(t *testing.T) {
 	}
 }
 
+// Looks are in a row only where nothing came between them: the fast model's steps stand there as told, and no turn
+// of the agent's own.
+func TestLooksAroundSomethingElseAreNotInARow(t *testing.T) {
+	t.Parallel()
+	idle := func(id string) []agent.Message {
+		return []agent.Message{
+			{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: id, Name: LookToolName, Arguments: json.RawMessage(`{"steps":[],"picture":true}`)}}},
+			{Role: agent.RoleTool, ToolCallID: id, Content: []agent.Content{textPart(actNowBegins)}},
+			{Role: agent.RoleUser, Attached: true, Content: []agent.Content{textPart("Attached by look for call " + id), {Type: agent.ContentImage, Blob: &agent.Blob{Ref: screenRef + id}}}},
+		}
+	}
+	told := agent.Message{Role: agent.RoleUser, Content: []agent.Content{textPart("Meanwhile a step was done: press 4")}}
+	for name, c := range map[string]struct {
+		msgs []agent.Message
+		row  bool
+	}{
+		"one after the other":  {slices.Concat(idle("a"), idle("b")), true},
+		"with a step that was": {slices.Concat(idle("a"), []agent.Message{told}, idle("b")), false},
+	} {
+		got := withoutIdleLooks("m", c.msgs)
+		if last := got[len(got)-1].Text(); strings.Contains(last, "2 times in a row") != c.row || !strings.Contains(last, actNowBegins) {
+			t.Errorf("%s: it is told %q", name, last)
+		}
+	}
+}
+
 // keeps is a model that keeps what it was asked.
 type keeps struct {
 	agent.ModelClient

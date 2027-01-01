@@ -344,7 +344,7 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 }
 
 // What a look is answered by that did nothing. A later request goes by these words
-// (didNothing), also in a transcript that is older than a change to them.
+// (didNothing). With others, the looks of older transcripts are not known for that.
 const (
 	actNowBegins  = "You gave no step"
 	nothingDone   = "Nothing was done on their computer since."

@@ -310,7 +310,7 @@ agent reads it, or begins with it, and it answers, stops and gives up nothing.
 alone, such as that something is new on the screen: none begins for it. `unasked`,
 beside `notice`, is that it has work go on that the person never asked for, such as
 a schedule's, once they said yes to one step of it: what comes of it is `unasked` as
-well. Without `notice`, or both at once, it is a 400.
+well. Either one without `notice`, or the two together, is a 400.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.

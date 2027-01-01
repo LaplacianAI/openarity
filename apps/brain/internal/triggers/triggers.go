@@ -230,6 +230,9 @@ func underLimits(ctx context.Context, q *db.Queries, team, maker uuid.UUID, l Li
 	if err != nil {
 		return fmt.Errorf("count the team's schedules: %w", err)
 	}
+	if int(n.Maker) >= l.PerMember && l.PerMember == l.PerTeam { // one person may have no more than the team
+		return refuse(Limit, "you already have %d schedules and watchers, which is this team's limit, per person and for all; an admin can raise both in Team settings, or delete one", n.Maker)
+	}
 	if int(n.Maker) >= l.PerMember {
 		return refuse(Limit, "you already have %d schedules and watchers, which is this team's limit per person; an admin can raise it in Team settings, or delete one", n.Maker)
 	}

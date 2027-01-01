@@ -84,14 +84,11 @@ func OptCooldown(v string) (*int64, error) {
 	if v == "" {
 		return nil, nil
 	}
-	if d, err := lengthOf(v); err == nil && d == 0 {
-		var none int64
-		return &none, nil
+	d, err := lengthOf(v)
+	if err != nil || d < 0 || d%time.Second != 0 {
+		return nil, fmt.Errorf("--cooldown is a length such as 90s, 30m, 1h or 1d, or 0 for none, not %q", v)
 	}
-	sec, err := Length("cooldown", v)
-	if err != nil {
-		return nil, err
-	}
+	sec := int64(d / time.Second)
 	if sec > maxCooldown {
 		return nil, fmt.Errorf("--cooldown is at most %s, not %q", LengthSays(maxCooldown), v)
 	}
