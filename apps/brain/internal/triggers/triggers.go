@@ -40,7 +40,7 @@ const (
 const (
 	defaultTimezone          = "UTC"
 	defaultMinInterval       = 60
-	defaultPerMember         = 5
+	defaultPerMember         = 20
 	defaultPerTeam           = 20
 	defaultFiresPerHour      = 20
 	defaultAgentsMaySchedule = true
@@ -231,7 +231,7 @@ func underLimits(ctx context.Context, q *db.Queries, team, maker uuid.UUID, l Li
 		return fmt.Errorf("count the team's schedules: %w", err)
 	}
 	if int(n.Maker) >= l.PerMember {
-		return refuse(Limit, "you already have %d schedules and watchers, which is this team's limit per person; delete one first", n.Maker)
+		return refuse(Limit, "you already have %d schedules and watchers, which is this team's limit per person; an admin can raise it in Team settings, or delete one", n.Maker)
 	}
 	if int(n.Team) >= l.PerTeam {
 		return refuse(Limit, "this team already has %d schedules and watchers, which is its limit; an admin can raise it in Team settings", n.Team)

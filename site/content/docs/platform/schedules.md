@@ -195,7 +195,7 @@ schedule and never what it said.
 | Whether agents may propose schedules and watchers | on or off |
 | The team's time zone | any IANA zone |
 | The shortest repeat, and the most often a watcher looks | 5 minutes to 7 days |
-| Schedules and watchers per person | 1 to 100 |
+| Schedules and watchers per person | 1 to 100, and 20 where nothing was saved |
 | Schedules and watchers per team | 1 to 1,000, no fewer than per person |
 | Runs they may start in an hour, across the team | 1 to 1,000 |
 
