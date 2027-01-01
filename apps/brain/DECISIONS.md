@@ -985,11 +985,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   home address, and why someone is away.
 - **What an app tells an agent by itself is not learned from, nor is the answer.**
   A notice stands under its person's name (`messages.notice`), and the answer may
-  be what was on their screen. Whose work an answer is, is asked of what its run
-  was given and every run that work was handed or carried on to (`came_of`), not
-  kept on the run, so no way to start one can forget to say. It is read from when
-  a person says something in that work: then it is an answer to them. A yes to a
-  step is not that.
+  be what was on their screen. Whose work an answer is, is asked of the messages
+  taken by the runs of its run's chain, and of each chain that handed work into
+  those (`came_of`), not kept on the run, so no way to start one can forget to
+  say. It is read from when a person says something in that work: then it is an
+  answer to them. A yes to a step is not that; a typed "stop" is, as it is stored
+  as words of theirs. One case is let through: an answer given before such work
+  was handed something a person had asked for, as what handed it on is not asked
+  when.
 - **What is learned of someone belongs to them in one chat.** A memory of scope
   `about` is owned by a `chat_people` row, which is in one chat, so what was said
   in a private channel cannot be read in another by a query that forgot to ask:
