@@ -11,7 +11,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 	private let ends: () -> Void
 
 	/// ends is to quit, and to have nothing go on either.
-	public init(model: Model, ends: @escaping () -> Void = {}, quit: @escaping () -> Void) {
+	public init(model: Model, ends: @escaping () -> Void, quit: @escaping () -> Void) {
 		self.model = model
 		self.quit = quit
 		self.ends = ends
@@ -52,14 +52,14 @@ public final class Menu: NSObject, NSMenuDelegate {
 		if now.linked == nil { out.append(entry("Link this Mac…", "link", #selector(starts))) } else { out.append(entry("The chat on the dashboard", "arrow.up.forward.square", #selector(dashboard))) }
 		if let hour = now.hour, hour.minutes > 0 { out.append(entry("Forget \(Hour.says(hour.minutes).lowercased()) of my screen", "clock.badge.xmark", #selector(forgets))) }
 		out.append(entry("Settings…", "gearshape", #selector(settings), ",", .command))
-		if now.alone?.stays == true {
-			out.append(entry("Quit, keep watching", "eye", #selector(quits), "q", .command))
-			out.append(entry("Quit and stop watching", "xmark", #selector(stopsAll)))
-		} else {
-			out.append(entry("Quit Openarity", "xmark", #selector(quits), "q", .command))
-		}
+		let stays = now.alone?.stays == true
+		out.append(entry(Self.quits(now), stays ? "eye" : "xmark", #selector(quits), "q", .command))
+		if stays { out.append(entry("Quit and stop watching", "xmark", #selector(stopsAll))) }
 		return out
 	}
+
+	/// What ⌘Q does, in every menu that has it.
+	public static func quits(_ now: Shows) -> String { now.alone?.stays == true ? "Quit, keep watching" : "Quit Openarity" }
 
 	private func entry(_ title: String, _ icon: String, _ does: Selector, _ key: String = "", _ held: NSEvent.ModifierFlags = [], enabled: Bool = true) -> NSMenuItem {
 		let e = NSMenuItem(title: title, action: does, keyEquivalent: key)

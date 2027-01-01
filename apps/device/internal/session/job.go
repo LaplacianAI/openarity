@@ -233,6 +233,7 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 
 // step does one step, unless one before it was not done.
 func (j *job) step(ctx context.Context, do string, late bool) {
+	j.comes()
 	if j.failed == "" && writes(do) {
 		switch done, more := j.hearsOut(ctx); {
 		case !done:
@@ -396,6 +397,7 @@ func (j *job) reads(messages []string) {
 // the window as it is now, which its numbers are of from here on, and what it points in. To be shown how it
 // looked before it waits for nothing new.
 func (j *job) look(ctx context.Context, asked agents.Asked) {
+	j.comes()
 	a := agents.Answer{Run: j.run, Problem: j.failed}
 	for _, did := range j.done[max(0, len(j.done)-doneMost):] {
 		a.Done = append(a.Done, cut(did, lineMost))
@@ -508,6 +510,13 @@ func (j *job) hasNews() bool {
 	j.s.mu.Lock()
 	defer j.s.mu.Unlock()
 	return len(j.news) > 0
+}
+
+// comes tells them of a run that nobody may have asked for, as it may find the app not on show.
+func (j *job) comes() {
+	if j.forNobody() {
+		j.s.who.Comes()
+	}
 }
 
 // forNobody is whether they may have asked nobody for its work: it began at a time, or as something was there that they

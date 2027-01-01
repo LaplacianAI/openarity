@@ -4,7 +4,7 @@ import Window
 
 /// The app: a bubble, a sign in the menu bar, and two windows for what is done now and then.
 @MainActor
-final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
 	private let core = Core(program: Delegate.beneath)
 	private lazy var model = Model(core: core)
 	private var parts: [Any] = []
@@ -40,6 +40,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 	/// They quit it. macOS ends it by itself as they log out, which nothing outlasts.
 	@objc func quits() { quitting?.quit() }
+
+	func validateMenuItem(_ item: NSMenuItem) -> Bool {
+		if item.action == #selector(quits) { item.title = Menu.quits(core.shows) }
+		return true
+	}
 
 	func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
 		if quitting?.back() == true { return false }

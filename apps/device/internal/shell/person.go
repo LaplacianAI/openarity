@@ -174,8 +174,14 @@ func (s *Shell) anew(said string, d Does, not func(*asked, act.Answer) string) b
 // turns has them asked one thing at a time, and nothing while they talk. What it gives ends
 // the turn.
 func (s *Shell) turns(ctx context.Context) (over func(), err error) {
+	quit, err := s.asking()
+	if err != nil {
+		return nil, err
+	}
 	select {
 	case s.turn <- struct{}{}:
+	case <-quit:
+		return nil, errQuit
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -183,6 +189,10 @@ func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 	if err := s.silent(ctx); err != nil {
 		over()
 		return nil, err
+	}
+	if gone(quit) {
+		over()
+		return nil, errQuit
 	}
 	return over, nil
 }
@@ -206,10 +216,14 @@ func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Ques
 
 // puts shows a question until they answer it, or nobody wants that any more.
 func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-chan act.Question) (act.Answer, error) {
+	quit, err := s.asking()
+	if err != nil {
+		return act.Answer{}, err
+	}
 	o := &asked{got: make(chan act.Answer, 1)}
 	show := func(as *Ask, q act.Question) {
 		s.change(func() {
-			if s.open != nil && s.open != o || len(o.shown) > 0 && s.open == nil {
+			if gone(quit) || s.open != nil && s.open != o || len(o.shown) > 0 && s.open == nil {
 				return // answered a moment ago
 			}
 			s.isBack() // or nobody would see it
@@ -226,6 +240,8 @@ func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-cha
 	})
 	for {
 		select {
+		case <-quit:
+			return act.Answer{}, errQuit
 		case <-ctx.Done():
 			return act.Answer{}, ctx.Err()
 		case a := <-o.got:
@@ -309,6 +325,18 @@ func (p person) Uses(app act.App) bool {
 	may, asked := p.choices.of(Clean(app.Name))
 	may, _ = p.choices.lets(may, asked, time.Now())
 	return may
+}
+
+// Comes brings the app back for a run that began by itself, or all it does is refused. Not while they quit, and
+// not where no agent may use this computer.
+func (p person) Comes() {
+	if p.lent() {
+		p.change(func() {
+			if p.leaving == 0 {
+				p.isBack()
+			}
+		})
+	}
 }
 
 func (p person) Does(st session.Step) {

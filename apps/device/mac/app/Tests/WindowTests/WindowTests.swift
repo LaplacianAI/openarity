@@ -548,18 +548,18 @@ import Testing
 
 	/// The menu mutes it, and only where something hears them.
 	@Test func theMenuMutesIt() {
-		let items = { (change: (inout Shows) -> Void) in Menu(model: self.model(change)) {}.items().map(\.title) }
+		let items = { (change: (inout Shows) -> Void) in Menu(model: self.model(change), ends: {}) {}.items().map(\.title) }
 		#expect(!items { _ in }.contains { $0 == "Mute" || $0 == "Unmute" })
 		#expect(items { $0.voice = Voice(on: true) }.contains("Mute"))
 		#expect(items { $0.voice = Voice(on: false) }.contains("Unmute"))
-		let unmute = { (comes: Bool) in Menu(model: self.model { $0.voice = Voice(on: false, comes: comes) }) {}.items().first { $0.title == "Unmute" } }
+		let unmute = { (comes: Bool) in Menu(model: self.model { $0.voice = Voice(on: false, comes: comes) }, ends: {}) {}.items().first { $0.title == "Unmute" } }
 		#expect(unmute(false)?.isEnabled == true && unmute(true)?.isEnabled == false) // nothing hears them before it is there
 	}
 
 	/// Where something goes on after they quit, the menu says so, and has a way to end all of it.
 	@Test func theMenuSaysWhatQuittingLeaves() {
 		let items = { (stays: Bool) in
-			Menu(model: self.model { $0.alone = Alone(watches: [], times: [], stays: stays) }) {}.items().map(\.title).filter { $0.hasPrefix("Quit") }
+			Menu(model: self.model { $0.alone = Alone(watches: [], times: [], stays: stays) }, ends: {}) {}.items().map(\.title).filter { $0.hasPrefix("Quit") }
 		}
 		#expect(items(false) == ["Quit Openarity"])
 		#expect(items(true) == ["Quit, keep watching", "Quit and stop watching"])

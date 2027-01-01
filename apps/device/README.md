@@ -48,8 +48,8 @@ touches nothing. What comes while Openarity isn't running isn't noticed. A small
 model on your Mac decides whether it's what you wait for, and only then does your agent start. While the Mac
 is locked it can't see windows, so it looks again when you're back.
 
-This goes on after you quit, with no window and no microphone, and Openarity opens again when something
-happens. To end it too, choose “Quit and stop watching”.
+This goes on after you quit, until you restart your Mac: with no window and no microphone. Openarity opens again
+when something happens, or when you open it. To end it too, choose “Quit and stop watching”.
 
 ## Your privacy
 

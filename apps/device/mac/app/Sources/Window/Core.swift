@@ -10,6 +10,8 @@ public final class Core {
 	/// Whether it told anything yet, and whether it keeps ending, so that nobody starts it any more.
 	public private(set) var begun = false
 	public private(set) var broken = false
+	/// How often it was told to have gone quiet, also where the next was told before that was seen.
+	@ObservationIgnored public private(set) var quiets = 0
 
 	@ObservationIgnored private let program: URL
 	@ObservationIgnored private let arguments: [String]
@@ -59,6 +61,7 @@ public final class Core {
 			for await line in Self.lines(of: stdout.fileHandleForReading) {
 				do {
 					shows = try JSONDecoder().decode(Shows.self, from: line)
+					if shows.left == .quiet { quiets += 1 }
 					begun = true
 				} catch { // what it holds is theirs, and is written nowhere
 					try? Self.log().write(contentsOf: Data("the window does not understand what it is told: \(type(of: error))\n".utf8))

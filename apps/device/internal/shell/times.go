@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -38,14 +39,17 @@ func (t atTime) Ready(ctx context.Context, is agents.Scheduled) (watch.Answer, e
 			switch {
 			case ctx.Err() != nil:
 				return watch.Skip, ctx.Err()
+			case errors.Is(err, errQuit): // left open, so it begins once they pause
+				late = true
 			case err != nil: // they paused, or left
 				continue
 			case a.Yes:
 				return watch.Begin, nil
 			case !a.Later:
 				return watch.Skip, nil
+			default:
+				late = true
 			}
-			late = true
 		}
 		select {
 		case <-ctx.Done():

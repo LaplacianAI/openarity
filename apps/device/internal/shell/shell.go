@@ -115,11 +115,15 @@ type Shell struct {
 	on      *besides
 	choices *choices
 
-	turn     chan struct{} // who may ask them: one at a time
-	times    *watch.Times  // what begins here at a time
-	looking  *watch.Looks  // for what they wait for
-	alone    aloneAs       // what is known of both
-	turned   chan struct{} // closed as now.Left changes, and another one then
+	turn    chan struct{} // who may ask them: one at a time
+	times   *watch.Times  // what begins here at a time
+	looking *watch.Looks  // for what they wait for
+	alone   aloneAs       // what is known of both
+	turned  chan struct{} // closed as now.Left changes, and another one then
+
+	withdrawn chan struct{} // closed as they quit, and another one then, under mu
+	leaving   int           // how many quits are not done yet, under mu
+
 	setter   *agents.Client
 	toLink   chan string  // the server they want this computer linked to
 	toUnlink chan bool    // that it is to be signed out, and whether that holds where the server cannot be told
@@ -181,7 +185,7 @@ func New(o Options) *Shell {
 	}
 	s := &Shell{
 		early: true, // else one that is linked is taken for one that is not, and they are asked to link it
-		alone: nothingAlone(), turned: make(chan struct{}), o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
+		alone: nothingAlone(), turned: make(chan struct{}), withdrawn: make(chan struct{}), o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, asks: map[int]time.Time{}, runs: map[string]going{}, outs: map[string]*readOut{},
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
@@ -283,8 +287,15 @@ func (s *Shell) watch(ctx context.Context) {
 // lets has agents use this computer where the system and the person let them. The lock is
 // held.
 func (s *Shell) lets() {
-	if s.off = false; s.s != nil {
-		s.s.Allow(s.now.May && s.now.Allowed)
+	s.off = false
+	s.allows()
+}
+
+// allows tells the session whether agents may use this computer just now: not while the app is not on show. What is
+// looked for is looked for then all the same (lent). The lock is held.
+func (s *Shell) allows() {
+	if s.s != nil {
+		s.s.Allow(s.now.May && s.now.Allowed && s.now.Left == "")
 	}
 }
 
@@ -453,7 +464,7 @@ func (s *Shell) Do(ctx context.Context, d Does) {
 func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	switch d.Do {
 	case DoSay:
-		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
+		if text := strings.TrimSpace(d.Text); text != "" && !s.away() && !s.tooSoon(text, d) && !s.answers(text, d, aloud) {
 			if !aloud {
 				d.mends = s.mended(text)
 			}
@@ -646,16 +657,21 @@ func (s *Shell) stops(ctx context.Context) {
 	s.mu.Lock()
 	s.said = time.Time{} // there is nothing to turn round any more, or to answer
 	clear(s.asks)
-	on, runs := s.s, []string(nil)
+	on, runs := s.s, s.goingOn()
+	s.mu.Unlock()
+	if on != nil {
+		s.wentWrong(ctx, on.Stop(ctx, runs...))
+	}
+}
+
+// goingOn are the runs that are at work in the chat. The lock is held.
+func (s *Shell) goingOn() (runs []string) {
 	for id, r := range s.runs {
 		if r.on && !r.part { // a part ends with the whole
 			runs = append(runs, id)
 		}
 	}
-	s.mu.Unlock()
-	if on != nil {
-		s.wentWrong(ctx, on.Stop(ctx, runs...))
-	}
+	return runs
 }
 
 // may is that agents may use this computer, or no more.

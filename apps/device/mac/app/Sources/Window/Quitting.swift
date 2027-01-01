@@ -9,6 +9,7 @@ public final class Quitting {
 	private let ends: () -> Void
 	private var last: Left?
 	private var asked = false
+	private var waits: Task<Void, Never>?
 	/// macOS slows down an app that shows nothing. This Mac may still fall asleep.
 	private var awake: NSObjectProtocol?
 
@@ -25,9 +26,12 @@ public final class Quitting {
 	public func quit() {
 		guard model.core.shows.alone?.stays == true, model.core.does(Does(.leave)) else { return ends() }
 		asked = true
-		Task {
+		let answers = model.core.quiets
+		waits?.cancel()
+		waits = Task {
 			try? await Task.sleep(for: Self.patience)
-			if asked { ends() }
+			// It may have gone quiet and come back before that was seen here.
+			if !Task.isCancelled, asked, model.core.quiets == answers { ends() }
 		}
 	}
 
@@ -47,6 +51,7 @@ public final class Quitting {
 		guard now != last else { return }
 		last = now
 		asked = false
+		waits?.cancel()
 		if let awake { ProcessInfo.processInfo.endActivity(awake) }
 		awake = now == .quiet ? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "It looks for what they wait for") : nil
 		shows(now == nil)
