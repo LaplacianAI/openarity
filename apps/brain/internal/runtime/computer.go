@@ -117,12 +117,14 @@ type computer struct {
 	// looked is whether the look before gave no step and asked for a picture. One more
 	// is no more use where none came than where one did.
 	looked bool
-	// steps are those of the look that is being answered, before those of the one
-	// before it, and rounds how many looks in a row came to nothing. end asks the
-	// run to finish, nil for one that cannot be asked.
-	steps, before []string
-	rounds        int
-	end           func(text string) bool
+	// steps are those of the look that is being answered. stuck are those of the last
+	// one that had any, where they came to nothing, and problem why they stopped.
+	// rounds is how many looks in a row came to nothing. end asks the run to finish,
+	// nil for one that cannot be asked.
+	steps, stuck []string
+	problem      string
+	rounds       int
+	end          func(text string) bool
 }
 
 // computerOf is the computer a run may work, nil where it has none: that of
@@ -189,7 +191,7 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
-			c.before, c.steps = c.steps, steps
+			c.steps = steps
 			return c.look(ctx, look, len(steps) == 0 && c.idles(look))
 		},
 	}
@@ -216,30 +218,41 @@ const (
 	// unchanged is how their computer ends what it says of a step that it did and
 	// that changed nothing (the app's internal/act).
 	unchanged = ", and nothing changed that can be seen"
+	// nothingCame is in what it says of a look that waited for something new, which did
+	// not come.
+	nothingCame = "nothing changed since your last look"
 	// roundsEnd is after how many looks in a row that came to nothing a run is asked
 	// to finish: each costs its person seconds in which nothing happens.
 	roundsEnd = 4
 	stuckEnds = "Nothing came of your last %d looks. Stop calling tools and answer now, in one or two short sentences: " +
 		"what is done, what is not, and what you need from them."
-	sameAgain = "You did the same just before, and it changed nothing then either. Do something else. To wait for something new, look with no step and with picture false. " +
+	sameAgain = "You did the same before, and it came to nothing then either. Do something else. To wait for something new, look with no step and with picture false. " +
 		"Where nothing is left to do, or nothing helps, say so and end."
 )
 
-// round is what a run is told that goes round: idle is that it looked and gave no
-// step, and done what came of its steps, which may be those of the look before and
-// have changed nothing again. After roundsEnd of these in a row it is to end.
-func (c *computer) round(idle bool, done []string) string {
-	same := len(done) > 0 && len(c.steps) > 0 && slices.Equal(c.steps, c.before) &&
+// round is what a run is told that goes round. idle is that it looked and gave no step,
+// done what came of its steps and problem why these stopped: they may be the steps that
+// came to nothing before, and do so again. After roundsEnd of these in a row it is to
+// end. To wait for what does not come is neither: it may come yet.
+func (c *computer) round(idle bool, done []string, problem string) string {
+	if len(c.steps) == 0 && len(done) == 1 && strings.Contains(done[0], nothingCame) {
+		return ""
+	}
+	nothing := len(c.steps) > 0 && len(done)+len(problem) > 0 &&
 		!slices.ContainsFunc(done, func(d string) bool { return !strings.HasSuffix(d, unchanged) })
+	same := nothing && problem == c.problem && slices.Equal(c.steps, c.stuck)
+	switch {
+	case nothing:
+		c.stuck, c.problem = c.steps, problem
+	case !idle:
+		c.stuck, c.problem = nil, ""
+	}
 	if !idle && !same {
 		c.rounds = 0
 		return ""
 	}
-	if c.rounds++; c.rounds >= roundsEnd && c.end != nil {
-		c.end(fmt.Sprintf(stuckEnds, c.rounds))
-	}
-	if idle { // told to act already
-		return ""
+	if c.rounds++; c.rounds >= roundsEnd && c.end != nil && c.end(fmt.Sprintf(stuckEnds, c.rounds)) || idle {
+		return "" // told to finish, or to act
 	}
 	return sameAgain
 }
@@ -247,7 +260,7 @@ func (c *computer) round(idle bool, done []string) string {
 // stepsOf is the steps of a call as their computer reads them, a line each. In
 // a call a line break inside of a quote comes as one, and not as the \n that it
 // is in an answer, and a model may put more than one step in a text. A line with
-// the mark is read as one of an answer is.
+// the mark, as an older chat has them, is read as one of an answer is.
 func (c *computer) stepsOf(given []string) []string {
 	var steps []string
 	do := func(step string) { steps = append(steps, step) }
@@ -356,7 +369,7 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 		return agent.ToolResult{Output: "What came back was given with your other look."}, nil
 	}
 	slices.SortFunc(looks, func(a, b db.TakeLooksRow) int { return cmp.Or(a.At.Compare(b.At), strings.Compare(a.Look, b.Look)) })
-	var told, done []string
+	var told, done, problems []string
 	var window, moments []agent.Content
 	idle := again
 	for _, l := range looks {
@@ -364,6 +377,9 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 			c.back, c.looked = false, false
 		}
 		done = append(done, l.Done...)
+		if l.Problem != "" {
+			problems = append(problems, l.Problem)
+		}
 		told, window, moments = append(told, wasDone(l.Done, l.Problem)), nil, momentsOf(l.ID, l.MomentsAt)
 		if l.Shows {
 			window = windowOf(l.ID, l.Pictured)
@@ -374,7 +390,7 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	if idle {
 		told = []string{actNow}
 	}
-	if said := c.round(idle, done); said != "" {
+	if said := c.round(idle, done, strings.Join(problems, "\n")); said != "" {
 		told = append(told, said)
 	}
 	if window == nil {
@@ -400,7 +416,7 @@ const (
 )
 
 // actNow answers a look that came with no step, of a run that had a picture of
-// its window already.
+// its window already, or had asked for one just before.
 const actNow = actNowBegins + ", so nothing was done on their computer, and they wait. What you only thought of, or wrote beside it, is gone. " +
 	"Call look with the next step in steps now, and see what comes of it: what is wrong you mend with the one after. " +
 	"Only where all that they asked is there, or a rule says to stop, say so and end."

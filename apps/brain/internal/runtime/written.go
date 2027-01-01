@@ -17,16 +17,19 @@ import (
 // are given now: in the steps of its look. An answer that called none, which ended
 // its run, says what they were.
 //
-// A turn with thoughts of model's own stays as it is, as a provider may refuse
-// them once what they led to is another.
+// A chat in which model wrote a step in a turn with thoughts of its own stays as it is,
+// all of it: a provider may refuse thoughts once what they led to, or what they followed
+// on, is another. No such turn comes to be in a chat that is shown this way, so what a
+// chat is shown as does not change while it goes on.
 func stepsInLooks(mark, model string, msgs []agent.Message) []agent.Message {
-	if mark == "" {
+	if mark == "" || slices.ContainsFunc(msgs, func(m agent.Message) bool {
+		return m.Reasoning != nil && len(m.Reasoning.Fields) > 0 && m.Reasoning.Model == model && strings.Contains(m.Text(), mark)
+	}) {
 		return msgs
 	}
 	out := slices.Clone(msgs)
 	for i, m := range out {
-		own := m.Reasoning != nil && len(m.Reasoning.Fields) > 0 && m.Reasoning.Model == model
-		if m.Role != agent.RoleAssistant || own || !strings.Contains(m.Text(), mark) {
+		if m.Role != agent.RoleAssistant || !strings.Contains(m.Text(), mark) {
 			continue
 		}
 		at := slices.IndexFunc(m.ToolCalls, func(c agent.ToolCall) bool { return c.Name == LookToolName })

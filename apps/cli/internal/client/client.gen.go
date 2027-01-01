@@ -8838,8 +8838,8 @@ type ClientInterface interface {
 	// The app takes the leave back at any moment by doing no more steps, and
 	// says so as the `problem` of the next look.
 	//
-	// The agent then writes steps between its words, and a `custom` event
-	// named `device` brings each as its line ends, in order with the words:
+	// The agent then gives steps beside its words, and a `custom` event
+	// named `device` brings each, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 	// whether a schedule or a watcher led to it, or a notice that said
 	// `unasked`, and no words of its person: they may be away, so the app asks
@@ -8965,8 +8965,8 @@ type ClientInterface interface {
 	// The app takes the leave back at any moment by doing no more steps, and
 	// says so as the `problem` of the next look.
 	//
-	// The agent then writes steps between its words, and a `custom` event
-	// named `device` brings each as its line ends, in order with the words:
+	// The agent then gives steps beside its words, and a `custom` event
+	// named `device` brings each, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 	// whether a schedule or a watcher led to it, or a notice that said
 	// `unasked`, and no words of its person: they may be away, so the app asks
@@ -11239,7 +11239,8 @@ type ClientInterface interface {
 	// summary call failed and the request went out whole. `summary` is the
 	// summary written, absent when clearing was enough; the run's transcript
 	// keeps it too, so a resumed run carries on from it. A `wrap_up` is
-	// `budget` or `time`; after it
+	// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+	// person's computer, several times in a row; after it
 	// the run's tools refuse, and its next answer ends it.
 	//
 	// Corresponds with GET /teams/{id}/runs/{runID}/events (the `StreamRunEvents` operationId).
@@ -12780,8 +12781,8 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // The app takes the leave back at any moment by doing no more steps, and
 // says so as the `problem` of the next look.
 //
-// The agent then writes steps between its words, and a `custom` event
-// named `device` brings each as its line ends, in order with the words:
+// The agent then gives steps beside its words, and a `custom` event
+// named `device` brings each, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 // whether a schedule or a watcher led to it, or a notice that said
 // `unasked`, and no words of its person: they may be away, so the app asks
@@ -12917,8 +12918,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // The app takes the leave back at any moment by doing no more steps, and
 // says so as the `problem` of the next look.
 //
-// The agent then writes steps between its words, and a `custom` event
-// named `device` brings each as its line ends, in order with the words:
+// The agent then gives steps beside its words, and a `custom` event
+// named `device` brings each, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 // whether a schedule or a watcher led to it, or a notice that said
 // `unasked`, and no words of its person: they may be away, so the app asks
@@ -16582,7 +16583,8 @@ func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, params *
 // summary call failed and the request went out whole. `summary` is the
 // summary written, absent when clearing was enough; the run's transcript
 // keeps it too, so a resumed run carries on from it. A `wrap_up` is
-// `budget` or `time`; after it
+// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+// person's computer, several times in a row; after it
 // the run's tools refuse, and its next answer ends it.
 //
 // Corresponds with GET /teams/{id}/runs/{runID}/events (the `StreamRunEvents` operationId).
@@ -27799,8 +27801,8 @@ type ClientWithResponsesInterface interface {
 	// The app takes the leave back at any moment by doing no more steps, and
 	// says so as the `problem` of the next look.
 	//
-	// The agent then writes steps between its words, and a `custom` event
-	// named `device` brings each as its line ends, in order with the words:
+	// The agent then gives steps beside its words, and a `custom` event
+	// named `device` brings each, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 	// whether a schedule or a watcher led to it, or a notice that said
 	// `unasked`, and no words of its person: they may be away, so the app asks
@@ -27926,8 +27928,8 @@ type ClientWithResponsesInterface interface {
 	// The app takes the leave back at any moment by doing no more steps, and
 	// says so as the `problem` of the next look.
 	//
-	// The agent then writes steps between its words, and a `custom` event
-	// named `device` brings each as its line ends, in order with the words:
+	// The agent then gives steps beside its words, and a `custom` event
+	// named `device` brings each, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 	// whether a schedule or a watcher led to it, or a notice that said
 	// `unasked`, and no words of its person: they may be away, so the app asks
@@ -30332,7 +30334,8 @@ type ClientWithResponsesInterface interface {
 	// summary call failed and the request went out whole. `summary` is the
 	// summary written, absent when clearing was enough; the run's transcript
 	// keeps it too, so a resumed run carries on from it. A `wrap_up` is
-	// `budget` or `time`; after it
+	// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+	// person's computer, several times in a row; after it
 	// the run's tools refuse, and its next answer ends it.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -39895,8 +39898,8 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // The app takes the leave back at any moment by doing no more steps, and
 // says so as the `problem` of the next look.
 //
-// The agent then writes steps between its words, and a `custom` event
-// named `device` brings each as its line ends, in order with the words:
+// The agent then gives steps beside its words, and a `custom` event
+// named `device` brings each, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 // whether a schedule or a watcher led to it, or a notice that said
 // `unasked`, and no words of its person: they may be away, so the app asks
@@ -40028,8 +40031,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // The app takes the leave back at any moment by doing no more steps, and
 // says so as the `problem` of the next look.
 //
-// The agent then writes steps between its words, and a `custom` event
-// named `device` brings each as its line ends, in order with the words:
+// The agent then gives steps beside its words, and a `custom` event
+// named `device` brings each, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
 // whether a schedule or a watcher led to it, or a notice that said
 // `unasked`, and no words of its person: they may be away, so the app asks
@@ -43269,7 +43272,8 @@ func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id Team
 // summary call failed and the request went out whole. `summary` is the
 // summary written, absent when clearing was enough; the run's transcript
 // keeps it too, so a resumed run carries on from it. A `wrap_up` is
-// `budget` or `time`; after it
+// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+// person's computer, several times in a row; after it
 // the run's tools refuse, and its next answer ends it.
 //
 // Returns a wrapper object for the known response body format(s).

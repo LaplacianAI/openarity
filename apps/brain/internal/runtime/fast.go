@@ -371,8 +371,8 @@ func (l *fastLane) earlier(msgs []agent.Message) string {
 	return strings.Join(said, "")
 }
 
-// fastStream is the fast model's answer, as the agent would have written it: each
-// step with its mark, once its line is whole, and a look as a call.
+// fastStream is the fast model's answer, as the recorder reads steps from one: each
+// with its mark, once its line is whole, and a look as a call.
 type fastStream struct {
 	lane  *fastLane
 	ctx   context.Context

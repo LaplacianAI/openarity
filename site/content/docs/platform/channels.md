@@ -354,8 +354,8 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
        "computer": {"screen": "App: Mail. 1 row \"Dana Kim, Lunch?\" 2 button \"Reply\""}}'
 ```
 
-The agent writes steps between its words, a line each. They come on the stream
-in order with the words, each as its line ends, in a `custom` event named
+The agent gives steps beside its words. They come on the stream in order with
+the words, each in a `custom` event named
 `device`: `device_id` is the one computer it is for, and `do` the step, such as
 `press 1` or `type "Message" "Friday works."`. `unasked` is whether a schedule or
 a watcher led to it, or a notice that said `unasked`, and no words of the person, who

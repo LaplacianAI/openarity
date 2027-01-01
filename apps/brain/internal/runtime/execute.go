@@ -743,7 +743,13 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	lines.stepsBefore = stepsBefore
 	lines.nudger = nudger
 	if built.works != nil {
-		built.works.end = lines.wrap
+		built.works.end = func(text string) bool {
+			if !lines.wrap(text) {
+				return false
+			}
+			_ = e.note(ctx, row.ID, l.Worker, "wrap_up", wrapUpPayload{Reason: "stuck"})
+			return true
+		}
 	}
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)

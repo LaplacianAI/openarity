@@ -261,6 +261,9 @@ func TestARunThatOnlyLooksIsAskedToFinish(t *testing.T) {
 			t.Errorf("request %d asks it to finish: %v", i, got)
 		}
 	}
+	if n := scalarOf[int](t, f, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'wrap_up' AND payload->>'reason' = 'stuck'`, f.run); n != 1 {
+		t.Errorf("its trace says %d times that it was stuck, want once", n)
+	}
 }
 
 func scalarOf[T any](t *testing.T, f *execFixture, sql string, args ...any) T {

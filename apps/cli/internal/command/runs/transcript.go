@@ -204,8 +204,13 @@ func (t *transcript) event(f frame, p payload) error {
 	case "wrap_up":
 		t.block()
 		why := "token budget nearly spent"
-		if p.Reason == "time" {
+		switch p.Reason {
+		case "time":
 			why = "time nearly up"
+		case "steps":
+			why = "steps nearly used up"
+		case "stuck":
+			why = "it got no further"
 		}
 		t.line(t.paint.warn(t.clip("⚠ wrapping up · " + why)))
 	case "approval_requested":

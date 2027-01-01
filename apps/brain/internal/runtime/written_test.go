@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +72,38 @@ func TestStepsThatWereWrittenAreShownInTheirLook(t *testing.T) {
 	}
 }
 
+// A provider may refuse thoughts of a model's own once anything before them is another. So a chat
+// with a step beside such thoughts is shown whole as it was, also as it goes on.
+func TestAChatWithThoughtsBesideAStepStaysAsItWas(t *testing.T) {
+	t.Parallel()
+	const mark = "q7w3>"
+	turn := func(text, model string) agent.Message {
+		m := agent.Message{Role: agent.RoleAssistant, Content: []agent.Content{textPart(text)}, ToolCalls: []agent.ToolCall{{ID: "c", Name: LookToolName, Arguments: json.RawMessage(`{"steps":[]}`)}}}
+		if model != "" {
+			m.Reasoning = &agent.Reasoning{Model: model, Fields: map[string]json.RawMessage{"x": nil}}
+		}
+		return m
+	}
+	bare, own, other, words := turn(mark+" press 1", ""), turn(mark+" press 2", "m"), turn(mark+" press 3", "other"), turn("I look.", "m")
+	for name, c := range map[string]struct {
+		msgs  []agent.Message
+		stays bool
+	}{
+		"before them":             {[]agent.Message{bare, own}, true},
+		"after them":              {[]agent.Message{own, bare}, true},
+		"and as it goes on":       {[]agent.Message{bare, own, words, words}, true},
+		"thoughts beside words":   {[]agent.Message{bare, words}, false},
+		"another model's alone":   {[]agent.Message{bare, other}, false},
+		"with no thoughts at all": {[]agent.Message{bare, bare}, false},
+	} {
+		was, _ := json.Marshal(c.msgs)
+		is, _ := json.Marshal(stepsInLooks(mark, "m", c.msgs))
+		if stays := string(was) == string(is); stays != c.stays || !stays && strings.Contains(string(is), "q7w3") {
+			t.Errorf("%s: it stays as it was: %v, want %v: %s", name, stays, c.stays, is)
+		}
+	}
+}
+
 // Every request of a run is so, and a fast model's steps come with no mark either: the agent would
 // take it for how steps are given.
 func TestNoRequestShowsAMark(t *testing.T) {
@@ -118,6 +149,8 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 	still, moved := "Scrolled"+unchanged, "Scrolled"
 	type turn struct{ args, done, problem string }
 	nothing, same, other := turn{args: pic}, turn{scroll, still, ""}, turn{press, "Pressed “A”" + unchanged, ""}
+	grey, gone := turn{scroll, "", "“A” is greyed out"}, turn{scroll, "", "“A” is gone"}
+	none := turn{wait, "Waited for something new, and " + nothingCame + ". Do a step, or tell the person what you see", ""}
 	for name, c := range map[string]struct {
 		turns []turn
 		ends  int  // at which of them, 0 for none
@@ -125,14 +158,18 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 		blind bool // whether no picture ever comes
 	}{
 		"only looks":               {[]turn{nothing, nothing, nothing, nothing, nothing}, 4, 0, false},
-		"does the same":            {[]turn{same, same, same, same, same}, 5, 4, false},
-		"both":                     {[]turn{nothing, nothing, same, nothing, nothing, same, same}, 0, 1, false},
+		"does the same":            {[]turn{same, same, same, same, same}, 5, 3, false},
+		"both":                     {[]turn{nothing, nothing, same, nothing, nothing, same, same}, 7, 1, false},
 		"something else":           {[]turn{same, other, same, other, same, other}, 0, 0, false},
 		"it changes something":     {[]turn{{scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}}, 0, 0, false},
-		"then changes something":   {[]turn{same, same, same, {scroll, moved, ""}, same, same, same}, 0, 5, false},
+		"then changes something":   {[]turn{same, same, same, {scroll, moved, ""}, same, same, same}, 0, 4, false},
 		"it waits between":         {[]turn{nothing, nothing, {args: wait}, nothing, nothing, nothing}, 0, 0, false},
 		"they spoke between":       {[]turn{nothing, nothing, {pic, "", "They said something"}, nothing, nothing, nothing}, 0, 0, false},
-		"it is stopped every time": {[]turn{{scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}}, 0, 0, false},
+		"it is stopped every time": {[]turn{grey, grey, grey, grey, grey}, 5, 3, false},
+		"stopped, each time anew":  {[]turn{grey, gone, grey, gone, grey, gone}, 0, 0, false},
+		"nothing only later":       {[]turn{{scroll, moved, ""}, same, same, same, same}, 0, 3, false},
+		"it waits for a reply":     {[]turn{same, none, same, none, same, none, same, none, same}, 9, 3, false},
+		"and one comes":            {[]turn{same, none, same, {wait, "Waited, and something is new", ""}, same, same, same}, 0, 3, false},
 		"no picture ever comes":    {[]turn{nothing, nothing, nothing, nothing, nothing, nothing}, 5, 0, true},
 		"it comes to do something": {[]turn{nothing, nothing, {press, "Pressed “A”", ""}, nothing, nothing, nothing}, 0, 0, true},
 	} {
@@ -173,9 +210,9 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 	// One that cannot be asked to end is told all the same.
 	c := aComputer(&sayings{})
 	for range roundsEnd + 1 {
-		c.round(true, nil)
+		c.round(true, nil, "")
 	}
-	if !slices.Equal(c.steps, nil) || c.rounds != roundsEnd+1 {
+	if c.rounds != roundsEnd+1 {
 		t.Errorf("after %d rounds it counts %d", roundsEnd+1, c.rounds)
 	}
 }
