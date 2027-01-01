@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -151,7 +152,7 @@ func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 	for _, c := range reqs[0].System {
 		rules += c.Text
 	}
-	if !strings.Contains(rules, mark+" press 12") || strings.Contains(rules, "%!") || !slices.ContainsFunc(reqs[0].Tools, func(tl agent.Tool) bool { return tl.Name == LookToolName }) {
+	if !strings.Contains(rules, "\npress 12") || strings.Contains(rules, mark) || strings.Contains(rules, "%!") || !slices.ContainsFunc(reqs[0].Tools, func(tl agent.Tool) bool { return tl.Name == LookToolName }) {
 		t.Error("it is not told how to work a computer")
 	}
 	if !strings.Contains(rules, "You can see the app you work in: look gives you") || !strings.Contains(rules, "unless you are told that they speak from another computer") {
@@ -209,7 +210,7 @@ func TestARunWithAPictureThatItsModelDoesNotTake(t *testing.T) {
 	}
 	for i, want := range []bool{false, true, false} { // an app that sends none does not know these steps
 		told := textOf([]agent.Message{{Content: reqs[i].System}}) + textOf(reqs[i].Messages)
-		if got := strings.Contains(told, mark+` click 412,300 "the red ball"`); got != want || strings.Contains(told, "%!") {
+		if got := strings.Contains(told, `click 412,300 "the red ball"`); got != want || strings.Contains(told, "%!") || strings.Contains(told, mark) {
 			t.Errorf("request %d tells how to click by a picture: %v, want %v", i, got, want)
 		}
 	}
@@ -231,6 +232,34 @@ func TestARunWithAPictureThatItsModelDoesNotTake(t *testing.T) {
 	drawn64 := base64.StdEncoding.EncodeToString([]byte(drawn))
 	if kept := scalarOf[int](t, f, `SELECT count(*) FROM agent_messages WHERE body::text LIKE '%red ball%' OR body::text LIKE $1`, "%"+drawn64[:12]+"%"); kept != 0 {
 		t.Errorf("%d messages of its transcript keep the picture", kept)
+	}
+}
+
+// A run that only looks is asked to finish, and its person gets an answer in place of more looks.
+func TestARunThatOnlyLooksIsAskedToFinish(t *testing.T) {
+	model := streaming{newScripted()}
+	f := newExecFixture(t, model.scripted)
+	device, _ := f.worksAComputer(t, model, "App: Blender.")
+	var says []db.AnswerLookParams
+	for i := range roundsEnd + 1 { // the first brings the picture that it had not seen
+		see := looking(answer("", 10, 5), fmt.Sprint("c", i))
+		see.resp.Message.ToolCalls[0].Arguments = json.RawMessage(`{"steps":[],"picture":true}`)
+		model.turns = append(model.turns, see)
+		says = append(says, db.AnswerLookParams{Done: []string{}, Screen: ptr("App: Blender."), Picture: []byte("\xff\xd8 a red ball")})
+	}
+	model.turns = append(model.turns, answer("I got no further.", 10, 5))
+	f.theirComputer(t, device, says...)
+
+	f.mustExecute(t)
+	f.wantAnswer(t, "I got no further.")
+	reqs := model.requests()
+	if len(reqs) != roundsEnd+2 {
+		t.Fatalf("the model was asked %d times, want %d", len(reqs), roundsEnd+2)
+	}
+	for i, r := range reqs {
+		if got := strings.Contains(textOf(r.Messages), "Stop calling tools and answer now"); got != (i == len(reqs)-1) {
+			t.Errorf("request %d asks it to finish: %v", i, got)
+		}
 	}
 }
 

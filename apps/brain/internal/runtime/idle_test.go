@@ -46,7 +46,7 @@ func TestALookThatDidNothingIsNotShownAgain(t *testing.T) {
 		return []agent.Message{{Role: agent.RoleAssistant, Reasoning: &agent.Reasoning{Model: model, Fields: map[string]json.RawMessage{"x": nil}}, Content: []agent.Content{textPart("so")}}}
 	}
 	const empty = `{"steps":[],"picture":true}`
-	act := fmt.Sprintf(actNow, "q7>") + "\n" + windowFollows
+	act := actNow + "\n" + windowFollows
 	none := nothingDone + "\n" + windowFollows
 	did := func() []agent.Message {
 		return look("", `{"steps":["press 4"],"picture":true}`, wasDone([]string{"Pressed “OK”"}, "")+"\n"+windowFollows)

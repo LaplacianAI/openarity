@@ -742,6 +742,9 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	lines.steps = built.Spec.MaxSteps
 	lines.stepsBefore = stepsBefore
 	lines.nudger = nudger
+	if built.works != nil {
+		built.works.end = lines.wrap
+	}
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l, lines,
