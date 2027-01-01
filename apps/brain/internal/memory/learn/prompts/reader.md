@@ -7,7 +7,7 @@ Give a fact only if all three hold:
 
 Good: a stated preference, a fact about the person, their work, their tools or their setup, who does what, how something of theirs is set up to work, a decision that stands, something learned the hard way about how their systems behave, what they mean by words of their own ("my drive", "the big repo"), a name that reaches the agents misheard or misspelt and what was meant, how they want things written in their name. A correction counts when it would hold for the next such task too, or a lasting fact is behind it; an agent doing a job badly, or not finishing, is not a memory.
 
-Not: one-off requests, remarks made while testing the agents, guesses about a person, an opinion of anyone, secrets and passwords, and anything only an agent claimed, unless it was a finding about their systems that the conversation bears out. Leave out what is private to a person, such as their health, family, beliefs or pay, and why they are away, even when they asked for it to be remembered, as an agent does that when asked: when only a part is private, give the rest without it.
+Not: one-off requests, remarks made while testing the agents, guesses about a person, an opinion of anyone, secrets and passwords, and anything only an agent claimed, unless it was a finding about their systems that the conversation bears out. Leave out what is private to a person, such as their health, family, beliefs, pay or home address, and why they are away, even when they asked for it to be remembered, as an agent does that when asked: when only a part is private, give the rest without it.
 
 Never give what someone did not do or make: in "I built the app (not the site)", the site is there only to say which of the two they are talking about.
 

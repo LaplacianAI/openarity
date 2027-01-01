@@ -345,6 +345,8 @@ WHERE c.session_id = $2::uuid AND c.session_seq > $3::bigint
   AND ($4::bigint = 0 OR c.session_seq <= $4::bigint)
   AND c.at >= $5::timestamptz
   AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.id = c.message_id AND n.notice)
+  AND NOT EXISTS (SELECT 1 FROM runs r JOIN runs root ON root.id = r.root_run_id JOIN messages n ON n.id = root.message_id
+                  WHERE r.id = c.run_id AND n.notice)
 ORDER BY c.session_seq
 LIMIT $6
 `
@@ -370,7 +372,8 @@ type ListStretchRow struct {
 
 // What was said in a conversation after a point and up to another, 0 for its
 // end, oldest first, and no earlier than since; each cut to a size, as a person may paste a book.
-// Not what an app told an agent: it stands under its person's name, and they never said it.
+// Not what an app told an agent: it stands under its person's name, and they never said it. Nor what a
+// run said that such a notice began, which may be what was on their screen.
 func (q *Queries) ListStretch(ctx context.Context, arg ListStretchParams) ([]ListStretchRow, error) {
 	rows, err := q.db.Query(ctx, listStretch,
 		arg.Longest,

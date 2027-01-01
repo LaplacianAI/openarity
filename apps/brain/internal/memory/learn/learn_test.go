@@ -143,9 +143,10 @@ func (w *world) says(t *testing.T, session uuid.UUID, ago, text string) int64 {
 }
 
 // tells is what their app told an agent some time ago, which nobody said.
-func (w *world) tells(t *testing.T, session uuid.UUID, ago, text string) {
+func (w *world) tells(t *testing.T, session uuid.UUID, ago, text string) (message uuid.UUID) {
 	t.Helper()
-	w.exec(t, `UPDATE messages SET notice = true WHERE session_id = $1 AND session_seq = $2`, session, w.says(t, session, ago, text))
+	w.scan(t, &message, `UPDATE messages SET notice = true WHERE session_id = $1 AND session_seq = $2 RETURNING id`, session, w.says(t, session, ago, text))
+	return message
 }
 
 // replies is an agent's answer some time ago.
@@ -360,6 +361,25 @@ func TestWhatAnAppToldAnAgentIsNotTheirWords(t *testing.T) {
 	w.reading(t, w.chat)
 	if got := w.model.last(); strings.Contains(got, "From this computer") || !strings.Contains(got, "I work in IST") || !strings.Contains(got, "I see it") {
 		t.Errorf("the reader is shown\n%s\nwant what they said and the answer, and not what their app told", got)
+	}
+}
+
+// Nor is it shown what a run says that such a notice began, or one it handed on
+// to, as that may be what was on their screen.
+func TestWhatComesOfANoticeIsNotRead(t *testing.T) {
+	w := newWorld(t)
+	said := w.says(t, w.chat, "5 hours", "I work in IST.")
+	w.replies(t, w.chat, "5 hours", "Noted.")
+	notice := w.tells(t, w.chat, "4 hours", "[From this computer] Something new is on their screen.")
+	w.replies(t, w.chat, "4 hours", "It says the rent is due.")
+	w.replies(t, w.chat, "4 hours", "The helper read it too.")
+	w.exec(t, `UPDATE runs SET message_id = (SELECT id FROM messages WHERE session_seq = $1) WHERE id = (SELECT run_id FROM posts WHERE text = 'Noted.')`, said)
+	w.exec(t, `UPDATE runs SET message_id = $1 WHERE id = (SELECT run_id FROM posts WHERE text LIKE 'It says%')`, notice)
+	w.exec(t, `UPDATE runs SET root_run_id = p.run_id, parent_run_id = p.run_id, parent_tool_call = 'call-1', depth = 1 FROM posts p
+		WHERE p.text LIKE 'It says%' AND runs.id = (SELECT run_id FROM posts WHERE text LIKE 'The helper%')`)
+	w.reading(t, w.chat)
+	if got := w.model.last(); strings.Contains(got, "rent") || strings.Contains(got, "helper") || !strings.Contains(got, "Noted") {
+		t.Errorf("the reader is shown\n%s\nwant the answer to what they said alone", got)
 	}
 }
 
