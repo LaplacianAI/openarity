@@ -17,20 +17,33 @@ struct Question: View {
 					if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
 					Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
 				}
+				if ask.later != nil { // three buttons take the whole line
+					Spacer(minLength: 0)
+					EndButton(model: model)
+				}
 			}
 			if let body = ask.body, !body.isEmpty { Along(parts: body).id(ask.id) } // each from its top
 			if let small = ask.small { Text(small).font(.small12).foregroundStyle(Look.glow).fixedSize(horizontal: false, vertical: true) }
 			HStack(spacing: 9) {
 				Button(ask.yes) { model.answers(ask, yes: true) }.buttonStyle(BubbleButton(yes: true))
+				if let later = ask.later { Button(later) { model.answers(ask, yes: false, later: true) }.buttonStyle(BubbleButton()) }
 				Button(ask.no) { model.answers(ask, yes: false) }.buttonStyle(BubbleButton())
-				Spacer(minLength: 0)
-				EndButton(model: model)
+				if ask.later == nil {
+					Spacer(minLength: 0)
+					EndButton(model: model)
+				}
 			}
 			if !model.typing {
-				Text(model.core.shows.voice?.on == true ? "Say yes or no, or what to change." : "Or type yes, no, or what to change.").font(.small12).foregroundStyle(Look.faint)
+				Text(hint).font(.small12).foregroundStyle(Look.faint)
 			}
 		}
 		.onChange(of: ask.id, initial: true) { asked(model, ask) }
+	}
+
+	private var hint: String {
+		let aloud = model.core.shows.voice?.on == true
+		if ask.later != nil { return aloud ? "Say yes, later or skip." : "Or type yes, later or skip." }
+		return aloud ? "Say yes or no, or what to change." : "Or type yes, no, or what to change."
 	}
 }
 

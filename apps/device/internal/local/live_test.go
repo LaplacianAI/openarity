@@ -159,6 +159,47 @@ func TestTheModelOnWhatIsNew(t *testing.T) {
 	}
 }
 
+// Whether what changed is what they wait for: as TestTheModelItself.
+func TestTheModelOnWhatTheyWaitFor(t *testing.T) {
+	engine, model := os.Getenv("DEVICE_TEST_ENGINE"), os.Getenv("DEVICE_TEST_MODEL")
+	if engine == "" || model == "" {
+		t.Skip("DEVICE_TEST_ENGINE and DEVICE_TEST_MODEL are not set")
+	}
+	self, _ := os.Executable()
+	m := &patient{Model: &Model{Engine: Start(t.Context(), []string{self, "guard"}, serves(engine, model), "/health")}}
+	client(t, m.Engine)
+	f, err := os.Open("../understand/testdata/wanted.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	told, forNothing := 0, 0
+	for lines := bufio.NewScanner(f); lines.Scan(); {
+		var r struct {
+			Wants, Place string
+			Came, Went   []string
+			Matters      bool
+		}
+		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		m.likely = nil
+		switch is := (understand.Wanted{Model: m}).Is(t.Context(), r.Wants, r.Place, r.Came, r.Went); {
+		case is && r.Matters:
+			told++
+		case is:
+			forNothing++
+		}
+		if likely, err := json.Marshal(m.likely); err == nil && os.Getenv("DEVICE_TEST_TELLS") != "" {
+			t.Logf("TOLD %q %s", r.Came, likely)
+		}
+	}
+	t.Logf("%d of 33 are told, and %d of 31 for nothing, %s each", told, forNothing, (m.took / time.Duration(max(1, m.asked))).Round(time.Millisecond))
+	if told < 32 || forNothing > 13 {
+		t.Errorf("%d of 33 are told, and %d of 31 for nothing", told, forNothing)
+	}
+}
+
 // Whether they said themselves that something is to be done: as TestTheModelItself.
 func TestTheModelOnWhatTheySaid(t *testing.T) {
 	engine, model := os.Getenv("DEVICE_TEST_ENGINE"), os.Getenv("DEVICE_TEST_MODEL")

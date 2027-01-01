@@ -321,6 +321,37 @@ func (v View) Texts(most int) []string {
 	return out
 }
 
+// Lines are what a view shows, a line for each thing, each once and in its order: its title first. Whether a
+// box is ticked is told, and of a password that there is a field for one.
+func (v View) Lines(most int) []string {
+	var out []string
+	said := map[string]bool{}
+	for i, t := range v {
+		if i > 0 && !t.Kind.Usable() && t.Kind != Text && t.Kind != Heading && t.Kind != Dialog {
+			continue
+		}
+		line := bare(t.Label(), linesMost)
+		if holds := bare(t.text(), linesMost); t.Kind.TakesText() && t.Kind != Password && holds != "" && holds != line {
+			line += ": " + holds
+		}
+		switch t.State {
+		case On:
+			line += ", on"
+		case Off:
+			line += ", off"
+		case Neither:
+		}
+		if len(out) < most && line != "" && !said[line] {
+			said[line] = true
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// linesMost is how long one of them is: the end of a longer text is not told.
+const linesMost = 300
+
 // around goes from an item outwards, through all it is in. An item comes
 // after what it is in; one that says otherwise is in nothing.
 func (v View) around(i int) iter.Seq[int] {

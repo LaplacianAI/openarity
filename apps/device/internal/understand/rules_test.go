@@ -201,3 +201,33 @@ func TestAButtonIsJudged(t *testing.T) {
 	}
 	var _ act.Judge = j
 }
+
+// What can wait has a third answer, and one that leaves it out this time. Elsewhere these are no answer, or a no.
+func TestWhatCanWait(t *testing.T) {
+	t.Parallel()
+	q := act.Question{Text: "Time for “Weekly report”", Yes: "Start now", No: "Skip it", Later: "When I pause"}
+	for said, want := range map[string]string{
+		"when I pause": "later", "later": "later", "not now": "later", "do it when I'm done": "later", "in a bit": "later", "after this": "later",
+		"skip": "no", "skip it": "no", "skip this time": "no", "not today": "no", "no": "no",
+		"yes": "yes", "start now": "yes", "start it now": "yes",
+		"make it shorter": "else",
+	} {
+		a, quick := To(q, said)
+		got := "else"
+		switch {
+		case a.Later:
+			got = "later"
+		case a.Yes:
+			got = "yes"
+		case a.Said == "" && quick == None:
+			got = "no"
+		}
+		if got != want {
+			t.Errorf("%q is %s (%+v, %d), want %s", said, got, a, quick, want)
+		}
+	}
+	q.Later = ""
+	if a, _ := To(q, "later"); a.Later || a.Said != "later" {
+		t.Errorf("to what cannot wait “later” is %+v", a)
+	}
+}

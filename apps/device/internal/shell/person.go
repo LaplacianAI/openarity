@@ -70,7 +70,7 @@ func (s *Shell) presses(d Does) {
 	if i < 0 {
 		return
 	}
-	s.open.got <- act.Answer{Yes: d.Yes, Of: s.open.shown[i].q}
+	s.open.got <- act.Answer{Yes: d.Yes && !d.Later, Later: d.Later, Of: s.open.shown[i].q}
 	s.open = nil
 }
 
@@ -93,6 +93,9 @@ func (s *Shell) answers(said string, d Does, aloud bool) bool {
 	}
 	switch a, quick := understand.To(s.open.shown[i].q, said); quick {
 	case understand.None:
+		if a.Said != "" && s.open.shown[i].q.Later != "" { // it is for an agent, and what can wait does
+			return false
+		}
 		a.Aloud = aloud
 		s.open.got <- a
 		s.open = nil
@@ -400,6 +403,10 @@ func (s *Shell) hears(e agents.Event) {
 			s.finished(e.RunID, who, is)
 		}
 		s.out(e.RunID).over = true
+		if s.times != nil { // it may have set another time, or something to look for
+			s.times.Changed()
+			s.looking.Changed()
+		}
 		s.nothingBehind(e.RunID)
 		s.forgetsOut(e.RunID)
 	case stream.Said:

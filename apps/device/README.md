@@ -39,6 +39,14 @@ the microphone. Then just talk:
 Agents never touch password managers, Keychain, System Settings or private windows. Move the mouse and
 it is yours again.
 
+Agents can also do something at a time you set, such as a report each Friday at five. It starts when you
+aren't using the Mac, and asks first when you are. Sending, deleting and paying always need your yes then.
+
+They can wait for something too: “tell me when the export is done”, or “each time an invoice lands in Downloads”.
+Your Mac looks at that window or folder every minute, also behind other windows, and touches nothing. A small
+model on your Mac decides whether it's what you wait for, and only then does your agent start. While the Mac
+is locked it can't see windows, so it looks again when you're back.
+
 ## Your privacy
 
 - Your voice becomes text on your Mac. No sound is kept, and none leaves unless you choose a cloud

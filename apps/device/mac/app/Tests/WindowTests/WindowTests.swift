@@ -26,11 +26,12 @@ import Testing
 		#expect(now.behind == [Behind(id: "r8 1", who: "Max", text: "Gmail search messages", since: 1_798_532_400_000)])
 		#expect(now.ask == Ask(
 			id: 8, title: "“Friday works.” Send it to Priya?", body: [.init(text: "Friday works."), .init(what: "to", text: "priya@example.com")], small: "Asked each time.",
-			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28), spot: Data("a picture".utf8)
+			yes: "Send", no: "No", later: "When I pause", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28), spot: Data("a picture".utf8)
 		))
 		#expect(now.right == Right(of: "3", names: ["Priya Nair"]))
 		#expect(now.aim == Aim(id: 9, x: 412, y: 300, toX: 690, toY: 360) && now.waits == Waits(who: "Max", app: "Blender"))
 		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24", sees: true, seen: true)])
+		#expect(now.alone == Alone(watches: [Setting(id: "w1", name: "Export", text: "Mail, every minute, last look 10:41")], times: [Setting(id: "s1", name: "Report", text: "next today at 17:00, with Max")]))
 		#expect(now.hour == Hour(minutes: 60, moments: true) && now.asks == Asks(way: .full, until: 1_798_536_000_000))
 		#expect(now.homes == [Home(id: "2", is: "Acme, in Chrome", said: ["open my tasks", "what is due today"])])
 		#expect(now.models == Models(
@@ -61,8 +62,8 @@ import Testing
 
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {
 		let does = [
-			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900),
-			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.home, text: "Notes", by: "2"), Does(.home, by: "2"), Does(.asks, text: "auto"), Does(.asks, text: "full", yes: true), Does(.keeps, text: "60"), Does(.forgets), Does(.moments, yes: true), Does(.pictures),
+			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900), Does(.answer, yes: false, later: true, ask: 8, ms: 900),
+			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.home, text: "Notes", by: "2"), Does(.home, by: "2"), Does(.asks, text: "auto"), Does(.asks, text: "full", yes: true), Does(.keeps, text: "60"), Does(.forgets), Does(.moments, yes: true), Does(.watches, yes: true, by: "w1"), Does(.begins, yes: true, by: "s1"), Does(.pictures),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),

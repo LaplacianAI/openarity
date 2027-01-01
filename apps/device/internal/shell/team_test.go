@@ -29,6 +29,11 @@ import (
 // team is a server with a team's agent and one chat, which every stream gives from where
 // it was heard, and goes on with as it is written.
 type team struct {
+	due  []agents.Scheduled // what is to begin here
+	dues []agents.Due       // and what it was told of that
+
+	looksFor []agents.Watcher // what this computer looks for
+
 	*httptest.Server
 	works func(r *run) // what the agent does with something said
 
@@ -154,6 +159,61 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 		}
 		s.change(func() { s.stopped = append(s.stopped, a.RunID) })
 	})
+	mux.HandleFunc("GET /device/schedules", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": append([]agents.Scheduled{}, s.due...)})
+	})
+	mux.HandleFunc("POST /device/schedules/{id}/due", func(w http.ResponseWriter, r *http.Request) {
+		var d agents.Due
+		_ = json.NewDecoder(r.Body).Decode(&d)
+		is := &run{t: s, id: "due " + r.PathValue("id")}
+		s.change(func() {
+			s.due, s.dues = nil, append(s.dues, d)
+			if d.Skip {
+				return
+			}
+			s.runs = append(s.runs, is)
+			s.put(is.id, stream.RunStarted{Agent: "Max"})
+			go func() {
+				s.works(is)
+				is.ends(stream.RunFinished{Status: stream.StatusSucceeded})
+			}()
+		})
+		_ = json.NewEncoder(w).Encode(agents.Begun{Run: is.id, Outcome: "started"})
+	})
+	mux.HandleFunc("GET /device/watchers", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": append([]agents.Watcher{}, s.looksFor...)})
+	})
+	pauses := func(set func(id string, yes bool) bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var is struct{ Paused bool }
+			_ = json.NewDecoder(r.Body).Decode(&is)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if !set(r.PathValue("id"), is.Paused) {
+				http.Error(w, "no such thing here", http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+	mux.HandleFunc("PUT /device/watchers/{id}/paused", pauses(func(id string, yes bool) bool {
+		i := slices.IndexFunc(s.looksFor, func(w agents.Watcher) bool { return w.ID == id })
+		if i >= 0 {
+			s.looksFor[i].Paused = yes
+		}
+		return i >= 0
+	}))
+	mux.HandleFunc("PUT /device/schedules/{id}/paused", pauses(func(id string, yes bool) bool {
+		i := slices.IndexFunc(s.due, func(d agents.Scheduled) bool { return d.ID == id })
+		if i >= 0 {
+			s.due[i].Paused = yes
+		}
+		return i >= 0
+	}))
 	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, "", nil) })
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -314,8 +374,10 @@ func (r *run) asks(a agents.Asked) agents.Answer {
 // once, where one opens.
 type dana struct {
 	not     atomic.Bool // allowed by the system
-	blind   bool        // no browser opens
-	slow    bool        // they press nothing
+	locked  atomic.Bool
+	idle    atomic.Int64 // how long nobody touched it
+	blind   bool         // no browser opens
+	slow    bool         // they press nothing
 	pages   chan string
 	allowed atomic.Int32 // how often they were shown where to allow it
 }
@@ -324,6 +386,7 @@ func (*dana) Name(context.Context) string   { return "Dana’s MacBook Air" }
 func (*dana) Platform() string              { return "macos" }
 func (*dana) Locale(context.Context) string { return "en_IN" }
 func (d *dana) Allowed() bool               { return !d.not.Load() }
+func (d *dana) Away() (bool, time.Duration) { return d.locked.Load(), time.Duration(d.idle.Load()) }
 func (d *dana) Allow(context.Context) error {
 	d.allowed.Add(1)
 	return nil

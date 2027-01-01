@@ -96,7 +96,9 @@ type job struct {
 	since time.Time   // since when the step goes on, but for what the person took
 	// looked is when its agent was shown the window last, or the job began. It sees nothing from before it began.
 	looked, began time.Time
-	done          []string // what was done that the agent was not told of
+	// unasked is that nobody said a word for this: it began at a time (Unasked).
+	unasked bool
+	done    []string // what was done that the agent was not told of
 	// failed is why nothing more is done until the agent was told, by a look: what
 	// it wrote after that counted on it.
 	failed string
@@ -289,6 +291,7 @@ func (j *job) fails(why string) { j.failed, j.heard = why, "" }
 // A name or a site in it is theirs, as what they began with is, and the work goes
 // on where they are.
 func (j *job) hears(ctx context.Context, w *words, message string) {
+	j.unasked = j.unasked && w.ours
 	j.carries(w)
 	on := j.worker(ctx)
 	on.Hears(w.uttered...)
@@ -337,6 +340,7 @@ func (j *job) wishes(w *words) {
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
 	j.from, j.list = *w, w.list
+	j.unasked = j.s.unasked.Load() && w.key == "" && len(w.uttered) == 0
 	if j.said, j.turn = w.theirs, w.turn(); w.ours {
 		j.said = ""
 	}
@@ -550,6 +554,7 @@ type asker struct {
 }
 
 func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (out act.Answer, err error) {
+	q.Unasked = a.j.unasked
 	err = a.j.asking(ctx, func(ctx context.Context) error {
 		out, err = a.Person.Ask(ctx, q, changed)
 		return err

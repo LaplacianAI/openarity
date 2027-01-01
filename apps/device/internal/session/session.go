@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -105,6 +106,10 @@ type Session struct {
 	stepped, stirred time.Time
 	times            func(what string, took time.Duration)
 
+	// unasked is that work began here at a time, and they said nothing since. A run that nobody knows any
+	// words of is of that then, also one that the work was handed to.
+	unasked atomic.Bool
+
 	hearing sync.Mutex // one event is heard at a time
 
 	mu     sync.Mutex
@@ -159,6 +164,10 @@ func (s *Session) Allow(may bool) {
 		j.takeBack(noLeave)
 	}
 }
+
+// Unasked is that work begins here now which they said nothing for just then. What of it needs a yes is
+// always asked, whatever they let agents do by themselves: they may be away.
+func (s *Session) Unasked() { s.unasked.Store(true) }
 
 func (s *Session) allowed() bool {
 	s.mu.Lock()
@@ -444,6 +453,9 @@ func (s *Session) lifts(w *words, j *job) bool {
 
 // sends has what was lifted reach its agents, and follows what comes of it.
 func (s *Session) sends(ctx context.Context, w *words) error {
+	if !w.ours {
+		s.unasked.Store(false)
+	}
 	out := agents.Words{Key: w.key, Text: w.text}
 	if out.Notice = w.ours; w.ours {
 		out.BotID = w.bot

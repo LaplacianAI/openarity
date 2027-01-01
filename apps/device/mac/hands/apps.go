@@ -228,6 +228,22 @@ func nameOf(path string) string {
 	return text(C.apps_name(c))
 }
 
+// runningMost is how many open apps are looked through.
+const runningMost = 512
+
+// Running are the apps that are open, but for those that macOS keeps out of sight.
+func (h *Hands) Running(ctx context.Context) ([]act.App, error) {
+	return look(ctx, func() (all []act.App) {
+		var pids [runningMost]C.int
+		for _, pid := range pids[:C.apps_running(&pids[0], runningMost)] {
+			if app, _ := h.app(C.apps_of(pid)); app.PID != 0 && app.Name != "" {
+				all = append(all, app)
+			}
+		}
+		return all
+	})
+}
+
 // Launch opens an app, or brings it to the front with a window.
 func (h *Hands) Launch(ctx context.Context, name string) (act.App, error) {
 	path := ""
