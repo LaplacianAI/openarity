@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -165,6 +167,9 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 	if err != nil {
 		return nil, err
 	}
+	if err := l.tellsUnasked(ctx, envs); err != nil {
+		return nil, err
+	}
 	out = append(out, envs...)
 	switch l.last = !writing && len(envs) < room; {
 	case l.last:
@@ -178,6 +183,38 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 		l.checked = time.Time{} // it may be over with this, which is asked next
 	}
 	return out, nil
+}
+
+// tellsUnasked adds to each step and look for a computer whether its person
+// asked for that work. It is found out as the event is sent and not as it is
+// written: a hand-over that a schedule's run sends to one at work changes it,
+// and is stored before that run can read it.
+func (l *chatLog) tellsUnasked(ctx context.Context, envs []stream.Envelope) error {
+	known := map[string]bool{}
+	for i, env := range envs {
+		is, ok := env.Event.(stream.Custom)
+		if !ok || is.Name != "device" {
+			continue
+		}
+		unasked, met := known[env.RunID]
+		if !met {
+			run, err := uuid.Parse(env.RunID)
+			if err != nil {
+				return fmt.Errorf("the run of event %d: %w", env.Seq, err)
+			}
+			if unasked, err = l.h.store.RunUnasked(ctx, run); err != nil {
+				return fmt.Errorf("whether anybody asked for run %s: %w", run, err)
+			}
+			known[env.RunID] = unasked
+		}
+		var asks map[string]json.RawMessage
+		if err := json.Unmarshal(is.Value, &asks); err != nil {
+			return fmt.Errorf("read what event %d asks: %w", env.Seq, err)
+		}
+		asks["unasked"] = json.RawMessage(strconv.FormatBool(unasked))
+		envs[i].Event = custom(is.Name, asks)
+	}
+	return nil
 }
 
 // stillLinked asks whether the device is, where that is due again: with it is
