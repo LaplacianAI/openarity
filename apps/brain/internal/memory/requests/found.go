@@ -462,8 +462,9 @@ func (s *Sorter) sameWords(ctx context.Context, st settling, d *memory.Draft, o 
 	return nil, nil
 }
 
-// again settles a fact that came up before. One still waiting is only counted,
-// or told anew when this one updates it. One held is suggested now, if it was
+// again settles a fact that came up before. One still waiting is only counted;
+// when this one updates it, this one waits in its place, a suggestion of its
+// own, so nobody keeps words changed since they read them. One held is suggested now, if it was
 // said on another day, or said outright what was only guessed; and is counted
 // otherwise. found is false when it is gone, or answered since.
 func (s *Sorter) again(ctx context.Context, st settling, o Outcome, d memory.Draft) (r settled, found bool, err error) {
@@ -478,16 +479,20 @@ func (s *Sorter) again(ctx context.Context, st settling, o Outcome, d memory.Dra
 		return settled{}, false, nil
 	}
 	counted := settled{status: statusDuplicate, sameAs: &head.ID, draft: d}
+	updates := o.Relation == relationReplaces || o.Relation == relationCorrects
 	now := asSettled(head)
-	if o.Relation == relationReplaces || o.Relation == relationCorrects {
-		now.draft = d
-	}
 	switch head.Status {
 	case statusDeclined:
 		return refusal(turnedDown), true, nil
 	case statusWaiting:
+		if updates {
+			return s.takesItsPlace(ctx, st, head, o.Reason, d)
+		}
 	case statusHeld:
 		if !comesUp(head, st.req, st.set.Timezone) {
+			if updates {
+				now.draft = d
+			}
 			break
 		}
 		hst := st
@@ -518,6 +523,19 @@ func (s *Sorter) again(ctx context.Context, st settling, o Outcome, d memory.Dra
 		return settled{}, false, fmt.Errorf("writing the fact found before: %w", err)
 	}
 	return counted, true, nil
+}
+
+// takesItsPlace is a fact that updates one waiting: it waits instead, with
+// what the other counted and would change.
+func (s *Sorter) takesItsPlace(ctx context.Context, st settling, head db.MemoryRequest, why string, d memory.Draft) (settled, bool, error) {
+	if err := st.q.MoveRepeats(ctx, db.MoveRepeatsParams{FromID: head.ID, ToID: st.req.ID}); err != nil {
+		return settled{}, false, fmt.Errorf("moving the repeats of the fact it updates: %w", err)
+	}
+	old := settled{status: statusDuplicate, sameAs: &st.req.ID}
+	if err := st.q.SettleFoundRequest(ctx, old.foundParams(head)); err != nil {
+		return settled{}, false, fmt.Errorf("writing the fact it updates: %w", err)
+	}
+	return settled{status: statusWaiting, reason: why, draft: d, changes: head.Changes}, true, nil
 }
 
 // comesUp is whether a held fact is worth asking about now it was said again.

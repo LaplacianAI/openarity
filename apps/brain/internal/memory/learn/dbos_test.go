@@ -14,6 +14,24 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
+// On DBOS itself: a conversation queued with no worker to read it is in hand,
+// however long it waits, so no later span queues it again.
+func TestAConversationQueuedWithNoWorkerIsBusy(t *testing.T) {
+	w := newWorld(t)
+	c, err := dbos.NewClient(context.Background(), dbos.ClientConfig{DatabaseURL: w.dsn, AppName: "openarity-learn-test"})
+	if err != nil {
+		t.Fatalf("dbos client: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Shutdown(c, 5*time.Second) })
+	at := time.Now()
+	if err := enqueue(c, db.ListDueReadingsRow{ID: w.chat, TeamID: w.team}, at); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := busy(c, at.Add(idEvery)); err != nil || !in[w.chat] {
+		t.Errorf("busy = %v, %v; want the queued conversation in it", in, err)
+	}
+}
+
 // On DBOS itself: a conversation queued is read by its workflow, its facts
 // are added and each has the memory job asked to sort it; and queued again in
 // the same span, it is read no second time.
@@ -58,7 +76,7 @@ func TestAQueuedConversationIsReadOnce(t *testing.T) {
 	if len(w.model.asked) != 1 || len(sorted) != 1 {
 		t.Errorf("read %d times and sorted %d facts, want once and one", len(w.model.asked), len(sorted))
 	}
-	if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE status = 'queued'`); n != 1 {
+	if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE status = 'unsorted'`); n != 1 {
 		t.Errorf("%d facts added, want one", n)
 	}
 }

@@ -166,6 +166,49 @@ after it was sorted. One that was kept or proposed is kept as the record of
 who asked: a request for your own memory until you forget everything or leave
 the team, and any other until its team is deleted or the person who asked is.
 
+### Learning from finished conversations
+
+People seldom ask to have something remembered. In a team that turns this on, each
+conversation is read once nobody has written in it for three hours, and what is
+worth remembering is put to a person. **Nothing found this way is used until
+someone says yes.** It is off until an admin turns it on, as it reads private chats:
+
+```sh
+oa teams settings set acme --memory-learn on
+```
+
+- **From your private chat,** what is found waits for you, and nobody else can
+  see it, not even an admin. One about you becomes your own memory. One for the
+  team or an agent is shared only if you keep it, and then an approver decides.
+- **From a group chat,** it waits under **Improvements** like any other. Everyone's
+  words there are read, a guest's too, but nothing is suggested about one person.
+- **A guess waits.** Asking once for a short version does not make it a rule: it is
+  suggested only if it comes up again on another day, and forgotten after 60 days.
+- **Never learned:** health, family, beliefs, pay, why someone is away, and
+  anything that looks like a key or a password. That is the model's judgement but
+  for the last, so read what you keep. You can still ask an agent to remember
+  something private yourself.
+
+Not read: chats with a schedule, a watcher or the builder, custom webhooks, private
+chats of guests, and whatever was said before this was turned on. To keep your own
+private chats out of it, whatever the team does:
+
+```sh
+oa memory learning acme off         # on again, what you said meanwhile is never read
+oa memory waiting acme              # what waits for you
+oa memory waiting acme 3f9c21ab     # one of them, whole
+oa memory keep acme 3f9c21ab        # or with your own words after it
+oa memory decline acme 3f9c21ab     # not suggested again
+```
+
+For now this is in `oa` alone. Tell people before you turn it on for a team whose
+members use only the dashboard.
+
+Each stretch of a conversation is one call to the team's judge model, or its model
+if it has none, and each fact found one more. Forgetting everything, or leaving the
+team, deletes what waits for you, what was held back and what you turned down; so
+does deleting the chat's channel, within the hour.
+
 ### What an agent learns of the people in a chat
 
 ```text

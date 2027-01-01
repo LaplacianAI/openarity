@@ -5243,12 +5243,12 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: Answered already, or never the caller's.
+          description: Answered or updated already, or never the caller's.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["that suggestion is gone: it was answered already, or was never yours"]
+                examples: ["that suggestion is gone: it was answered or updated already, or was never yours"]
         "409":
           description: |
             Refused as things stand: the caller's memory is full, memory is off
@@ -5268,7 +5268,8 @@ paths:
       summary: Turn a suggestion down
       description: |
         Any member, for their own. It is not suggested again. It is kept to
-        know that, until the caller forgets their memories.
+        know that, until the caller forgets their memories or the chat it was
+        said in is deleted.
       responses:
         "204":
           description: Declined
@@ -5279,12 +5280,12 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: Answered already, or never the caller's.
+          description: Answered or updated already, or never the caller's.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["that suggestion is gone: it was answered already, or was never yours"]
+                examples: ["that suggestion is gone: it was answered or updated already, or was never yours"]
   /teams/{id}/me/memories/learning:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -11843,7 +11844,11 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When it was last turned on. Nothing said before is read.
+          description: >-
+            From when what is said may be read: when it was last turned on, or
+            `memory` was. A private chat is also not read from before
+            `memory_user` was last turned on, or its person joined, changed
+            role or turned their own switch back on.
         handovers:
           type: boolean
           description: >-
@@ -13653,7 +13658,11 @@ components:
       properties:
         team:
           type: boolean
-          description: Whether the team's agents learn from finished private chats at all.
+          description: >-
+            Whether the caller's private chats can be read at all: the team has
+            `memory`, `memory_user` and `memory_learn` on, and the caller may
+            keep memories, as a guest may not. Group chats need only the first
+            and the last.
         mine:
           type: boolean
           description: Whether the caller's are among them, when the team's is on.

@@ -107,3 +107,18 @@ func TestTheHandoverSettingsAreSentAndChecked(t *testing.T) {
 		}
 	}
 }
+
+// Learning is shown off as well as on, and on with memory off says that
+// nothing is read.
+func TestSettingsShowSaysWhatLearningDoes(t *testing.T) {
+	for body, want := range map[string]string{
+		strings.Replace(memorySaved, `"memory_learn":true`, `"memory_learn":false`, 1): "learning",
+		strings.Replace(memorySaved, `"memory":true`, `"memory":false`, 1):             "nothing is read while memory is off",
+	} {
+		settingsRoutes(t, body, http.StatusOK)
+		out, err := clitest.Execute(t, commands, "teams", "settings", "show", teamID)
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("output lacks %q, %v:\n%s", want, err, out)
+		}
+	}
+}

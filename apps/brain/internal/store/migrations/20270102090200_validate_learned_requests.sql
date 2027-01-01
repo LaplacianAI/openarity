@@ -4,6 +4,7 @@
 SET LOCAL lock_timeout = '3s';
 ALTER TABLE memory_requests
     VALIDATE CONSTRAINT memory_requests_status,
+    VALIDATE CONSTRAINT memory_requests_finished,
     VALIDATE CONSTRAINT memory_requests_source,
     VALIDATE CONSTRAINT memory_requests_found,
     VALIDATE CONSTRAINT memory_requests_same_as,

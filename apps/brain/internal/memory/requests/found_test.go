@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // learns turns learning on for the team.
@@ -44,8 +45,8 @@ func (w *world) find(t *testing.T, f saidFact) uuid.UUID {
 		agent = &w.agent
 	}
 	var id uuid.UUID
-	w.scan(t, &id, `INSERT INTO memory_requests (team_id, session_id, agent_id, user_id, scope, text, source, said_at, guessed)
-		VALUES ($1, $2, $3, $4, $5, $6, 'extractor', ($7::text || ' 10:00+05:30')::timestamptz, $8) RETURNING id`,
+	w.scan(t, &id, `INSERT INTO memory_requests (team_id, session_id, agent_id, user_id, scope, text, source, status, said_at, guessed)
+		VALUES ($1, $2, $3, $4, $5, $6, 'extractor', 'unsorted', ($7::text || ' 10:00+05:30')::timestamptz, $8) RETURNING id`,
 		w.team, session, agent, user, f.scope, f.text, f.said, f.guessed)
 	return id
 }
@@ -227,10 +228,29 @@ func TestAFactKnownOrWaitingIsOnlyCounted(t *testing.T) {
 	w.answers(t, keep(relationNew, "Priya reviews on Mondays.", ""), keep(relationReplaces, "Priya reviews on Tuesdays.", "w1"))
 	w.sort(t, waits)
 	w.sort(t, moved)
-	var text string
-	w.scan(t, &text, `SELECT text FROM memory_requests WHERE id = $1 AND status = 'waiting'`, waits)
-	if text != "Priya reviews on Tuesdays." || w.status(t, moved) != "duplicate" {
-		t.Errorf("what waits says %q, and the update is %s; want it told anew, once", text, w.status(t, moved))
+	if a, b := w.status(t, waits), w.status(t, moved); a != "duplicate" || b != "waiting" {
+		t.Errorf("what it updates is %s, and the update %s; want the update waiting in its place", a, b)
+	}
+}
+
+// One that updates what waits is a suggestion of its own, so a yes to the
+// words someone read is never a yes to others; and it came up as often as both.
+func TestAnUpdateIsASuggestionOfItsOwn(t *testing.T) {
+	w := newWorld(t)
+	w.learns(t)
+	read := w.waits(t, saidFact{scope: "user", text: "Priya reviews on Mondays."})
+	same := w.find(t, saidFact{scope: "user", text: "Mondays are for reviews."})
+	update := w.find(t, saidFact{scope: "user", text: "Priya now reviews on Tuesdays."})
+	w.answers(t, keep(relationDuplicate, "Mondays are for reviews.", "w1"), keep(relationReplaces, "Priya reviews on Tuesdays.", "w1"))
+	w.sort(t, same)
+	w.sort(t, update)
+
+	if _, err := w.answering().Keep(t.Context(), w.team, w.user, read, nil); memory.KindOf(err) != memory.NotFound {
+		t.Errorf("a yes to the words changed since = %v, want not found", err)
+	}
+	rows, err := w.store.ListWaitingFacts(t.Context(), db.ListWaitingFactsParams{TeamID: w.team, UserID: w.user, PageSize: 10})
+	if err != nil || len(rows) != 1 || rows[0].ID != update || rows[0].Text != "Priya reviews on Tuesdays." || rows[0].Times != 3 {
+		t.Errorf("waiting = %+v, %v; want the update alone, come up three times", rows, err)
 	}
 }
 
@@ -271,6 +291,7 @@ func TestAFactIsRefusedOnceLearningIsOff(t *testing.T) {
 		"the team's":   `UPDATE team_settings SET memory_learn = false WHERE team_id = $1`,
 		"people's own": `UPDATE team_settings SET memory_user = false WHERE team_id = $1`,
 		"the person's": `UPDATE team_members SET memory_learn = false WHERE team_id = $1`,
+		"deleted":      `UPDATE teams SET deleted_at = now() WHERE id = $1`,
 		"a guest now":  `UPDATE team_members SET role = 'guest' WHERE team_id = $1`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -318,6 +339,37 @@ func TestAFoundFactIsHeldToWhatItWasShown(t *testing.T) {
 	}
 }
 
+// What nobody kept goes with the conversation it was said in, unless it came
+// up in another that is still there.
+func TestWhatWasFoundGoesWithItsConversation(t *testing.T) {
+	w := newWorld(t)
+	w.learns(t)
+	gone := w.waits(t, saidFact{scope: "user", text: "Priya works in IST."})
+	again := w.waits(t, saidFact{scope: "user", text: "Priya reviews on Mondays."})
+	shared := w.waits(t, saidFact{scope: "team", text: "Deploys freeze on Fridays."})
+	if _, err := w.answering().Keep(t.Context(), w.team, w.user, shared, nil); err != nil {
+		t.Fatal(err)
+	}
+	declined := w.waits(t, saidFact{scope: "user", text: "Priya likes tea."})
+	if err := w.answering().Decline(t.Context(), w.team, w.user, declined); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(t, `UPDATE memory_requests SET session_id = NULL`)
+	w.exec(t, `INSERT INTO memory_requests (team_id, session_id, user_id, scope, text, source, said_at, status, finished_at, same_as)
+		VALUES ($1, $2, $3, 'user', 'x', 'extractor', now(), 'duplicate', now(), $4)`, w.team, w.session, w.user, again)
+	if _, err := w.store.DeleteLapsedFacts(t.Context(), heldForDays); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		id   uuid.UUID
+		want int
+	}{"waiting": {gone, 0}, "declined": {declined, 0}, "came up elsewhere": {again, 1}, "shared": {shared, 1}} {
+		if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE id = $1`, tc.id); n != tc.want {
+			t.Errorf("%s: %d left, want %d", name, n, tc.want)
+		}
+	}
+}
+
 // A guess nobody repeats goes after sixty days; its repeats, and what waits,
 // stay; and a repeat is kept while what it repeats is, as it is counted.
 func TestOldGuessesGo(t *testing.T) {
@@ -325,8 +377,8 @@ func TestOldGuessesGo(t *testing.T) {
 	w.learns(t)
 	add := func(status, said string, sameAs *uuid.UUID) uuid.UUID {
 		var id uuid.UUID
-		w.scan(t, &id, `INSERT INTO memory_requests (team_id, user_id, scope, text, source, said_at, status, finished_at, same_as)
-			VALUES ($1, $2, 'user', 'x', 'extractor', now() - $3::interval, $4, now() - $3::interval, $5) RETURNING id`, w.team, w.user, said, status, sameAs)
+		w.scan(t, &id, `INSERT INTO memory_requests (team_id, session_id, user_id, scope, text, source, said_at, status, finished_at, same_as)
+			VALUES ($1, $6, $2, 'user', 'x', 'extractor', now() - $3::interval, $4, now() - $3::interval, $5) RETURNING id`, w.team, w.user, said, status, sameAs, w.session)
 		return id
 	}
 	old := add("held", "61 days", nil)

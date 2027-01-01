@@ -62,7 +62,7 @@ func TestSharingWaitsForAnApproverUnlessTheyAreOne(t *testing.T) {
 	if got.Status != keptShared || got.ProposalID == nil || got.MemoryID != nil {
 		t.Fatalf("a member's share = %+v, want it waiting", got)
 	}
-	want(t, w.serve(t, w.person, "POST", "/me/memories/waiting/"+id.String()+"/keep", map[string]any{}), http.StatusNotFound, "answered already")
+	want(t, w.serve(t, w.person, "POST", "/me/memories/waiting/"+id.String()+"/keep", map[string]any{}), http.StatusNotFound, "updated already")
 
 	w.holds[approve] = true
 	id = w.waits(t, w.person, "team", "Backups run at two.", "1 day")
@@ -108,7 +108,7 @@ func TestLearningFromYourOwnChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, w.serve(t, w.person, "PUT", "/me/memories/learning", map[string]any{}), http.StatusBadRequest, "mine is required")
-	since := func(user uuid.UUID) (on bool, at *time.Time) {
+	since := func(user uuid.UUID) (on bool, at time.Time) {
 		if err := w.raw.QueryRow(t.Context(), `SELECT memory_learn, memory_learn_since FROM team_members WHERE user_id = $1`, user).Scan(&on, &at); err != nil {
 			t.Fatal(err)
 		}
@@ -120,13 +120,21 @@ func TestLearningFromYourOwnChats(t *testing.T) {
 	if on, _ := since(w.other); !on {
 		t.Error("another person's was turned off too")
 	}
+	_, joined := since(w.person)
 	w.serve(t, w.person, "PUT", "/me/memories/learning", map[string]any{"mine": true})
 	on, at := since(w.person)
-	if !on || at == nil {
-		t.Fatalf("back on: %t since %v, want a time", on, at)
+	if !on || !at.After(joined) {
+		t.Fatalf("back on: %t since %v, want later than %v", on, at, joined)
 	}
 	w.serve(t, w.person, "PUT", "/me/memories/learning", map[string]any{"mine": true})
-	if _, again := since(w.person); !again.Equal(*at) {
+	if _, again := since(w.person); !again.Equal(at) {
 		t.Error("left on, its time moved")
+	}
+	// A guest's chats are not read, and it does not say they are.
+	if _, err := w.raw.Exec(t.Context(), `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, w.person); err != nil {
+		t.Fatal(err)
+	}
+	if got := decode[learning](t, w.serve(t, w.person, "GET", "/me/memories/learning", nil)); got.Team {
+		t.Errorf("a guest's = %+v, want it to say none is read", got)
 	}
 }

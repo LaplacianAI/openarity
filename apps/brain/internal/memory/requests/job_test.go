@@ -621,7 +621,7 @@ func TestAWorkflowLeftAloneTooLongIsLost(t *testing.T) {
 	for i := range ws[:4] {
 		ws[i].Status = dbos.WorkflowStatusPending
 	}
-	got := busyIn(ws, now.Add(-busyFor))
+	got := InHand(ws, now.Add(-busyFor), requestOf)
 	if !got[fresh] || !got[updated] || got[stale] || got[never] || len(got) != 2 {
 		t.Errorf("busy = %v, want only %s and %s", got, fresh, updated)
 	}
@@ -640,7 +640,7 @@ func TestAQueuedWorkflowIsNeverLost(t *testing.T) {
 		{ID: workflowID(started, long), Status: dbos.WorkflowStatusPending, CreatedAt: long, UpdatedAt: long, StartedAt: now.Add(-time.Minute)},
 		{ID: workflowID(lost, long), Status: dbos.WorkflowStatusPending, CreatedAt: long, UpdatedAt: long, StartedAt: long},
 	}
-	got := busyIn(ws, now.Add(-busyFor))
+	got := InHand(ws, now.Add(-busyFor), requestOf)
 	if !got[enqueued] || !got[delayed] || !got[started] || got[lost] {
 		t.Errorf("busy = %v; want queued, delayed and lately started, not %s", got, lost)
 	}

@@ -2,19 +2,21 @@
 -- learn: nobody wrote for long enough and nothing runs in them, and not a
 -- schedule's, a watcher's, the builder's or a custom webhook's. A private chat
 -- is read only while its person leaves that on, and may keep memories, as a
--- guest may not. since is from when what is said may be read: the later of
--- the team's switch and the person's. By id after a cursor, so a page that
+-- guest may not. since is from when what is said may be read: the latest of
+-- the team's switches and the person's. By id after a cursor, so a page that
 -- keeps failing does not hide the ones behind it; session_id reads one.
 -- name: ListDueReadings :many
 SELECT s.id, s.team_id, s.kind, s.user_id,
        coalesce(r.read_to, 0)::bigint AS read_to, coalesce(r.tries, 0)::int AS tries,
        from_then.since::timestamptz AS since
 FROM team_settings ts
+JOIN teams t ON t.id = ts.team_id AND t.deleted_at IS NULL
 JOIN sessions s ON s.team_id = ts.team_id
 LEFT JOIN channels c ON c.id = s.channel_id
 LEFT JOIN session_readings r ON r.session_id = s.id
 LEFT JOIN team_members tm ON s.kind = 'direct' AND tm.team_id = s.team_id AND tm.user_id = s.user_id
-CROSS JOIN LATERAL (SELECT greatest(ts.memory_learn_since, tm.memory_learn_since) AS since) from_then
+CROSS JOIN LATERAL (SELECT greatest(ts.memory_learn_since, tm.memory_learn_since,
+                                    CASE WHEN s.kind = 'direct' THEN ts.memory_user_since END) AS since) from_then
 WHERE ts.memory AND ts.memory_learn
   AND (sqlc.narg(session_id)::uuid IS NULL OR s.id = sqlc.narg(session_id)::uuid)
   AND s.id > sqlc.arg(after_id)::uuid
@@ -31,13 +33,14 @@ WHERE ts.memory AND ts.memory_learn
 ORDER BY s.id
 LIMIT sqlc.arg(page_size);
 
--- What was said in a conversation after a point, oldest first, and no
--- earlier than since; each cut to a size, as a person may paste a book.
+-- What was said in a conversation after a point and up to another, 0 for its
+-- end, oldest first, and no earlier than since; each cut to a size, as a person may paste a book.
 -- name: ListStretch :many
 SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at, c.agent_id, c.agent::text AS agent,
        c.who::text AS who, left(c.text, sqlc.arg(longest)::int)::text AS text, c.mentions::jsonb AS mentions
 FROM conversation c
 WHERE c.session_id = sqlc.arg(session_id)::uuid AND c.session_seq > sqlc.arg(after)::bigint
+  AND (sqlc.arg(up_to)::bigint = 0 OR c.session_seq <= sqlc.arg(up_to)::bigint)
   AND c.at >= sqlc.arg(since)::timestamptz
 ORDER BY c.session_seq
 LIMIT sqlc.arg(page_size);
@@ -70,9 +73,9 @@ WHERE team_id = sqlc.arg(team_id) AND id = ANY(sqlc.arg(ids)::uuid[])
 ORDER BY name;
 
 -- name: InsertFoundRequest :one
-INSERT INTO memory_requests (team_id, session_id, agent_id, user_id, scope, text, outsider, source, said_at, guessed)
+INSERT INTO memory_requests (team_id, session_id, agent_id, user_id, scope, text, outsider, source, status, said_at, guessed)
 VALUES (sqlc.arg(team_id), sqlc.arg(session_id), sqlc.narg(agent_id), sqlc.narg(user_id), sqlc.arg(scope), sqlc.arg(text),
-        sqlc.arg(outsider), 'extractor', sqlc.arg(said_at), sqlc.arg(guessed))
+        sqlc.arg(outsider), 'extractor', 'unsorted', sqlc.arg(said_at), sqlc.arg(guessed))
 RETURNING id;
 
 -- Whether a fact may still be learned: the team learns, and the person it was
@@ -80,6 +83,7 @@ RETURNING id;
 -- name: StillLearns :one
 SELECT EXISTS (
     SELECT 1 FROM team_settings ts
+    JOIN teams t ON t.id = ts.team_id AND t.deleted_at IS NULL
     LEFT JOIN team_members tm ON tm.team_id = ts.team_id AND tm.user_id = sqlc.narg(user_id)::uuid
     WHERE ts.team_id = sqlc.arg(team_id) AND ts.memory AND ts.memory_learn
       AND (sqlc.narg(user_id)::uuid IS NULL OR (ts.memory_user AND coalesce(tm.memory_learn, false)))
@@ -125,6 +129,10 @@ SET status = sqlc.arg(status), text = sqlc.arg(text), valid_until = sqlc.narg(va
     outsider = outsider OR sqlc.arg(outsider)::bool, finished_at = now()
 WHERE id = sqlc.arg(id) AND source = 'extractor';
 
+-- The repeats of a fact counted for the one that takes its place.
+-- name: MoveRepeats :exec
+UPDATE memory_requests SET same_as = sqlc.arg(to_id)::uuid WHERE same_as = sqlc.arg(from_id)::uuid;
+
 -- What waits for a person's yes, newest said first: how often it came up, when
 -- last, the memory it would replace, and the agent it would be for.
 -- name: ListWaitingFacts :many
@@ -145,22 +153,28 @@ WHERE r.team_id = sqlc.arg(team_id) AND r.user_id = sqlc.arg(user_id)::uuid
 ORDER BY r.created_at DESC, r.id DESC
 LIMIT sqlc.arg(page_size);
 
--- Guesses nobody repeated for a while. One held by a finish is skipped, as
--- in DeleteSettledMemoryRequests.
--- name: DeleteOldHeldFacts :execrows
+-- Guesses nobody repeated for a while; and, of what nobody kept, what was said
+-- in a conversation deleted since, and in no other there still is. One held by
+-- a finish is skipped, as in DeleteSettledMemoryRequests.
+-- name: DeleteLapsedFacts :execrows
 DELETE FROM memory_requests
 WHERE id IN (
     SELECT r.id FROM memory_requests r
-    WHERE r.status = 'held'
-      AND greatest(r.said_at, (SELECT max(d.said_at) FROM memory_requests d WHERE d.same_as = r.id))
-          < now() - make_interval(days => sqlc.arg(after_days)::int)
+    WHERE r.source = 'extractor'
+      AND ((r.status = 'held'
+            AND greatest(r.said_at, (SELECT max(d.said_at) FROM memory_requests d WHERE d.same_as = r.id))
+                < now() - make_interval(days => sqlc.arg(after_days)::int))
+        OR (r.status IN ('unsorted', 'held', 'waiting', 'declined') AND r.session_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM memory_requests d WHERE d.same_as = r.id AND d.session_id IS NOT NULL)))
     FOR UPDATE OF r SKIP LOCKED
 );
 
--- Whether the team's agents learn from conversations, and whether the
--- caller's private chats are among them.
+-- Whether the caller's private chats can be read at all, which takes the
+-- team's three switches and a role that keeps memories; and their own switch.
 -- name: GetLearning :one
-SELECT coalesce((SELECT ts.memory AND ts.memory_user AND ts.memory_learn FROM team_settings ts WHERE ts.team_id = tm.team_id), false)::bool AS team,
+SELECT (EXISTS (SELECT 1 FROM team_settings ts
+                WHERE ts.team_id = tm.team_id AND ts.memory AND ts.memory_user AND ts.memory_learn)
+        AND EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role = tm.role AND rp.action = sqlc.arg(keeps)::text))::bool AS team,
        tm.memory_learn AS mine
 FROM team_members tm WHERE tm.team_id = sqlc.arg(team_id) AND tm.user_id = sqlc.arg(user_id);
 

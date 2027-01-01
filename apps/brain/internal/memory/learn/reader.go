@@ -119,23 +119,44 @@ func readerSchema(whose []string) *agent.OutputSchema {
 	}
 }
 
-// Read reads the next stretch of a conversation, if it still has one.
-func (r *Reader) Read(ctx context.Context, session, team uuid.UUID) (Reading, error) {
+// Next is a conversation's next stretch, from and up to where, before it is
+// read: what a try that fails is counted against, whatever is said since.
+func (r *Reader) Next(ctx context.Context, session, team uuid.UUID) (Reading, error) {
+	set, err := r.store.GetMemorySortSettings(ctx, requests.SortSettings(team))
+	if err != nil {
+		return Reading{}, fmt.Errorf("reading the team's settings: %w", err)
+	}
+	if _, ok := requests.ModelOf(set); !ok {
+		// Left unread, and not a failure: read once the team names a model.
+		return Reading{Done: true}, nil
+	}
+	s, ok, err := stretchOf(ctx, r.store, session, 0, requests.Zone(set.Timezone))
+	if err != nil || !ok {
+		return Reading{Done: true}, err
+	}
+	return Reading{Session: s.Session, Team: s.Team, Person: s.Person, From: s.From, To: s.To}, nil
+}
+
+// Read reads a stretch Next gave, if it may still be read.
+func (r *Reader) Read(ctx context.Context, next Reading) (Reading, error) {
+	session, team := next.Session, next.Team
+	if next.Done {
+		return next, nil
+	}
 	set, err := r.store.GetMemorySortSettings(ctx, requests.SortSettings(team))
 	if err != nil {
 		return Reading{}, fmt.Errorf("reading the team's settings: %w", err)
 	}
 	zone := requests.Zone(set.Timezone)
-	s, ok, err := stretchOf(ctx, r.store, session, zone)
-	if err != nil || !ok {
+	s, ok, err := stretchOf(ctx, r.store, session, next.To, zone)
+	if err != nil || !ok || s.From != next.From {
 		return Reading{Done: true}, err
 	}
-	out := Reading{Session: s.Session, Team: s.Team, Person: s.Person, From: s.From, To: s.To}
 	model, ok := requests.ModelOf(set)
 	if !ok {
-		// Left unread, and not a failure: read once the team names a model.
 		return Reading{Done: true}, nil
 	}
+	out := next
 	p, err := r.prompt(ctx, s, set)
 	if err != nil {
 		return Reading{}, err
@@ -322,6 +343,15 @@ func (r *Reader) Save(ctx context.Context, in Reading) ([]uuid.UUID, error) {
 		if len(in.Facts) == 0 {
 			return nil
 		}
+		// Turned off while the model read: the reading has moved on, so what
+		// was said then is not read again, and nothing of it is stored.
+		learns, err := q.StillLearns(ctx, db.StillLearnsParams{TeamID: in.Team, UserID: in.Person})
+		if err != nil {
+			return fmt.Errorf("reading whether conversations are still learned from: %w", err)
+		}
+		if !learns {
+			return nil
+		}
 		outsider, err := q.SessionHasOutsider(ctx, db.SessionHasOutsiderParams{SessionID: in.Session, TeamID: in.Team})
 		if err != nil {
 			return fmt.Errorf("reading who spoke in the conversation: %w", err)
@@ -350,16 +380,8 @@ const maxTries = 6
 // Failed counts a try that failed, and passes over a stretch that failed its
 // last: an unreachable model is tried for a day, and one that cannot answer
 // does not hold up what comes after it.
-func (r *Reader) Failed(ctx context.Context, session, team uuid.UUID, failure error) error {
-	set, err := r.store.GetMemorySortSettings(ctx, requests.SortSettings(team))
-	if err != nil {
-		return fmt.Errorf("reading the team's settings: %w", err)
-	}
-	s, ok, err := stretchOf(ctx, r.store, session, requests.Zone(set.Timezone))
-	if err != nil || !ok {
-		return err
-	}
-	tries, err := r.store.CountFailedReading(ctx, db.CountFailedReadingParams{SessionID: session, ReadTo: s.From})
+func (r *Reader) Failed(ctx context.Context, in Reading, failure error) error {
+	tries, err := r.store.CountFailedReading(ctx, db.CountFailedReadingParams{SessionID: in.Session, ReadTo: in.From})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // Gone, or read since.
 	}
@@ -370,7 +392,8 @@ func (r *Reader) Failed(ctx context.Context, session, team uuid.UUID, failure er
 		return nil
 	}
 	r.logger.WarnContext(ctx, "A conversation could not be read, and is passed over",
-		"session", session, "team", team, "tries", tries, "error", failure)
-	_, err = r.Save(ctx, Reading{Session: s.Session, Team: s.Team, Person: s.Person, From: s.From, To: s.To})
+		"session", in.Session, "team", in.Team, "tries", tries, "error", failure)
+	in.Facts = nil
+	_, err = r.Save(ctx, in)
 	return err
 }

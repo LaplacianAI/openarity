@@ -22,10 +22,11 @@ SELECT count(*)::int FROM memory_requests WHERE run_id = sqlc.arg(run_id)::uuid;
 -- name: GetMemoryRequest :one
 SELECT * FROM memory_requests WHERE id = $1;
 
--- A queued request held while it is finished, so two workers finish it
--- once: the second finds it held, or no longer queued.
+-- A request not sorted yet, held while it is finished, so two workers finish
+-- it once: the second finds it held, or sorted. One a run asked for is queued,
+-- and one found by reading is unsorted.
 -- name: ClaimMemoryRequest :one
-SELECT * FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED;
+SELECT * FROM memory_requests WHERE id = $1 AND status IN ('queued', 'unsorted') FOR UPDATE SKIP LOCKED;
 
 -- name: FinishMemoryRequest :exec
 UPDATE memory_requests
@@ -39,7 +40,7 @@ WHERE id = sqlc.arg(id) AND status = 'queued';
 -- hide the ones behind it.
 -- name: ListUnstartedMemoryRequests :many
 SELECT id, team_id, created_at FROM memory_requests
-WHERE status = 'queued' AND created_at < now() - make_interval(secs => sqlc.arg(after_seconds)::int)
+WHERE status IN ('queued', 'unsorted') AND created_at < now() - make_interval(secs => sqlc.arg(after_seconds)::int)
   AND (created_at, id) > (sqlc.arg(after_created)::timestamptz, sqlc.arg(after_id)::uuid)
 ORDER BY created_at, id
 LIMIT sqlc.arg(page_size);

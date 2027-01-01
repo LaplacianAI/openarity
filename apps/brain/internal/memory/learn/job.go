@@ -36,6 +36,10 @@ const (
 	retryLongest = 2 * time.Minute
 	storeRetries = 3
 
+	// busyFor is how long a running reading, not touched since, is left to
+	// finish before it is taken as lost with its worker.
+	busyFor = 30 * time.Minute
+
 	// idEvery is how often a stretch that failed is tried again: a workflow
 	// id holds the span it was queued in, so the sweeps within one queue a
 	// stretch once.
@@ -49,6 +53,9 @@ type Job struct {
 	// one; set once the job registers, and by tests.
 	enqueue func(d db.ListDueReadingsRow, at time.Time) error
 	sort    func(request uuid.UUID) error
+	// busy is the conversations whose reading is queued or running and was
+	// touched since a time, which the sweep leaves to it; nil, it leaves none.
+	busy func(since time.Time) (map[uuid.UUID]bool, error)
 }
 
 // NewJob reads with r.
@@ -69,6 +76,7 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	dbos.RegisterWorkflow(d, j.sweep, dbos.WithWorkflowName(sweepWorkflow))
 	j.enqueue = func(r db.ListDueReadingsRow, at time.Time) error { return enqueue(d, r, at) }
 	j.sort = func(id uuid.UUID) error { return requests.Kick(d, id) }
+	j.busy = func(since time.Time) (map[uuid.UUID]bool, error) { return busy(d, since) }
 	return []dbos.ScheduleSpec{j.schedule()}, nil
 }
 
@@ -83,10 +91,21 @@ func (j *Job) sweep(ctx dbos.Context, in dbos.ScheduledWorkflowInput) (string, e
 	})
 }
 
-// sweepOnce queues the next stretch of every conversation that is due. One
-// with more than a stretch unread has the rest found by the next sweeps.
+// sweepOnce queues the next stretch of every conversation that is due and not
+// being read now: one that waits long for a worker is queued once, however many
+// spans pass. One with more than a stretch unread has the rest found by the
+// next sweeps.
 func (j *Job) sweepOnce(ctx context.Context, now time.Time) error {
 	var failed []error
+	var reading map[uuid.UUID]bool
+	if j.busy != nil {
+		var err error
+		// Without the list, every one is queued: a stretch read twice is saved
+		// once all the same.
+		if reading, err = j.busy(now.Add(-busyFor)); err != nil {
+			failed = append(failed, fmt.Errorf("listing the conversations being read: %w", err))
+		}
+	}
 	after := uuid.Nil
 	for {
 		rows, err := due(ctx, j.reader.store, after, sweepPage)
@@ -94,6 +113,9 @@ func (j *Job) sweepOnce(ctx context.Context, now time.Time) error {
 			return errors.Join(append(failed, err)...)
 		}
 		for _, d := range rows {
+			if reading[d.ID] {
+				continue
+			}
 			if err := j.enqueue(d, now); err != nil {
 				failed = append(failed, err)
 			}
@@ -105,20 +127,26 @@ func (j *Job) sweepOnce(ctx context.Context, now time.Time) error {
 	}
 }
 
-// read reads one stretch and saves what it found, each a step of its own: a
-// restart between them saves the same facts rather than asking again.
+// read chooses a conversation's next stretch, reads it and saves what it found,
+// each a step of its own: a restart between them saves the same facts rather
+// than asking again.
 func (j *Job) read(ctx dbos.Context, input string) (string, error) {
 	team, session, err := parseInput(input)
 	if err != nil {
 		return input, err
 	}
+	chosen, err := dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
+		return encoded(j.reader.Next(sctx, session, team))
+	}, dbos.WithStepName("choose"), dbos.WithStepMaxRetries(storeRetries))
+	if err != nil {
+		return input, err
+	}
+	next, err := decoded(chosen)
+	if err != nil || next.Done {
+		return input, err
+	}
 	raw, failed := dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
-		found, err := j.reader.Read(sctx, session, team)
-		if err != nil {
-			return "", err
-		}
-		b, err := json.Marshal(found)
-		return string(b), err
+		return encoded(j.reader.Read(sctx, next))
 	}, dbos.WithStepName("read"), dbos.WithStepMaxRetries(modelRetries),
 		dbos.WithStepBaseInterval(retryFirst), dbos.WithStepMaxInterval(retryLongest),
 		dbos.WithStepRetryPredicate(func(err error) bool { return !requests.Final(err) && !errors.Is(err, context.Canceled) }))
@@ -127,7 +155,7 @@ func (j *Job) read(ctx dbos.Context, input string) (string, error) {
 			return input, failed // The worker is stopping: not the model's failure.
 		}
 		return dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
-			return input, j.reader.Failed(sctx, session, team, failed)
+			return input, j.reader.Failed(sctx, next, failed)
 		}, dbos.WithStepName("count the failure"), dbos.WithStepMaxRetries(storeRetries))
 	}
 	return dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
@@ -138,9 +166,9 @@ func (j *Job) read(ctx dbos.Context, input string) (string, error) {
 // save keeps a reading and has its facts sorted. A kick lost is the memory
 // job's own sweep's to make good.
 func (j *Job) save(ctx context.Context, raw string) error {
-	var found Reading
-	if err := json.Unmarshal([]byte(raw), &found); err != nil {
-		return fmt.Errorf("reading what was found: %w", err)
+	found, err := decoded(raw)
+	if err != nil {
+		return err
 	}
 	added, err := j.reader.Save(ctx, found)
 	if err != nil {
@@ -155,6 +183,45 @@ func (j *Job) save(ctx context.Context, raw string) error {
 		}
 	}
 	return nil
+}
+
+// encoded and decoded are a reading as a step's result.
+func encoded(r Reading, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(r)
+	return string(b), err
+}
+
+func decoded(raw string) (Reading, error) {
+	var r Reading
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return Reading{}, fmt.Errorf("reading what a step gave: %w", err)
+	}
+	return r, nil
+}
+
+// busy is the conversations whose reading DBOS has in hand.
+func busy(c dbos.Client, since time.Time) (map[uuid.UUID]bool, error) {
+	ws, err := dbos.ListWorkflows(c, dbos.WithFilterName(ReadWorkflow),
+		dbos.WithFilterStatus(dbos.WorkflowStatusEnqueued, dbos.WorkflowStatusPending, dbos.WorkflowStatusDelayed),
+		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
+	if err != nil {
+		return nil, err
+	}
+	return requests.InHand(ws, since, sessionOf), nil
+}
+
+// sessionOf is the conversation a workflow id names, as workflowID wrote it.
+func sessionOf(workflow string) (uuid.UUID, bool) {
+	rest, ok := strings.CutPrefix(workflow, "learn:")
+	if !ok {
+		return uuid.Nil, false
+	}
+	raw, _, _ := strings.Cut(rest, ":")
+	id, err := uuid.Parse(raw)
+	return id, err == nil
 }
 
 // workflowID is a stretch's reading queued at a time: one for each place the

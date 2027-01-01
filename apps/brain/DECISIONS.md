@@ -959,15 +959,23 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   person, the team's too, and is in no list, and shown to no model sorting
   another's, until they share it; from a group chat it goes to Improvements.
 - **What is read is decided by when it was said.** Off until an admin turns it
-  on, as it reads private chats, and nothing said before is read, nor what a
-  person said while their own switch was off: each switch keeps the time it last
-  went on. The reading moves on and its facts are added in one transaction, so a
-  crash between the two neither loses a fact nor keeps one twice; a stretch that
-  fails for a day is passed over, so it holds up nothing said after it. Quiet is
-  three hours with no person writing and no run going, not with no agent
-  writing, or a chat a schedule posts in each hour would never be read. The
-  durable workflows' record of both holds what was found, so it is deleted after
-  a week (`retained` in `cmd/brain`).
+  on, as it reads private chats, and nothing said before is read, nor while any
+  switch over it was off: the team's memory, people's own memory for a private
+  chat, and the person's own. Each keeps the time it last went on, and so does a
+  membership, from when it began or its role changed, as a guest's private chats
+  are not read. The reading moves on and its facts are added in one transaction,
+  so a crash between the two neither loses a fact nor keeps one twice; a stretch
+  that fails for a day is passed over, and only what was tried. Quiet is three
+  hours with no person writing and no run going, not with no agent writing, or a
+  chat a schedule posts in each hour would never be read. The durable workflows'
+  record of both holds what was found, so it is deleted after a week (`retained`
+  in `cmd/brain`).
+- **A found fact is never `queued`.** It waits for the memory job as `unsorted`,
+  and the table refuses it any other way: a brain from before, as after a
+  rollback, sorts whatever is queued as a run's, and would keep a private chat's
+  fact with nobody asked. One that updates a fact already waiting is a
+  suggestion of its own and takes its place, so a yes is to the words someone
+  read. What nobody kept goes with the conversation it was said in.
 - **Reading learns nothing private, even when asked to.** An agent asked to
   remember that someone is diabetic does (`remember`); the reader leaves it out,
   as the second look is given the fact alone and cannot see who asked for it. A

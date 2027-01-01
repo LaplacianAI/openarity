@@ -97,7 +97,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{dsn: dsn, store: s, raw: raw, model: &fakeModel{}}
 	w.scan(t, &w.team, `INSERT INTO teams (name) VALUES ('support') RETURNING id`)
 	w.scan(t, &w.user, `INSERT INTO users (issuer, subject, name) VALUES ('dev', 'priya', 'Priya') RETURNING id`)
-	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, w.team, w.user)
+	w.exec(t, `INSERT INTO team_members (team_id, user_id, role, memory_learn_since) VALUES ($1, $2, 'member', now() - interval '30 days')`, w.team, w.user)
 	w.scan(t, &w.agent, `INSERT INTO agents (team_id, name, instructions, model_name, max_tokens, pattern, max_steps)
 		VALUES ($1, 'support-bot', 'Answer in English.', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
 	w.exec(t, `INSERT INTO team_settings (team_id, model_name, model_max_tokens, timezone, memory_learn, memory_learn_since)
@@ -170,9 +170,18 @@ func (w *world) due(t *testing.T) []uuid.UUID {
 
 func (w *world) reading(t *testing.T, session uuid.UUID) Reading {
 	t.Helper()
-	r, err := w.read.Read(t.Context(), session, w.team)
+	r, err := w.read.Read(t.Context(), w.next(t, session))
 	if err != nil {
 		t.Fatalf("read: %v", err)
+	}
+	return r
+}
+
+func (w *world) next(t *testing.T, session uuid.UUID) Reading {
+	t.Helper()
+	r, err := w.read.Next(t.Context(), session, w.team)
+	if err != nil {
+		t.Fatalf("next: %v", err)
 	}
 	return r
 }
@@ -240,6 +249,26 @@ func TestWhatIsRead(t *testing.T) {
 		"said while its person had it off": {func(t *testing.T, w *world) uuid.UUID {
 			w.exec(t, `UPDATE team_members SET memory_learn_since = now() - interval '1 hour'`)
 			return quiet(t, w)
+		}, false},
+		"said while memory was off for people": {func(t *testing.T, w *world) uuid.UUID {
+			w.exec(t, `UPDATE team_settings SET memory_user_since = now() - interval '1 hour'`)
+			return quiet(t, w)
+		}, false},
+		"said in a group while memory was off for people": {func(t *testing.T, w *world) uuid.UUID {
+			w.exec(t, `UPDATE team_settings SET memory_user_since = now() - interval '1 hour'`)
+			g := w.session(t, "group", "C1", nil)
+			w.says(t, g, "4 hours", "Invoices over 50,000 need approval.")
+			return g
+		}, true},
+		"a deleted team's": {func(t *testing.T, w *world) uuid.UUID {
+			w.exec(t, `UPDATE teams SET deleted_at = now()`)
+			return quiet(t, w)
+		}, false},
+		"said before they left and came back": {func(t *testing.T, w *world) uuid.UUID {
+			quiet(t, w)
+			w.exec(t, `DELETE FROM team_members`)
+			w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, w.team, w.user)
+			return w.chat
 		}, false},
 		"a guest's": {func(t *testing.T, w *world) uuid.UUID {
 			w.exec(t, `UPDATE team_members SET role = 'guest'`)
@@ -331,7 +360,7 @@ func TestAFoundFactIsARequest(t *testing.T) {
 		{"team", "guessed AND agent_id IS NULL AND said_at > $2::timestamptz + interval '30 minutes'"},
 		{"agent", "NOT guessed AND agent_id IS NOT NULL AND $2::timestamptz IS NOT NULL"},
 	} {
-		if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE scope = $1 AND source = 'extractor' AND status = 'queued'
+		if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE scope = $1 AND source = 'extractor' AND status = 'unsorted'
 			AND run_id IS NULL AND user_id IS NOT NULL AND session_id IS NOT NULL AND `+tc.where, tc.scope, at); n != 1 {
 			t.Errorf("%s: %d such requests, want one", tc.scope, n)
 		}
@@ -429,20 +458,64 @@ func TestALongConversationIsReadInParts(t *testing.T) {
 // is said after it is read.
 func TestAStretchThatKeepsFailingIsPassedOver(t *testing.T) {
 	w := newWorld(t)
-	at := w.says(t, w.chat, "4 hours", "Hi.")
+	at := w.says(t, w.chat, "9 hours", "Hi.")
+	failing := w.next(t, w.chat)
+	// Said since the stretch was chosen, and never tried: not passed over.
+	w.says(t, w.chat, "4 hours", "I work in IST.")
 	for i := range maxTries {
 		if got := w.due(t); len(got) != 1 {
 			t.Fatalf("after %d tries, due = %v, want it", i, got)
 		}
-		if err := w.read.Failed(t.Context(), w.chat, w.team, errors.New("unreachable")); err != nil {
+		if err := w.read.Failed(t.Context(), failing, errors.New("unreachable")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := w.due(t); len(got) != 0 {
-		t.Errorf("after the last try it is still due")
+	if r := w.reading(t, w.chat); r.From != at || strings.Contains(w.model.last(), "Hi.") {
+		t.Errorf("after the last try the next is %+v, want what was said since", r)
 	}
 	if n := w.count(t, `SELECT count(*) FROM session_readings WHERE read_to = $1 AND tries = 0`, at); n != 1 {
 		t.Error("the reading did not move past it")
+	}
+}
+
+// What is said while a stretch is being read is the next one's: the model is
+// shown only what was chosen, and once someone writes again, nothing.
+func TestAReadingKeepsToWhatWasChosen(t *testing.T) {
+	w := newWorld(t)
+	w.says(t, w.chat, "9 hours", "I work in IST.")
+	next := w.next(t, w.chat)
+	w.says(t, w.chat, "4 hours", "I review on Mondays.")
+	r, err := w.read.Read(t.Context(), next)
+	if err != nil || r.To != next.To || strings.Contains(w.model.last(), "Mondays") {
+		t.Errorf("read = %+v, %v, shown:\n%s\nwant only what was chosen", r, err, w.model.last())
+	}
+	w.says(t, w.chat, "1 minute", "Hello?")
+	if r, err = w.read.Read(t.Context(), next); err != nil || !r.Done || len(w.model.asked) != 1 {
+		t.Errorf("with someone writing, read = %+v, %v after %d questions; want nothing asked", r, err, len(w.model.asked))
+	}
+}
+
+// Turned off while the model read, nothing found is stored, and the stretch is
+// not read again once it is back on.
+func TestTurnedOffWhileReadingStoresNothing(t *testing.T) {
+	for name, off := range map[string]string{
+		"the person's": `UPDATE team_members SET memory_learn = false`,
+		"the team's":   `UPDATE team_settings SET memory_learn = false`,
+		"deleted":      `UPDATE teams SET deleted_at = now()`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			at := w.says(t, w.chat, "4 hours", "I work in IST.")
+			w.model.gives = [][]found{{{Text: "Priya works in IST.", Whose: "person", Said: "outright"}}}
+			r := w.reading(t, w.chat)
+			w.exec(t, off)
+			if added, err := w.read.Save(t.Context(), r); err != nil || len(added) != 0 {
+				t.Errorf("save added %d, %v; want nothing", len(added), err)
+			}
+			if n := w.count(t, `SELECT count(*) FROM session_readings WHERE read_to = $1`, at); n != 1 {
+				t.Error("the reading did not move on")
+			}
+		})
 	}
 }
 
@@ -479,6 +552,16 @@ func TestTheSweepQueuesEachOnceASpan(t *testing.T) {
 	}
 	if len(ids) != 4 {
 		t.Errorf("queued as %v, want two conversations, once in each of two spans", ids)
+	}
+
+	// One whose reading still waits for a worker is left to it.
+	clear(ids)
+	j.busy = func(time.Time) (map[uuid.UUID]bool, error) { return map[uuid.UUID]bool{g: true}, nil }
+	if err := j.sweepOnce(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[workflowID(db.ListDueReadingsRow{ID: w.chat}, at)] != 1 {
+		t.Errorf("with one being read, queued %v, want the other alone", ids)
 	}
 }
 

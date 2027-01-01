@@ -1056,7 +1056,7 @@ type TeamMember struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	MemoryLearn      bool
-	MemoryLearnSince *time.Time
+	MemoryLearnSince time.Time
 }
 
 type TeamSetting struct {
@@ -1124,6 +1124,7 @@ type TeamSetting struct {
 	MaxHandovers                  int32
 	MemoryLearn                   bool
 	MemoryLearnSince              *time.Time
+	MemoryUserSince               *time.Time
 }
 
 type TriggerMove struct {

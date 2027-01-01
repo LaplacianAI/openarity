@@ -76,8 +76,9 @@ func due(ctx context.Context, r Conversations, after uuid.UUID, page int32) ([]d
 
 // stretchOf is a conversation's next stretch, with its times in zone. ok is
 // false when there is none to read any more: someone wrote again, an agent is
-// at work in it, or learning was turned off since it was listed.
-func stretchOf(ctx context.Context, r Conversations, session uuid.UUID, zone *time.Location) (s Stretch, ok bool, err error) {
+// at work in it, or learning was turned off since it was listed. upTo is where
+// it ends, or 0 to go on while there is room.
+func stretchOf(ctx context.Context, r Conversations, session uuid.UUID, upTo int64, zone *time.Location) (s Stretch, ok bool, err error) {
 	rows, err := r.ListDueReadings(ctx, db.ListDueReadingsParams{
 		SessionID: &session, Keeps: memory.WriteAction, QuietSeconds: int32(quietFor.Seconds()), PageSize: 1,
 	})
@@ -95,19 +96,19 @@ func stretchOf(ctx context.Context, r Conversations, session uuid.UUID, zone *ti
 		}
 		s.Person = d.UserID
 	}
-	if err := s.write(ctx, r, d.Since, zone); err != nil {
+	if err := s.write(ctx, r, d.Since, upTo, zone); err != nil {
 		return Stretch{}, false, err
 	}
 	return s, s.Text != "", nil
 }
 
 // write reads the conversation into the stretch until it is full.
-func (s *Stretch) write(ctx context.Context, r Conversations, since time.Time, zone *time.Location) error {
+func (s *Stretch) write(ctx context.Context, r Conversations, since time.Time, upTo int64, zone *time.Location) error {
 	var b strings.Builder
 	size := 0
 	for {
 		rows, err := r.ListStretch(ctx, db.ListStretchParams{
-			SessionID: s.Session, After: s.To, Since: since, Longest: stretchChars, PageSize: stretchRows,
+			SessionID: s.Session, After: s.To, UpTo: upTo, Since: since, Longest: stretchChars, PageSize: stretchRows,
 		})
 		if err != nil {
 			return fmt.Errorf("reading the conversation: %w", err)

@@ -44,14 +44,14 @@ type Answered struct {
 }
 
 // errAnswered is a fact that is not waiting for this person.
-var errAnswered = &memory.Error{Kind: memory.NotFound, Msg: "that suggestion is gone: it was answered already, or was never yours"}
+var errAnswered = &memory.Error{Kind: memory.NotFound, Msg: "that suggestion is gone: it was answered or updated already, or was never yours"}
 
 // Keep keeps a fact waiting for user, in their own words when text is given:
 // one about them as their own memory, one for the team or an agent proposed to
 // the team's approvers.
 func (a *Answers) Keep(ctx context.Context, team, user, id uuid.UUID, text *string) (Answered, error) {
 	var out Answered
-	err := a.answer(ctx, team, user, id, func(st settling) (settled, error) {
+	err := a.keeping(ctx, team, user, id, func(st settling) (settled, error) {
 		out.Scope = st.owner.Scope
 		d := asSettled(st.req).draft
 		if text != nil {
@@ -76,19 +76,41 @@ func (a *Answers) Keep(ctx context.Context, team, user, id uuid.UUID, text *stri
 	return out, nil
 }
 
-// Decline turns a fact waiting for user down: it is not suggested again.
+// Decline turns a fact waiting for user down: it is not suggested again. It
+// takes nothing of whose memory it would be, so one for an agent deleted since
+// can still be turned down.
 func (a *Answers) Decline(ctx context.Context, team, user, id uuid.UUID) error {
-	return a.answer(ctx, team, user, id, func(st settling) (settled, error) {
-		r := asSettled(st.req)
+	return a.store.InTx(ctx, func(q *db.Queries) error {
+		if err := memory.HoldOwner(ctx, q, team, memory.Owner{Scope: memory.User, UserID: user}); err != nil {
+			return err
+		}
+		req, err := holdWaiting(ctx, q, team, user, id)
+		if err != nil {
+			return err
+		}
+		r := asSettled(req)
 		r.status = statusDeclined
-		return r, nil
+		return q.SettleFoundRequest(ctx, r.foundParams(req))
 	})
 }
 
-// answer holds a fact waiting for user and writes what do makes of it. Its
-// locks come in the order a finish takes them: the team, the person and their
-// membership, the owner's memories, then the fact.
-func (a *Answers) answer(ctx context.Context, team, user, id uuid.UUID, do func(settling) (settled, error)) error {
+// holdWaiting is a fact waiting for user, held until the transaction ends.
+func holdWaiting(ctx context.Context, q *db.Queries, team, user, id uuid.UUID) (db.MemoryRequest, error) {
+	req, err := q.LockFoundRequest(ctx, db.LockFoundRequestParams{ID: id, TeamID: team})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !waitsFor(req, team, user)) {
+		return db.MemoryRequest{}, errAnswered
+	}
+	if err != nil {
+		return db.MemoryRequest{}, fmt.Errorf("holding the fact: %w", err)
+	}
+	return req, nil
+}
+
+// keeping holds a fact waiting for user, and whose memory it would be, and
+// writes what do makes of it. Its locks come in the order a finish takes them:
+// the team, the person and their membership, the owner's memories, then the
+// fact.
+func (a *Answers) keeping(ctx context.Context, team, user, id uuid.UUID, do func(settling) (settled, error)) error {
 	return a.store.InTx(ctx, func(q *db.Queries) error {
 		if err := memory.HoldOwner(ctx, q, team, memory.Owner{Scope: memory.User, UserID: user}); err != nil {
 			return err
@@ -109,12 +131,8 @@ func (a *Answers) answer(ctx context.Context, team, user, id uuid.UUID, do func(
 				return err
 			}
 		}
-		req, err = q.LockFoundRequest(ctx, db.LockFoundRequestParams{ID: id, TeamID: team})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !waitsFor(req, team, user)) {
-			return errAnswered
-		}
-		if err != nil {
-			return fmt.Errorf("holding the fact: %w", err)
+		if req, err = holdWaiting(ctx, q, team, user, id); err != nil {
+			return err
 		}
 		set, err := q.GetMemorySortSettings(ctx, SortSettings(team))
 		if err != nil {

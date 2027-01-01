@@ -35,14 +35,22 @@ func TestLearningGoesUpAndDown(t *testing.T) {
 		scalar[uuid.UUID](t, s, `INSERT INTO memory_requests (team_id, user_id, scope, text, source, said_at, status, finished_at)
 			VALUES ($1, $2, 'user', 'found', 'extractor', now(), 'waiting', now()) RETURNING id`, team, user)
 		for name, sql := range map[string]string{
-			"a run's that waits":       `INSERT INTO memory_requests (team_id, user_id, scope, text, status, finished_at) VALUES ($1, $2, 'user', 'x', 'waiting', now())`,
-			"one waiting for nobody":   `INSERT INTO memory_requests (team_id, scope, text, source, said_at, status, finished_at) SELECT $1, 'team', 'x', 'extractor', now(), 'waiting', now() WHERE $2::uuid IS NOT NULL`,
-			"one said at no time":      `INSERT INTO memory_requests (team_id, user_id, scope, text, source) VALUES ($1, $2, 'user', 'x', 'extractor')`,
-			"learning on from no time": `INSERT INTO team_settings (team_id, memory_learn) SELECT $1, true WHERE $2::uuid IS NOT NULL`,
+			"a run's that waits":         `INSERT INTO memory_requests (team_id, user_id, scope, text, status, finished_at) VALUES ($1, $2, 'user', 'x', 'waiting', now())`,
+			"one waiting for nobody":     `INSERT INTO memory_requests (team_id, scope, text, source, said_at, status, finished_at) SELECT $1, 'team', 'x', 'extractor', now(), 'waiting', now() WHERE $2::uuid IS NOT NULL`,
+			"a run's that is unsorted":   `INSERT INTO memory_requests (team_id, user_id, scope, text, status) VALUES ($1, $2, 'user', 'x', 'unsorted')`,
+			"a found one that is queued": `INSERT INTO memory_requests (team_id, user_id, scope, text, source, said_at) VALUES ($1, $2, 'user', 'x', 'extractor', now())`,
+			"one said at no time":        `INSERT INTO memory_requests (team_id, user_id, scope, text, source, status) VALUES ($1, $2, 'user', 'x', 'extractor', 'unsorted')`,
+			"learning on from no time":   `INSERT INTO team_settings (team_id, memory_learn) SELECT $1, true WHERE $2::uuid IS NOT NULL`,
 		} {
 			if _, err := s.pool.Exec(t.Context(), sql, team, user); err == nil {
 				t.Errorf("%s was stored", name)
 			}
+		}
+		// A brain from before sweeps what is queued: a found fact is not.
+		scalar[uuid.UUID](t, s, `INSERT INTO memory_requests (team_id, user_id, scope, text, source, said_at, status)
+			VALUES ($1, $2, 'user', 'found', 'extractor', now(), 'unsorted') RETURNING id`, team, user)
+		if n := scalar[int](t, s, `SELECT count(*) FROM memory_requests WHERE status = 'queued'`); n != 1 {
+			t.Errorf("%d queued, want what a run asked alone", n)
 		}
 		if _, err := p.DownTo(t.Context(), beforeLearning); err != nil {
 			t.Fatalf("down: %v", err)

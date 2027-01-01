@@ -135,10 +135,16 @@ ON CONFLICT (team_id) DO UPDATE SET
     memory_always_bytes  = COALESCE(sqlc.narg(memory_always_bytes)::integer, team_settings.memory_always_bytes),
     memory_max_per_owner = COALESCE(sqlc.narg(memory_max_per_owner)::integer, team_settings.memory_max_per_owner),
     memory_learn         = COALESCE(sqlc.narg(memory_learn)::bool, team_settings.memory_learn),
-    -- Set each time it goes on: what was said before is never read.
+    -- Set each time it goes on, or memory does: what was said while either
+    -- was off is never read. People's own memory has its own time, as it is
+    -- their private chats alone that are not read without it.
     memory_learn_since   = CASE
-        WHEN sqlc.narg(memory_learn)::bool AND NOT team_settings.memory_learn THEN now()
+        WHEN (sqlc.narg(memory_learn)::bool AND NOT team_settings.memory_learn)
+          OR (sqlc.narg(memory)::bool AND NOT team_settings.memory) THEN now()
         ELSE team_settings.memory_learn_since END,
+    memory_user_since    = CASE
+        WHEN sqlc.narg(memory_user)::bool AND NOT team_settings.memory_user THEN now()
+        ELSE team_settings.memory_user_since END,
     handovers            = COALESCE(sqlc.narg(handovers)::bool, team_settings.handovers),
     max_handovers        = COALESCE(sqlc.narg(max_handovers)::integer, team_settings.max_handovers),
     -- Set each time the switch goes on, kept while it stays on: runs from

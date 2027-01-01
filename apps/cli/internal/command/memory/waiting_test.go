@@ -19,7 +19,8 @@ const (
 func waitRoutes(extra map[string]clitest.Reply) map[string]clitest.Reply {
 	r := map[string]clitest.Reply{
 		"GET /teams/{id}/me/memories/waiting": {Status: http.StatusOK, Body: `{"items":[
-			{"id":"` + mineID + `","scope":"user","text":"Maya wants technical topics explained simply.","seen":3,"last_said_at":"2026-12-29T09:00:00Z"},
+			{"id":"` + mineID + `","scope":"user","text":"Maya wants technical topics explained simply, with an example from the shop, and never with an abbreviation left unexplained.","seen":3,
+			 "replaces":{"id":"` + memoryID + `","text":"Maya wants short answers."},"valid_until":"2020-01-31","last_said_at":"2026-12-29T09:00:00Z"},
 			{"id":"` + teamsID + `","scope":"team","text":"A push removes the approval.","seen":1,"last_said_at":"2026-12-28T09:00:00Z"},
 			{"id":"` + twinID + `","scope":"agent","agent":"deployer","text":"The deploy repo is infra-live.","seen":1,"last_said_at":"2026-12-28T09:00:00Z"}]}`},
 		"POST /teams/{id}/me/memories/waiting/{rid}/keep":    {Status: http.StatusOK, Body: `{"status":"remembered","memory_id":"` + memoryID + `"}`},
@@ -39,10 +40,37 @@ func TestWhatWaitsSaysWhoseItWouldBeAndHowOften(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"3f9c21ab ", "you", "3 times", "the team", "once", "deployer"} {
+	for _, want := range []string{"3f9c21ab ", "you", "3 times", "the team", "once", "deployer", "replaces one", "ended 2020-01-31", "…"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// One named is shown whole, with what a yes would replace: nobody has to
+// answer what they cannot read.
+func TestOneSuggestionIsReadWhole(t *testing.T) {
+	for _, ref := range []string{"3f9c", mineID} {
+		clitest.Routes(t, waitRoutes(nil))
+		out, err := clitest.Execute(t, commands, "memory", "waiting", "acme", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{mineID, "never with an abbreviation left unexplained.", "Maya wants short answers.", "3 times", "ended 2020-01-31"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output lacks %q:\n%s", ref, want, out)
+			}
+		}
+	}
+}
+
+func TestNothingWaitingSaysWhereToLook(t *testing.T) {
+	clitest.Routes(t, waitRoutes(map[string]clitest.Reply{
+		"GET /teams/{id}/me/memories/waiting": {Status: http.StatusOK, Body: `{"items":[]}`},
+	}))
+	out, err := clitest.Execute(t, commands, "memory", "waiting", "acme")
+	if err != nil || !strings.Contains(out, "nothing is waiting") || !strings.Contains(out, "oa memory learning acme") {
+		t.Errorf("output = %q, %v; want it to say where to look", out, err)
 	}
 }
 
@@ -88,9 +116,9 @@ func TestKeepingAsItIsSendsNoText(t *testing.T) {
 func TestAnIDThatNamesNoSuggestionOrTwoIsRefused(t *testing.T) {
 	for ref, says := range map[string]string{
 		"c52a90d":  "2 suggestions start with",
-		"deadbeef": "answered already, or was never yours",
-		"Maya":     "is not one",
-		"c5":       "is not one",
+		"deadbeef": "answered or updated already, or was never yours",
+		"Maya":     "is neither",
+		"c5":       "is neither",
 	} {
 		script := clitest.Routes(t, waitRoutes(nil))
 		_, err := clitest.Execute(t, commands, "memory", "decline", "acme", ref)
@@ -108,7 +136,7 @@ func TestAnIDThatNamesNoSuggestionOrTwoIsRefused(t *testing.T) {
 func TestLearningFromYourChats(t *testing.T) {
 	script := clitest.Routes(t, waitRoutes(nil))
 	out, err := clitest.Execute(t, commands, "memory", "learning", "acme")
-	if err != nil || !strings.Contains(out, "nothing is read") {
+	if err != nil || !strings.Contains(out, "none of yours is read") {
 		t.Errorf("learning = %q, %v; want it to say the team's is off", out, err)
 	}
 	if out, err = clitest.Execute(t, commands, "memory", "learning", "acme", "off"); err != nil {

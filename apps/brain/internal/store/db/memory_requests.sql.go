@@ -14,11 +14,12 @@ import (
 )
 
 const claimMemoryRequest = `-- name: ClaimMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id, source, said_at, guessed, valid_until, same_as, changes FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id, source, said_at, guessed, valid_until, same_as, changes FROM memory_requests WHERE id = $1 AND status IN ('queued', 'unsorted') FOR UPDATE SKIP LOCKED
 `
 
-// A queued request held while it is finished, so two workers finish it
-// once: the second finds it held, or no longer queued.
+// A request not sorted yet, held while it is finished, so two workers finish
+// it once: the second finds it held, or sorted. One a run asked for is queued,
+// and one found by reading is unsorted.
 func (q *Queries) ClaimMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryRequest, error) {
 	row := q.db.QueryRow(ctx, claimMemoryRequest, id)
 	var i MemoryRequest
@@ -458,7 +459,7 @@ func (q *Queries) ListOwnerWaitingMemories(ctx context.Context, arg ListOwnerWai
 
 const listUnstartedMemoryRequests = `-- name: ListUnstartedMemoryRequests :many
 SELECT id, team_id, created_at FROM memory_requests
-WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1::int)
+WHERE status IN ('queued', 'unsorted') AND created_at < now() - make_interval(secs => $1::int)
   AND (created_at, id) > ($2::timestamptz, $3::uuid)
 ORDER BY created_at, id
 LIMIT $4

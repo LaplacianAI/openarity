@@ -50,7 +50,7 @@ func TestKeepingMakesItTheirOwnMemory(t *testing.T) {
 		t.Errorf("memory = %q, %s, always %t", text, source, always)
 	}
 	_, err = w.answering().Keep(t.Context(), w.team, w.user, id, nil)
-	if memory.KindOf(err) != memory.NotFound || !strings.Contains(err.Error(), "answered already") {
+	if memory.KindOf(err) != memory.NotFound || !strings.Contains(err.Error(), "updated already") {
 		t.Errorf("kept again = %v, want not found", err)
 	}
 	if n := w.count(t, `SELECT count(*) FROM memories`); n != 1 {
@@ -128,6 +128,23 @@ func TestOnlyItsPersonAnswers(t *testing.T) {
 	rows, err := w.store.ListWaitingFacts(t.Context(), db.ListWaitingFactsParams{TeamID: w.team, UserID: admin, PageSize: 10})
 	if err != nil || len(rows) != 0 {
 		t.Errorf("an admin is listed %d of hers, %v", len(rows), err)
+	}
+}
+
+// For an agent deleted since, it cannot be kept, and can still be declined.
+func TestAFactForAnAgentGoneCanBeDeclined(t *testing.T) {
+	w := newWorld(t)
+	w.learns(t)
+	id := w.waits(t, saidFact{scope: "agent", text: "The repo is infra-live."})
+	w.exec(t, `UPDATE memory_requests SET agent_id = NULL WHERE id = $1`, id)
+	if _, err := w.answering().Keep(t.Context(), w.team, w.user, id, nil); memory.KindOf(err) != memory.Conflict {
+		t.Errorf("keep = %v, want a conflict", err)
+	}
+	if err := w.answering().Decline(t.Context(), w.team, w.user, id); err != nil {
+		t.Errorf("decline = %v", err)
+	}
+	if got := w.status(t, id); got != "declined" {
+		t.Errorf("status = %s, want declined", got)
 	}
 }
 

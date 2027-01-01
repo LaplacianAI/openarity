@@ -295,17 +295,22 @@ func (q *Queries) SetChannelUserName(ctx context.Context, arg SetChannelUserName
 }
 
 const setTeamMemberRole = `-- name: SetTeamMemberRole :exec
-UPDATE team_members SET role = $3, updated_at = now() WHERE team_id = $1 AND user_id = $2
+UPDATE team_members
+SET role = $1, updated_at = now(),
+    memory_learn_since = CASE WHEN role = $1 THEN memory_learn_since ELSE now() END
+WHERE team_id = $2 AND user_id = $3
 `
 
 type SetTeamMemberRoleParams struct {
+	Role   string
 	TeamID uuid.UUID
 	UserID uuid.UUID
-	Role   string
 }
 
+// A guest's private chats are not read for what to remember, so one who is a
+// guest no more has them read from now on.
 func (q *Queries) SetTeamMemberRole(ctx context.Context, arg SetTeamMemberRoleParams) error {
-	_, err := q.db.Exec(ctx, setTeamMemberRole, arg.TeamID, arg.UserID, arg.Role)
+	_, err := q.db.Exec(ctx, setTeamMemberRole, arg.Role, arg.TeamID, arg.UserID)
 	return err
 }
 

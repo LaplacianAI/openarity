@@ -136,8 +136,9 @@ type keptView struct {
 	ProposalID *uuid.UUID `json:"proposal_id"`
 }
 
-// learning is whether the team's agents learn from finished conversations, and
-// whether the caller's private chats are among them.
+// learning is whether the caller's private chats can be read for what agents
+// should remember, as the team is set and their role is, and whether they let
+// them be.
 type learning struct {
 	Team bool `json:"team"`
 	Mine bool `json:"mine"`

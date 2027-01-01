@@ -34,21 +34,25 @@ func (q *Queries) CountFailedReading(ctx context.Context, arg CountFailedReading
 	return tries, err
 }
 
-const deleteOldHeldFacts = `-- name: DeleteOldHeldFacts :execrows
+const deleteLapsedFacts = `-- name: DeleteLapsedFacts :execrows
 DELETE FROM memory_requests
 WHERE id IN (
     SELECT r.id FROM memory_requests r
-    WHERE r.status = 'held'
-      AND greatest(r.said_at, (SELECT max(d.said_at) FROM memory_requests d WHERE d.same_as = r.id))
-          < now() - make_interval(days => $1::int)
+    WHERE r.source = 'extractor'
+      AND ((r.status = 'held'
+            AND greatest(r.said_at, (SELECT max(d.said_at) FROM memory_requests d WHERE d.same_as = r.id))
+                < now() - make_interval(days => $1::int))
+        OR (r.status IN ('unsorted', 'held', 'waiting', 'declined') AND r.session_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM memory_requests d WHERE d.same_as = r.id AND d.session_id IS NOT NULL)))
     FOR UPDATE OF r SKIP LOCKED
 )
 `
 
-// Guesses nobody repeated for a while. One held by a finish is skipped, as
-// in DeleteSettledMemoryRequests.
-func (q *Queries) DeleteOldHeldFacts(ctx context.Context, afterDays int32) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOldHeldFacts, afterDays)
+// Guesses nobody repeated for a while; and, of what nobody kept, what was said
+// in a conversation deleted since, and in no other there still is. One held by
+// a finish is skipped, as in DeleteSettledMemoryRequests.
+func (q *Queries) DeleteLapsedFacts(ctx context.Context, afterDays int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLapsedFacts, afterDays)
 	if err != nil {
 		return 0, err
 	}
@@ -56,12 +60,15 @@ func (q *Queries) DeleteOldHeldFacts(ctx context.Context, afterDays int32) (int6
 }
 
 const getLearning = `-- name: GetLearning :one
-SELECT coalesce((SELECT ts.memory AND ts.memory_user AND ts.memory_learn FROM team_settings ts WHERE ts.team_id = tm.team_id), false)::bool AS team,
+SELECT (EXISTS (SELECT 1 FROM team_settings ts
+                WHERE ts.team_id = tm.team_id AND ts.memory AND ts.memory_user AND ts.memory_learn)
+        AND EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role = tm.role AND rp.action = $1::text))::bool AS team,
        tm.memory_learn AS mine
-FROM team_members tm WHERE tm.team_id = $1 AND tm.user_id = $2
+FROM team_members tm WHERE tm.team_id = $2 AND tm.user_id = $3
 `
 
 type GetLearningParams struct {
+	Keeps  string
 	TeamID uuid.UUID
 	UserID uuid.UUID
 }
@@ -71,10 +78,10 @@ type GetLearningRow struct {
 	Mine bool
 }
 
-// Whether the team's agents learn from conversations, and whether the
-// caller's private chats are among them.
+// Whether the caller's private chats can be read at all, which takes the
+// team's three switches and a role that keeps memories; and their own switch.
 func (q *Queries) GetLearning(ctx context.Context, arg GetLearningParams) (GetLearningRow, error) {
-	row := q.db.QueryRow(ctx, getLearning, arg.TeamID, arg.UserID)
+	row := q.db.QueryRow(ctx, getLearning, arg.Keeps, arg.TeamID, arg.UserID)
 	var i GetLearningRow
 	err := row.Scan(&i.Team, &i.Mine)
 	return i, err
@@ -104,9 +111,9 @@ func (q *Queries) HoldReading(ctx context.Context, sessionID uuid.UUID) (Session
 }
 
 const insertFoundRequest = `-- name: InsertFoundRequest :one
-INSERT INTO memory_requests (team_id, session_id, agent_id, user_id, scope, text, outsider, source, said_at, guessed)
+INSERT INTO memory_requests (team_id, session_id, agent_id, user_id, scope, text, outsider, source, status, said_at, guessed)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, 'extractor', $8, $9)
+        $7, 'extractor', 'unsorted', $8, $9)
 RETURNING id
 `
 
@@ -144,11 +151,13 @@ SELECT s.id, s.team_id, s.kind, s.user_id,
        coalesce(r.read_to, 0)::bigint AS read_to, coalesce(r.tries, 0)::int AS tries,
        from_then.since::timestamptz AS since
 FROM team_settings ts
+JOIN teams t ON t.id = ts.team_id AND t.deleted_at IS NULL
 JOIN sessions s ON s.team_id = ts.team_id
 LEFT JOIN channels c ON c.id = s.channel_id
 LEFT JOIN session_readings r ON r.session_id = s.id
 LEFT JOIN team_members tm ON s.kind = 'direct' AND tm.team_id = s.team_id AND tm.user_id = s.user_id
-CROSS JOIN LATERAL (SELECT greatest(ts.memory_learn_since, tm.memory_learn_since) AS since) from_then
+CROSS JOIN LATERAL (SELECT greatest(ts.memory_learn_since, tm.memory_learn_since,
+                                    CASE WHEN s.kind = 'direct' THEN ts.memory_user_since END) AS since) from_then
 WHERE ts.memory AND ts.memory_learn
   AND ($1::uuid IS NULL OR s.id = $1::uuid)
   AND s.id > $2::uuid
@@ -188,8 +197,8 @@ type ListDueReadingsRow struct {
 // learn: nobody wrote for long enough and nothing runs in them, and not a
 // schedule's, a watcher's, the builder's or a custom webhook's. A private chat
 // is read only while its person leaves that on, and may keep memories, as a
-// guest may not. since is from when what is said may be read: the later of
-// the team's switch and the person's. By id after a cursor, so a page that
+// guest may not. since is from when what is said may be read: the latest of
+// the team's switches and the person's. By id after a cursor, so a page that
 // keeps failing does not hide the ones behind it; session_id reads one.
 func (q *Queries) ListDueReadings(ctx context.Context, arg ListDueReadingsParams) ([]ListDueReadingsRow, error) {
 	rows, err := q.db.Query(ctx, listDueReadings,
@@ -333,15 +342,17 @@ SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at, c.agent_id, c.agen
        c.who::text AS who, left(c.text, $1::int)::text AS text, c.mentions::jsonb AS mentions
 FROM conversation c
 WHERE c.session_id = $2::uuid AND c.session_seq > $3::bigint
-  AND c.at >= $4::timestamptz
+  AND ($4::bigint = 0 OR c.session_seq <= $4::bigint)
+  AND c.at >= $5::timestamptz
 ORDER BY c.session_seq
-LIMIT $5
+LIMIT $6
 `
 
 type ListStretchParams struct {
 	Longest   int32
 	SessionID uuid.UUID
 	After     int64
+	UpTo      int64
 	Since     time.Time
 	PageSize  int32
 }
@@ -356,13 +367,14 @@ type ListStretchRow struct {
 	Mentions []byte
 }
 
-// What was said in a conversation after a point, oldest first, and no
-// earlier than since; each cut to a size, as a person may paste a book.
+// What was said in a conversation after a point and up to another, 0 for its
+// end, oldest first, and no earlier than since; each cut to a size, as a person may paste a book.
 func (q *Queries) ListStretch(ctx context.Context, arg ListStretchParams) ([]ListStretchRow, error) {
 	rows, err := q.db.Query(ctx, listStretch,
 		arg.Longest,
 		arg.SessionID,
 		arg.After,
+		arg.UpTo,
 		arg.Since,
 		arg.PageSize,
 	)
@@ -590,6 +602,21 @@ func (q *Queries) MoveReading(ctx context.Context, arg MoveReadingParams) error 
 	return err
 }
 
+const moveRepeats = `-- name: MoveRepeats :exec
+UPDATE memory_requests SET same_as = $1::uuid WHERE same_as = $2::uuid
+`
+
+type MoveRepeatsParams struct {
+	ToID   uuid.UUID
+	FromID uuid.UUID
+}
+
+// The repeats of a fact counted for the one that takes its place.
+func (q *Queries) MoveRepeats(ctx context.Context, arg MoveRepeatsParams) error {
+	_, err := q.db.Exec(ctx, moveRepeats, arg.ToID, arg.FromID)
+	return err
+}
+
 const setMyLearning = `-- name: SetMyLearning :execrows
 UPDATE team_members
 SET memory_learn = $1,
@@ -655,6 +682,7 @@ func (q *Queries) SettleFoundRequest(ctx context.Context, arg SettleFoundRequest
 const stillLearns = `-- name: StillLearns :one
 SELECT EXISTS (
     SELECT 1 FROM team_settings ts
+    JOIN teams t ON t.id = ts.team_id AND t.deleted_at IS NULL
     LEFT JOIN team_members tm ON tm.team_id = ts.team_id AND tm.user_id = $1::uuid
     WHERE ts.team_id = $2 AND ts.memory AND ts.memory_learn
       AND ($1::uuid IS NULL OR (ts.memory_user AND coalesce(tm.memory_learn, false)))

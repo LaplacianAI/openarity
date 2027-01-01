@@ -891,6 +891,9 @@ func printMemory(table *printer.Table, opts *cli.Options, s *client.TeamSettings
 	label, value := opts.Styles.Label.Render, opts.Styles.Value.Render
 	if !*s.Memory {
 		table.Row(label("memory"), opts.Styles.Muted.Render("off"))
+		if s.MemoryLearn != nil && *s.MemoryLearn {
+			table.Row(label("learning"), value("on, but nothing is read while memory is off"))
+		}
 		return
 	}
 	n := func(p *int32) string {
@@ -905,9 +908,14 @@ func printMemory(table *printer.Table, opts *cli.Options, s *client.TeamSettings
 	}
 	table.Row(label("memory"), value("on · "+people+" · "+n(s.MemoryMaxChars)+" characters a memory · "+
 		n(s.MemoryAlwaysBytes)+" bytes always · "+n(s.MemoryMaxPerOwner)+" an owner"))
-	if s.MemoryLearn != nil && *s.MemoryLearn {
-		table.Row(label("learning"), value("on · reads conversations once they go quiet"))
+	if s.MemoryLearn == nil {
+		return
 	}
+	learning := opts.Styles.Muted.Render("off")
+	if *s.MemoryLearn {
+		learning = value("on · reads conversations once they go quiet")
+	}
+	table.Row(label("learning"), learning)
 }
 
 // applyReplay sends the replay settings given; each left out keeps what is

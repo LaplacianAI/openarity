@@ -4666,7 +4666,7 @@ type Learning struct {
 	// Mine Whether the caller's are among them, when the team's is on.
 	Mine bool `json:"mine" yaml:"mine"`
 
-	// Team Whether the team's agents learn from finished private chats at all.
+	// Team Whether the caller's private chats can be read at all: the team has `memory`, `memory_user` and `memory_learn` on, and the caller may keep memories, as a guest may not. Group chats need only the first and the last.
 	Team bool `json:"team" yaml:"team"`
 }
 
@@ -7018,7 +7018,7 @@ type TeamSettings struct {
 	// MemoryLearn Whether finished conversations are read for facts the team's agents should remember: each once nobody has written in it for three hours, private chats among them unless their person turned that off. Nothing found is used until a person says yes. Off until set.
 	MemoryLearn *bool `json:"memory_learn,omitempty" yaml:"memory_learn,omitempty"`
 
-	// MemoryLearnSince When it was last turned on. Nothing said before is read.
+	// MemoryLearnSince From when what is said may be read: when it was last turned on, or `memory` was. A private chat is also not read from before `memory_user` was last turned on, or its person joined, changed role or turned their own switch back on.
 	MemoryLearnSince *time.Time `json:"memory_learn_since,omitempty" yaml:"memory_learn_since,omitempty"`
 
 	// MemoryMaxChars The most characters a memory holds. 500 until set.
@@ -10711,7 +10711,8 @@ type ClientInterface interface {
 	// DeclineWaitingMemory Turn a suggestion down
 	//
 	// Any member, for their own. It is not suggested again. It is kept to
-	// know that, until the caller forgets their memories.
+	// know that, until the caller forgets their memories or the chat it was
+	// said in is deleted.
 	//
 	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/decline (the `DeclineWaitingMemory` operationId).
 	DeclineWaitingMemory(ctx context.Context, id TeamID, requestID SuggestionID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -15722,7 +15723,8 @@ func (c *Client) ListWaitingMemories(ctx context.Context, id TeamID, params *Lis
 // DeclineWaitingMemory Turn a suggestion down
 //
 // Any member, for their own. It is not suggested again. It is kept to
-// know that, until the caller forgets their memories.
+// know that, until the caller forgets their memories or the chat it was
+// said in is deleted.
 //
 // Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/decline (the `DeclineWaitingMemory` operationId).
 func (c *Client) DeclineWaitingMemory(ctx context.Context, id TeamID, requestID SuggestionID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -29768,7 +29770,8 @@ type ClientWithResponsesInterface interface {
 	// DeclineWaitingMemoryWithResponse Turn a suggestion down
 	//
 	// Any member, for their own. It is not suggested again. It is kept to
-	// know that, until the caller forgets their memories.
+	// know that, until the caller forgets their memories or the chat it was
+	// said in is deleted.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -42505,7 +42508,8 @@ func (c *ClientWithResponses) ListWaitingMemoriesWithResponse(ctx context.Contex
 // DeclineWaitingMemoryWithResponse Turn a suggestion down
 //
 // Any member, for their own. It is not suggested again. It is kept to
-// know that, until the caller forgets their memories.
+// know that, until the caller forgets their memories or the chat it was
+// said in is deleted.
 //
 // Returns a wrapper object for the known response body format(s).
 //

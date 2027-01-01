@@ -13,7 +13,7 @@ import (
 )
 
 const getTeamSettings = `-- name: GetTeamSettings :one
-SELECT team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since FROM team_settings WHERE team_id = $1
+SELECT team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since, memory_user_since FROM team_settings WHERE team_id = $1
 `
 
 // No row means the team never saved: the caller reads that as the defaults.
@@ -85,6 +85,7 @@ func (q *Queries) GetTeamSettings(ctx context.Context, teamID uuid.UUID) (TeamSe
 		&i.MaxHandovers,
 		&i.MemoryLearn,
 		&i.MemoryLearnSince,
+		&i.MemoryUserSince,
 	)
 	return i, err
 }
@@ -114,7 +115,7 @@ ON CONFLICT (team_id) DO UPDATE SET
     approval_mode        = EXCLUDED.approval_mode,
     approval_ttl_minutes = EXCLUDED.approval_ttl_minutes,
     updated_at           = now()
-RETURNING team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since
+RETURNING team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since, memory_user_since
 `
 
 type SetTeamApprovalParams struct {
@@ -194,6 +195,7 @@ func (q *Queries) SetTeamApproval(ctx context.Context, arg SetTeamApprovalParams
 		&i.MaxHandovers,
 		&i.MemoryLearn,
 		&i.MemoryLearnSince,
+		&i.MemoryUserSince,
 	)
 	return i, err
 }
@@ -214,7 +216,7 @@ ON CONFLICT (team_id) DO UPDATE SET
     schedules_per_team            = EXCLUDED.schedules_per_team,
     fires_per_hour                = EXCLUDED.fires_per_hour,
     updated_at                    = now()
-RETURNING team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since
+RETURNING team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since, memory_user_since
 `
 
 type SetTeamSchedulesParams struct {
@@ -306,6 +308,7 @@ func (q *Queries) SetTeamSchedules(ctx context.Context, arg SetTeamSchedulesPara
 		&i.MaxHandovers,
 		&i.MemoryLearn,
 		&i.MemoryLearnSince,
+		&i.MemoryUserSince,
 	)
 	return i, err
 }
@@ -451,10 +454,16 @@ ON CONFLICT (team_id) DO UPDATE SET
     memory_always_bytes  = COALESCE($49::integer, team_settings.memory_always_bytes),
     memory_max_per_owner = COALESCE($50::integer, team_settings.memory_max_per_owner),
     memory_learn         = COALESCE($51::bool, team_settings.memory_learn),
-    -- Set each time it goes on: what was said before is never read.
+    -- Set each time it goes on, or memory does: what was said while either
+    -- was off is never read. People's own memory has its own time, as it is
+    -- their private chats alone that are not read without it.
     memory_learn_since   = CASE
-        WHEN $51::bool AND NOT team_settings.memory_learn THEN now()
+        WHEN ($51::bool AND NOT team_settings.memory_learn)
+          OR ($46::bool AND NOT team_settings.memory) THEN now()
         ELSE team_settings.memory_learn_since END,
+    memory_user_since    = CASE
+        WHEN $47::bool AND NOT team_settings.memory_user THEN now()
+        ELSE team_settings.memory_user_since END,
     handovers            = COALESCE($52::bool, team_settings.handovers),
     max_handovers        = COALESCE($53::integer, team_settings.max_handovers),
     -- Set each time the switch goes on, kept while it stays on: runs from
@@ -463,7 +472,7 @@ ON CONFLICT (team_id) DO UPDATE SET
         WHEN EXCLUDED.improvement AND NOT team_settings.improvement THEN now()
         ELSE team_settings.improvement_since END,
     updated_at          = now()
-RETURNING team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since
+RETURNING team_id, model_name, model_max_tokens, model_temperature, search_provider, search_url, search_secret_id, improvement, compaction_messages, updated_at, hub_agent_id, sandbox_provider, sandbox_url, sandbox_secret_id, sandbox_template, approval_mode, approval_ttl_minutes, browser_provider, browser_url, browser_secret_id, compaction_tokens_min, compaction_tokens_max, judge_model_name, judge_model_max_tokens, judge_model_temperature, improvement_sample_share, improvement_since, improvement_daily_passes, improvement_pass_tokens, improvement_pass_minutes, sandbox_keep_hours, sandbox_idle_minutes, sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb, improvement_daily_runs, improvement_efficiency, improvement_efficiency_runs, improvement_efficiency_days, improvement_efficiency_spread, improvement_efficiency_mark_runs, improvement_efficiency_margin, improvement_replay, improvement_replay_runs, improvement_replay_tokens, improvement_replay_minutes, improvement_replay_daily, agents_may_schedule, timezone, schedule_min_interval_minutes, schedules_per_member, schedules_per_team, fires_per_hour, sandbox_room_image, memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner, sandbox_own_image, handovers, max_handovers, memory_learn, memory_learn_since, memory_user_since
 `
 
 type UpsertTeamSettingsParams struct {
@@ -649,6 +658,7 @@ func (q *Queries) UpsertTeamSettings(ctx context.Context, arg UpsertTeamSettings
 		&i.MaxHandovers,
 		&i.MemoryLearn,
 		&i.MemoryLearnSince,
+		&i.MemoryUserSince,
 	)
 	return i, err
 }

@@ -174,7 +174,7 @@ func (h *handler) setLearning(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) writeLearning(w http.ResponseWriter, r *http.Request, team uuid.UUID) {
 	u := api.Caller(r)
-	got, err := h.reads.GetLearning(r.Context(), db.GetLearningParams{TeamID: team, UserID: u.ID})
+	got, err := h.reads.GetLearning(r.Context(), db.GetLearningParams{TeamID: team, UserID: u.ID, Keeps: memory.WriteAction})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A super admin who is not in the team has no chats in it to learn from.
 		http.Error(w, "you are not a member of this team", http.StatusNotFound)

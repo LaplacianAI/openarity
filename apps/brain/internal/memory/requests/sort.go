@@ -366,7 +366,7 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, fmt.Errorf("reading the memory request: %w", err)
 	}
-	if req.Status != "queued" {
+	if req.Status != statusQueued && req.Status != statusUnsorted {
 		return Outcome{Done: true}, nil
 	}
 	set, err := s.store.GetMemorySortSettings(ctx, SortSettings(req.TeamID))
