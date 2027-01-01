@@ -271,6 +271,7 @@ func TestARunThatWaitsGoesOnWhereTheySpeak(t *testing.T) {
 	model := streaming{newScripted()}
 	f := newExecFixture(t, model.scripted)
 	device, _ := f.worksAComputer(t, model, "App: Notes.")
+	f.mustExec(t, `UPDATE agents SET max_steps = 40 WHERE id = $1`, f.agent)
 	const speaks = 4
 	var says []db.AnswerLookParams
 	for i := range speaks + waitsMost - 1 {
