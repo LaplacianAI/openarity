@@ -157,7 +157,7 @@ type fastFirst struct{ agent.ModelClient }
 // Complete is the agent's: nobody waits at a computer for a run that does not
 // stream.
 func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
-	req.Messages = acted(req.Model.Name, fastTold(req.Messages))
+	req.Messages = shownTo(req)
 	return f.ModelClient.Complete(ctx, req)
 }
 
@@ -165,7 +165,7 @@ func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Respo
 func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
 	l, _ := ctx.Value(fastKey{}).(*fastLane)
 	if l == nil || l.over || agent.IsSummaryCall(ctx) {
-		req.Messages = acted(req.Model.Name, fastTold(req.Messages))
+		req.Messages = shownTo(req)
 		return f.ModelClient.Stream(ctx, req)
 	}
 	if s := l.takes(ctx, f.ModelClient, req); s != nil {
@@ -175,8 +175,13 @@ func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	req.Messages = acted(req.Model.Name, fastTold(req.Messages))
+	req.Messages = shownTo(req)
 	return f.ModelClient.Stream(ctx, req)
+}
+
+// shownTo is what the agent reads of a request's messages.
+func shownTo(req agent.Request) []agent.Message {
+	return withoutIdleLooks(req.Model.Name, fastTold(req.Messages))
 }
 
 // fastBy starts the ID of each look of a fast model, and the name that its turns

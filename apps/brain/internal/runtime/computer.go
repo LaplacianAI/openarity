@@ -343,8 +343,8 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	return agent.ToolResult{Output: strings.Join(told, "\n"), Attach: append(window, moments...)}, nil
 }
 
-// What a look is answered by that did nothing, which a later request goes by
-// (acted).
+// What a look is answered by that did nothing. A later request goes by these words
+// (didNothing), also in a transcript that is older than a change to them.
 const (
 	actNowBegins  = "You gave no step"
 	nothingDone   = "Nothing was done on their computer since."

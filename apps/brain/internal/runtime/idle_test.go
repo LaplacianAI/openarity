@@ -8,7 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -54,6 +58,8 @@ func TestALookThatDidNothingIsNotShownAgain(t *testing.T) {
 		"none did nothing":            {[][]agent.Message{said("go"), did(), did()}, "s c1 c2"},
 		"the last ones did":           {[][]agent.Message{said("go"), did(), look("", empty, none), look("", empty, act), look("", empty, act)}, "s c1 w4"},
 		"and then it acted":           {[][]agent.Message{said("go"), look("", empty, none), look("", empty, act), did()}, "s c3"},
+		"they spoke, with a window":   {[][]agent.Message{did(), look("", empty, act), {{Role: agent.RoleUser, Content: []agent.Content{textPart("and now?"), {Type: agent.ContentFile, Blob: &agent.Blob{Ref: screenRef + "theirs"}}}}}}, "c1 s"},
+		"a step that is blank":        {[][]agent.Message{did(), look("", `{"steps":[" "],"picture":true}`, act)}, "c1 w2"},
 		"and then they spoke":         {[][]agent.Message{did(), look("", empty, act), look("", empty, act), said("what is it at?")}, "c1 w3 s"},
 		"it wrote its step":           {[][]agent.Message{look("q7> press 4", empty, wasDone([]string{"Pressed “OK”"}, "")+"\n"+windowFollows)}, "c1"},
 		"it wrote words":              {[][]agent.Message{look("One moment.", empty, act)}, "c1"},
@@ -66,7 +72,7 @@ func TestALookThatDidNothingIsNotShownAgain(t *testing.T) {
 			m[0].ToolCalls = append(m[0].ToolCalls, agent.ToolCall{ID: "x", Name: "reply"})
 			return m
 		}()}, "c1"},
-		"its thoughts have to come back": {[][]agent.Message{did(), look("", empty, act), thought("m"), look("", empty, act), did()}, "c1 c2 a c4"},
+		"its thoughts have to come back": {[][]agent.Message{did(), look("", empty, act), thought("m"), look("", empty, act), did()}, "c1 w2 a c4"},
 		"another model's do not":         {[][]agent.Message{did(), look("", empty, act), thought("other"), did()}, "c1 a c3"},
 	} {
 		msgs := slices.Concat(c.msgs...)
@@ -79,7 +85,7 @@ func TestALookThatDidNothingIsNotShownAgain(t *testing.T) {
 		}
 		before, _ := json.Marshal(msgs)
 		var got []string
-		out := acted("m", msgs)
+		out := withoutIdleLooks("m", msgs)
 		for i, m := range out {
 			num := func(id string) (k int) { _, _ = fmt.Sscanf(id, "c%d", &k); return k - first + 1 }
 			switch {
@@ -88,10 +94,13 @@ func TestALookThatDidNothingIsNotShownAgain(t *testing.T) {
 			case m.Role == agent.RoleAssistant:
 				got = append(got, "a")
 			case m.Attached && strings.Contains(m.Text(), "no word of theirs"):
+				if last := m.Content[len(m.Content)-1]; last.Blob != nil || strings.Contains(last.Text, windowFollows) {
+					t.Errorf("%s: it ends with %+v, want what it is told", name, last)
+				}
 				if !strings.Contains(m.Text(), nothingDone) && !strings.Contains(m.Text(), actNowBegins) || strings.Contains(m.Text(), "Attached by") || len(m.Content) != 3 {
 					t.Errorf("%s: the window comes with %q, in %d parts", name, m.Text(), len(m.Content))
 				}
-				got = append(got, fmt.Sprint("w", num(strings.TrimPrefix(m.Content[1].Blob.Ref, screenRef))))
+				got = append(got, fmt.Sprint("w", num(strings.TrimPrefix(m.Content[0].Blob.Ref, screenRef))))
 			case m.Role == agent.RoleUser && !m.Attached:
 				got = append(got, "s")
 			case m.Role == agent.RoleTool && (i == 0 || len(out[i-1].ToolCalls) == 0):
@@ -104,6 +113,51 @@ func TestALookThatDidNothingIsNotShownAgain(t *testing.T) {
 		if after, _ := json.Marshal(msgs); string(after) != string(before) {
 			t.Errorf("%s: the transcript itself was changed", name)
 		}
+	}
+}
+
+// What a request showed before the thoughts that came of it, the next one shows
+// as well, word for word: a provider may refuse them else. And it is told how often
+// it only looked, as it does not see that.
+func TestThoughtsFollowOnWhatTheyFollowedOn(t *testing.T) {
+	t.Parallel()
+	turn := func(id, args string, r *agent.Reasoning) agent.Message {
+		return agent.Message{Role: agent.RoleAssistant, Reasoning: r, ToolCalls: []agent.ToolCall{{ID: id, Name: LookToolName, Arguments: json.RawMessage(args)}}}
+	}
+	// What came of each look is as the tool itself says it.
+	came := func(id, args string, pictured bool, row db.TakeLooksRow) []agent.Message {
+		row.ID, row.Shows = uuid.New(), true
+		c := aComputer(&sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }, unread: []db.TakeLooksRow{row}})
+		c.pictured, c.every = pictured, time.Millisecond
+		got, err := c.tool(func(context.Context, devicePayload) error { return nil }).Result(t.Context(), json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []agent.Message{
+			{Role: agent.RoleTool, ToolCallID: id, Content: []agent.Content{textPart(got.Output)}},
+			{Role: agent.RoleUser, Attached: true, Content: append([]agent.Content{textPart("Attached by look for call " + id)}, got.Attach...)},
+		}
+	}
+	const empty, step = `{"steps":[],"picture":true}`, `{"steps":["press 4"],"picture":true}`
+	thought := &agent.Reasoning{Model: "m", Fields: map[string]json.RawMessage{"x": nil}}
+	msgs := []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{textPart("go")}}}
+	for _, id := range []string{"a", "b", "c"} {
+		msgs = append(append(msgs, turn(id, empty, nil)), came(id, empty, id != "a", db.TakeLooksRow{Pictured: true})...)
+	}
+	first := withoutIdleLooks("m", msgs)
+	if len(first) != 2 || !strings.Contains(first[1].Text(), "You looked 3 times in a row") {
+		t.Fatalf("it is shown %d messages, the last %q; want its window, and how often it looked", len(first), first[len(first)-1].Text())
+	}
+	msgs = append(append(msgs, turn("d", step, thought)), came("d", step, true, db.TakeLooksRow{Pictured: true, Done: []string{"Pressed “OK”"}})...)
+	msgs = append(append(msgs, turn("e", empty, nil)), came("e", empty, true, db.TakeLooksRow{Pictured: true})...)
+	second := withoutIdleLooks("m", msgs)
+	was, _ := json.Marshal(first)
+	is, _ := json.Marshal(second[:min(len(first), len(second))])
+	if string(was) != string(is) || len(second) != len(first)+4 {
+		t.Errorf("of %d messages %d are left, and before the thoughts there was\n%s\nand is\n%s", len(msgs), len(second), was, is)
+	}
+	if last := second[len(second)-1].Text(); strings.Contains(last, "in a row") {
+		t.Errorf("after a step it is told %q", last)
 	}
 }
 
