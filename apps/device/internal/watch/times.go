@@ -20,16 +20,8 @@ type Brain interface {
 	ItIsTime(ctx context.Context, id string, d agents.Due) (agents.Begun, error)
 }
 
-// Lender lends this computer to work that they said nothing for. began is to be told which run that is, or none
-// where nothing began. It is not told where nobody knows, as where the connection broke. of is what the work is
-// of, and lent again for the same it is the same work.
-type Lender interface {
-	Lends(ctx context.Context, of string) (c agents.Computer, began func(run string))
-}
-
 // Person is whose computer it is.
 type Person interface {
-	Lender
 	// Knows is told of all that is to begin here, also of what is paused, as it is read.
 	Knows(all []agents.Scheduled)
 	// Ready waits until something may begin, and tells whether it shall. They are asked where they use the
@@ -162,16 +154,13 @@ func (t *Times) begins(ctx, left context.Context, s agents.Scheduled) (lapsed bo
 		return true, nil
 	}
 	for left.Err() == nil {
-		d, began := agents.Due{For: s.Next, Skip: is == Skip}, func(string) {}
+		d := agents.Due{For: s.Next, Skip: is == Skip}
 		if is == Begin {
-			c, did := t.who.Lends(ctx, "the schedule "+s.ID)
-			d.Computer, began = &c, did
+			// Leave to work here, and no window, as none is what this is about: the agent opens what it needs, and looks.
+			d.Computer = &agents.Computer{}
 		}
 		got, err := t.brain.ItIsTime(ctx, s.ID, d)
 		no, out := new(agents.RefusedError), new(agents.SignedOutError)
-		if err == nil || errors.As(err, &no) {
-			began(got.Run)
-		}
 		switch {
 		case ctx.Err() != nil:
 			return false, ctx.Err()

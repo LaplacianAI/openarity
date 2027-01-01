@@ -96,7 +96,7 @@ func (c *Client) Listen(ctx context.Context, after int64) Heard {
 const (
 	Delivered = "delivered"
 	decided   = "decided"
-	AtWork    = "at_work"
+	atWork    = "at_work"
 	over      = "over"
 )
 
@@ -126,35 +126,6 @@ func ReachOf(e stream.Custom) Reach {
 	return out
 }
 
-// AtWorkIn are the runs that an event says are at work, as it does where a stream begins, but for those that do a
-// part for another.
-func AtWorkIn(e Event) (runs []string) {
-	is, ok := e.Event.(stream.Custom)
-	if !ok || is.Name != AtWork || e.RunID != "" {
-		return nil
-	}
-	for _, r := range atWorkOf(is) {
-		if r.Parent == "" {
-			runs = append(runs, r.RunID)
-		}
-	}
-	return runs
-}
-
-type working struct {
-	RunID  string `json:"run_id"`
-	Agent  string `json:"agent"`
-	Parent string `json:"parent_run_id"`
-}
-
-func atWorkOf(e stream.Custom) []working {
-	var at struct {
-		Runs []working `json:"runs"`
-	}
-	_ = json.Unmarshal(e.Value, &at) // one that makes no sense names nobody
-	return at.Runs
-}
-
 // cast is whose each run of a chat is, as far as it was said.
 type cast map[string]run
 
@@ -176,8 +147,16 @@ func (c cast) of(env stream.Envelope) Event {
 					c[t.RunID] = run{agent: t.Agent}
 				}
 			}
-		case AtWork:
-			for _, r := range atWorkOf(e) {
+		case atWork:
+			var at struct {
+				Runs []struct {
+					RunID  string `json:"run_id"`
+					Agent  string `json:"agent"`
+					Parent string `json:"parent_run_id"`
+				} `json:"runs"`
+			}
+			_ = json.Unmarshal(e.Value, &at) // one that makes no sense names nobody
+			for _, r := range at.Runs {
 				c[r.RunID] = run{r.Agent, r.Parent}
 			}
 		}
@@ -192,7 +171,7 @@ func (c cast) of(env stream.Envelope) Event {
 		out.Whole = of
 	}
 	if e, ok := env.Event.(stream.Custom); ok && env.RunID == "" {
-		out.Own = e.Name == Delivered || e.Name == decided || e.Name == AtWork
+		out.Own = e.Name == Delivered || e.Name == decided || e.Name == atWork
 	}
 	return out
 }

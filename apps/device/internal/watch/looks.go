@@ -22,7 +22,6 @@ type Finder interface {
 
 // Eyes look at a window or a folder, without touching anything.
 type Eyes interface {
-	Lender
 	// Knows is told of all that is looked for here, also of what is paused, as it is read.
 	Knows(all []agents.Watcher)
 	// Look is what is there, a line for each thing. It is an error where that is not to be seen just now, as an
@@ -88,12 +87,22 @@ type looked struct {
 
 // before is how what is there now was.
 func (l *looked) before(now []string) []string {
-	if len(now) > 0 {
+	if len(now) > 0 && !l.samePage(now) {
 		if was, met := l.pages[now[0]]; met {
 			return was
 		}
 	}
 	return l.was
+}
+
+// samePage is whether nearly all but the title is as it was a look ago. Then it is that page with another title, as
+// one that says how far something is, and not another page: what its title says is news, also if it said so before.
+func (l *looked) samePage(now []string) bool {
+	if len(l.was) == 0 {
+		return false
+	}
+	was, is := l.was[1:], now[1:]
+	return 5*(len(is)-len(without(is, was))) >= 4*max(len(is), len(was))
 }
 
 // keeps is that it is so from now on.
@@ -238,13 +247,8 @@ func (l *Looks) tells(ctx context.Context, w agents.Watcher, is *looked) (anew b
 		is.back()
 		return false, nil
 	}
-	c, began := l.eyes.Lends(ctx, "the watcher "+w.ID)
-	is.told.Computer = c
 	b, err := l.brain.ItFound(ctx, w.ID, *is.told)
 	no, out := new(agents.RefusedError), new(agents.SignedOutError)
-	if err == nil || errors.As(err, &no) {
-		began(b.Run)
-	}
 	said := is.told.What
 	switch {
 	case ctx.Err() != nil:

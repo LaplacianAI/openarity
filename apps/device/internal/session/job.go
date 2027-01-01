@@ -80,6 +80,7 @@ type job struct {
 	news    []func(context.Context) // what comes before the next of that, as it came
 	busy    bool                    // whether it is being done
 	halt    context.CancelFunc      // ends that
+	unasked bool                    // whether they may have asked nobody for it, as the server said last
 	ended   bool                    // whether nothing more is done for it, as they stopped it
 	skipped bool                    // whether something new was with its run by then, and it was not done
 	wish    string                  // what they asked of it, or none where it is at work for no words of theirs
@@ -509,18 +510,26 @@ func (j *job) hasNews() bool {
 	return len(j.news) > 0
 }
 
+// forNobody is whether they may have asked nobody for its work: it began at a time, or as something was there that they
+// wait for. What of it needs a yes is always asked, whatever they let agents do by themselves, as they may be away.
+func (j *job) forNobody() bool {
+	j.s.mu.Lock()
+	defer j.s.mu.Unlock()
+	return j.unasked
+}
+
 // over is that the run ended as its agent meant it to. It may have promised what
 // was not done. So it is told, once, where the person reads it too. The person is
-// told of one that was handed the work, has given up on this computer, or may not
+// told of one that was handed the work or that they asked for nothing, has given up on this computer, or may not
 // use it any more: with a word to it the work would go on, out of nowhere.
 func (j *job) over(ctx context.Context) {
 	switch bot := j.s.botOf(j); {
 	case j.failed == "", j.heard != "":
-	case bot == "", j.from.ours, j.failed == asleep, !j.s.allowed():
+	case bot == "", j.from.ours, j.forNobody(), j.failed == asleep, !j.s.allowed():
 		j.s.who.NotDone(j.agent, j.failed)
 	default:
 		j.say(&words{
-			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, unasked: j.s.unasked(j.run), bot: bot, uttered: j.worker(ctx).Said(),
+			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot, uttered: j.worker(ctx).Said(),
 			app: j.worker(ctx).App(), done: j.done, failed: j.failed,
 		})
 	}
@@ -550,7 +559,7 @@ type asker struct {
 }
 
 func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (out act.Answer, err error) {
-	q.Unasked = a.j.s.unasked(a.j.run)
+	q.Unasked = a.j.forNobody()
 	err = a.j.asking(ctx, func(ctx context.Context) error {
 		out, err = a.Person.Ask(ctx, q, changed)
 		return err

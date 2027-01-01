@@ -78,7 +78,7 @@ func ticks(was, is string) bool {
 			went = went*60 + y - x
 		}
 		most := 1 // minutes of the day
-		if len(b) == 3 || played.MatchString(strings.TrimSpace(is)) {
+		if len(b) == 3 || played.MatchString(strings.TrimSpace(is)) && (!onQuarter(a) || !onQuarter(b)) {
 			most = 90 // seconds
 		}
 		if went < 0 || went > most {
@@ -86,6 +86,12 @@ func ticks(was, is string) bool {
 		}
 	}
 	return true
+}
+
+// onQuarter is whether a clock stands at a quarter of an hour, as what is planned does and a film hardly ever. One
+// below the first minute is a film's.
+func onQuarter(at []string) bool {
+	return strings.Trim(at[0], "0") != "" && slices.Contains([]string{"00", "15", "30", "45"}, at[1])
 }
 
 // Is tells it by what they wait for, by the place, and by what came there and what went, a line for each. A clock

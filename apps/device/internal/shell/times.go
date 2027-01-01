@@ -97,17 +97,6 @@ func orAgent(name string) string {
 	return name
 }
 
-// Lends is the leave to work this computer, for a run that they said nothing for (watch.Lender). No window goes along,
-// as none is what this is about: the agent opens what it needs, and looks.
-func (s *Shell) Lends(_ context.Context, of string) (c agents.Computer, began func(run string)) {
-	on, _, _ := s.session()
-	if on == nil {
-		return c, func(string) {}
-	}
-	on.Unasked(of)
-	return c, func(run string) { on.Began(of, run) }
-}
-
 // Began tells them that something began, or why it did not.
 func (t atTime) Began(is agents.Scheduled, b agents.Begun, why error) {
 	name := "“" + Clean(is.Name) + "”"

@@ -27,9 +27,8 @@ type desk struct {
 	rests  time.Duration
 	told   []string
 	known  []agents.Watcher
-	no     bool     // what was seen may not be told any more
-	capped int      // how often the team's agents have done as much as they may
-	lent   []string // which run each find began, as far as it is known
+	no     bool // what was seen may not be told any more
+	capped int  // how often the team's agents have done as much as they may
 }
 
 func (d *desk) Watchers(context.Context) ([]agents.Watcher, error) {
@@ -83,14 +82,6 @@ func (d *desk) Matters(_ context.Context, _ agents.Watcher, came, went []string)
 	defer d.mu.Unlock()
 	d.judged = append(d.judged, strings.Join(went, " · ")+" -> "+strings.Join(came, " · "))
 	return slices.ContainsFunc(came, func(line string) bool { return strings.Contains(line, "done") })
-}
-
-func (d *desk) Lends(_ context.Context, of string) (agents.Computer, func(string)) {
-	return agents.Computer{Screen: "App: Editor."}, func(run string) {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		d.lent = append(d.lent, of+": "+run)
-	}
 }
 
 func (d *desk) May(agents.Watcher) bool {
@@ -157,7 +148,7 @@ func TestItTellsWhenItIsDone(t *testing.T) {
 		if len(d.judged) != 2 || len(d.finds) != 1 {
 			t.Fatalf("the small model was asked of %q, and the server told %+v", d.judged, d.finds)
 		}
-		if f := d.finds[0]; f.What != "New there: “Export done”, “1.2 GB”\nNot there any more: “Exporting”, “50 %”" || f.Key == "" || f.Computer.Screen == "" {
+		if f := d.finds[0]; f.What != "New there: “Export done”, “1.2 GB”\nNot there any more: “Exporting”, “50 %”" || f.Key == "" {
 			t.Errorf("the server was told %+v", f)
 		}
 		if len(d.told) != 1 || !strings.HasPrefix(d.told[0], "Export: New there") {
@@ -182,9 +173,6 @@ func TestAFindIsSaidUntilItIsTaken(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := &desk{list: []agents.Watcher{watcher(30, true)}, window: []string{"Exporting"}, errs: c.errs}
 			seen(t, d, func() { time.Sleep(time.Minute); d.shows("done"); time.Sleep(20 * time.Minute) })
-			if known := slices.DeleteFunc(slices.Clone(c.errs), func(err error) bool { return !errors.As(err, new(*agents.RefusedError)) }); len(d.lent) != len(known)+c.finds-len(c.errs) {
-				t.Errorf("%s: which run it was is told as %q", name, d.lent)
-			}
 			if len(d.finds) != c.finds || len(d.told) != c.told {
 				t.Errorf("%s: said %d times, and they were told %q", name, len(d.finds), d.told)
 			}
@@ -411,4 +399,41 @@ func TestTheyTurnAPage(t *testing.T) {
 			t.Errorf("judged were %q, want %q", d.judged, want)
 		}
 	})
+}
+
+// A title may say how far something is. It is news each time, also where it said the same before. Another page of the
+// same app is none, however much the two have in common, and what came there meanwhile is.
+func TestATitleThatSaysHowItGoes(t *testing.T) {
+	t.Parallel()
+	aside := []string{"Home", "Search", "Settings", "Kim", "Ravi", "General", "Random", "Help"}
+	page := func(title string, lines ...string) []string {
+		return append(append([]string{title}, aside...), lines...)
+	}
+	for name, c := range map[string]struct {
+		shows [][]string
+		finds int
+	}{
+		"nothing but a title": {[][]string{{"running"}, {"done"}, {"running"}, {"done"}, {"running"}, {"done"}}, 3},
+		"with a list beside it": {[][]string{
+			page("Build: running", "step 1"), page("Build: done", "step 1"), page("Build: running", "step 2"), page("Build: done", "step 2"), page("Build: running", "step 3"), page("Build: done", "step 3"),
+		}, 3},
+		"another page": {[][]string{
+			page("App - one", "a", "b", "c", "d", "e", "f"), page("App - two", "u", "v", "w", "x", "y", "was done"), page("App - one", "a", "b", "c", "d", "e", "f"),
+			page("App - two", "u", "v", "w", "x", "y", "was done"), page("App - one", "a", "b", "c", "d", "e", "f"), page("App - two", "u", "v", "w", "x", "y", "was done", "is done"),
+		}, 2}, // as it was met first, and what came on it
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := &desk{list: []agents.Watcher{watcher(60, false)}, window: c.shows[0]}
+			seen(t, d, func() {
+				for _, lines := range c.shows[1:] {
+					time.Sleep(2 * time.Minute)
+					d.shows(lines...)
+				}
+				time.Sleep(2 * time.Minute)
+			})
+			if len(d.finds) != c.finds {
+				t.Errorf("%s: it found %d, want %d: %+v", name, len(d.finds), c.finds, d.finds)
+			}
+		})
+	}
 }

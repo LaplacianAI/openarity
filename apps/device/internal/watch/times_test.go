@@ -62,7 +62,6 @@ type person struct {
 	no    bool
 	late  bool   // its time is over as they are there again
 	waits string // the one that waits for them for long
-	lent  []string
 	takes time.Duration
 	asked []time.Time
 	began []string
@@ -90,14 +89,6 @@ func (p *person) Ready(ctx context.Context, s agents.Scheduled) (Answer, error) 
 		return Skip, ctx.Err()
 	}
 	return Begin, ctx.Err()
-}
-
-func (p *person) Lends(_ context.Context, of string) (agents.Computer, func(string)) {
-	return agents.Computer{Screen: "App: Reports."}, func(run string) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.lent = append(p.lent, of+": "+run)
-	}
 }
 
 func (p *person) Began(s agents.Scheduled, b agents.Begun, why error) {
@@ -153,24 +144,17 @@ func TestWhatTheServerSaysToIt(t *testing.T) {
 		errs          []error
 		asked, begins int
 		began         []string
-		lent          []string // what is known of the run each time that it is said
 	}{
-		"its agent is at work": {[]error{no(503), no(503)}, 1, 1, []string{"mail started <nil>"}, []string{"", "", "r"}},
-		"it is away":           {[]error{errors.New("no route"), errors.New("no route")}, 1, 1, []string{"mail started <nil>"}, []string{"r"}},
-		"it was moved":         {[]error{no(409)}, 2, 1, []string{"mail started <nil>"}, []string{"", "r"}},
-		"it is refused":        {[]error{no(400)}, 2, 1, []string{"mail  400", "mail started <nil>"}, []string{"", "r"}},
+		"its agent is at work": {[]error{no(503), no(503)}, 1, 1, []string{"mail started <nil>"}},
+		"it is away":           {[]error{errors.New("no route"), errors.New("no route")}, 1, 1, []string{"mail started <nil>"}},
+		"it was moved":         {[]error{no(409)}, 2, 1, []string{"mail started <nil>"}},
+		"it is refused":        {[]error{no(400)}, 2, 1, []string{"mail  400", "mail started <nil>"}},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			b, p := &brain{list: []agents.Scheduled{at("mail", time.Hour)}, errs: c.errs}, &person{}
 			_ = runs(t, b, p, 2*time.Hour, nil)
 			if len(p.asked) != c.asked || b.begins != c.begins || !slices.Equal(p.began, c.began) {
 				t.Errorf("%s: they were asked %d times, %d began, and were told %q", name, len(p.asked), b.begins, p.began)
-			}
-			for i, run := range c.lent {
-				if c.lent[i] = "the schedule mail: " + run; len(p.lent) != len(c.lent) || p.lent[i] != c.lent[i] {
-					t.Errorf("%s: which run it was is told as %q, want %q", name, p.lent, c.lent)
-					break
-				}
 			}
 		})
 	}

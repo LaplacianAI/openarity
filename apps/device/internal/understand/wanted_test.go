@@ -89,6 +89,11 @@ func TestWhatIsAClock(t *testing.T) {
 		{"Call at 10:30", "Call at 10:45", false},
 		{"Call at 10:30", "Call at 9:30", false},
 		{"0:05 left", "0:00 left", false},
+		{"9:00", "9:30", false},
+		{"9:45", "10:00", false},
+		{"0:15", "0:30", true},
+		{"3:30", "3:40", true},
+		{"3:41", "4:00", true},
 		{"Kim 14:02", "Ravi 14:03", false},
 		{"Done", "Done", false},
 	} {

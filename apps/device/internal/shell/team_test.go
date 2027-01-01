@@ -342,9 +342,15 @@ func (r *run) writes(message, text string) {
 	r.put(stream.TextMessageChunk{MessageID: message, Delta: text})
 }
 
+// unasked is whether no words of theirs led to it, as the server says with each step.
+func (r *run) unasked() *bool {
+	is := strings.HasPrefix(r.id, "due ")
+	return &is
+}
+
 func (r *run) does(lines ...string) {
 	for _, line := range lines {
-		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Do: line})
+		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Do: line, Unasked: r.unasked()})
 		r.put(stream.Custom{Name: "device", Value: is})
 	}
 }
@@ -358,7 +364,7 @@ func (r *run) asks(a agents.Asked) agents.Answer {
 	r.t.change(func() {
 		id := fmt.Sprintf("look%d", len(r.t.looks))
 		r.t.looks[id] = got
-		a.DeviceID, a.Look = "d1", id
+		a.DeviceID, a.Look, a.Unasked = "d1", id, r.unasked()
 		is, _ := json.Marshal(a)
 		r.t.put(r.id, stream.Custom{Name: "device", Value: is})
 	})
