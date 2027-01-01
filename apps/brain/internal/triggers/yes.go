@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -26,20 +25,24 @@ func (s *Service) TakeYes(ctx context.Context, r ToolRun) (string, error) {
 	if err != nil || code == "" {
 		return "", err
 	}
-	t, why, err := s.held(ctx, r)
-	if err != nil || why != "" {
-		return "", err
-	}
-	schedules, err := s.schedulesByCode(ctx, t.who, code)
+	who := Who{Team: r.Team, User: r.User}
+	schedules, err := s.schedulesByCode(ctx, who, code)
 	if err != nil {
 		return "", fmt.Errorf("find the schedule that waits on a yes: %w", err)
 	}
-	watchers, err := s.watchersByCode(ctx, t.who, code)
+	watchers, err := s.watchersByCode(ctx, who, code)
 	if err != nil {
 		return "", fmt.Errorf("find the watcher that waits on a yes: %w", err)
 	}
 	if len(schedules)+len(watchers) != 1 { // none, or more than one to guess from
 		return "", nil
+	}
+	t, why, err := s.held(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	if why != "" {
+		return "[Their message is the yes to what waits for it, and was not acted on: " + why + ". Tell them.]", nil
 	}
 	o, ids := s.scheduleOps(), schedules
 	if len(ids) == 0 {
@@ -70,27 +73,12 @@ func (s *Service) yesOf(ctx context.Context, r ToolRun) (code string, err error)
 		if err != nil {
 			return fmt.Errorf("read the message that started a run: %w", err)
 		}
-		word, err := triggerWord(ctx, q, run.BotID)
+		word, err := q.RunTriggerWord(ctx, r.Run)
 		if err != nil {
-			return err
+			return fmt.Errorf("read the word a run's bot is called by: %w", err)
 		}
 		code, _ = gateway.YesCode(msg.Text, word)
 		return nil
 	})
 	return code, err
-}
-
-// triggerWord is the word a bot is called by, "" for none.
-func triggerWord(ctx context.Context, q *db.Queries, bot *uuid.UUID) (string, error) {
-	if bot == nil {
-		return "", nil
-	}
-	b, err := q.GetBot(ctx, *bot)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the bot a run answers as: %w", err)
-	}
-	return deref(b.TriggerWord), nil
 }

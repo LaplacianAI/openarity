@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -72,10 +73,6 @@ func askOf(raw []byte) (ask, error) {
 	return a, nil
 }
 
-// yesCodeDigits is how long a yes code is: short to type, and unlikely to
-// be in a message by chance.
-const yesCodeDigits = 4
-
 // newYesCode is a code for a person to confirm with, random so that nothing
 // but the tool's answer to the model says it.
 func newYesCode() *string {
@@ -83,7 +80,7 @@ func newYesCode() *string {
 	if err != nil {
 		panic("crypto/rand failed: " + err.Error())
 	}
-	code := fmt.Sprintf("%0*d", yesCodeDigits, n.Int64())
+	code := fmt.Sprintf("%0*d", gateway.YesCodeDigits, n.Int64())
 	return &code
 }
 
@@ -99,10 +96,10 @@ func carriesCode(text, code string) bool {
 }
 
 // codeShaped is whether ref has a yes code's shape, as newYesCode makes one:
-// yesCodeDigits ASCII digits. A code carriesCode finds in other digits never
+// gateway.YesCodeDigits ASCII digits. A code carriesCode finds in other digits never
 // equals one.
 func codeShaped(ref string) bool {
-	if len(ref) != yesCodeDigits {
+	if len(ref) != gateway.YesCodeDigits {
 		return false
 	}
 	for _, r := range ref {

@@ -3,6 +3,7 @@ package triggers
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -111,10 +112,64 @@ func TestOnlyAPlainYesIsTaken(t *testing.T) {
 		o := w.yes(t, c)
 		w.exec(t, `INSERT INTO team_settings (team_id, agents_may_schedule) VALUES ($1, false)
 			ON CONFLICT (team_id) DO UPDATE SET agents_may_schedule = false`, w.team)
-		if got := w.took(t, o); got != "" || w.statusOf(t, "schedules", "summary") != Proposed {
-			t.Errorf("it came to %q", got)
+		says(t, w.took(t, o), "not acted on", "do not let agents schedule")
+		if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+			t.Errorf("it is %s", got)
+		}
+		if got := w.took(t, w.say(t, c, "yes 0000")); got != "" {
+			t.Errorf("a code that nothing waits on came to %q", got)
 		}
 	})
+	t.Run("of one who may not schedule any more", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		o := w.yes(t, c)
+		w.exec(t, `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, w.maker)
+		says(t, w.took(t, o), "not acted on", "schedule:write")
+		if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+			t.Errorf("it is %s", got)
+		}
+	})
+	t.Run("of somebody else", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		r := w.runOf(w.yes(t, c))
+		r.User = w.other
+		if got, err := w.service.TakeYes(t.Context(), r); err != nil || got != "" {
+			t.Errorf("it came to %q, %v", got, err)
+		}
+		if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+			t.Errorf("it is %s", got)
+		}
+	})
+	t.Run("after its hour", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		o := w.yes(t, c)
+		w.clock = w.clock.Add(2 * time.Hour)
+		says(t, w.took(t, o), "Refused:", "lapsed")
+		if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+			t.Errorf("it is %s", got)
+		}
+	})
+}
+
+// On a channel with a word of its own, a yes holds that as well.
+func TestAYesMayHoldTheBotsWord(t *testing.T) {
+	w := newWorld(t)
+	c := w.chat(t)
+	w.propose(t, c, "summary")
+	code := w.codes(t)
+	if got := w.took(t, w.say(t, c, "oa, yes "+code)); got != "" {
+		t.Fatalf("with no such word it came to %q", got)
+	}
+	w.exec(t, `INSERT INTO bots (id, team_id, channel_id, name, agent_id, trigger_word)
+		SELECT $2, $1, $2, 'oa', id, 'oa' FROM agents WHERE team_id = $1 LIMIT 1
+		ON CONFLICT (id) DO UPDATE SET trigger_word = 'oa'`, w.team, c.channel)
+	says(t, w.took(t, w.say(t, c, "oa, yes "+code)), `Confirmed "summary"`)
 }
 
 // In a group with several bots a yes names none of them. It is for the one whose run asked.

@@ -64,17 +64,19 @@ func typed(text, trigger string) (Decision, string, bool) {
 
 // YesCode is the code of a message that is a yes to what an agent proposed on a
 // schedule or a watcher, and nothing else: "yes 4821", with the channel's word and
-// any mention taken out. These codes are four digits, unlike a request's.
+// any mention taken out. A request's code may be four digits as well, and is looked
+// for first.
 func YesCode(text, trigger string) (string, bool) {
 	d, code, ok := yesOrNo(text, trigger)
-	if !ok || d != Approve || len(code) != yesCodeDigits || strings.Trim(code, "0123456789") != "" {
+	if !ok || d != Approve || len(code) != YesCodeDigits || strings.Trim(code, "0123456789") != "" {
 		return "", false
 	}
 	return code, true
 }
 
-// yesCodeDigits is how long such a code is (triggers.newYesCode).
-const yesCodeDigits = 4
+// YesCodeDigits is how long such a code is: short to type, and unlikely to be in a
+// message by chance.
+const YesCodeDigits = 4
 
 // yesOrNo is a message that is yes, no, y or n, and at most one word after it.
 func yesOrNo(text, trigger string) (d Decision, after string, ok bool) {

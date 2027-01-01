@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // Only a message that is a yes and nothing else is taken for one without its agent: "no 4821" and
@@ -50,6 +52,7 @@ func TestAYesInAGroupGoesToTheBotThatAskedForIt(t *testing.T) {
 		"a sentence":      {"I said yes 4821 already", true, 0, 0},
 		"ordinary words":  {"lunch?", true, 0, 0},
 		"a request's own": {"yes 7K2F", true, 0, 0},
+		"to another bot":  {"@other_bot yes 4821", true, 1, 0},
 	} {
 		a := newAnswering()
 		a.ch.BotID = &bot
@@ -80,5 +83,49 @@ func TestAYesInAGroupGoesToTheBotThatAskedForIt(t *testing.T) {
 	d.Author.IsBot = true
 	if err := a.deliver(t, d); err != nil || len(a.store.created) != 0 {
 		t.Errorf("a bot's own yes started %d runs (%v)", len(a.store.created), err)
+	}
+}
+
+// Such a yes starts a run and does nothing else. The run at work may be somebody else's, and what it
+// waits for is not what the yes is to. Nor does it answer what an automation asked.
+func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		named, atWork, asks bool
+		runs, steers        int
+	}{
+		"while it is at work":             {false, true, false, 0, 0},
+		"while its run asks something":    {false, true, true, 0, 0},
+		"while an automation asks":        {false, false, true, 1, 0},
+		"named, while it is at work":      {true, true, false, 0, 1},
+		"named, while an automation asks": {true, false, true, 1, 0},
+	} {
+		a := newAnswering()
+		a.store.yesWaits = true
+		root := uuid.New()
+		if c.atWork {
+			if err := a.deliver(t, inGroup(delivery("m-0", "@openarity release it"), true)); err != nil {
+				t.Fatal(err)
+			}
+			root = a.store.created[0].ID
+		}
+		before := len(a.store.created)
+		if asked := (&db.Question{ID: uuid.New(), RootRunID: root, Status: "pending"}); c.asks && c.atWork {
+			a.store.sessionQuestion = asked
+		} else if c.asks {
+			a.store.automationQuestion = asked
+		}
+		d := inGroup(delivery("m-1", "yes 4821"), c.named)
+		if c.named {
+			d.Text = "@openarity yes 4821"
+		}
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		runs, steers := len(a.store.created)-before, len(a.store.steers[root])
+		if runs != c.runs || steers != c.steers || len(a.store.answered) != 0 || len(a.store.superseded) != c.steers {
+			t.Errorf("%s: %d runs, %d steers, %d answers and %d given up; want %d, %d, none and %d",
+				name, runs, steers, len(a.store.answered), len(a.store.superseded), c.runs, c.steers, c.steers)
+		}
 	}
 }

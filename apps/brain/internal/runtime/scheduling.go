@@ -93,6 +93,8 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 	if err != nil {
 		return fmt.Errorf("reading whether the run may schedule: %w", err)
 	}
+	// Also where it has none, as a yes that is not taken is told why.
+	built.takeYes = func(ctx context.Context) (string, error) { return b.scheduling.TakeYes(ctx, r) }
 	if why != "" {
 		for _, n := range ScheduleToolNames {
 			built.Unavailable = append(built.Unavailable, Unavailable{Name: n, Reason: why})
@@ -101,7 +103,6 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 	}
 	built.Spec.Tools = append(built.Spec.Tools, tools...)
 	built.outside = read
-	built.takeYes = func(ctx context.Context) (string, error) { return b.scheduling.TakeYes(ctx, r) }
 	return nil
 }
 

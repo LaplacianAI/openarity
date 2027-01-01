@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
@@ -887,7 +888,7 @@ func TestAProposalWaitsAndOnlyALaterMessageConfirmsIt(t *testing.T) {
 
 	// Nor a later message of theirs without its code: a "thanks" is no yes,
 	// whatever a run that read a page was told.
-	if v.YesCode == nil || len(*v.YesCode) != yesCodeDigits {
+	if v.YesCode == nil || len(*v.YesCode) != gateway.YesCodeDigits {
 		t.Fatalf("a proposal from a tool has the code %v", v.YesCode)
 	}
 	var thanks uuid.UUID
