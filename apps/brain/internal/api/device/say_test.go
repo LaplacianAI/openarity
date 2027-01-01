@@ -406,6 +406,9 @@ func TestTheAppTellsAnAgentSomething(t *testing.T) {
 	if got := f.call(t, "POST", "/device/say", `{"key":"k-7","text":"[From this computer] Go on.","notice":true,"unasked":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 200 || len(f.said) != 4 || !f.said[3].m.Unasked || f.said[2].m.Unasked {
 		t.Errorf("%d %s: %+v, want a notice that has work go on which nobody asked for", got.status, got.body, f.said)
 	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-8","text":"[From this computer] Go on.","notice":true,"unasked":true,"only_at_work":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 400 || !strings.Contains(got.body, "only_at_work") || len(f.said) != 4 {
+		t.Errorf("%d %s: it has work go on, and begins none", got.status, got.body)
+	}
 }
 
 // An app that lost its connection says it again: one message, and the answer
@@ -436,6 +439,25 @@ func TestOtherWordsUnderAKeyUsedBeforeAreRefused(t *testing.T) {
 	f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`)
 	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"Coder, ship it"}`); got.status != 409 || len(f.said) != 1 {
 		t.Errorf("%d %s after %d deliveries, want 409 and nothing more said", got.status, got.body, len(f.said))
+	}
+}
+
+// Nor does a key used before make work that was asked for of work that was not, or the other way round.
+func TestUnderAKeyUsedBeforeItStaysAskedForOrNot(t *testing.T) {
+	t.Parallel()
+
+	for first, second := range map[string]string{"true": "false", "false": "true"} {
+		f := chatting()
+		body := func(unasked string) string {
+			return `{"key":"k","text":"Go on.","notice":true,"bot_id":"` + f.bots[1].Bot.ID.String() + `","unasked":` + unasked + `}`
+		}
+		f.call(t, "POST", "/device/say", body(first))
+		if got := f.call(t, "POST", "/device/say", body(second)); got.status != 409 || len(f.said) != 1 {
+			t.Errorf("unasked %s, then %s: %d %s after %d deliveries, want 409 and nothing more said", first, second, got.status, got.body, len(f.said))
+		}
+		if got := f.call(t, "POST", "/device/say", body(first)); got.status != 200 {
+			t.Errorf("unasked %s, said again: %d %s, want the rest of it", first, got.status, got.body)
+		}
 	}
 }
 

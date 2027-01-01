@@ -345,7 +345,7 @@ func (f *fake) DeliverOne(_ context.Context, ch gateway.Channel, m gateway.Deliv
 	}
 	if _, repeat := f.stored[m.ExternalID]; !repeat {
 		seq := int64(41)
-		f.stored[m.ExternalID] = db.Message{ID: uuid.New(), SessionID: d.Session, SessionSeq: &seq, Text: m.Text}
+		f.stored[m.ExternalID] = db.Message{ID: uuid.New(), SessionID: d.Session, SessionSeq: &seq, Text: m.Text, Unasked: m.Unasked}
 		d.Message = f.stored[m.ExternalID].ID
 	}
 	return d, nil

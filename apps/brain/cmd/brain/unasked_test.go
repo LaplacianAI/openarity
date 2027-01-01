@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -171,4 +172,85 @@ func TestAComputerIsToldWhatNobodyAskedFor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hears has their app tell Scout that work goes on which nobody asked for, as
+// POST /device/say does, and is what became of it.
+func (m lostMac) hears(t *testing.T) gateway.Delivered {
+	t.Helper()
+	got, err := gateway.NewInbox(inbox{m.w.store.Store}, &resumes{}, discardLogger()).DeliverOne(t.Context(),
+		gateway.Channel{ID: m.w.channel.ID, TeamID: m.w.team, BotID: &m.w.scoutBot, AgentID: &m.w.scout},
+		gateway.Delivery{
+			UserID: m.w.user, Device: &m.ID, Notice: true, Unasked: true, Called: []string{"scout"},
+			Inbound: gateway.Inbound{
+				ExternalID: uuid.NewString(), Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionDirect},
+				Text: "[From this computer] Go on.",
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// It is the run that reads it which goes on with such work, whether it begins
+// one, comes to one at work, is read by who does a part for that one, or is
+// left for the next.
+func TestWorkNobodyAskedForIsThatOfWhoeverReadsOfIt(t *testing.T) {
+	reads := func(t *testing.T, w *handWorld, run uuid.UUID) {
+		t.Helper()
+		if _, err := w.store.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is := func(t *testing.T, w *handWorld, run uuid.UUID, want bool, when string) {
+		t.Helper()
+		if got, err := w.store.RunUnasked(t.Context(), run); err != nil || got != want {
+			t.Errorf("%s: said to be asked for by nobody: %v, %v; want %v", when, got, err, want)
+		}
+	}
+	comes := func(t *testing.T) (*handWorld, lostMac) {
+		t.Helper()
+		w := newHandWorld(t, "group", true)
+		mac := w.lostMac(t)
+		if got := mac.hears(t); got.Steered != w.run {
+			t.Fatalf("%+v, want it read by the run at work, %s", got, w.run)
+		}
+		is(t, w, w.run, false, "before it is read")
+		return w, mac
+	}
+	t.Run("one at work reads it", func(t *testing.T) {
+		w, _ := comes(t)
+		reads(t, w, w.run)
+		is(t, w, w.run, true, "once it is read")
+	})
+	t.Run("who does a part of it reads it", func(t *testing.T) {
+		w, _ := comes(t)
+		part := w.partOf(t, w.run)
+		reads(t, w, part)
+		is(t, w, part, true, "the part")
+		is(t, w, w.run, true, "the whole")
+	})
+	t.Run("one at work ends before it reads it", func(t *testing.T) {
+		w, _ := comes(t)
+		next := w.finish(t, w.run)
+		if next == uuid.Nil {
+			t.Fatal("nobody goes on")
+		}
+		reads(t, w, next)
+		is(t, w, next, true, "the next")
+		is(t, w, w.run, false, "the one before it")
+	})
+	t.Run("none is at work", func(t *testing.T) {
+		w := newHandWorld(t, "group", true)
+		mac := w.lostMac(t)
+		w.finish(t, w.run)
+		got := mac.hears(t)
+		if got.Run == uuid.Nil {
+			t.Fatalf("%+v, want it to begin a run", got)
+		}
+		reads(t, w, got.Run)
+		is(t, w, got.Run, true, "the one it begins")
+		is(t, w, w.run, false, "the one before it")
+	})
 }

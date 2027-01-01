@@ -55,7 +55,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 	case err != nil:
 		h.fail(w, r, "failed to read what was said on a device", err)
 		return
-	case before.Text != req.Text:
+	case before.Text != req.Text || before.Unasked != req.Unasked:
 		http.Error(w, "something else was said under this key: use a new one for each thing said", http.StatusConflict)
 		return
 	}
@@ -150,6 +150,8 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = "only_at_work is of a notice alone: what a person says is answered"
 	case req.Unasked && !req.Notice:
 		problem = "unasked is of a notice alone: what a person says is asked for"
+	case req.Unasked && req.OnlyAtWork:
+		problem = "unasked has work go on, and only_at_work begins none: say one of them"
 	default:
 		return req, true
 	}

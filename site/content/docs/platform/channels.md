@@ -307,8 +307,10 @@ be at work there. `notice` is that nobody says them: the app tells the bot in
 `bot_id` something it cannot know, such as that its last step was not done. The
 agent reads it, or begins with it, and it answers, stops and gives up nothing.
 `only_at_work`, beside `notice`, is that it is worth something to a run at work
-alone, such as that something is new on the screen: none begins for it. Without
-`notice` it is a 400.
+alone, such as that something is new on the screen: none begins for it. `unasked`,
+beside `notice`, is that it has work go on that the person never asked for, such as
+a schedule's, once they said yes to one step of it: what comes of it is `unasked` as
+well. Without `notice`, or both at once, it is a 400.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.
@@ -356,9 +358,9 @@ The agent writes steps between its words, a line each. They come on the stream
 in order with the words, each as its line ends, in a `custom` event named
 `device`: `device_id` is the one computer it is for, and `do` the step, such as
 `press 1` or `type "Message" "Friday works."`. `unasked` is whether a schedule or
-a watcher led to it and no words of the person, who may be away: the app then
-asks before anything that it could ever ask about, whatever they let agents do by
-themselves. `sayOnDevice` in the API reference lists them all. To see what came
+a watcher led to it, or a notice that said `unasked`, and no words of the person, who
+may be away: the app then asks before anything that it could ever ask about, whatever
+they let agents do by themselves. `sayOnDevice` in the API reference lists them all. To see what came
 of them the agent looks. That event has a `look` in place of the `do`, and the
 computer answers it once the steps before it are done:
 

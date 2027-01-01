@@ -6021,8 +6021,9 @@ type SayOnDeviceRequest struct {
 	// Unasked A notice has work go on that no words of its person led to, as the
 	// `device` events of that work said: they said yes to one step of it,
 	// and were asked for no more than that. So what comes of it is
-	// `unasked` as well, and whatever that hands on. Only with `notice`:
-	// without that it is a 400.
+	// `unasked` as well, and whatever that hands on. Only with `notice`,
+	// and not with `only_at_work`, which has nothing go on: else it is a
+	// 400.
 	Unasked *bool `json:"unasked,omitempty" yaml:"unasked,omitempty"`
 
 	// With The bot it is said to, where it calls nobody. The app knows whose
@@ -8687,10 +8688,11 @@ type ClientInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -8813,10 +8815,11 @@ type ClientInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -12551,10 +12554,11 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -12687,10 +12691,11 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -27173,10 +27178,11 @@ type ClientWithResponsesInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -27299,10 +27305,11 @@ type ClientWithResponsesInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -38952,10 +38959,11 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -39084,10 +39092,11 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
