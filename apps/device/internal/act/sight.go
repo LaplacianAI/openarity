@@ -305,6 +305,38 @@ func packed(m image.Image, most int) ([]byte, error) {
 	return nil, fmt.Errorf("the picture is larger than %d KiB", most>>10)
 }
 
+// Smaller is a JPEG made to be so many dots wide and high at most, and of so many bytes.
+func Smaller(picture []byte, side, most int) ([]byte, error) {
+	m, err := jpeg.Decode(bytes.NewReader(picture))
+	if err != nil {
+		return nil, err
+	}
+	b := m.Bounds()
+	long := max(b.Dx(), b.Dy())
+	if long <= side {
+		return packed(m, most)
+	}
+	from := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(from, from.Bounds(), m, b.Min, draw.Src)
+	to := image.NewRGBA(image.Rect(0, 0, max(1, b.Dx()*side/long), max(1, b.Dy()*side/long)))
+	w, h := to.Rect.Dx(), to.Rect.Dy()
+	for y := range h {
+		y0, y1 := y*b.Dy()/h, max((y+1)*b.Dy()/h, y*b.Dy()/h+1)
+		for x := range w {
+			x0, x1 := x*b.Dx()/w, max((x+1)*b.Dx()/w, x*b.Dx()/w+1)
+			var sum [3]int
+			for v := y0; v < y1; v++ { // the mean of what a dot stands for, or thin letters break
+				for i := from.PixOffset(x0, v); i < from.PixOffset(x1, v); i += 4 {
+					sum[0], sum[1], sum[2] = sum[0]+int(from.Pix[i]), sum[1]+int(from.Pix[i+1]), sum[2]+int(from.Pix[i+2])
+				}
+			}
+			n := (x1 - x0) * (y1 - y0)
+			to.SetRGBA(x, y, color.RGBA{R: uint8(sum[0] / n), G: uint8(sum[1] / n), B: uint8(sum[2] / n), A: 255}) //nolint:gosec // a mean of bytes is one
+		}
+	}
+	return packed(to, most)
+}
+
 // around is what of the picture is around a place, so wide and high, with that in the middle.
 func (p Picture) around(x, y float64, wide, high int) *image.RGBA {
 	out := image.NewRGBA(image.Rect(0, 0, wide, high))

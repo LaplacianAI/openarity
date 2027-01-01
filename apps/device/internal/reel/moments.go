@@ -36,11 +36,13 @@ const (
 )
 
 // Moments are what changed in the windows of an app since then, the oldest first, each window by itself: to go
-// from one to another changes neither.
-func (r *Reel) Moments(app string, since time.Time) []Moment {
+// from one to another changes neither. What was gone from the screen before from is not told, also not as gone.
+func (r *Reel) Moments(app string, from, since time.Time) []Moment {
 	r.mu.Lock()
 	_ = r.flush()
-	all := slices.DeleteFunc(slices.Clone(r.shots), func(s Shot) bool { return s.App != app })
+	all := slices.DeleteFunc(slices.Clone(r.shots), func(s Shot) bool {
+		return s.App != app || s.Until.Add(2*each).Before(from) // it is looked at once a second
+	})
 	r.mu.Unlock()
 	if len(all) == 0 {
 		return nil
@@ -148,7 +150,7 @@ func without(a, b []string) (out []string) {
 // String is a moment in a line for an agent.
 func (m Moment) String() string {
 	var b strings.Builder
-	b.WriteString(m.At.Format("15:04:05.0"))
+	b.WriteString(m.Clock())
 	switch stays := m.Until.Sub(m.At); {
 	case m.Now:
 		b.WriteString(", and still so")

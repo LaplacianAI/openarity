@@ -53,6 +53,7 @@ apps/device/
       reel.go      what is kept, how it is locked, and how one is found by what somebody says
       watch.go     adds the window in front, where something changed in it, and looks more often where that is wanted
       moments.go   what came and went between two of them, for an agent
+      then.go      how a window looked at a time that an agent was told, or for a while
     understand/  what the app makes by itself of something said, while they still talk
       place.go     at which of the places they were at something begins that they ask for, or at none. It knows no app by name
       told.go      whether they said themselves that something is to be sent or done
@@ -467,7 +468,7 @@ compiler, and `depguard` refuses the import.
 - **What was on the screen is the person's.** It is kept while they are not muted, of apps that agents
   may see, never of a private window, and with passwords painted over. The key is in memory alone. What
   leaves the computer is the one picture they speak of, and with Recent moments on the words that came and
-  went in the windows of the app that their agent works in.
+  went in the windows of the app that their agent works in, and the pictures of then that it asks for.
 - **It knows no app and no site by name.** It does what a person can do, in every app, also in one
   that nobody here has seen. So there is no list of apps or services, no rule and no question for one
   of them: what there is comes from the computer at that moment, and from what the person did and

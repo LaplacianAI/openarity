@@ -27,7 +27,15 @@ type Asked struct {
 	Do       string `json:"do"`
 	Look     string `json:"look"`
 	Picture  bool   `json:"picture"`
+	// At are times that it was told of, to be shown how the window looked then, and From and To a while to
+	// be shown some of.
+	At   []string `json:"at"`
+	From string   `json:"from"`
+	To   string   `json:"to"`
 }
+
+// Before is whether a look asks for how the window looked before it.
+func (a Asked) Before() bool { return len(a.At) > 0 || a.From != "" }
 
 // AskedIn is what an event asks of a computer, if it does.
 func AskedIn(e Event) (Asked, bool) {
@@ -60,7 +68,21 @@ type Answer struct {
 	Problem string   `json:"problem,omitempty"`
 	Screen  *string  `json:"screen,omitempty"`
 	Picture []byte   `json:"picture,omitempty"` // of it, as a JPEG
+	// Moments are how it looked before, at the times that the look asked for: MomentsMost at most, of
+	// MomentMost bytes each.
+	Moments []Moment `json:"moments,omitempty"`
 }
+
+// Moment is a window as it looked at a time, as a JPEG.
+type Moment struct {
+	At      string `json:"at"` // as 22:08:21.4
+	Picture []byte `json:"picture"`
+}
+
+const (
+	MomentsMost = 6
+	MomentMost  = 160 << 10
+)
 
 // answerTries is how often an answer is sent before it is given up: the agent
 // waits no longer than that takes.

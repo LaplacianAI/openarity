@@ -894,7 +894,8 @@ func (s *Session) hearsOf(run string, now early) {
 }
 
 func (s *Session) begin(run, agent string, from words) *job {
-	j := &job{s: s, run: run, agent: agent, app: from.app, looked: time.Now()}
+	now := time.Now()
+	j := &job{s: s, run: run, agent: agent, app: from.app, looked: now, began: now}
 	j.begins(&from)
 	j.wishes(&from)
 	j.first(func(context.Context) { j.learns() })
