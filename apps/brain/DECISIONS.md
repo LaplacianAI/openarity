@@ -941,9 +941,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   model kept "the port is 5433" but not "I have never written code, go easy",
   and it had part of every long request refused for a length it was never told.
   What someone says of themselves is kept with no approval, so the tool and the
-  sorter both leave out what is private (health, family, beliefs, pay, why they
-  are away) unless the person asked for it to be kept, and the tool does not ask
-  for any of it where the team keeps no people's memory, as it would be refused.
+  sorter both leave out what is private (health, family, beliefs, pay, a home
+  address, why they are away) unless the person asked for it to be kept, and the
+  tool does not ask for any of it where the team keeps no people's memory, as it
+  would be refused.
   Told nothing of what is private, a model kept "away for a knee operation" in 5
   of 5 tries; told, it kept the dates alone in 5 of 5.
 - **Finished conversations are read, and nothing found is used until a person
@@ -980,8 +981,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   remember that someone is diabetic does (`remember`); the reader leaves it out,
   as the second look is given the fact alone and cannot see who asked for it. A
   list of what is private that differs between them lets through what one of
-  them leaves out, so all three name the same: health, family, beliefs, pay, and
-  why someone is away.
+  them leaves out, so all three name the same: health, family, beliefs, pay, a
+  home address, and why someone is away.
+- **What an app tells an agent by itself is not learned from, nor is the answer.**
+  A notice stands under its person's name (`messages.notice`), and the answer may
+  be what was on their screen. Whose work an answer is, is asked of the messages
+  taken by the runs of its run's chain, and of each chain that handed work into
+  those (`came_of`), not kept on the run, so no way to start one can forget to
+  say. It is read from when a person says something in that work: then it is an
+  answer to them. A yes to a step is not that; a typed "stop" is, as it is stored
+  as words of theirs. One case is let through: an answer given before such work
+  was handed something a person had asked for, as what handed it on is not asked
+  when.
 - **What is learned of someone belongs to them in one chat.** A memory of scope
   `about` is owned by a `chat_people` row, which is in one chat, so what was said
   in a private channel cannot be read in another by a query that forgot to ask:
