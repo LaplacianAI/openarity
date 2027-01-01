@@ -27,7 +27,7 @@ func TestTheLooksMigrationGoesBackWithAComputerAtWork(t *testing.T) {
 	if _, err := p.UpTo(t.Context(), runsDeviceKey); err != nil {
 		t.Fatalf("UpTo(%d): %v", runsDeviceKey, err)
 	}
-	later := channelsOfToday(t, s)
+	later := columnsOfToday(t, s)
 	a := newApp(t, s, "at-work")
 	mac, _ := a.link(t, a.person, "Mac")
 	run := a.works(t, a.person, mac)

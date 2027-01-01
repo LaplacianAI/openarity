@@ -75,7 +75,7 @@ func TestTheRunsMessageKeyReplacesAnInvalidOne(t *testing.T) {
 	if exists, _, _ := indexState(t, s, "runs_message_key"); exists {
 		t.Error("runs_message_key is still there")
 	}
-	later := channelsOfToday(t, s)
+	later := columnsOfToday(t, s)
 	message := aMessage(t, s, f)
 	later()
 	exec(t, s, `UPDATE runs SET message_id = $1 WHERE id IN ($2, $3)`, message, first, second)
@@ -102,7 +102,7 @@ func TestTheRunsMessageKeyGoesDownOnceOneRunPerMessage(t *testing.T) {
 		t.Fatalf("UpTo(%d): %v", runsMessagePerAgent, err)
 	}
 	f := newRunFixture(t, s, "platform")
-	later := channelsOfToday(t, s)
+	later := columnsOfToday(t, s)
 	message := aMessage(t, s, f)
 	later()
 	messageRun(t, s, f, "t-1", message)

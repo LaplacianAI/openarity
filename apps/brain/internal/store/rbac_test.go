@@ -769,6 +769,14 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"PATCH /teams/{id}/me/memories/{memoryID}":     "team memory:write",
 		"DELETE /teams/{id}/me/memories/{memoryID}":    "member",
 
+		// What was found in the caller's own private chats: theirs alone to see
+		// and to turn down. Keeping one writes a memory, as adding one does.
+		"GET /teams/{id}/me/memories/waiting":                      "member",
+		"POST /teams/{id}/me/memories/waiting/{requestID}/keep":    "team memory:write",
+		"POST /teams/{id}/me/memories/waiting/{requestID}/decline": "member",
+		"GET /teams/{id}/me/memories/learning":                     "member",
+		"PUT /teams/{id}/me/memories/learning":                     "member",
+
 		"GET /users":  "any_team user:read",
 		"GET /whoami": "authenticated",
 		// Your own name, and only yours: the route takes no id.
