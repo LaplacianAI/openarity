@@ -12,37 +12,64 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 )
 
-// goings is what came of each kept question.
-type goings struct {
-	mu  sync.Mutex
-	all []string
+// keeps is a session with one kept question, and what came of it.
+type keeps struct {
+	*Shell
+	mu   sync.Mutex
+	k    *session.Kept
+	puts func(ctx context.Context) (act.Answer, error)
+	all  []string
 }
 
-func (w *goings) GoesOn(_ context.Context, k session.Kept) error {
-	w.is("goes on: " + k.Agent)
+func (w *keeps) Next() *session.Kept {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.k
+}
+
+func (w *keeps) Keeps(k *session.Kept) bool { return w.Next() == k }
+
+func (w *keeps) AsksAgain(ctx context.Context, _ *session.Kept) (act.Answer, error) {
+	a, err := w.puts(ctx)
+	if err == nil {
+		w.ends()
+	}
+	if err == nil && !a.Yes {
+		w.is("no")
+	}
+	return a, err
+}
+
+func (w *keeps) GoesOn(context.Context, *session.Kept) error {
+	w.is("goes on")
 	return nil
 }
-func (w *goings) Drops(k session.Kept) { w.is("drops: " + k.Agent) }
 
-func (w *goings) is(what string) {
+// ends is that it is kept no more.
+func (w *keeps) ends() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.k = nil
+}
+
+func (w *keeps) is(what string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.all = append(w.all, what)
 }
 
-func (w *goings) so() string {
+func (w *keeps) so() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return strings.Join(w.all, ", ")
 }
 
-// What nobody answered is asked again once they are back, with when that was. It gives way to any other question,
-// and comes back after it. What they say to it is told, and all of it is gone once they stop everything, quit, or
-// a day went by.
+// What nobody answered is asked again once they are back, with whose it is and when that was. It gives way to any other
+// question, and comes back after it. It goes with what it was kept for, and no way to be asked less answers it.
 func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 	t.Parallel()
-	press := func(d Does) func(*testing.T, atTime, *dana) {
-		return func(t *testing.T, at atTime, _ *dana) {
+	press := func(d Does) func(*testing.T, atTime, *dana, *keeps) {
+		return func(t *testing.T, at atTime, _ *dana, _ *keeps) {
 			t.Helper()
 			is := at.ask()
 			if is == nil {
@@ -54,17 +81,17 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]struct {
-		then func(t *testing.T, at atTime, d *dana) // once they are back
+		then func(t *testing.T, at atTime, d *dana, w *keeps) // once they are back
 		want string
 	}{
-		"they say yes": {press(Does{Yes: true}), "goes on: Max"},
-		"they say no":  {press(Does{}), "drops: Max"},
-		"they leave it open": {func(t *testing.T, at atTime, d *dana) {
+		"they say yes": {press(Does{Yes: true}), "goes on"},
+		"they say no":  {press(Does{}), "no"},
+		"they leave it open": {func(t *testing.T, at atTime, d *dana, w *keeps) {
 			d.idle.Store(int64(time.Hour)) // it stays on show, as long as it is not locked
 			time.Sleep(time.Hour)
-			press(Does{Yes: true})(t, at, d)
-		}, "goes on: Max"},
-		"they lock it once more": {func(t *testing.T, at atTime, d *dana) {
+			press(Does{Yes: true})(t, at, d, w)
+		}, "goes on"},
+		"they lock it once more": {func(t *testing.T, at atTime, d *dana, w *keeps) {
 			d.locked.Store(true)
 			time.Sleep(time.Minute)
 			if at.ask() != nil {
@@ -72,9 +99,9 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 			}
 			d.locked.Store(false)
 			time.Sleep(time.Minute)
-			press(Does{Yes: true})(t, at, d)
-		}, "goes on: Max"},
-		"another agent asks something": {func(t *testing.T, at atTime, d *dana) {
+			press(Does{Yes: true})(t, at, d, w)
+		}, "goes on"},
+		"another agent asks something": {func(t *testing.T, at atTime, d *dana, w *keeps) {
 			got := make(chan act.Answer, 1)
 			go func() {
 				a, _ := person{at.Shell, t.Context()}.Ask(t.Context(), act.Question{Text: "Archive it?", Yes: "Archive"}, nil)
@@ -84,14 +111,14 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 			if is := at.ask(); is == nil || is.Title != "Archive it?" {
 				t.Errorf("they are asked %+v", is)
 			}
-			press(Does{Yes: true})(t, at, d)
+			press(Does{Yes: true})(t, at, d, w)
 			if a := <-got; !a.Yes {
 				t.Errorf("that was answered %+v", a)
 			}
 			time.Sleep(5 * time.Second)
-			press(Does{Yes: true})(t, at, d)
-		}, "goes on: Max"},
-		"they talk as it is asked": {func(t *testing.T, at atTime, d *dana) {
+			press(Does{Yes: true})(t, at, d, w)
+		}, "goes on"},
+		"they talk as it is asked": {func(t *testing.T, at atTime, d *dana, w *keeps) {
 			d.locked.Store(true)
 			time.Sleep(time.Minute)
 			at.change(func() { at.talking = make(chan struct{}) })
@@ -102,11 +129,26 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 			}
 			at.change(func() { at.talking = nil })
 			time.Sleep(time.Minute)
-			press(Does{Yes: true})(t, at, d)
-		}, "goes on: Max"},
-		"they stop everything": {func(_ *testing.T, at atTime, _ *dana) { at.stops(t.Context()) }, ""},
-		"they quit":            {func(_ *testing.T, at atTime, _ *dana) { at.theyQuit(t.Context()) }, ""},
-		"agents may not use it any more": {func(t *testing.T, at atTime, _ *dana) {
+			press(Does{Yes: true})(t, at, d, w)
+		}, "goes on"},
+		"it is kept no more": {func(t *testing.T, at atTime, _ *dana, w *keeps) {
+			w.ends()
+			time.Sleep(2 * time.Second)
+			if at.ask() != nil {
+				t.Error("they are asked still")
+			}
+		}, ""},
+		"they want to be asked nothing since": {func(t *testing.T, at atTime, d *dana, w *keeps) {
+			d.locked.Store(true)
+			time.Sleep(time.Minute)
+			if err := at.choices.setWay(WayFull, time.Time{}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			d.locked.Store(false)
+			time.Sleep(time.Minute)
+			press(Does{Yes: true})(t, at, d, w) // it is as old as before
+		}, "goes on"},
+		"agents may not use it any more": {func(t *testing.T, at atTime, _ *dana, _ *keeps) {
 			at.change(func() { at.now.May = false })
 			time.Sleep(5 * time.Second)
 			if at.ask() != nil {
@@ -119,23 +161,17 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				at, d := atDesk()
 				d.locked.Store(true)
-				w := &goings{}
+				asked := time.Now()
+				w := &keeps{k: &session.Kept{Agent: "Max"}}
 				ctx, stop := context.WithCancel(t.Context())
 				defer func() { stop(); synctest.Wait() }()
 				p := person{at.Shell, ctx}
+				w.puts = func(ctx context.Context) (act.Answer, error) {
+					return p.Ask(ctx, act.Question{Text: "Send it?", Yes: "Send", Asked: asked, Agent: "Max"}, nil)
+				}
 				if p.There() {
 					t.Error("somebody is there, at a locked screen")
 				}
-				asked := time.Now()
-				keep := func(of string) {
-					if !p.Keeps(session.Kept{Agent: "Max", Ask: func(ctx context.Context) (act.Answer, error) {
-						return p.Ask(ctx, act.Question{Text: of, Yes: "Send", Asked: asked}, nil)
-					}}) {
-						t.Error("it is not kept")
-					}
-				}
-				keep("An older one?")
-				keep("Send it?")
 				go at.asksLater(ctx, w)
 				time.Sleep(3 * time.Hour)
 				if at.ask() != nil {
@@ -143,10 +179,10 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 				}
 				d.locked.Store(false)
 				time.Sleep(3 * time.Second)
-				if is := at.ask(); is == nil || is.Title != "Send it?" || !strings.HasPrefix(is.Small, "Asked today at ") {
+				if is := at.ask(); is == nil || is.Title != "Send it?" || !strings.HasPrefix(is.Small, "Max asked this today at ") {
 					t.Fatalf("they are back, and are asked %+v", is)
 				}
-				c.then(t, at, d)
+				c.then(t, at, d, w)
 				time.Sleep(time.Minute)
 				if got := w.so(); got != c.want {
 					t.Errorf("its agent is told %q, want %q", got, c.want)
@@ -157,24 +193,6 @@ func TestWhatIsKeptIsAskedOnceTheyAreBack(t *testing.T) {
 			})
 		})
 	}
-	synctest.Test(t, func(t *testing.T) {
-		at, d := atDesk()
-		d.locked.Store(true)
-		w := &goings{}
-		ctx, stop := context.WithCancel(t.Context())
-		defer func() { stop(); synctest.Wait() }()
-		person{at.Shell, ctx}.Keeps(session.Kept{Agent: "Max", Ask: func(context.Context) (act.Answer, error) {
-			t.Error("they are asked after a day")
-			return act.Answer{}, nil
-		}})
-		go at.asksLater(ctx, w)
-		time.Sleep(stale + time.Hour)
-		d.locked.Store(false)
-		time.Sleep(time.Minute)
-		if got := w.so(); got != "drops: Max" {
-			t.Errorf("after a day its agent is told %q", got)
-		}
-	})
 }
 
 // Another wish is no yes. What they asked for instead goes to their agents as all that they say does.
@@ -182,16 +200,15 @@ func TestAnotherWishInPlaceOfAYes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		at, _ := atDesk()
-		w := &goings{}
+		w := &keeps{k: &session.Kept{Agent: "Max"}, puts: func(context.Context) (act.Answer, error) {
+			return act.Answer{Said: "Archive it instead"}, nil
+		}}
 		ctx, stop := context.WithCancel(t.Context())
 		defer func() { stop(); synctest.Wait() }()
-		person{at.Shell, ctx}.Keeps(session.Kept{Agent: "Max", Ask: func(context.Context) (act.Answer, error) {
-			return act.Answer{Said: "Archive it instead"}, nil
-		}})
 		go at.asksLater(ctx, w)
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
-		if got := w.so(); got != "drops: Max" {
+		if got := w.so(); got != "no" {
 			t.Errorf("its agent is told %q", got)
 		}
 		at.mu.Lock()
@@ -202,33 +219,19 @@ func TestAnotherWishInPlaceOfAYes(t *testing.T) {
 	})
 }
 
-// Once the app ends there is nobody left to ask.
-func TestNothingIsKeptAsTheAppEnds(t *testing.T) {
-	t.Parallel()
-	at, _ := atDesk()
-	p := person{at.Shell, t.Context()}
-	if !p.Keeps(session.Kept{Agent: "Max"}) {
-		t.Error("it is not kept")
-	}
-	if at.change(func() { at.now.Left = LeftOver }); p.Keeps(session.Kept{Agent: "Max"}) {
-		t.Error("it is kept, and the app ends")
-	}
-}
-
-// Somebody who paused is taken to be away, and nobody is asked for work that no agent may do.
+// Somebody who paused is taken to be away, and is asked once they are back. What is on show by then stays. Nobody is
+// asked for work that no agent may do.
 func TestWhoIsThereToBeAsked(t *testing.T) {
 	t.Parallel()
 	at, d := atDesk()
-	p := person{at.Shell, t.Context()}
-	p.Keeps(session.Kept{Agent: "Max"})
-	if _, is := at.nextLater(); !is || !p.There() {
+	if p := (person{Shell: at.Shell}); !p.There() || !at.canAsk() {
 		t.Error("they are there, and are not asked")
 	}
-	if d.idle.Store(int64(pauses)); p.There() {
-		t.Error("they paused, and are taken to be there")
+	if d.idle.Store(int64(pauses)); at.canAsk() || !at.mayStand() {
+		t.Error("they paused, and are asked, or what they were asked is gone")
 	}
-	at.change(func() { at.now.May = false })
-	if _, is := at.nextLater(); is {
+	d.idle.Store(0)
+	if at.change(func() { at.now.May = false }); at.canAsk() {
 		t.Error("they are asked, and no agent may use it")
 	}
 }

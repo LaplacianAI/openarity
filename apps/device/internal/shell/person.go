@@ -216,7 +216,7 @@ func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Ques
 	}
 	defer over()
 	as := asks(q)
-	as.Small = strings.TrimSpace(as.Small + " " + askedAt(q.Asked, time.Now()))
+	as.Small = strings.TrimSpace(as.Small + " " + askedAt(q, time.Now()))
 	return p.puts(ctx, as, q, changed)
 }
 

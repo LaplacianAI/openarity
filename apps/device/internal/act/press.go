@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -106,6 +107,11 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		if running(it.Label(), w.app.Kind == Files) {
 			q.Text = name + " runs or installs something. Open it?"
 		}
+		about := []string{q.Text, w.app.Name, it.Label()}
+		if w.app.Kind == Files { // another folder may have one of that name
+			about = append(about, v.Title())
+		}
+		q.about = strings.Join(about, "\x00")
 		if err := w.once(ctx, q); err != nil {
 			return err
 		}

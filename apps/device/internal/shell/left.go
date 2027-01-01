@@ -56,7 +56,6 @@ func (s *Shell) theyQuit(ctx context.Context) {
 	})
 	s.quiet()
 	s.takesBack()
-	s.forgetsLater(anyOf)
 	s.hear(false)
 	var failed chan error
 	if on != nil {

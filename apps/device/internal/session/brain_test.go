@@ -538,24 +538,13 @@ type person struct {
 	does    func(Step) // as each begins and is over, if set
 	sees    []string   // the apps they let agents see
 	away    bool       // nobody is at the computer
-	keeps   bool       // what nobody answered is kept for them
-	kept    []Kept
-	aloud   []string // the runs that have something they said aloud, and "not r1" those that they typed to
+	aloud   []string   // the runs that have something they said aloud, and "not r1" those that they typed to
 }
 
 func (p *person) There() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.away
-}
-
-func (p *person) Keeps(k Kept) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.keeps {
-		p.kept = append(p.kept, k)
-	}
-	return p.keeps
 }
 
 func (p *person) Reaches(runs []string, said time.Time) {

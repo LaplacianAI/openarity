@@ -583,8 +583,14 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 	})
 	a.j.since = time.Now()
 	if errors.Is(err, act.Held(noAnswer)) {
-		q.Asked = a.j.since
-		return out, a.j.keeps(&q, func(ctx context.Context) (act.Answer, error) { return a.Person.Ask(ctx, q, nil) })
+		return out, a.j.keeps(bot, &Kept{deed: q, ask: func(ctx context.Context, k *Kept) (act.Answer, error) {
+			again := q
+			again.Asked, again.Agent, again.Item = k.at, k.Agent, screen.Item{} // it may stand elsewhere by now, or nowhere
+			return a.Person.Ask(ctx, again, nil)
+		}})
+	}
+	if err == nil {
+		s.settled(bot, func(k *Kept) bool { return q.Same(k.deed) || out.Of.Same(k.deed) })
 	}
 	if err != nil || !out.Yes {
 		return out, err
@@ -649,11 +655,15 @@ func (a asker) may(ctx context.Context, app act.App, bare bool, ask func(context
 		return err
 	})
 	a.j.since = time.Now()
+	bot := a.j.s.botOf(a.j)
 	if errors.Is(err, act.Held(noAnswer)) {
-		return false, a.j.keeps(nil, func(ctx context.Context) (act.Answer, error) {
-			yes, err := ask(ctx, a.j.agent, app, bare)
+		return false, a.j.keeps(bot, &Kept{app: app.Name, ask: func(ctx context.Context, k *Kept) (act.Answer, error) {
+			yes, err := ask(ctx, k.Agent, app, bare)
 			return act.Answer{Yes: yes}, err
-		})
+		}})
+	}
+	if err == nil {
+		a.j.s.settled(bot, func(k *Kept) bool { return k.app == app.Name })
 	}
 	return may && err == nil, err
 }

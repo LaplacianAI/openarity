@@ -187,7 +187,7 @@ func TestStepsGoOnOnceTheAgentHasReadTheirWords(t *testing.T) {
 }
 
 // A question waits for the person a little less long than their agent does. Then
-// it is taken back, nothing was done, and the agent hears so. Meanwhile it is told
+// it is taken back, nothing was done, and the agent hears that it waits for them. Meanwhile it is told
 // that they are asked, or it would take the computer for asleep.
 func TestAQuestionNobodyAnswersIsTakenBack(t *testing.T) {
 	t.Parallel()
@@ -195,8 +195,8 @@ func TestAQuestionNobodyAnswersIsTakenBack(t *testing.T) {
 		sam := &person{answers: []func(context.Context, act.Question) act.Answer{never}}
 		s, b, mail, _ := atWork(t, sam, func(r *run) {
 			r.does(answersPriya("Friday works.")...)
-			if got := r.told(t); got.Problem != noAnswer || len(got.Done) != 3 {
-				t.Errorf("the agent is told %+v, want its three steps and that they did not answer", got)
+			if got := r.told(t); got.Problem != awaits || len(got.Done) != 3 {
+				t.Errorf("the agent is told %+v, want its three steps and that it waits for them", got)
 			}
 		})
 		began := time.Now()
@@ -228,7 +228,6 @@ func TestAnAgentThatLooksNoMoreIsTold(t *testing.T) {
 		"a step went wrong":     {steps: []string{`press 2`, `press "Reply"`, `press "Send"`}, why: "“Send” is greyed out", done: 2},
 		"it wrote no step":      {steps: []string{`have a nice day`}, why: "“have a nice day” is no step."},
 		"it looks with a step":  {steps: []string{`look`}, why: "“look” is no step."},
-		"nobody answered":       {steps: answersPriya("Friday works."), answer: never, why: noAnswer, done: 3},
 		"they said no":          {steps: answersPriya("Friday works."), answer: after(0, act.Answer{}), why: saidNo, done: 3},
 		"everything worked out": {steps: answersPriya("Friday works.")},
 	} {

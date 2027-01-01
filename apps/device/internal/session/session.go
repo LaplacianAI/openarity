@@ -71,8 +71,6 @@ type Person interface {
 	NotDone(agent, why string)
 	// There is whether somebody is at the computer, as far as it can tell.
 	There() bool
-	// Keeps is that nobody answered a question, and whether it is kept for them.
-	Keeps(k Kept) bool
 }
 
 // Step is something an agent does at this computer.
@@ -130,7 +128,7 @@ type Session struct {
 	early  map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 	order  *order            // what came after what
 	// Of each bot: what of it waits for their yes, and the yes that it goes by. bots are by the names of agents.
-	keeps map[string]*act.Question
+	keeps map[string]*Kept
 	given map[string]given
 	bots  map[string]string
 	why   string // what an agent is told of the last words that got lost
@@ -147,7 +145,7 @@ func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, m
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
 		aloft: map[string]*words{}, halves: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(),
-		keeps: map[string]*act.Question{}, given: map[string]given{},
+		keeps: map[string]*Kept{}, given: map[string]given{},
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
@@ -437,6 +435,12 @@ func (s *Session) lifts(w *words, j *job) bool {
 	if j != nil && j.ended {
 		return false
 	}
+	s.raises(w)
+	return true
+}
+
+// raises is lifts with the lock held.
+func (s *Session) raises(w *words) {
 	s.many++
 	w.number, w.nth = s.order.now, s.many
 	if w.uttered == nil && w.theirs != "" {
@@ -451,7 +455,6 @@ func (s *Session) lifts(w *words, j *job) bool {
 		s.lines = s.lines[max(0, len(s.lines)-linesMost):]
 	}
 	s.aloft[w.key] = w
-	return true
 }
 
 // sends has what was lifted reach its agents, and follows what comes of it.

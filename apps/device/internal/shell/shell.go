@@ -121,7 +121,6 @@ type Shell struct {
 	alone   aloneAs       // what is known of both
 	turned  chan struct{} // closed as now.Left changes, and another one then
 
-	later  []later      // what nobody answered, the oldest first
 	inLine atomic.Int32 // how many wait for their turn to ask them something
 
 	withdrawn chan struct{} // closed as they quit, and another one then, under mu
@@ -419,7 +418,6 @@ func (s *Shell) forgets(why string) error {
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
 		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Left: s.now.Left, Talk: []Entry{}}
-		s.later = nil
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)
@@ -664,7 +662,6 @@ func (s *Shell) again() {
 func (s *Shell) stops(ctx context.Context) {
 	s.quiet()
 	s.takesBack()
-	s.forgetsLater(anyOf)
 	s.mu.Lock()
 	s.said = time.Time{} // there is nothing to turn round any more, or to answer
 	clear(s.asks)

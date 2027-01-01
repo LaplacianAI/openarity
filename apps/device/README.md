@@ -41,7 +41,8 @@ it is yours again.
 
 Agents can also do something at a time you set, such as a report each Friday at five. It starts when you
 aren't using the Mac, and asks first when you are. Sending, deleting and paying always need your yes then. If
-you're away, the question waits up to a day for you, and your agent goes on once you say yes.
+you're away, the question waits up to a day for you, and your agent goes on once you say yes. Stop or quitting
+the app drops it.
 
 They can wait for something too: “tell me when the export is done”, or “each time an invoice lands in Downloads”.
 Your Mac looks at that window or folder (one in your home folder) every minute, also behind other windows, and

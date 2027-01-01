@@ -125,7 +125,7 @@ func (c *choices) lets(yes, asked bool, now time.Time) (may, settled bool) {
 // goesAhead is whether something is done without a question. Whatever a window says, it is never
 // for that: what they said is, and in full access their choice. Of work that began at a time they said nothing.
 func (p person) goesAhead(ctx context.Context, q act.Question) bool {
-	if q.Unasked { // they may not even be there
+	if q.Unasked || !q.Asked.IsZero() { // they may not even be there, or chose that since it was asked
 		return false
 	}
 	switch way, _ := p.choices.way(time.Now()); way {
