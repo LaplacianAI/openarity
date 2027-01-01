@@ -157,6 +157,9 @@ func (w *Worker) lookingUp(ctx context.Context, v screen.View, field screen.Item
 // along with it, whatever of that fitted in its text.
 func (q Question) is(o Question) bool { return q.about == o.about }
 
+// Same is whether a yes to one of them is one to the other.
+func (q Question) Same(o Question) bool { return q.about != "" && q.is(o) }
+
 // spends is under which names a deed is noted once it is done, and under which one is looked for
 // before it. What sends words or hands them out is one with all that got to any of the same people,
 // and with what went out to nobody who could be seen, whatever its button. Where it shows nobody

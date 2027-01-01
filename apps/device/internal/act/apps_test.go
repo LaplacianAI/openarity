@@ -459,6 +459,44 @@ func TestTheWorkGoesWhereItsStepsLead(t *testing.T) {
 	})
 }
 
+// A yes that comes later is for what was asked: the same address, and the same item in the same place. Neither a
+// longer address nor a file of that name elsewhere goes by it.
+func TestAYesToOpenSomethingIsForThatAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		title, file := "Downloads", "setup.command"
+		finder := window(act.App{Name: "Finder", Kind: act.Files}, "", func() []screen.Item { return []screen.Item{item(0, screen.Row, file)} })
+		draw := finder.Draw
+		finder.Draw = func() []screen.Item { all := draw(); all[0].Name = title; return all }
+		on := pretend.New(finder)
+		asks := func(step string) (q act.Question) {
+			who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(is act.Question, _ <-chan act.Question) act.Answer {
+				q = is
+				return act.Answer{Of: is}
+			}}}
+			if run(t, on, who, nil, finder.App, "tidy up", step); len(who.asked) != 1 {
+				t.Fatalf("%s: they were asked %q", step, who.asked)
+			}
+			return q
+		}
+		site, one := asks(`web "https://ab.example/?q=1"`), asks(`open "setup.command"`)
+		if !site.Same(asks(`web "https://ab.example/?q=1"`)) || !one.Same(asks(`open "setup.command"`)) {
+			t.Error("asked about the same once more, it is another question")
+		}
+		if site.Same(asks(`web "https://ab.example/?q=2"`)) || site.Same(one) {
+			t.Error("another address is the same question")
+		}
+		title = "Elsewhere"
+		if one.Same(asks(`open "setup.command"`)) {
+			t.Error("a file of that name elsewhere is the same question")
+		}
+		title, file = "Downloads", "other.command"
+		if one.Same(asks(`open "other.command"`)) {
+			t.Error("another file is the same question")
+		}
+	})
+}
+
 // What runs or installs something waits for a yes. By the time they have said
 // it, the list may have moved on.
 func TestAFileThatRunsIsAskedAbout(t *testing.T) {

@@ -121,6 +121,8 @@ type Shell struct {
 	alone   aloneAs       // what is known of both
 	turned  chan struct{} // closed as now.Left changes, and another one then
 
+	inLine atomic.Int32 // how many wait for their turn to ask them something
+
 	withdrawn chan struct{} // closed as they quit, and another one then, under mu
 	leaving   int           // how many quits are not done yet, under mu
 
@@ -361,7 +363,13 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		}
 		s.lets()
 	})
+	bots := map[string]string{}
+	for _, b := range self.Bots {
+		bots[b.Agent] = b.ID
+	}
+	on.Bots(bots)
 	go s.looksAtApps(ctx, 0)
+	go s.asksLater(ctx, on)
 	times, looking := watch.New(c, atTime{s}), watch.NewLooks(c, s.looksAt())
 	s.change(func() { s.times, s.looking, s.setter, s.alone = times, looking, c, nothingAlone() })
 	go func() { _ = times.Run(ctx) }() // signed out, these end as the rest does

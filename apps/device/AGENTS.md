@@ -101,6 +101,7 @@ apps/device/
       ready.go     the window in front, read as they begin to talk, so that it goes along with their words
       stirs.go     an agent at work is told of something new on the screen, if that matters for it
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
+      kept.go      Kept, a question that nobody answered: its agent ends, and is told to go on once they said yes, for that alone. What is kept is here and nowhere else
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
     shell/       the app as its person meets it. What draws it is told what is on show, and tells what they do
       shell.go     Shell: linked or not, the session, what they switch on and off; Options, with System, the port that each system implements
@@ -122,6 +123,7 @@ apps/device/
       times.go     what begins at a time: at once where nobody is at the computer, and else they are asked
       looks.go     the eyes of what they wait for: only where agents may look, and why one cannot look is told once
       alone.go     the list of both, as the settings show it, and its switches
+      later.go     what nobody answered, asked again once they are back. It gives way to any other question
       left.go      they quit, and that alone goes on: nothing heard, seen or kept, no agent at work. What is to be seen has the app back
       hour.go      how much of the screen is kept, and which of it they speak of
       ways.go      how much they are asked: first, only where they did not say so themselves, or not at all

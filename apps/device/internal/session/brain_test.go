@@ -537,7 +537,14 @@ type person struct {
 	reached int
 	does    func(Step) // as each begins and is over, if set
 	sees    []string   // the apps they let agents see
+	away    bool       // nobody is at the computer
 	aloud   []string   // the runs that have something they said aloud, and "not r1" those that they typed to
+}
+
+func (p *person) There() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.away
 }
 
 func (p *person) Reaches(runs []string, said time.Time) {

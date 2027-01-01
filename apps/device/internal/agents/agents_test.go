@@ -145,9 +145,9 @@ func TestAKeyFollowsNoRedirect(t *testing.T) {
 func TestTheServerSaysWhoseComputerThisIs(t *testing.T) {
 	t.Parallel()
 
-	b := newBrain(t, says(200, `{"name":"Dana’s Mac","person":"dana@acme.dev","team":{"id":"t1","name":"Acme"},"bots":[{"agent":"Helper","word":null},{"agent":"coder","word":"Coder"}]}`))
+	b := newBrain(t, says(200, `{"name":"Dana’s Mac","person":"dana@acme.dev","team":{"id":"t1","name":"Acme"},"bots":[{"id":"b1","agent":"Helper","word":null},{"id":"b2","agent":"coder","word":"Coder"}]}`))
 	got, err := b.client().Self(t.Context())
-	if err != nil || got.Name != "Dana’s Mac" || got.Person != "dana@acme.dev" || got.Team.Name != "Acme" || len(got.Bots) != 2 || got.Bots[0] != (Bot{Agent: "Helper"}) || got.Bots[1] != (Bot{"coder", "Coder"}) {
+	if err != nil || got.Name != "Dana’s Mac" || got.Person != "dana@acme.dev" || got.Team.Name != "Acme" || len(got.Bots) != 2 || got.Bots[0] != (Bot{ID: "b1", Agent: "Helper"}) || got.Bots[1] != (Bot{"b2", "coder", "Coder"}) {
 		t.Errorf("self is %+v (%v)", got, err)
 	}
 	if ask := b.seen()[0]; ask.what != "GET /device" || ask.key != "Bearer oad_key" {

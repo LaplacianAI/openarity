@@ -144,6 +144,7 @@ func toSite(u *url.URL) Question {
 	if host := strings.ToLower(u.Hostname()); strings.Contains(host, "xn--") || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		q.Text = "The name of this site has letters of another alphabet. " + q.Text
 	}
+	q.about = q.Text + "\x00" + all
 	return q
 }
 

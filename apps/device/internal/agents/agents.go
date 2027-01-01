@@ -164,6 +164,7 @@ type Self struct {
 // Bot is an agent, and the word people call it by. The one with none goes by
 // its own name, and hears what is for nobody else.
 type Bot struct {
+	ID    string `json:"id"`
 	Agent string `json:"agent"`
 	Word  string `json:"word"`
 }
