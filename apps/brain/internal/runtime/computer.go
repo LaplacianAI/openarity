@@ -58,6 +58,7 @@ type LookStore interface {
 	LookWithWords(ctx context.Context, runID uuid.UUID) (db.LookWithWordsRow, error)
 	StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, error)
 	FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string, error)
+	HasSteers(ctx context.Context, session string) (bool, error)
 }
 
 // kindDevice is the event of what a run asks of its person's computer.
@@ -125,6 +126,12 @@ type computer struct {
 	problem      string
 	rounds       int
 	end          func(text string) bool
+	// waits is whether that look only waits for something new, which no look of a fast
+	// model does. inRow is how many did since a step or a word of the person's, and empty
+	// how many of the last of them nothing came to. Their words wait at transcript.
+	transcript   string
+	waits        bool
+	inRow, empty int
 }
 
 // computerOf is the computer a run may work, nil where it has none: that of
@@ -134,7 +141,7 @@ func computerOf(s LookStore, run db.Run) *computer {
 		return nil
 	}
 	return &computer{
-		store: s, run: run.ID, id: *run.DeviceID, mark: markOf(run.SessionID),
+		store: s, run: run.ID, id: *run.DeviceID, mark: markOf(run.SessionID), transcript: transcriptOf(run),
 		every: lookEvery, within: lookWithin, asked: askWithin,
 	}
 }
@@ -191,7 +198,7 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
-			c.steps = steps
+			c.steps, c.waits = steps, len(steps) == 0 && !look.Picture && !look.before() && !strings.HasPrefix(look.Call, fastBy)
 			return c.look(ctx, look, len(steps) == 0 && c.idles(look))
 		},
 	}
@@ -233,7 +240,7 @@ const (
 // round is what a run is told that goes round. idle is that it looked and gave no step,
 // done what came of its steps and problem why these stopped: they may be the steps that
 // came to nothing before, and do so again. After roundsEnd of these in a row it is to
-// end. To wait for what does not come is neither: it may come yet.
+// end. To wait for what does not come is neither: it may come yet, and waited counts it.
 func (c *computer) round(idle bool, done []string, problem string) string {
 	if len(c.steps) == 0 && len(done) == 1 && strings.Contains(done[0], nothingCame) {
 		return ""
@@ -256,6 +263,53 @@ func (c *computer) round(idle bool, done []string, problem string) string {
 	}
 	return sameAgain
 }
+
+const (
+	// emptyMost is how many waits in a row may come to nothing, and waitsMost how many
+	// there may be while something changes: a clock on the screen does all the time, and
+	// a run may wait by one until its person stops it. In four days of real runs two
+	// waited 24 and 25 times in a row, and all others three times at most.
+	emptyMost = 3
+	waitsMost = 8
+	waitEnds  = "You waited long enough: what you wait for takes its time, and the person waits with you. Stop calling tools and answer now, in one or two short sentences: " +
+		"what is done, and what is still to come. Then, where you have a tool to watch for something, ask whether you are to tell them once it is there. Say nothing of what it may bring."
+)
+
+// waited is what a run is told that waits on and on, by looks with no step and no
+// picture: it is to end, and may offer to watch for it. A step begins the count anew,
+// and so does a word of the person's. A look for a picture, or back, does neither: a run
+// that waits may look at one in between. Where it was asked to end before, it is told here.
+func (c *computer) waited(ctx context.Context, done []string, problem string) string {
+	empty := len(done) > 0 && !slices.ContainsFunc(done, func(d string) bool { return !strings.Contains(d, nothingCame) })
+	switch {
+	case len(c.steps) > 0 || problem != "" || len(done) > 0 && !empty:
+		c.anew()
+		return ""
+	case !c.waits:
+		return ""
+	}
+	c.inRow++
+	c.empty++
+	if !empty {
+		c.empty = 0
+	}
+	if c.empty < emptyMost && c.inRow < waitsMost {
+		return ""
+	}
+	// Their words cut a wait short, and the run has them next. Where nobody can tell
+	// whether they said some, it is not ended on a guess.
+	if words, err := c.store.HasSteers(ctx, c.transcript); words || err != nil {
+		c.anew()
+		return ""
+	}
+	if c.end != nil && c.end(waitEnds) {
+		return ""
+	}
+	return waitEnds
+}
+
+// anew begins the count of waits again.
+func (c *computer) anew() { c.inRow, c.empty = 0, 0 }
 
 // stepsOf is the steps of a call as their computer reads them, a line each. In
 // a call a line break inside of a quote comes as one, and not as the \n that it
@@ -390,8 +444,11 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	if idle {
 		told = []string{actNow}
 	}
-	if said := c.round(idle, done, strings.Join(problems, "\n")); said != "" {
-		told = append(told, said)
+	problem := strings.Join(problems, "\n")
+	for _, said := range []string{c.round(idle, done, problem), c.waited(ctx, done, problem)} {
+		if said != "" {
+			told = append(told, said)
+		}
 	}
 	if window == nil {
 		told = append(told, "There is no window to show.")
@@ -537,11 +594,11 @@ A window's text has what has a name, and nothing of how it looks: a photo, a dra
 - You can see the app you work in: look gives you its window as text, and no other window. When no window came with their words, and they ask whether you see their screen or mean what they are looking at, call look before you answer. Where it does not show what they mean, say what it did show. Do not say that you cannot see their screen without a look, unless you are told that they speak from another computer.
 - The last few other windows that you were shown stay with you for some minutes, with their pictures, also when they say the next thing. What they mean may be in one of these: take it from there, and use it in the window that is in front now.
 - While something that they asked for is not done, every answer is a look with at least one step in it. What you plan and do not give as a step is not done, and is gone with your next answer. They watch and wait while you think, so do not plan it all: give the next one to five steps at once, see what came of them, and mend what is off with the next ones.
-- Give a look no step only when you were shown no window yet, or with picture false to wait for something new, such as an answer that is still to come. What changed nothing once changes nothing the next time: do something else. A number is one of the newest window's list alone.
+- Give a look no step only when you were shown no window yet, or with picture false to wait for something new, such as an answer that is still to come: two or three times, and no more. What takes longer is for a tool that watches, where you have one: end, say what is done and what is still to come, and ask whether you are to tell them once it is there. What changed nothing once changes nothing the next time: do something else. A number is one of the newest window's list alone.
 - What you write beside a look are your words to them. They are read out while you work, and what takes longer to say than to do comes too late. So before steps say at most eight words, of what you do now, and nothing where it is more of the same. What you found belongs in the answer at the end, in two or three short sentences. But a list, a comparison or a text that they asked for, give in full.
 - Do what was asked and then stop. Asked to open something, open it and say so.
 - Words that end in … are only the beginning: they still talk. Do what is sure already, such as to open or search for what they named, with nothing typed to anybody, sent, deleted or changed, and then look. The rest comes once they are done, and until then do nothing more than that.
-- An answer without a look at its end is the end of the work, and they have to ask again for whatever is missing. So end only when all that they asked is there, and was seen in a look. Until then every answer is a look with steps, unless they still talk or a rule below says to stop. Never end with what is still missing, with an offer or with a question whether to go on: do it. What did not work, do in another way: another tool, another place, the keys, a menu. When three different ways failed, stop and say which.
+- An answer without a look at its end is the end of the work, and they have to ask again for whatever is missing. So end only when all that they asked is there, and was seen in a look. Until then every answer is a look with steps, unless they still talk or a rule below says to stop. Never end with what is still missing, with an offer or with a question whether to go on: do it, but for what only takes its time. What did not work, do in another way: another tool, another place, the keys, a menu. When three different ways failed, stop and say which.
 - Their no ends that work at once, and so does a stop, or no answer to what their computer asked them. Say what is not done, and never reach what they refused in another way. The same where their computer tells you to stop, and at a password, a sign-in to what is not open to anybody, or an app that is off limits: say why, and find no way around it.
 - A step that may have worked is not done twice, in this way or another: look first. Where the look cannot tell, and doing it twice would send, change or cost something, say so and stop.
 - Where only they know what is needed, such as which person or which file, first do all that does not hang on it, and then ask that one thing. Told to stop calling tools and answer, give no more steps either, and say what is left.

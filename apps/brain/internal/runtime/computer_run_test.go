@@ -266,6 +266,36 @@ func TestARunThatOnlyLooksIsAskedToFinish(t *testing.T) {
 	}
 }
 
+// What they say while a run waits begins its count anew: it waits for that now, or does something else.
+func TestARunThatWaitsGoesOnWhereTheySpeak(t *testing.T) {
+	model := streaming{newScripted()}
+	f := newExecFixture(t, model.scripted)
+	device, _ := f.worksAComputer(t, model, "App: Notes.")
+	f.mustExec(t, `UPDATE agents SET max_steps = 40 WHERE id = $1`, f.agent)
+	const speaks = 4
+	var says []db.AnswerLookParams
+	for i := range speaks + waitsMost - 1 {
+		model.turns = append(model.turns, looking(answer("", 10, 5), fmt.Sprint("c", i)))
+		says = append(says, db.AnswerLookParams{Done: []string{}, Screen: ptr(fmt.Sprintf("App: Notes.\n1 text \"working, %d s\"", i))})
+	}
+	model.turns = append(model.turns, answer("It is done.", 10, 5))
+	asked := 0
+	model.onCall = func() {
+		if asked++; asked == speaks {
+			if err := f.store.AddSteer(context.Background(), db.AddSteerParams{RunID: f.run, Text: "wait for the second one too"}); err != nil {
+				t.Errorf("AddSteer: %v", err)
+			}
+		}
+	}
+	f.theirComputer(t, device, says...)
+
+	f.mustExecute(t)
+	f.wantAnswer(t, "It is done.")
+	if n := scalarOf[int](t, f, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'wrap_up'`, f.run); n != 0 {
+		t.Errorf("it was asked to finish %d times, though they spoke", n)
+	}
+}
+
 func scalarOf[T any](t *testing.T, f *execFixture, sql string, args ...any) T {
 	t.Helper()
 	var out T

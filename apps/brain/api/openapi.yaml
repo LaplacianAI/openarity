@@ -4399,7 +4399,8 @@ paths:
         summary written, absent when clearing was enough; the run's transcript
         keeps it too, so a resumed run carries on from it. A `wrap_up` is
         `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
-        person's computer, several times in a row; after it
+        person's computer, several times in a row, or waited there for
+        what did not come; after it
         the run's tools refuse, and its next answer ends it.
       parameters:
         - name: Last-Event-ID

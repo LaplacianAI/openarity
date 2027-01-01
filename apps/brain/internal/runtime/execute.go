@@ -524,10 +524,15 @@ func chainOf(agentID *uuid.UUID) []uuid.UUID {
 func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	stop context.CancelCauseFunc, model *string,
 ) (output, summary string, err error) {
+	var works *computer // the one it works, once it is built
 	sessionStore := cancelAwareStore{
 		Store: e.sessions,
 		take: func(ctx context.Context, key string) ([]string, error) {
-			return e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
+			said, err := e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
+			if len(said) > 0 && works != nil {
+				works.anew()
+			}
+			return said, err
 		},
 	}
 	// Only a root hands work to the background, so only a root reads reports,
@@ -556,6 +561,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		return "", "", err
 	}
 	defer built.Close()
+	works = built.works
 	behind = built.behind
 	built.Spec = forChannel(row, built.Spec)
 	*model = built.Spec.Model.Name
@@ -684,7 +690,6 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	rec.end()
 	rec.lines.ended()
 
-	works := built.works
 	if works == nil {
 		return result.Output, run.Summary(), err
 	}

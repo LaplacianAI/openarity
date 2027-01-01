@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { skippedWords } from "./run-detail";
+import { skippedWords, wrapUpWords } from "./run-detail";
 
 describe("a skipped step", () => {
   it("says what was skipped and that the run went on", () => {
@@ -11,5 +11,15 @@ describe("a skipped step", () => {
 
   it("names a step this build does not know without inventing one", () => {
     expect(skippedWords("search")).toBe("A step was skipped");
+  });
+});
+
+describe("why a run was asked to finish", () => {
+  it("names the reason, and no wrong one", () => {
+    expect(wrapUpWords("budget")).toBe("token budget nearly spent");
+    expect(wrapUpWords("time")).toBe("time nearly up");
+    expect(wrapUpWords("steps")).toBe("steps nearly used up");
+    expect(wrapUpWords("stuck")).toBe("it got no further");
+    expect(wrapUpWords("something newer")).toBe("asked to finish");
   });
 });
