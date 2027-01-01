@@ -313,6 +313,24 @@ func (q *Queries) RunComputer(ctx context.Context, id uuid.UUID) (*uuid.UUID, er
 	return device_id, err
 }
 
+const runUnasked = `-- name: RunUnasked :one
+SELECT EXISTS (SELECT 1 FROM came_of(r.root_run_id) AS came(id) WHERE run_fired(came.id))::bool AS unasked
+FROM runs r
+WHERE r.id = $1::uuid
+`
+
+// Whether nobody asked for what a run does just then: a schedule or a watcher
+// began it, or any of the work it carries on (came_of), handed to it as it began
+// or while it was at work. So a run of its person's own may become one. Asked
+// each time a step goes to a computer, as its person may be away. No row: there
+// is no such run.
+func (q *Queries) RunUnasked(ctx context.Context, runID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, runUnasked, runID)
+	var unasked bool
+	err := row.Scan(&unasked)
+	return unasked, err
+}
+
 const screenOfLook = `-- name: ScreenOfLook :one
 SELECT l.screen, (r.finished_at IS NULL AND NOT EXISTS (
     SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at

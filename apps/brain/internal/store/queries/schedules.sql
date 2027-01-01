@@ -417,16 +417,23 @@ WHERE schedule_id IN (SELECT id FROM gone);
 UPDATE schedules SET pending = NULL, pending_run = NULL, pending_in = NULL, pending_at = NULL, yes_code = NULL, updated_at = now()
 WHERE pending_at < sqlc.arg('before')::timestamptz;
 
--- Each schedule keeps its newest fires; the rest go a batch at a time.
+-- Each schedule keeps its newest fires; the rest go a batch at a time. One that
+-- began a run stays while anything goes on in that run's conversation, or is on
+-- its way from one agent to the next there: it is what says that nobody asked
+-- for that work (run_fired), however long that waits for its person.
 -- name: PruneScheduleFires :execrows
 DELETE FROM schedule_fires f
 USING (
     SELECT schedule_id, scheduled_for FROM (
-        SELECT schedule_id, scheduled_for,
+        SELECT schedule_id, scheduled_for, run_id,
                row_number() OVER (PARTITION BY schedule_id ORDER BY scheduled_for DESC) AS n
         FROM schedule_fires
     ) ranked
     WHERE n > sqlc.arg('keep')::int
+      AND (ranked.run_id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM runs began WHERE began.id = ranked.run_id AND (
+            EXISTS (SELECT 1 FROM runs r WHERE r.session_id = began.session_id AND r.status IN ('queued', 'running', 'waiting'))
+            OR EXISTS (SELECT 1 FROM handovers h WHERE h.session_id = began.session_id AND h.state = 'pending'))))
     LIMIT sqlc.arg('batch')
 ) old
 WHERE f.schedule_id = old.schedule_id AND f.scheduled_for = old.scheduled_for;
