@@ -741,6 +741,55 @@ func (q *Queries) ListPromptMemories(ctx context.Context, arg ListPromptMemories
 	return items, nil
 }
 
+const listSearchScopes = `-- name: ListSearchScopes :many
+SELECT DISTINCT scope FROM memories
+WHERE team_id = $1 AND status = 'active' AND NOT always
+  AND (valid_until IS NULL OR valid_until >= $2::date)
+  AND (scope = 'team'
+    OR (scope = 'agent'        AND agent_id   = $3)
+    OR (scope = 'conversation' AND session_id = $4)
+    OR (scope = 'user'         AND user_id    = $5))
+ORDER BY scope
+`
+
+type ListSearchScopesParams struct {
+	TeamID    uuid.UUID
+	Today     pgtype.Date
+	AgentID   *uuid.UUID
+	SessionID *uuid.UUID
+	UserID    *uuid.UUID
+}
+
+// The scopes in which a run has memories to search for beyond those its
+// prompt carries: whether there are any, not how many, so the prompt that
+// says so changes only with the first and the last. One with no vector yet
+// counts, though a search finds it only once it has one.
+func (q *Queries) ListSearchScopes(ctx context.Context, arg ListSearchScopesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listSearchScopes,
+		arg.TeamID,
+		arg.Today,
+		arg.AgentID,
+		arg.SessionID,
+		arg.UserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, err
+		}
+		items = append(items, scope)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMemory = `-- name: LockMemory :one
 SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id, said_of_self FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE
 `

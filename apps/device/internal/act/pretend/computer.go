@@ -409,6 +409,16 @@ func (c *Computer) Apps(ctx context.Context) ([]string, error) {
 	return all, ctx.Err()
 }
 
+// Running are all of them.
+func (c *Computer) Running(ctx context.Context) (all []act.App, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range c.programs {
+		all = append(all, p.App)
+	}
+	return all, ctx.Err()
+}
+
 func (c *Computer) Launch(ctx context.Context, name string) (app act.App, err error) {
 	err = c.toFront(ctx, "launch "+name, func(p *Program) bool {
 		if p.Name == name {

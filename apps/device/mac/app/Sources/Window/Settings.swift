@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Page is where they are in the settings.
 public enum Page: Hashable, Sendable {
-	case you, apps, models
+	case you, apps, alone, models
 	/// Who could do one of the smaller jobs, and one of them.
 	case job(Job)
 	case who(String, for: Job)
@@ -14,13 +14,13 @@ public enum Page: Hashable, Sendable {
 	case names
 
 	static let all: [(page: Self, name: String, icon: String)] = [
-		(.you, "You", "person.crop.circle"), (.apps, "Apps it may use", "macwindow"), (.models, "Models", "square.stack.3d.up"),
+		(.you, "You", "person.crop.circle"), (.apps, "Apps it may use", "macwindow"), (.alone, "Watching", "eye"), (.models, "Models", "square.stack.3d.up"),
 	]
 
 	/// The one of them that it belongs to.
 	var under: Self {
 		switch self {
-		case .you, .apps, .models: self
+		case .you, .apps, .alone, .models: self
 		case .job, .who, .look, .mine, .names: .models
 		}
 	}
@@ -57,6 +57,7 @@ public struct Settings: View {
 					switch model.page {
 					case .you: You(model: model)
 					case .apps: Apps(model: model)
+					case .alone: ByItself(model: model)
 					case .models: Jobs(model: model)
 					case let .job(job): Could(model: model, job: job)
 					case let .who(id, job): One(model: model, job: job, id: id).id(model.page)
@@ -224,6 +225,38 @@ struct Kept: View {
 				Hair().padding(.leading, 54)
 				Row(icon: "film.stack", title: "Recent moments", text: "Your agent is also told what came and went in the app it works in, such as an error that was there for two seconds, and can see pictures of that app from while it works for you. These words and pictures leave this Mac. It looks up to 5 times a second for that, so it may cost some battery.") {
 					Switch(on: hour.moments, label: "Recent moments") { model.core.does(Does(.moments, yes: $0)) }
+				}
+			}
+		}
+	}
+}
+
+/// ByItself is what this Mac watches for them, and what begins on it at a time. An agent sets it as they ask it to.
+struct ByItself: View {
+	let model: Model
+	private var now: Shows { model.core.shows }
+
+	var body: some View {
+		if let alone = now.alone {
+			Group {
+				list("Watching on this Mac", alone.watches, .watches, icon: "eye", none: "Nothing yet. Say “tell me when the export is done”, or “each time an invoice lands in Downloads”.")
+				list("At a time", alone.times, .begins, icon: "clock", none: "Nothing yet. Say “each Friday at five, send me the week’s numbers”.")
+			}
+			.opacity(now.may && now.allowed ? 1 : 0.55)
+			Text(now.may && now.allowed ? "Looking changes nothing on your Mac. Passwords, private windows and apps you refused are never looked at. Ask your agent to change or delete one." : "Agents may not use this Mac, so nothing is looked at and nothing begins.")
+				.font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+		} else {
+			Text(now.linked == nil ? "Link this Mac with your team first." : "Your team’s server has not told yet.").foregroundStyle(Look.dim)
+		}
+	}
+
+	private func list(_ title: String, _ all: [Setting], _ deed: Does.Deed, icon: String, none: String) -> some View {
+		Rows(title: title) {
+			if all.isEmpty { Text(none).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true).padding(13).frame(maxWidth: .infinity, alignment: .leading) }
+			ForEach(all) { one in
+				if one.id != all.first?.id { Hair().padding(.leading, 54) }
+				Row(icon: icon, title: one.name, text: one.text) {
+					Switch(on: one.on, label: one.name) { model.core.does(Does(deed, yes: $0, by: one.id)) }
 				}
 			}
 		}

@@ -81,6 +81,8 @@ type fake struct {
 	underWay   []db.ListRunsUnderWayRow
 	wayAfter   []int64 // the event it was asked after, each time
 	wayErr     error
+	unasked    map[uuid.UUID]bool // whether nobody asked for each run; another is an error
+	unaskedFor []uuid.UUID        // what was asked about, each time
 	stopErr    error
 	asked      []db.StillAnsweringParams
 	with       uuid.UUID               // whom the person is talking with, if anyone
@@ -189,6 +191,17 @@ func (f *fake) ListRunsUnderWay(_ context.Context, arg db.ListRunsUnderWayParams
 		return nil, errors.New("another chat was asked about")
 	}
 	return f.underWay, f.wayErr
+}
+
+func (f *fake) RunUnasked(_ context.Context, run uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unaskedFor = append(f.unaskedFor, run)
+	is, known := f.unasked[run]
+	if !known {
+		return false, errDown
+	}
+	return is, nil
 }
 
 // StopSignedOutDevice notes how much was delivered by when it is asked.

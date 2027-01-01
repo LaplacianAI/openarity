@@ -8,6 +8,16 @@ VALUES (sqlc.arg('run_id')::uuid, '', 'answered', sqlc.arg('screen')::text, sqlc
 -- name: RunComputer :one
 SELECT device_id FROM runs WHERE id = sqlc.arg('id')::uuid;
 
+-- Whether nobody asked for what a run does just then: a schedule or a watcher
+-- began it, or any of the work it carries on (came_of), handed to it as it began
+-- or while it was at work. So a run of its person's own may become one. Asked
+-- each time a step goes to a computer, as its person may be away. No row: there
+-- is no such run.
+-- name: RunUnasked :one
+SELECT EXISTS (SELECT 1 FROM came_of(r.root_run_id) AS came(id) WHERE run_fired(came.id))::bool AS unasked
+FROM runs r
+WHERE r.id = sqlc.arg('run_id')::uuid;
+
 -- What a computer says to a look: that its steps still go on, that its person
 -- is asked something there first, or the answer, which is given once. No row: it
 -- has one, or there is no such look of a run at work on this computer. The

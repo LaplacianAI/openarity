@@ -67,6 +67,11 @@ func Quickly(said string) Quick {
 var (
 	// noes are what is a no to a question and nothing more.
 	noes = saying(`no?|nope|nah|no (?:thanks|thank you|way)|not (?:now|yet|that|this)|(?:do not|don.?t)(?: (?:do (?:it|that)|send(?: (?:it|that))?|press (?:it|that)|delete (?:it|that)))?(?: yet)?|cancel(?: (?:it|that))?|never ?mind|(?:forget|leave|drop)(?: about)? (?:it|that)`)
+	// starts, laters and skips are what they say to something that can wait: to begin it, that it shall wait, or
+	// not to do it this time.
+	starts = saying(`(?:start|begin|do|run)(?: (?:it|that))?(?: (?:now|right away))?|go(?: ahead| for it)?|now`)
+	laters = saying(`(?:not (?:now|yet)|later(?: on)?|(?:do (?:it|that) )?(?:when|once) i(?:.?m| am| have)? (?:pause|done|finish(?:ed)?|free|ready)|after (?:this|that)|in a (?:bit|while|moment|minute))`)
+	skips  = saying(`skip(?: (?:it|that|this(?: one| time)?|today))?|not (?:today|this time)`)
 	// waits are what gives them time for one.
 	waits = saying(`wait|hold on|hang on|(?:(?:wait|give me|hold on|hang on)[ ,]+)?(?:a|one) (?:moment|minute|min|second|sec)|let me (?:see|look|check|think|read(?: (?:it|that))?)`)
 )
@@ -82,7 +87,11 @@ var (
 func To(q act.Question, said string) (act.Answer, Quick) {
 	plain := words.Plain(said)
 	switch {
-	case noes.MatchString(plain):
+	case q.Later != "" && laters.MatchString(plain):
+		return act.Answer{Later: true, Of: q}, None
+	case q.Later != "" && starts.MatchString(plain):
+		return act.Answer{Yes: true, Of: q}, None
+	case noes.MatchString(plain), q.Later != "" && skips.MatchString(plain):
 		return act.Answer{Of: q}, None
 	case waits.MatchString(plain):
 		return act.Answer{}, Wait

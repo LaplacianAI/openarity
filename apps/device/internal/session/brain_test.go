@@ -39,8 +39,11 @@ type brain struct {
 	looks map[string]*waited
 	beats []string // what the computer said to looks before it answered
 	stops []string
-	deaf  bool // whether runs go on that were asked to stop
-	hangs bool // whether a stop is never answered
+	// unasked is the runs that no words of theirs led to, and silent that the server does not tell which those are.
+	unasked map[string]bool
+	silent  bool
+	deaf    bool // whether runs go on that were asked to stop
+	hangs   bool // whether a stop is never answered
 	// follows is whether words that a run never read are the next run's, which begins
 	// with them, as they are with the real one.
 	follows bool
@@ -386,10 +389,14 @@ func (r *run) doesAt(device, step string) { r.device(agents.Asked{DeviceID: devi
 
 func (r *run) device(a agents.Asked) {
 	r.b.mu.Lock()
-	part := r.b.of[r.id] != ""
+	part, unasked := r.b.of[r.id] != "", r.b.unasked[r.id]
+	a.Unasked = &unasked
 	r.b.mu.Unlock()
 	if part {
 		panic("the brain gives no computer to who does a part")
+	}
+	if r.b.silent {
+		a.Unasked = nil
 	}
 	value, _ := json.Marshal(a)
 	r.puts(stream.Custom{Name: "device", Value: value})

@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"cmp"
+
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
@@ -48,6 +50,8 @@ type Shows struct {
 	Asks  Asks   `json:"asks"` // how much they are asked
 	// Hour is how much of the screen is kept; none where nothing can be.
 	Hour *Hour `json:"hour,omitempty"`
+	// Alone is what is watched here and begins at a time; none until that is known.
+	Alone *Alone `json:"alone,omitempty"`
 
 	// Aim is where their mouse does something just now, and Waits that they have it.
 	Aim   *Aim   `json:"aim,omitempty"`
@@ -279,6 +283,7 @@ type Ask struct {
 	Small string `json:"small,omitempty"`
 	Yes   string `json:"yes"`
 	No    string `json:"no"`
+	Later string `json:"later,omitempty"` // a third button, where it can wait
 	App   string `json:"app,omitempty"`   // the app that it asks leave for
 	Again bool   `json:"again,omitempty"` // it changed while they thought
 	// Ring is where on the screen the button is that it is about, from the top left.
@@ -345,12 +350,14 @@ type Does struct {
 	Do   string `json:"do"`
 	Text string `json:"text,omitempty"`
 	Yes  bool   `json:"yes,omitempty"`
+	// Later is the third button of Ask.
+	Later bool `json:"later,omitempty"`
 	// Ask is the question that was on show as they pressed or began to type, by its number,
 	// and MS how long it had been by then.
 	Ask int   `json:"ask,omitempty"`
 	MS  int64 `json:"ms,omitempty"`
 	// By is who it is about of those who do the smaller jobs (Who.ID), For which of these
-	// jobs, and Key what opens it. By is a place too (Home.ID).
+	// jobs, and Key what opens it. By is a place too (Home.ID), and what was set (Set.ID).
 	By  string      `json:"by,omitempty"`
 	For string      `json:"for,omitempty"`
 	Key keys.Secret `json:"key,omitempty"`
@@ -384,6 +391,8 @@ const (
 	DoKeeps   = "keeps"
 	DoForgets = "forgets"
 	DoMoments = "moments" // agents are told what came and went between two looks, or are not
+	DoWatches = "watches" // what is watched by the id By goes on, or is off
+	DoBegins  = "begins"  // and so with what begins at a time
 	DoHear    = "hear"    // it hears them, or is muted
 	// DoPictures shows them where the system lets this app take pictures.
 	DoPictures = "pictures"
@@ -411,7 +420,7 @@ const (
 
 // asks is a question as it is shown.
 func asks(q act.Question) *Ask {
-	a := &Ask{Title: Tame(q.Text), Yes: Clean(q.Yes), No: "No", Ring: ringOf(q.Item)}
+	a := &Ask{Title: Tame(q.Text), Yes: Clean(q.Yes), No: cmp.Or(Clean(q.No), "No"), Later: Clean(q.Later), Ring: ringOf(q.Item)}
 	a.with("to", q.To)
 	for _, f := range q.Files {
 		a.with("file", f)

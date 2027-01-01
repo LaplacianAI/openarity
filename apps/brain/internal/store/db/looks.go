@@ -11,6 +11,10 @@ const (
 	LookAnswered = "answered"
 )
 
+// DeviceEvent is the event of what a run asks of its person's computer: a step,
+// or a look.
+const DeviceEvent = "device"
+
 // LookMoments is how many pictures of times before it a look has at most.
 const LookMoments = 6
 

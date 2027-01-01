@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -27,6 +28,8 @@ func (mac) Microphone() speech.Microphone { return &sound.Microphone{} }
 func (mac) Voice() (providers.Voices, speech.Speaker) { return sound.Voice{}, &sound.Speaker{} }
 
 func (mac) Allowed() bool { return ofmac.Allowed() }
+
+func (mac) Away() (locked bool, since time.Duration) { return ofmac.Away() }
 
 // asked and askedToSee are whether macOS was asked already since this began.
 var asked, askedToSee atomic.Bool

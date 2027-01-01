@@ -51,6 +51,7 @@ type Store interface {
 	RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error)
 	StopBehind(ctx context.Context, arg db.StopBehindParams) (int32, error)
 
+	RunUnasked(ctx context.Context, runID uuid.UUID) (bool, error)
 	AnswerLook(ctx context.Context, arg db.AnswerLookParams) (uuid.UUID, error)
 	LookAnswered(ctx context.Context, arg db.LookAnsweredParams) (bool, error)
 }

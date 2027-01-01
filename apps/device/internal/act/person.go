@@ -43,6 +43,9 @@ type Person interface {
 type Question struct {
 	Text string // "“Friday works.” Send it to Dana?"
 	Yes  string // what a yes does, as a button says it: "Send"
+	// No is what a no does, where that is more than nothing: "Skip it". Later is a third button, for
+	// what can wait: "When I pause". Most have neither.
+	No, Later string
 	// Item is what would be pressed, to show where it is. It may be none, and has no
 	// size while its app is behind another.
 	Item screen.Item
@@ -64,6 +67,8 @@ type Question struct {
 	// the address that it Holds.
 	Said         string
 	Grave, Opens bool
+	// Unasked is that they said nothing for any of this work: it began at a time.
+	Unasked bool
 
 	about string // all that a yes to it is given to
 	out   bool   // whether it sends words, or hands them out
@@ -72,6 +77,8 @@ type Question struct {
 // Answer is what the person said to a question.
 type Answer struct {
 	Yes bool
+	// Later is the third button (Question.Later).
+	Later bool
 	// Said is something other than a yes or a no: a change, or another wish. Aloud is that they
 	// did not type it.
 	Said  string

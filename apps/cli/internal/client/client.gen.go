@@ -8679,7 +8679,11 @@ type ClientInterface interface {
 	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
-	// `device_id`, the one computer it is for, and `do`, the step.
+	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+	// whether a schedule or a watcher led to it and no words of its person:
+	// they may be away, so the app asks before anything that it could ever
+	// ask about, whatever they let agents do by themselves. An app to which a
+	// brain does not say it takes it for true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -8801,7 +8805,11 @@ type ClientInterface interface {
 	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
-	// `device_id`, the one computer it is for, and `do`, the step.
+	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+	// whether a schedule or a watcher led to it and no words of its person:
+	// they may be away, so the app asks before anything that it could ever
+	// ask about, whatever they let agents do by themselves. An app to which a
+	// brain does not say it takes it for true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -12533,7 +12541,11 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 //
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
-// `device_id`, the one computer it is for, and `do`, the step.
+// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+// whether a schedule or a watcher led to it and no words of its person:
+// they may be away, so the app asks before anything that it could ever
+// ask about, whatever they let agents do by themselves. An app to which a
+// brain does not say it takes it for true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -12665,7 +12677,11 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 //
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
-// `device_id`, the one computer it is for, and `do`, the step.
+// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+// whether a schedule or a watcher led to it and no words of its person:
+// they may be away, so the app asks before anything that it could ever
+// ask about, whatever they let agents do by themselves. An app to which a
+// brain does not say it takes it for true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -27145,7 +27161,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
-	// `device_id`, the one computer it is for, and `do`, the step.
+	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+	// whether a schedule or a watcher led to it and no words of its person:
+	// they may be away, so the app asks before anything that it could ever
+	// ask about, whatever they let agents do by themselves. An app to which a
+	// brain does not say it takes it for true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -27267,7 +27287,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
-	// `device_id`, the one computer it is for, and `do`, the step.
+	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+	// whether a schedule or a watcher led to it and no words of its person:
+	// they may be away, so the app asks before anything that it could ever
+	// ask about, whatever they let agents do by themselves. An app to which a
+	// brain does not say it takes it for true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -38914,7 +38938,11 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 //
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
-// `device_id`, the one computer it is for, and `do`, the step.
+// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+// whether a schedule or a watcher led to it and no words of its person:
+// they may be away, so the app asks before anything that it could ever
+// ask about, whatever they let agents do by themselves. An app to which a
+// brain does not say it takes it for true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -39042,7 +39070,11 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 //
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
-// `device_id`, the one computer it is for, and `do`, the step.
+// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
+// whether a schedule or a watcher led to it and no words of its person:
+// they may be away, so the app asks before anything that it could ever
+// ask about, whatever they let agents do by themselves. An app to which a
+// brain does not say it takes it for true.
 //
 // | `do` | What it does |
 // | --- | --- |

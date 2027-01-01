@@ -54,6 +54,10 @@ apps/device/
       watch.go     adds the window in front, where something changed in it, and looks more often where that is wanted
       moments.go   what came and went between two of them, for an agent
       then.go      how a window looked at a time that an agent was told, or for a while
+    watch/       what begins on this computer without a word: at a time, or as something is there that they wait for
+      times.go     the server tells the next times, so there is no calendar here; each is said once
+      looks.go     what they wait for in a window or a folder: looked at as often as it says, compared line by line, and a model asked only of what changed
+      folder.go    a folder by names, sizes and times. Nothing in it is opened, and a hidden one is not looked at
     understand/  what the app makes by itself of something said, while they still talk
       place.go     at which of the places they were at something begins that they ask for, or at none. It knows no app by name
       told.go      whether they said themselves that something is to be sent or done
@@ -63,6 +67,7 @@ apps/device/
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       meant.go     Meant: is what was heard for an agent at all? Rules, then the small model
+      wanted.go    Wanted: is what changed what they wait for? It says no only where it is sure. testdata/wanted.jsonl has the changes it is measured on
       judge.go     Judge: a button no rule knows, as the small model sees it
     speech/      how they are heard, and read to. port.go has Microphone and Ear, and speak.go Voice and Speaker, which each system and each provider implement
       room.go      whether somebody talks, beside whatever noise there is
@@ -114,6 +119,9 @@ apps/device/
       pipe.go      Serve, for a window that is another program
       homes.go     the places they were at, in any app: kept with what they said as an agent opened them, and opened by itself from then on
       known.go     the names they want written right, what whoever listens is told, and a line that was heard wrong
+      times.go     what begins at a time: at once where nobody is at the computer, and else they are asked
+      looks.go     the eyes of what they wait for: only where agents may look, and why one cannot look is told once
+      alone.go     the list of both, as the settings show it, and its switches
       hour.go      how much of the screen is kept, and which of it they speak of
       ways.go      how much they are asked: first, only where they did not say so themselves, or not at all
       choices.go   what they chose, in a file of this app's folder

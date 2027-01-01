@@ -123,8 +123,11 @@ func (c *choices) lets(yes, asked bool, now time.Time) (may, settled bool) {
 }
 
 // goesAhead is whether something is done without a question. Whatever a window says, it is never
-// for that: what they said is, and in full access their choice.
+// for that: what they said is, and in full access their choice. Of work that began at a time they said nothing.
 func (p person) goesAhead(ctx context.Context, q act.Question) bool {
+	if q.Unasked { // they may not even be there
+		return false
+	}
 	switch way, _ := p.choices.way(time.Now()); way {
 	case WayFull:
 		return true

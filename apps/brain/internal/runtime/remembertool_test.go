@@ -424,6 +424,54 @@ func TestARunIsBuiltWithRemember(t *testing.T) {
 	}
 }
 
+// How long a memory may be is the team's, and the tool says so before it is
+// asked, rather than refusing what it never spoke of. A replay is told the
+// same, or it would not show what the run would do.
+func TestRememberSaysHowLongAMemoryMayBe(t *testing.T) {
+	f := newRememberFixture()
+	f.set.MemoryMaxChars = 700
+	live := f.tool(t, f.direct())
+	f.builder.replay = true
+	replayed := f.tool(t, f.direct())
+
+	if want := "At most 700 characters, or 200 with about,"; !strings.Contains(live.Description, want) {
+		t.Errorf("description = %q, want it to say %q", live.Description, want)
+	}
+	var schema struct {
+		Properties struct{ Text struct{ MaxLength int } }
+	}
+	if err := json.Unmarshal(live.Schema, &schema); err != nil || schema.Properties.Text.MaxLength != 700 {
+		t.Errorf("the text's maxLength = %d, %v; want the team's 700", schema.Properties.Text.MaxLength, err)
+	}
+	if replayed.Description != live.Description || string(replayed.Schema) != string(live.Schema) {
+		t.Errorf("a replay's remember differs from a run's:\n%s\n%s", replayed.Description, replayed.Schema)
+	}
+}
+
+// What people say of themselves is asked for unprompted only where the team
+// keeps it as theirs, as it is refused anywhere else; and a replay is told
+// what a run is.
+func TestPeopleAreRememberedUnaskedOnlyWhereItIsTheirs(t *testing.T) {
+	for _, theirs := range []bool{true, false} {
+		f := newRememberFixture()
+		f.set.MemoryUser = theirs
+		live := f.tool(t, f.direct())
+		f.builder.replay = true
+
+		if !strings.Contains(live.Description, "someone corrects such a fact") {
+			t.Errorf("with people's memory %t, a correction is not asked for:\n%s", theirs, live.Description)
+		}
+		for _, words := range []string{"about themselves", "Leave out what is private"} {
+			if strings.Contains(live.Description, words) != theirs {
+				t.Errorf("with people's memory %t, the description says %q: %t", theirs, words, !theirs)
+			}
+		}
+		if got := f.tool(t, f.direct()).Description; got != live.Description {
+			t.Errorf("with people's memory %t, a replay is told:\n%s\nand a run:\n%s", theirs, got, live.Description)
+		}
+	}
+}
+
 // What is said of someone is asked for in a group chat, of one person in it,
 // by someone who may say it; and each refusal says why, and queues nothing.
 func TestWhatIsSaidOfSomeoneIsQueued(t *testing.T) {

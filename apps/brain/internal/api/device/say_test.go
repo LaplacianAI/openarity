@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -791,6 +792,70 @@ func TestAStreamSaysWhoWasAtWorkWhenItBegan(t *testing.T) {
 	f.wayErr = errDown
 	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status != 200 || strings.Contains(got.body, errDown.Error()) || strings.Contains(got.body, "run_started") {
 		t.Errorf("who is at work cannot be read: %d %s, want the stream ended", got.status, got.body)
+	}
+}
+
+// Every step and look for a computer says whether anybody asked for it, on every
+// route, and is else as its run wrote it. One of which that is not known is not
+// sent, as it would be done without asking.
+func TestAStepSaysWhetherAnybodyAskedForIt(t *testing.T) {
+	t.Parallel()
+
+	fired, theirs := uuid.New(), uuid.New()
+	step := func(seq int64, run uuid.UUID, is string) stream.Envelope {
+		return stream.Envelope{Seq: seq, RunID: run.String(), Event: stream.Custom{Name: "device", Value: json.RawMessage(is)}}
+	}
+	for route := range map[string]bool{"POST /device/say": true, "GET /device/events": true, "POST approvals": true} {
+		f, path := asking()
+		f.unasked = map[uuid.UUID]bool{fired: true, theirs: false}
+		f.log = append(f.log,
+			step(45, fired, `{"device_id":"d","do":"press \"Send\""}`), step(46, theirs, `{"device_id":"d","do":"press 2"}`),
+			step(47, fired, `{"device_id":"d","look":"l","at":["22:08:21"]}`), stream.Envelope{Seq: 48, RunID: fired.String(), Event: stream.Custom{Name: "other", Value: json.RawMessage(`{"do":"x"}`)}})
+		f.answering = func(n int) bool { return n < 4 }
+		method, to, _ := strings.Cut(route, " ")
+		if to == "approvals" {
+			to = path
+		}
+		var envs []stream.Envelope
+		if to == "/device/events" {
+			envs = f.reads(t, "", "44", 5)
+		} else {
+			r := stream.NewReader(strings.NewReader(f.call(t, method, to, cmp.Or(keyed[route], `{"approve":true}`)).body))
+			for env, err := r.Next(); err == nil; env, err = r.Next() {
+				envs = append(envs, env)
+			}
+		}
+		got := map[int64]string{}
+		for _, env := range envs {
+			if is, ok := env.Event.(stream.Custom); ok && env.Seq >= 45 && env.RunID != "" {
+				got[env.Seq] = string(is.Value)
+			}
+		}
+		want := map[int64]string{
+			45: `{"device_id":"d","do":"press \"Send\"","unasked":true}`, 46: `{"device_id":"d","do":"press 2","unasked":false}`,
+			47: `{"at":["22:08:21"],"device_id":"d","look":"l","unasked":true}`, 48: `{"do":"x"}`,
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", route, got, want)
+		}
+		if len(f.unaskedFor) != 2 {
+			t.Errorf("%s: asked about %v, want each run once", route, f.unaskedFor)
+		}
+	}
+
+	f := chatting()
+	f.log = append(f.log, step(45, fired, `{"device_id":"d","do":"press \"Send\""}`))
+	f.answering = func(n int) bool { return n < 4 }
+	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"hello"}`); strings.Contains(got.body, "Send") || strings.Contains(got.body, errDown.Error()) {
+		t.Errorf("it is not known whether anybody asked for it, and it is sent: %s", got.body)
+	}
+
+	f = chatting()
+	f.unasked = map[uuid.UUID]bool{fired: true}
+	f.log = append(f.log, step(45, fired, `null`))
+	f.answering = func(n int) bool { return n < 4 }
+	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status != 200 || strings.Contains(got.body, `"device"`) {
+		t.Errorf("an event that asks nothing: %d %s, want the stream ended", got.status, got.body)
 	}
 }
 

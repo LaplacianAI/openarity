@@ -838,12 +838,13 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 			if j == nil {
 				// One that nobody here asked: it was handed the work.
 				from := words{}
-				if w != nil {
+				if w != nil && !a.ForNobody() {
 					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn(), uttered: w.uttered}
 				}
 				j = s.begin(e.RunID, e.Agent, from)
 				s.settles(ctx, did)
 			}
+			j.unasked = a.ForNobody()
 			if j.ended {
 				s.refuses(ctx, j, a, did)
 			} else {

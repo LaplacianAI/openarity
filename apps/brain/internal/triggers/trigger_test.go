@@ -3,6 +3,8 @@ package triggers
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers/when"
 )
 
@@ -797,4 +800,46 @@ func TestAWebhookDeliveryInABusyChatIsHeldThenRunThere(t *testing.T) {
 	if session != dm {
 		t.Errorf("the delivery ran in %s, want the chat's conversation", session)
 	}
+}
+
+// What says that a schedule or a watcher began some work is kept until that is
+// over, however many came since: while it goes on, on its way to another agent,
+// and with that one. Then it goes as any other.
+func TestWhatBeganWorkIsKeptUntilThatIsOver(t *testing.T) {
+	c := newChats(t)
+	v, dm := inDM(t, c, "plan")
+	fired := c.personRun(t, dm, "quill")
+	var watcher uuid.UUID
+	c.scan(t, &watcher, `INSERT INTO watchers (id, team_id, created_by, name, objective, source, hook_id, status)
+		VALUES (gen_random_uuid(), $1, $2, 'deploys', 'o', 'webhook', 'hook-0123456789abcdef', 'active') RETURNING id`, c.team, c.maker)
+	c.exec(t, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id)
+		SELECT $1, $2, now() - make_interval(hours => g), CASE g WHEN 230 THEN 'started' ELSE 'missed' END, CASE g WHEN 230 THEN $3::uuid END
+		FROM generate_series(1, 230) g`, v.ID, c.team, fired)
+	c.exec(t, `INSERT INTO watcher_checks (watcher_id, team_id, checked_at, outcome, run_id)
+		SELECT $1, $2, now() - make_interval(hours => g), CASE g WHEN 230 THEN 'changed' ELSE 'unchanged' END, CASE g WHEN 230 THEN $3::uuid END
+		FROM generate_series(1, 230) g`, watcher, c.team, fired)
+	j := NewJob(c.store, nil, testhttp.IsolatedClient(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	stays := func(when string, want int) {
+		t.Helper()
+		if err := j.sweepOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for table, n := range map[string]int{
+			"fires":  c.count(t, `SELECT count(*) FROM schedule_fires WHERE schedule_id = $1`, v.ID),
+			"checks": c.count(t, `SELECT count(*) FROM watcher_checks WHERE watcher_id = $1`, watcher),
+		} {
+			if n != keepFires+want {
+				t.Errorf("%s: %d %s are kept, want %d", when, n, table, keepFires+want)
+			}
+		}
+	}
+	stays("it goes on", 1)
+	c.startedHandover(t, dm, fired, fired, "pending")
+	c.finish(t, fired, "succeeded", "@ledger take it.")
+	stays("it is on its way to another", 1)
+	next := c.personRun(t, dm, "ledger")
+	c.exec(t, `UPDATE handovers SET state = 'started', run_id = $2, done_at = now() WHERE from_run_id = $1`, fired, next)
+	stays("another is at it", 1)
+	c.finish(t, next, "succeeded", "Done.")
+	stays("it is over", 0)
 }
