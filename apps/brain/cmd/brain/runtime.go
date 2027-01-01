@@ -200,14 +200,22 @@ type scheduling struct {
 }
 
 func (s scheduling) Tools(ctx context.Context, r runtime.SchedulingRun) ([]agent.Tool, string, error) {
-	return s.service.Tools(ctx, triggers.ToolRun{
+	return s.service.Tools(ctx, s.toolRun(r))
+}
+
+func (s scheduling) TakeYes(ctx context.Context, r runtime.SchedulingRun) (string, error) {
+	return s.service.TakeYes(ctx, s.toolRun(r))
+}
+
+func (s scheduling) toolRun(r runtime.SchedulingRun) triggers.ToolRun {
+	return triggers.ToolRun{
 		Team: r.Team, User: r.User, Run: r.Run, Session: r.Session, Self: r.Self, Device: r.Device,
 		Agent: func(ctx context.Context, name string) (uuid.UUID, error) {
 			id, err := r.Agent(ctx, name)
 			return id, agentRefusal(err)
 		},
 		ReadOutside: r.ReadOutside, NoteRead: r.NoteRead, Dashboard: s.dashboard,
-	})
+	}
 }
 
 func (s scheduling) StandIns() []agent.Tool { return s.service.StandIns() }

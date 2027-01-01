@@ -49,14 +49,24 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if m.Answer != nil {
 		return answerTap(ctx, c, t)
 	}
-	if !asksUs(ch, s, m) {
+	// unnamed is a message that does not ask the bot, and is read on only as the yes
+	// that the bot waits for: it starts the run that takes it, and nothing else.
+	unnamed := !asksUs(ch, s, m)
+	if unnamed {
 		// "yes 7K2F" answers where its person writes it, a group thread
 		// without a mention too, but only where the channel answers at all.
 		if !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound) {
 			return outcome{}, nil
 		}
-		out, _, err := typedAnswer(ctx, c, false)
-		return out, err
+		out, handled, err := typedAnswer(ctx, c, false)
+		if handled || err != nil {
+			return out, err
+		}
+		// So does "yes 4821" to what this bot proposed on a schedule or a watcher:
+		// its words ask for just that, and name nobody.
+		if ours, err := c.yesIsOurs(ctx); err != nil || !ours || namesSomebody(m) {
+			return outcome{}, err
+		}
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
@@ -101,9 +111,24 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
+	// A yes that names nobody is no word to a run at work, which may be somebody
+	// else's: it answers nothing, steers nothing and gives up no request.
+	if unnamed && root != nil {
+		return outcome{unanswered: yesWhileAtWork}, nil
+	}
+
 	// A run that asked its person something is waiting on this: the
-	// message is their answer, never a steer that would give it up.
-	if !m.Notice {
+	// message is their answer, never a steer that would give it up. With no run at
+	// work it may be one of their automations', which a yes to something else is no
+	// answer to.
+	elsewhere := unnamed
+	if root == nil && !unnamed {
+		var err error
+		if elsewhere, err = c.yesIsOurs(ctx); err != nil {
+			return outcome{}, err
+		}
+	}
+	if !m.Notice && !elsewhere {
 		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
 			return out, err
 		}
@@ -180,6 +205,27 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	}
 	return outcome{run: id}, nil
 }
+
+// yesIsOurs is whether the message is the yes that this channel's bot asked its
+// writer for here. Whether it is taken is for the run that it starts
+// (triggers.TakeYes).
+func (c chat) yesIsOurs(ctx context.Context) (bool, error) {
+	code, ok := YesCode(c.m.Text, c.ch.answering().Trigger)
+	if !ok || c.m.Notice {
+		return false, nil
+	}
+	ours, err := c.q.YesWaitsForBot(ctx, db.YesWaitsForBotParams{
+		TeamID: c.ch.TeamID, Maker: c.m.UserID, Code: code, SessionID: c.s.ID, BotID: c.ch.BotID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("whether a yes in session %s is for this bot: %w", c.s.ID, err)
+	}
+	return ours, nil
+}
+
+// namesSomebody is whether a message that does not ask the bot names somebody else,
+// whom it is for then.
+func namesSomebody(m Delivery) bool { return len(m.Mentions) > 0 || strings.Contains(m.Text, "@") }
 
 // taken notes that a message went to a run for what it is, an answer or a
 // stop, and not as its input (store query RecordTaken): the same message
@@ -285,6 +331,7 @@ const (
 	noBuilderModel = "the team has no model set, so its builder cannot run"
 	nothingToStop  = "it has nothing at work to stop"
 	nothingAtWork  = "it has nothing at work that this is for"
+	yesWhileAtWork = "a yes to a schedule or a watcher came while the agent was at work: it has to be sent again after that"
 )
 
 // mayStart is why the sender may not start runs, or "" when they may: the

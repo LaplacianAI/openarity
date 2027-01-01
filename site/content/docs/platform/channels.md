@@ -1064,7 +1064,10 @@ A provider set up without the `profile` scope gives none: see
 In a Slack thread, the person asked need not name the agent back: their next
 message there, within a day, is taken as the answer, once, unless it mentions
 someone else. On Telegram, replying to the agent's message does the same.
-Anywhere else a message in a group needs the agent's mention or word, as ever.
+Anywhere else a message in a group needs the agent's mention or word, as ever,
+but for a yes to what it asked with a code: `yes 7K2F` to a
+[request](#approving-in-the-chat), or `yes 4821` to a
+[schedule or a watcher](schedules.md#when-an-agent-proposes-one).
 
 The list an agent is given names 15 people at most, those let in on the
 channel first, then those with a job title, then by name, and says how many

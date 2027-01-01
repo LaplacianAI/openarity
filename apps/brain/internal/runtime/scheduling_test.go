@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,15 @@ import (
 type fakeScheduling struct {
 	why   string
 	asked []SchedulingRun
+	// yes is what TakeYes says, and yesOf the runs that it was asked of.
+	yes    string
+	yesErr error
+	yesOf  []uuid.UUID
+}
+
+func (f *fakeScheduling) TakeYes(_ context.Context, r SchedulingRun) (string, error) {
+	f.yesOf = append(f.yesOf, r.Run)
+	return f.yes, f.yesErr
 }
 
 func (f *fakeScheduling) Tools(_ context.Context, r SchedulingRun) ([]agent.Tool, string, error) {
@@ -248,5 +258,38 @@ func TestTheScheduleToolsReadTheRunsFlag(t *testing.T) {
 	r.NoteRead()
 	if !r.ReadOutside() {
 		t.Error("a list the tools noted is not seen by them")
+	}
+}
+
+// A yes is taken before the agent is asked, which reads with its person's words what came of it. One
+// that could not be taken stops no run: the agent still has the tool.
+func TestAnAgentIsToldOfAYesThatWasTaken(t *testing.T) {
+	for name, c := range map[string]struct {
+		yes  string
+		err  error
+		want bool
+	}{
+		"taken":     {"[Confirmed the daily summary.]", nil, true},
+		"not a yes": {"", nil, false},
+		"failed":    {"", errors.New("the database is down"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := newScripted(answer("It runs from tomorrow.", 1, 1))
+			f := newExecFixture(t, model)
+			f.channelRun(t)
+			f.mustExec(t, `UPDATE runs SET user_id = (SELECT user_id FROM messages WHERE id = runs.message_id) WHERE id = $1`, f.run)
+			f.mustExec(t, `UPDATE agents SET schedule = true WHERE id = $1`, f.agent)
+			s := &fakeScheduling{yes: c.yes, yesErr: c.err}
+			f.exec.builder.WithScheduling(s)
+
+			f.mustExecute(t)
+			f.wantAnswer(t, "It runs from tomorrow.")
+			if len(s.yesOf) != 1 || s.yesOf[0] != f.run {
+				t.Errorf("it was asked of %v, want once of %s", s.yesOf, f.run)
+			}
+			if got := strings.Contains(textOf(model.requests()[0].Messages), "Confirmed the daily summary"); got != c.want {
+				t.Errorf("the agent is told of it: %v, want %v", got, c.want)
+			}
+		})
 	}
 }

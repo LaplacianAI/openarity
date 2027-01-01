@@ -167,7 +167,9 @@ An agent with the **schedule** grant can propose a schedule or a watcher in a
 chat, and ask to change, delete, resume or run one that runs. Nothing happens
 until you confirm:
 
-- **in the chat**, by replying with the four-digit code the agent gave you;
+- **in the chat**, by replying `yes` and the four-digit code the agent gave you,
+  such as `yes 4821`. In a group that needs no mention. Send it once the agent
+  has answered: one that comes while it is at work is not taken;
 - **on the dashboard**, with **Confirm** on its page;
 - or with `oa schedules confirm` or `oa watchers confirm`.
 

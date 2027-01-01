@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -214,8 +215,8 @@ func TestAYesCarriesTheCodeAsANumberOfItsOwn(t *testing.T) {
 			t.Errorf("carriesCode(%q) = %v, want %v", text, got, want)
 		}
 	}
-	if c := *newYesCode(); len(c) != yesCodeDigits {
-		t.Errorf("a code %q is not %d digits", c, yesCodeDigits)
+	if c := *newYesCode(); len(c) != gateway.YesCodeDigits {
+		t.Errorf("a code %q is not %d digits", c, gateway.YesCodeDigits)
 	}
 }
 

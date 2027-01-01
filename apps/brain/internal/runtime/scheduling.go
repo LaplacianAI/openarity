@@ -26,6 +26,9 @@ var ScheduleToolNames = []string{"schedule", "watch"}
 type Scheduling interface {
 	// Tools are the tools for r, or why it has none.
 	Tools(ctx context.Context, r SchedulingRun) ([]agent.Tool, string, error)
+	// TakeYes confirms what the message that started r is a yes to, and says for
+	// the agent what came of it; "" is that it is none.
+	TakeYes(ctx context.Context, r SchedulingRun) (string, error)
 	// StandIns are the tools as a replay holds them: named and described,
 	// and never called.
 	StandIns() []agent.Tool
@@ -90,6 +93,8 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 	if err != nil {
 		return fmt.Errorf("reading whether the run may schedule: %w", err)
 	}
+	// Also where it has none, as a yes that is not taken is told why.
+	built.takeYes = func(ctx context.Context) (string, error) { return b.scheduling.TakeYes(ctx, r) }
 	if why != "" {
 		for _, n := range ScheduleToolNames {
 			built.Unavailable = append(built.Unavailable, Unavailable{Name: n, Reason: why})
