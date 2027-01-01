@@ -195,9 +195,12 @@ schedule and never what it said.
 | Whether agents may propose schedules and watchers | on or off |
 | The team's time zone | any IANA zone |
 | The shortest repeat, and the most often a watcher looks | 5 minutes to 7 days |
-| Schedules and watchers per person | 1 to 100 |
-| Schedules and watchers per team | 1 to 1,000, no fewer than per person |
+| Schedules and watchers per person | 1 to 100, and 20 to begin with |
+| Schedules and watchers per team | 1 to 1,000, no fewer than per person, and 20 to begin with |
 | Runs they may start in an hour, across the team | 1 to 1,000 |
+
+To begin with, one person can have all that the team may have. Where several of
+you make them, raise the number per team.
 
 A schedule already made keeps its rule; the limits hold from its next fire or
 change.

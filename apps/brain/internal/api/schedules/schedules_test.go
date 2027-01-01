@@ -470,7 +470,7 @@ func TestSettingsReadTheDefaultsAndSaveWithinTheirRanges(t *testing.T) {
 	w := newWorld(t)
 	got := decode[settings](t, w.serve(t, w.maker, "GET", "/schedule-settings", nil))
 	if !got.AgentsMaySchedule || got.Timezone != "UTC" || got.ScheduleMinIntervalMinutes != 60 ||
-		got.SchedulesPerMember != 5 || got.SchedulesPerTeam != 20 || got.FiresPerHour != 20 {
+		got.SchedulesPerMember != 20 || got.SchedulesPerTeam != 20 || got.FiresPerHour != 20 {
 		t.Errorf("defaults %+v", got)
 	}
 	good := settings{
