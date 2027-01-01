@@ -325,7 +325,7 @@ func TestALookThatWasCutOffIsAccountedFor(t *testing.T) {
 		want     string
 	}{
 		"answered":     {true, "Done on their computer:\n- Pressed “Send”\nLook again to see the window."},
-		"not answered": {false, "It has your steps, and may have done them. Do not write them again"},
+		"not answered": {false, "It has your steps, and may have done them. Do not give them again"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := streaming{newScripted(answer("It is sent.", 1, 1))}
