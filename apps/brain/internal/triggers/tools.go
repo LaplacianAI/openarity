@@ -168,7 +168,7 @@ func probeRun(ctx context.Context, q *db.Queries, r ToolRun) (heldRun, string, e
 func (s *Service) StandIns() []agent.Tool {
 	return []agent.Tool{
 		{Name: ScheduleToolName, Description: scheduleToolDescription, Schema: json.RawMessage(scheduleSchema(true, false))},
-		{Name: WatchToolName, Description: watchToolDescription, Schema: json.RawMessage(watchSchema(true))},
+		{Name: WatchToolName, Description: watchToolDescription, Schema: json.RawMessage(watchSchema(true, false))},
 	}
 }
 
@@ -211,7 +211,11 @@ func (s *Service) scheduleTool(t heldRun) agent.Tool {
 }
 
 func (s *Service) watchTool(t heldRun) agent.Tool {
-	return s.tool(t, WatchToolName, watchToolDescription, watchSchema(t.Self != nil), s.watcherOps())
+	about := watchToolDescription
+	if t.Device != nil {
+		about += onDeviceDescription
+	}
+	return s.tool(t, WatchToolName, about, watchSchema(t.Self != nil, t.Device != nil), s.watcherOps())
 }
 
 func (s *Service) tool(t heldRun, name, description, schema string, o ops) agent.Tool {
@@ -479,14 +483,14 @@ func (s *Service) toolListSchedules(ctx context.Context, t heldRun) (string, err
 }
 
 func (s *Service) toolCreateWatcher(ctx context.Context, t heldRun, a toolArgs) (string, error) {
-	in := WatcherInput{Name: deref(a.Name), Objective: deref(a.Objective), Source: a.Source, URL: a.URL, Selector: deref(a.Selector)}
+	in := WatcherInput{Name: deref(a.Name), Objective: deref(a.Objective), Source: a.Source, URL: a.URL, Selector: deref(a.Selector), Place: a.Place, Once: a.Once}
 	var err error
 	switch {
 	case a.Every != "":
 		if in.Every, err = durationOf(a.Every); err != nil {
 			return "", err
 		}
-	case a.Source != SourceWebhook:
+	case a.Source != SourceWebhook && !onDevice(a.Source):
 		// A page or feed looks as often as the team allows, unless told.
 		l, err := s.limits(ctx, t.Team)
 		if err != nil {
@@ -500,7 +504,7 @@ func (s *Service) toolCreateWatcher(ctx context.Context, t heldRun, a toolArgs) 
 	if in.AgentID, err = t.agentOf(ctx, a.Agent); err != nil {
 		return "", err
 	}
-	if in.Target, err = t.targetOf(a.Target); err != nil {
+	if in.Target, err = t.watcherTarget(a.Source, a.Target); err != nil {
 		return "", err
 	}
 	v, err := s.CreateWatcher(ctx, t.who, t.origin(), in)
@@ -511,6 +515,10 @@ func (s *Service) toolCreateWatcher(ctx context.Context, t heldRun, a toolArgs) 
 		return fmt.Sprintf("Saved %q as waiting for its secret. It does nothing until then. Tell the person what it will do, "+
 			"and that they make the secret and copy its URL on the dashboard%s. Never ask them to paste the secret here.",
 			v.Name, t.watcherLink(v.ID)), nil
+	}
+	if onDevice(v.Source) {
+		return fmt.Sprintf("Proposed %q: it %s, and answers there. How it is now is where it starts from. %s",
+			v.Name, watcherSays(v), replyWith(v.YesCode, "start it")), nil
 	}
 	return fmt.Sprintf("Proposed %q: it %s, and answers %s. Its first look is its baseline and starts nothing. %s",
 		v.Name, watcherSays(v), whereSays(v.Target, v.TargetLabel), replyWith(v.YesCode, "start it")), nil

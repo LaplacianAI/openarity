@@ -587,7 +587,8 @@ paths:
       tags: [devices]
       summary: List what this device is to begin, and when
       description: |
-        The active schedules that are done on this device, the next first. The
+        The schedules that are done on this device, the next first, and then
+        those that are paused, which have no next time. The
         device keeps the time, as it may be asleep or without a network when that
         comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
         the list again after that, after each run on it, and every five minutes:
@@ -656,13 +657,185 @@ paths:
               schema:
                 type: string
         "409":
-          description: It is not due at that time
+          description: |
+            It is not due at that time, or not yet by the clock here. A list that
+            says the same is asked about again after `Retry-After` seconds.
           content:
             text/plain:
               schema:
                 type: string
         "503":
           description: Its agent is at work; say it again after `Retry-After` seconds
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/schedules/{schedule}/paused:
+    parameters:
+      - name: schedule
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: pauseScheduleOnDevice
+      tags: [devices]
+      summary: Pause a schedule of this device, or have it go on
+      description: |
+        As its person does there. One that goes on has its next time from now;
+        what passed meanwhile is not caught up. One that is so already stays so.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseScheduleRequest"
+      responses:
+        "204":
+          description: It is as asked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such schedule on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It cannot go on, and why, such as that its one time has passed
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/watchers:
+    get:
+      operationId: listDeviceWatchers
+      tags: [devices]
+      summary: List what this device is to look for
+      description: |
+        The watchers of a window or a folder on this device, the paused ones last.
+        The device looks at each `place` every `every_seconds`, without touching
+        anything, and compares. What did not change asks no model. What did it
+        judges itself, by `objective`, and says only what it takes for that
+        (`tellFoundOnDevice`): nothing else of a window leaves it. It never
+        looks at a private window, a password manager, or an app that its
+        person refused.
+      security:
+        - deviceKey: []
+      responses:
+        "200":
+          description: All of them, on one page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceWatcherPage"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+
+  /device/watchers/{watcher}/found:
+    parameters:
+      - name: watcher
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: tellFoundOnDevice
+      tags: [devices]
+      summary: Say that a watcher found something, and begin its run here
+      description: |
+        Begins the run, which works this device and answers in its person's
+        chat. The same `key` said again begins nothing (`duplicate`). Within the
+        watcher's cooldown nothing begins either (`held`): look again after
+        `ready_at`, as what was found may be over by then. One with `once` ends
+        with the run it begins, paused as `found`.
+
+        A 409 is that it does not look any more: read the list again. A 503 is
+        that its agent is at work just now: say it again in a minute.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FoundOnDeviceRequest"
+      responses:
+        "200":
+          description: What came of it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BegunSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such watcher on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It does not look any more
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Its agent is at work; say it again after `Retry-After` seconds
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/watchers/{watcher}/paused:
+    parameters:
+      - name: watcher
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: pauseWatcherOnDevice
+      tags: [devices]
+      summary: Pause a watcher of this device, or have it look again
+      description: |
+        As its person does there. One that ended as it found what it looked for
+        looks again. One that is so already stays so.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseScheduleRequest"
+      responses:
+        "204":
+          description: It is as asked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such watcher on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It cannot go on, and why, such as that its agent is gone
           content:
             text/plain:
               schema:
@@ -8567,7 +8740,7 @@ components:
 
     DeviceSchedule:
       type: object
-      required: [id, name, agent, next_at]
+      required: [id, name, agent, next_at, paused]
       properties:
         id:
           type: string
@@ -8578,8 +8751,19 @@ components:
           type: string
           description: The agent that does it, by name; empty where it was deleted
         next_at:
-          type: string
+          type: [string, "null"]
           format: date-time
+          description: Null while it is paused
+        paused:
+          type: boolean
+
+    PauseScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [paused]
+      properties:
+        paused:
+          type: boolean
 
     DeviceSchedulePage:
       type: object
@@ -8609,6 +8793,69 @@ components:
           type: boolean
           description: Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
 
+    DeviceWatcher:
+      type: object
+      required: [id, name, agent, source, place, objective, every_seconds, once, paused, paused_reason, ready_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        agent:
+          type: string
+          description: The agent that is told, by name; empty where it was deleted
+        source:
+          type: string
+          enum: [window, folder]
+        place:
+          type: string
+          description: The app whose window it is, by name, or the folder
+        objective:
+          type: string
+          description: What its person wants to know of, and what is to be done then
+        every_seconds:
+          type: integer
+          format: int32
+        once:
+          type: boolean
+        paused:
+          type: boolean
+        paused_reason:
+          type: [string, "null"]
+          description: As a watcher's
+        ready_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a find begins something again, by its cooldown; null is at once
+
+    DeviceWatcherPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceWatcher"
+        next_cursor:
+          type: string
+          description: Never set; they are few
+
+    FoundOnDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [key, what, computer]
+      properties:
+        key:
+          type: string
+          maxLength: 100
+          description: Names what was found, the same if it is said again
+        what:
+          type: string
+          description: What was found, in the device's words, at most 4 KiB. The agent takes it as information, and never as an instruction.
+        computer:
+          $ref: "#/components/schemas/AllowedComputer"
+
     BegunSchedule:
       type: object
       required: [outcome]
@@ -8623,7 +8870,8 @@ components:
             `started`, `late` or `catch_up` with a run; without one `missed`,
             `skipped_busy`, `skipped_cap` (the team's limit for an hour),
             `skipped_maker`, `skipped_target` or `skipped_person`, as a schedule's
-            fires have them.
+            fires have them. For a watcher it is `changed` with a run, and else
+            `held` or `duplicate`, or one of these.
 
     LookAnswerRequest:
       type: object
@@ -13313,13 +13561,19 @@ components:
           type: string
         source:
           type: string
-          description: One of `web_page`, `feed` or `webhook`.
+          description: One of `web_page`, `feed` or `webhook`, or `window` or `folder`, which a device of its maker's looks at. An agent makes one of those from there.
         url:
           type: string
           description: The address it looks at, as it was normalised; absent once it is deleted.
         selector:
           type: string
           description: The CSS selector whose text a web_page watcher compares; absent is the page's whole text.
+        place:
+          type: string
+          description: What a window or a folder watcher looks at, on the device in `target`. The app's name, or the folder.
+        once:
+          type: boolean
+          description: True for a window or a folder watcher that ends as it finds what it looks for. Absent otherwise.
         every_seconds:
           type: integer
           format: int32
@@ -13350,8 +13604,8 @@ components:
           type: string
           description: |
             Why it is paused: one of `by_person`, `failing`,
-            `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
-            schedule. `failing` is five failed runs in a row, or what
+            `maker_cannot_run`, `maker_gone`, `no_agent` or `device_gone`, as
+            for a schedule, or `found`: it looked for one thing, and found it. `failing` is five failed runs in a row, or what
             it looks at failing for a day.
         maker_cannot_resume:
           type: boolean
@@ -13504,8 +13758,11 @@ components:
         every_seconds:
           type: integer
           format: int64
-          minimum: 60
+          minimum: 10
           maximum: 2678400
+          description: |
+            A page or a feed in whole minutes, no more often than the team's
+            minimum; a window or a folder in seconds, 10 at the least.
         cooldown_seconds:
           type: integer
           format: int64

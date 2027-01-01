@@ -29,10 +29,11 @@ const (
 	clockSkew = time.Minute
 )
 
-// A DeviceSchedule is one that a device is to begin, with its next time.
+// A DeviceSchedule is one that is done on a device, with its next time, or paused
+// with none.
 type DeviceSchedule = db.ListDeviceSchedulesRow
 
-// DeviceSchedules is what a device keeps the time of, the next first.
+// DeviceSchedules is what is done on a device, the next first and the paused last.
 func (s *Service) DeviceSchedules(ctx context.Context, device uuid.UUID) ([]DeviceSchedule, error) {
 	rows, err := s.store.ListDeviceSchedules(ctx, device)
 	if err != nil {
@@ -100,9 +101,9 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 			switch {
 			case c.Skip:
 				out.Outcome = skippedPerson
-				return passes(ctx, q, row, slot, now, skippedPerson)
+				return recordPassed(ctx, q, row, slot, now, skippedPerson)
 			case now.Sub(slot.ScheduledFor) > lapsesAfter: // the clock here did not come to it yet
-				return passes(ctx, q, row, slot, now, string(when.Missed))
+				return recordPassed(ctx, q, row, slot, now, string(when.Missed))
 			}
 			row.LastFiredAt = &now
 			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: c.For.Add(lapsesAfter)})
@@ -118,6 +119,13 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 			return st, nil
 		}); err != nil {
 			return err
+		}
+		// Of very many that passed only the newest are recorded. The one it asked for is
+		// one of them always, for it to be answered the same if it asks again.
+		if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
+			ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: c.For, FiredAt: now, Outcome: string(when.Missed),
+		}); err != nil {
+			return fmt.Errorf("record the time it was asked for: %w", err)
 		}
 		if !fresh || c.Screen == "" {
 			return nil
@@ -138,6 +146,28 @@ func (s *Service) ItIsTime(ctx context.Context, c DeviceCall) (Begun, error) {
 	return out, nil
 }
 
+// SwitchOnDevice pauses a schedule on the device that it is done on, or resumes
+// it: its person does so there. One that is so already stays as it is.
+func (s *Service) SwitchOnDevice(ctx context.Context, team, user, device, schedule uuid.UUID, on bool) error {
+	who, ref := Who{Team: team, User: user}, Ref{ID: schedule}
+	v, err := s.Schedule(ctx, who, ref)
+	if err != nil && KindOf(err) != NotFound {
+		return err
+	}
+	if err != nil || v.DeviceID == nil || *v.DeviceID != device {
+		return refuse(NotFound, "no such schedule on this device")
+	}
+	switch {
+	case on == (v.Status == Active):
+		return nil
+	case on:
+		_, err = s.Resume(ctx, who, ref)
+	default:
+		_, err = s.Pause(ctx, who, ref)
+	}
+	return err
+}
+
 // ledTo is what a time led to that a schedule is past already.
 func ledTo(ctx context.Context, q *db.Queries, schedule uuid.UUID, at time.Time) (Begun, error) {
 	is, err := q.FireOfTime(ctx, db.FireOfTimeParams{ScheduleID: schedule, ScheduledFor: at})
@@ -148,14 +178,16 @@ func ledTo(ctx context.Context, q *db.Queries, schedule uuid.UUID, at time.Time)
 		return Begun{}, fmt.Errorf("read what that time led to: %w", err)
 	case is.RunID != nil: // which may be over by now
 		return Begun{Run: *is.RunID, Outcome: string(when.Started)}, nil
-	case is.CaughtUp != nil:
-		return Begun{Run: *is.CaughtUp, Outcome: string(when.CatchUp)}, nil
+	case is.CaughtUpRun != nil:
+		return Begun{Run: *is.CaughtUpRun, Outcome: string(when.CatchUp)}, nil
+	case is.CaughtUp != "":
+		return Begun{Outcome: is.CaughtUp}, nil
 	}
 	return Begun{Outcome: is.Outcome}, nil
 }
 
-// passes records a time of a schedule that its device did not begin, and why.
-func passes(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time, outcome string) (started, error) {
+// recordPassed records a time of a schedule that its device did not begin, and why.
+func recordPassed(ctx context.Context, q *db.Queries, row *db.Schedule, slot when.Slot, now time.Time, outcome string) (started, error) {
 	if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
 		ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: slot.ScheduledFor, FiredAt: now, Outcome: outcome,
 	}); err != nil {

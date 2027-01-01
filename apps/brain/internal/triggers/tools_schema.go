@@ -67,16 +67,27 @@ const watchToolDescription = "Make, list and change the person's watchers: runs 
 	"run_now has a page or feed look now. A webhook watcher waits for the person to make its secret on the dashboard, as this tool's " +
 	"answer says: tell them so, and never ask for, accept or repeat a secret here. A run a watcher starts cannot make another."
 
-func watchSchema(self bool) string {
+// onDeviceDescription is said where the run works the person's computer.
+const onDeviceDescription = " On the computer that you work for them now it also looks at a window or a folder, as source window or folder: " +
+	"take it for “tell me when the export is done” or “each time an invoice comes in”. Say in objective what they want to know of and what to do then."
+
+func watchSchema(self, device bool) string {
+	sources, there := `"web_page", "feed", "webhook"`, ""
+	if device {
+		sources += `, "window", "folder"`
+		there = `
+    "place": {"type": "string", "description": "For window and folder, which are looked at on the computer that you work for them now: the app's name as its window's first line has it, or the folder, such as ~/Downloads. It looks without touching anything, also behind other windows."},
+    "once": {"type": "boolean", "description": "For window and folder: true for “tell me when”, which ends as it finds that, and left out for “each time”."},`
+	}
 	return `{
   "type": "object",
   "properties": {
     ` + actionsSchema(self, false) + `,
-    "source": {"type": "string", "enum": ["web_page", "feed", "webhook"]},
+    "source": {"type": "string", "enum": [` + sources + `]},` + there + `
     "url": {"type": "string", "description": "The page or feed, for web_page and feed."},
     "selector": {"type": "string", "description": "A CSS selector, for a web_page: only what it matches is compared. Empty clears it."},
-    "every": {"type": "string", "description": "How often it looks, such as 1h; the team's minimum unless given."},
-    "cooldown": {"type": "string", "description": "How long after a run a change waits, such as 1h, the default."}
+    "every": {"type": "string", "description": "How often it looks, such as 1h; the team's minimum unless given. On their computer 1m unless given, and 10s at the least."},
+    "cooldown": {"type": "string", "description": "How long after a run a change waits, such as 1h, the default; 5m with once. On their computer 1m at the least."}
   },
   "required": ["action"],
   "additionalProperties": false

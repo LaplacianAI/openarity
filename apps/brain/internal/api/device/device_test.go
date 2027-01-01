@@ -41,6 +41,9 @@ type fake struct {
 	due      []triggers.DeviceCall
 	begun    triggers.Begun
 	dueErr   error
+	switched []string
+	watches  []triggers.DeviceWatcher
+	finds    []triggers.DeviceFind
 
 	key       string // what the device's app holds
 	row       db.DeviceByKeyRow

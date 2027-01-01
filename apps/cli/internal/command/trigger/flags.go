@@ -55,6 +55,25 @@ func OptLength(flag, v string) (*int64, error) {
 	return &sec, nil
 }
 
+// minDeviceEvery is how often a person's device looks at most.
+const minDeviceEvery = 10 * time.Second
+
+// OptWatcherEvery is OptLength for how often a watcher that is there already
+// looks: one that a device looks for may do so each few seconds. The brain
+// holds the others to whole minutes, and to their team's minimum.
+func OptWatcherEvery(flag, v string) (*int64, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil, nil
+	}
+	d, err := lengthOf(v)
+	if err != nil || d < minDeviceEvery || d%time.Second != 0 {
+		return nil, fmt.Errorf("--%s is a length such as 5m, 1h or 1d, or 10s and more for one on a device, not %q", flag, v)
+	}
+	sec := int64(d / time.Second)
+	return &sec, nil
+}
+
 // maxCooldown is the brain's longest cooldown, 7 days.
 const maxCooldown = 7 * 24 * 60 * 60
 

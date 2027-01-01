@@ -1937,7 +1937,8 @@ export type PausedReason =
   | "maker_cannot_run"
   | "maker_gone"
   | "no_agent"
-  | "device_gone";
+  | "device_gone"
+  | "found";
 
 /** GET /teams/{id}/schedules/{scheduleID} */
 export type Schedule = {
@@ -2017,7 +2018,8 @@ export type SchedulePreview = { timezone: string; upcoming: string[] };
 /** POST /teams/{id}/schedules/{scheduleID}/run */
 export type ScheduleRun = { run_id: string };
 
-export type WatcherSource = "web_page" | "feed" | "webhook";
+/** `window` and `folder` are looked at by a device of its maker's: an agent makes one there. */
+export type WatcherSource = "web_page" | "feed" | "webhook" | "window" | "folder";
 export type WatcherStatus = "proposed" | "waiting_secret" | "active" | "paused" | "deleted";
 
 /** GET /teams/{id}/watchers/{watcherID} */
@@ -2028,6 +2030,9 @@ export type Watcher = {
   source: WatcherSource;
   url?: string;
   selector?: string;
+  /** What a window or a folder watcher looks at, and that it ends as it finds what it looks for. */
+  place?: string;
+  once?: boolean;
   every_seconds?: number;
   cooldown_seconds: number;
   /** As a schedule's. */

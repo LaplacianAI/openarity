@@ -116,12 +116,14 @@ earlier runs.
 
 ## A watcher
 
-A watcher looks at one of three things.
+A watcher looks at one of these.
 
 - **A page.** Its text is compared from one look to the next: the whole page,
   or only what a CSS selector such as `#prices` matches.
 - **A feed.** New entries in an RSS or Atom feed are changes.
 - **A webhook.** It runs when its own address is called with a signed request.
+- **A window or a folder** on your own computer, where the Openarity app looks.
+  Ask your agent there: "tell me when the export is done".
 
 A page or feed watcher looks as often as it is told, no more often than the
 team's shortest interval. Its first look is kept to compare against. After
@@ -131,6 +133,17 @@ none, up to 7 days) is held until the cooldown ends.
 
 A page or feed that fails to load, or loads but cannot be read, for a day
 pauses the watcher. So do five failed runs in a row.
+
+### A window or a folder
+
+The app looks as often as you say, every minute unless told and every 10 seconds
+at most, and touches nothing. It compares, and a small model on that computer
+decides whether it is what you wait for. Only then does a run start, on that
+computer. What the app does not take for it stays there.
+
+"Tell me when" ends once it found that, and looks on by itself where it was a
+false alarm. "Each time" goes on, and rests an hour between two runs unless you
+set another cooldown. You can pause either one here as well.
 
 ### A webhook watcher
 

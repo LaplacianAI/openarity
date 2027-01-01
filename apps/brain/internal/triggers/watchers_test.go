@@ -506,7 +506,7 @@ func TestAWatcherIsCheckedWhenMade(t *testing.T) {
 		{func(in *WatcherInput) { in.Every = 5 * time.Minute }, "minimum interval"},
 		{func(in *WatcherInput) { in.Every = 90 * time.Second }, "whole minutes"},
 		{func(in *WatcherInput) { in.Source = SourceWebhook }, "takes no url"},
-		{func(in *WatcherInput) { in.Source = "email" }, "web_page, feed or webhook"},
+		{func(in *WatcherInput) { in.Source = "email" }, "web_page, feed, webhook, or window or folder"},
 		{func(in *WatcherInput) { c := 8 * 24 * time.Hour; in.Cooldown = &c }, "cooldown"},
 		{func(in *WatcherInput) { in.Name = "" }, "a watcher needs a name"},
 	} {

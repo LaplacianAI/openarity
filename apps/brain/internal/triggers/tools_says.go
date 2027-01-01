@@ -98,6 +98,13 @@ func watcherSays(v WatcherView) string {
 	case SourceFeed:
 		return fmt.Sprintf("checks the feed %q every %s", v.URL, everySays(v.EverySeconds))
 	}
+	if onDevice(v.Source) {
+		s := fmt.Sprintf("looks at the %s %q on their computer %q every %s", v.Source, deref(v.Place), v.TargetLabel, everySays(v.EverySeconds))
+		if v.Once {
+			s += ", until it finds what they want to know"
+		}
+		return s
+	}
 	s := fmt.Sprintf("checks %q every %s", v.URL, everySays(v.EverySeconds))
 	if v.Selector != nil {
 		s += fmt.Sprintf(", where %q matches", *v.Selector)

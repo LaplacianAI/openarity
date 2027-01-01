@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,10 +46,14 @@ type WatcherInput struct {
 	Name, Objective string
 	Source          string
 	URL, Selector   string
-	Every           time.Duration
-	Cooldown        *time.Duration
-	AgentID         uuid.UUID
-	Target          Target
+	// Place is what a device looks at, and Once that it ends as it finds what it
+	// looks for: both for a window or a folder alone.
+	Place    string
+	Once     bool
+	Every    time.Duration
+	Cooldown *time.Duration
+	AgentID  uuid.UUID
+	Target   Target
 }
 
 // WatcherPatch changes what it sets, all at once or none of it. An empty
@@ -101,9 +106,14 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 		return WatcherView{}, err
 	}
 	var how poll
-	if in.Source == SourceWebhook {
+	switch {
+	case onDevice(in.Source):
+		how, err = looked(in)
+	case in.Place != "" || in.Once || in.Target.Kind == TargetDevice:
+		err = refuse(Invalid, "place, once and a person's device are for watching a window or a folder")
+	case in.Source == SourceWebhook:
 		how.cooldown, err = hooked(in)
-	} else {
+	default:
 		how, err = polled(in, l)
 	}
 	if err != nil {
@@ -137,9 +147,12 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			Name: name, Objective: objective, Source: in.Source, Selector: how.selector,
 			CooldownSeconds: seconds(how.cooldown), Status: Active, Target: TargetOwn,
 		}
-		if in.Source == SourceWebhook {
+		switch {
+		case in.Source == SourceWebhook:
 			row.HookID = &hook
-		} else {
+		case onDevice(in.Source):
+			row.Place, row.Once, row.EverySeconds = ptr(strings.TrimSpace(in.Place)), in.Once, ptr(seconds(how.every))
+		default:
 			target, err := q.UpsertWatchTarget(ctx, db.UpsertWatchTargetParams{
 				ID: uuid.New(), Kind: in.Source, Url: how.url, Host: how.host, NextCheckAt: now,
 			})
@@ -164,7 +177,11 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			return err
 		}
 		if at != nil {
-			row.Target, row.TargetLabel = at.target, at.label
+			row.Target, row.TargetLabel, row.DeviceID = at.target, at.label, at.device
+			// Held now, as a schedule's: it may have been signed out since it was found.
+			if err := deviceLinked(ctx, q, trigger{noun: "watcher", target: at.target, device: at.device}); err != nil {
+				return err
+			}
 		}
 		if _, err := q.CreateWatcher(ctx, row); err != nil {
 			return watcherNameTaken(err, name)
@@ -227,7 +244,7 @@ func polled(in WatcherInput, l Limits) (poll, error) {
 	switch in.Source {
 	case SourceWebPage, SourceFeed:
 	default:
-		return poll{}, refuse(Invalid, "a watcher's source is web_page, feed or webhook")
+		return poll{}, refuse(Invalid, "a watcher's source is web_page, feed, webhook, or window or folder on a person's device")
 	}
 	u, host, err := watch.Normalize(in.URL)
 	if err != nil {
@@ -359,6 +376,10 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 			return err
 		}
 		switch {
+		case p.Status != nil && *p.Status == Paused && row.Status == Paused && deref(row.PausedReason) == Found:
+			// Its run may still find that it was not that, and it would look on.
+			row.PausedReason = ptr(ByPerson)
+			return nil
 		case p.Status == nil || *p.Status == row.Status:
 			return nil
 		case *p.Status == Paused:
@@ -413,14 +434,22 @@ func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p Watcher
 		if row.Source == SourceWebhook {
 			return refuse(Invalid, "a webhook watcher has no every: it runs when its URL is called")
 		}
-		every, err := everyOf(*p.Every, l)
+		of := func(d time.Duration) (time.Duration, error) { return everyOf(d, l) }
+		if onDevice(row.Source) {
+			of = deviceEveryOf
+		}
+		every, err := of(*p.Every)
 		if err != nil {
 			return err
 		}
 		row.EverySeconds = ptr(seconds(every))
 	}
 	if p.Cooldown != nil {
-		c, err := cooldownOf(*p.Cooldown)
+		of := cooldownOf
+		if onDevice(row.Source) {
+			of = deviceCooldownOf
+		}
+		c, err := of(*p.Cooldown)
 		if err != nil {
 			return err
 		}
@@ -463,6 +492,10 @@ func resumeWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, now time
 		return err
 	}
 	row.Status, row.PausedReason, row.NextCheckAt, row.ConsecutiveFailures = Active, nil, &now, 0
+	if onDevice(row.Source) {
+		row.NextCheckAt = nil // its device looks
+		return nil
+	}
 	if row.Source == SourceWebhook {
 		// What it held while paused is dropped: it starts again from what
 		// is delivered next (§3.4).
@@ -507,6 +540,9 @@ func (s *Service) CheckNow(ctx context.Context, who Who, ref Ref) (WatcherView, 
 		if row.Source == SourceWebhook {
 			return refuse(Invalid, "a webhook watcher runs when its URL is called; there is nothing for it to look at")
 		}
+		if onDevice(row.Source) {
+			return refuse(Invalid, "%s looks by itself; to have it look now, ask for that there", row.TargetLabel)
+		}
 		if err := hasAgent(watcherOf(row)); err != nil {
 			return err
 		}
@@ -548,6 +584,9 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 		if err := hasAgent(watcherOf(row)); err != nil {
 			return err
 		}
+		if err := deviceLinked(ctx, q, watcherOf(row)); err != nil {
+			return err
+		}
 		if origin.viaTool() {
 			if err := laterMessage(ctx, q, proposal{
 				run: row.ProposedRun, in: row.ProposedIn, maker: row.CreatedBy, at: at, code: row.YesCode, noun: "watcher",
@@ -556,6 +595,10 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 			}
 		}
 		row.Status, row.NextCheckAt, row.YesCode = Active, &now, nil
+		if onDevice(row.Source) {
+			row.NextCheckAt = nil // its device looks
+			return nil
+		}
 		return checkSoon(ctx, q, row, now)
 	})
 	if err != nil {

@@ -37,6 +37,8 @@ export function pausedSays(
       return "Paused: its maker left the team.";
     case "no_agent":
       return "Paused: it has no agent to run it.";
+    case "found":
+      return "Paused: it found what it was looking for. Resume it to have it look again.";
     case "device_gone":
       return "Paused: the device it runs on was signed out. Delete it, and ask your agent for another on one that is linked.";
     default:
@@ -116,8 +118,13 @@ export function lateSays(f: ScheduleFire): string {
   return `, ${Math.round(late / 60_000)} min after it was due`;
 }
 
-/** A news item's outcome, whichever kind made it. */
+/**
+ * A news item's outcome, whichever kind made it. It does not say where it runs, so one that was
+ * missed names neither the brain nor a device.
+ */
 export function newsSays(item: ScheduledNewsItem): Outcome {
+  if (item.schedule_id && item.outcome === "missed")
+    return { look: "missed", says: "Missed: what begins it was off" };
   return item.watcher_id ? checkSays(item.outcome) : fireSays(item.outcome);
 }
 
@@ -140,11 +147,23 @@ export function placeReason(p: SchedulePlace, agent: string): string | null {
   }
 }
 
+/** One that a person's device looks for by itself: nobody can have it look from here. */
+export function looksOnDevice(w: Pick<Watcher, "source">): boolean {
+  return w.source === "window" || w.source === "folder";
+}
+
 /** What a watcher looks at, and how often. */
-export function watchesSays(w: Pick<Watcher, "source" | "url" | "every_seconds">): string {
+export function watchesSays(
+  w: Pick<Watcher, "source" | "url" | "every_seconds"> & Partial<Pick<Watcher, "place" | "target">>,
+): string {
   if (w.source === "webhook") return "its address is called";
-  const what = w.source === "feed" ? "the feed" : "the page";
-  const at = w.url ? ` ${w.url.replace(/^https?:\/\//, "")}` : "";
+  const here = w.source === "window" ? "the window of" : "the folder";
+  const what = looksOnDevice(w) ? here : w.source === "feed" ? "the feed" : "the page";
+  const at = looksOnDevice(w)
+    ? ` ${w.place ?? ""} on ${w.target?.label ?? "a device"}`
+    : w.url
+      ? ` ${w.url.replace(/^https?:\/\//, "")}`
+      : "";
   const every = w.every_seconds ? `, every ${lengthSays(w.every_seconds)}` : "";
   return `${what}${at}${every}`;
 }

@@ -56,6 +56,10 @@ func (d *desk) says(t *testing.T, id uuid.UUID, at time.Time) (Begun, error) {
 	return d.service.ItIsTime(t.Context(), DeviceCall{Team: d.team, Device: d.device, Schedule: id, For: at, Screen: "App: Reports.", Picture: []byte{0xff, 0xd8}})
 }
 
+func nextIs(s DeviceSchedule, at time.Time) bool {
+	return s.NextFireAt != nil && s.NextFireAt.Equal(at)
+}
+
 var nine = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // A schedule on a device begins when that says it is time, and never by the clock
@@ -70,7 +74,7 @@ func TestADeviceBeginsItsSchedule(t *testing.T) {
 		t.Fatalf("made %+v", v.Schedule)
 	}
 	list, err := d.service.DeviceSchedules(t.Context(), d.device)
-	if err != nil || len(list) != 1 || list[0].Name != "Report" || list[0].AgentName != "quill" || !list[0].NextFireAt.Equal(nine) {
+	if err != nil || len(list) != 1 || list[0].Name != "Report" || list[0].AgentName != "quill" || !nextIs(list[0], nine) {
 		t.Fatalf("the device is to begin %+v, %v", list, err)
 	}
 	if _, err := d.says(t, v.ID, nine); KindOf(err) != Conflict {
@@ -108,7 +112,7 @@ func TestADeviceBeginsItsSchedule(t *testing.T) {
 	if err != nil || again.Run != got.Run || d.runs.count() != 1 {
 		t.Errorf("said again: %+v, %v, and %d runs", again, err, d.runs.count())
 	}
-	if list, _ := d.service.DeviceSchedules(t.Context(), d.device); len(list) != 1 || !list[0].NextFireAt.Equal(nine.Add(24*time.Hour)) {
+	if list, _ := d.service.DeviceSchedules(t.Context(), d.device); len(list) != 1 || !nextIs(list[0], nine.Add(24*time.Hour)) {
 		t.Errorf("next it is to begin %+v", list)
 	}
 }
@@ -179,7 +183,7 @@ func TestADeviceThatSlept(t *testing.T) {
 		t.Errorf("what it let pass is %v, want the first missed, and not the one of an hour ago", got)
 	}
 	list, err := d.service.DeviceSchedules(t.Context(), d.device)
-	if err != nil || !slices.ContainsFunc(list, func(s DeviceSchedule) bool { return s.ID == long.ID && s.NextFireAt.Equal(nine.Add(24*time.Hour)) }) {
+	if err != nil || !slices.ContainsFunc(list, func(s DeviceSchedule) bool { return s.ID == long.ID && nextIs(s, nine.Add(24*time.Hour)) }) {
 		t.Errorf("next it is to begin %+v, %v", list, err)
 	}
 	if got, err := d.says(t, long.ID, nine); err != nil || got.Run != uuid.Nil || got.Outcome != "missed" {
@@ -247,6 +251,40 @@ func TestATimeIsAnsweredWithItsOwn(t *testing.T) {
 	}
 }
 
+// Of very many times that passed not all are recorded, and yet the one that the device asked for is answered the
+// same when it asks again: with the run that began, or why none did.
+func TestTheSameAnswerForATimeLongAgo(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	hours := d.make(t, ScheduleInput{
+		AgentID: quill, Name: "Hourly", Objective: "Look.", When: When{Kind: when.Every, Every: time.Hour},
+		Target: Target{Kind: TargetDevice, DeviceID: d.device},
+	})
+	first := *hours.NextFireAt
+	d.clock = first.Add(23*time.Hour + time.Minute)
+	got, err := d.says(t, hours.ID, first)
+	if err != nil || got.Run == uuid.Nil {
+		t.Fatalf("ItIsTime = %+v, %v", got, err)
+	}
+	if again, err := d.says(t, hours.ID, first); err != nil || again.Run != got.Run || d.runs.count() != 1 {
+		t.Errorf("said again: %+v, %v, want the run %s", again, err, got.Run)
+	}
+
+	days := d.make(t, ScheduleInput{
+		AgentID: quill, Name: "Twice", Objective: "Look.", When: When{Kind: when.Every, Every: 6 * time.Hour},
+		Target: Target{Kind: TargetDevice, DeviceID: d.device},
+	})
+	from := *days.NextFireAt
+	d.clock = from.Add(13 * time.Hour)
+	call := DeviceCall{Team: d.team, Device: d.device, Schedule: days.ID, For: from, Skip: true}
+	for range 2 {
+		if got, err := d.service.ItIsTime(t.Context(), call); err != nil || got.Run != uuid.Nil || got.Outcome != "skipped_person" {
+			t.Errorf("not wanted: %+v, %v", got, err)
+		}
+	}
+}
+
 // A time that is over a day old is missed, also where the device says it before the clock here came to it.
 func TestADayLateIsMissed(t *testing.T) {
 	t.Parallel()
@@ -279,6 +317,13 @@ func TestNoneIsActiveOnADeviceThatSignsOut(t *testing.T) {
 			_, err := d.service.CreateSchedule(t.Context(), d.who(), Origin{}, ScheduleInput{
 				AgentID: quill, Name: "Another", Objective: "Export it.", When: When{Kind: when.Cron, Cron: "0 9 * * *"},
 				Target: Target{Kind: TargetDevice, DeviceID: d.device},
+			})
+			return err
+		},
+		"a watcher made": func(d *desk, _ ScheduleView) error {
+			_, err := d.service.CreateWatcher(t.Context(), d.who(), Origin{}, WatcherInput{
+				Name: "Export", Objective: "Tell me.", Source: SourceWindow, Place: "Editor",
+				AgentID: quill, Target: Target{Kind: TargetDevice, DeviceID: d.device},
 			})
 			return err
 		},
@@ -324,7 +369,7 @@ func TestNoneIsActiveOnADeviceThatSignsOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			kindIs(t, <-done, Conflict, "signed out")
-			if n := d.count(t, `SELECT count(*) FROM schedules WHERE status = 'active'`); n != 0 {
+			if n := d.count(t, `SELECT (SELECT count(*) FROM schedules WHERE status = 'active') + (SELECT count(*) FROM watchers WHERE status = 'active')`); n != 0 {
 				t.Errorf("%d are active on a device that is signed out", n)
 			}
 		})
@@ -377,7 +422,7 @@ func TestOneTimeIsLeftOut(t *testing.T) {
 	if got, err := d.says(t, v.ID, nine); err != nil || got.Run != uuid.Nil || got.Outcome != "skipped_person" {
 		t.Errorf("begun after all: %+v, %v", got, err)
 	}
-	if list, err := d.service.DeviceSchedules(t.Context(), d.device); err != nil || len(list) != 1 || !list[0].NextFireAt.Equal(nine.Add(24*time.Hour)) {
+	if list, err := d.service.DeviceSchedules(t.Context(), d.device); err != nil || len(list) != 1 || !nextIs(list[0], nine.Add(24*time.Hour)) {
 		t.Errorf("next it is to begin %+v, %v", list, err)
 	}
 }
@@ -448,7 +493,46 @@ func TestAnAgentSchedulesWorkAtTheComputerItWorks(t *testing.T) {
 		t.Errorf("a watcher: %v", err)
 	}
 	const offered = `"device"`
-	if !strings.Contains(scheduleSchema(true, true), offered) || strings.Contains(scheduleSchema(true, false), offered) || strings.Contains(watchSchema(true), offered) {
+	if !strings.Contains(scheduleSchema(true, true), offered) || strings.Contains(scheduleSchema(true, false), offered) || strings.Contains(watchSchema(true, false), offered) {
 		t.Error("it is offered where it is not to be had, or not where it is")
+	}
+}
+
+// Its person switches one off on the device, where it stays in the list with no time, and on again. No other
+// device switches it.
+func TestOneIsSwitchedOffOnItsDevice(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	v := d.daily(t, "Report")
+	flips := func(device uuid.UUID, on bool) error {
+		return d.service.SwitchOnDevice(t.Context(), d.team, d.maker, device, v.ID, on)
+	}
+	if err := flips(d.link(t, d.maker, "Phone"), false); KindOf(err) != NotFound {
+		t.Errorf("from another device: %v", err)
+	}
+	if err := d.service.SwitchOnDevice(t.Context(), d.team, d.other, d.device, v.ID, false); KindOf(err) != NotFound {
+		t.Errorf("as somebody else: %v", err)
+	}
+	for range 2 { // the second time it is so already
+		if err := flips(d.device, false); err != nil {
+			t.Fatalf("off: %v", err)
+		}
+	}
+	list, err := d.service.DeviceSchedules(t.Context(), d.device)
+	if err != nil || len(list) != 1 || list[0].Status != Paused || list[0].NextFireAt != nil {
+		t.Errorf("switched off the list has %+v, %v", list, err)
+	}
+	d.clock = nine.Add(time.Hour)
+	if _, err := d.says(t, v.ID, nine); KindOf(err) != Conflict {
+		t.Errorf("it begins though it is off: %v", err)
+	}
+	for range 2 {
+		if err := flips(d.device, true); err != nil {
+			t.Fatalf("on: %v", err)
+		}
+	}
+	if list, err := d.service.DeviceSchedules(t.Context(), d.device); err != nil || len(list) != 1 || !nextIs(list[0], nine.Add(24*time.Hour)) {
+		t.Errorf("switched on the list has %+v, %v", list, err)
 	}
 }

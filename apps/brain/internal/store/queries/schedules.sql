@@ -177,23 +177,28 @@ VALUES (sqlc.arg('schedule_id'), sqlc.arg('team_id'), sqlc.arg('scheduled_for'),
         sqlc.arg('outcome'), sqlc.narg('run_id'))
 ON CONFLICT (schedule_id, scheduled_for) DO NOTHING;
 
--- What a time led to: its outcome and its run, or that of a later time which was
--- caught up with it, recorded in the same moment. No row: nothing yet.
+-- What a time led to: its outcome and its run, or those of the newest time that
+-- was due with it, recorded in the same moment; caught_up is empty for the newest
+-- itself. No row: nothing yet.
 -- name: FireOfTime :one
-SELECT f.outcome, f.run_id, c.run_id AS caught_up
+SELECT f.outcome, f.run_id, c.run_id AS caught_up_run, coalesce(c.outcome, '')::text AS caught_up
 FROM schedule_fires f
-LEFT JOIN schedule_fires c ON c.schedule_id = f.schedule_id AND c.fired_at = f.fired_at
-    AND c.scheduled_for > f.scheduled_for AND c.run_id IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT n.run_id, n.outcome FROM schedule_fires n
+    WHERE n.schedule_id = f.schedule_id AND n.fired_at = f.fired_at AND n.scheduled_for > f.scheduled_for
+    ORDER BY n.scheduled_for DESC LIMIT 1
+) c ON true
 WHERE f.schedule_id = sqlc.arg('schedule_id')::uuid AND f.scheduled_for = sqlc.arg('scheduled_for')::timestamptz
 LIMIT 1;
 
--- What a device begins, when it is time: its active schedules, the next first.
+-- What is done on a device: the active ones, which it begins when it is time, the
+-- next first, and then those that are paused, which have no next time.
 -- name: ListDeviceSchedules :many
-SELECT s.id, s.name, s.next_fire_at::timestamptz AS next_fire_at,
+SELECT s.id, s.name, s.status, s.next_fire_at,
        coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name
 FROM schedules s
-WHERE s.device_id = sqlc.arg('device_id')::uuid AND s.status = 'active' AND s.next_fire_at IS NOT NULL
-ORDER BY s.next_fire_at, s.id;
+WHERE s.device_id = sqlc.arg('device_id')::uuid AND s.status IN ('active', 'paused')
+ORDER BY s.next_fire_at NULLS LAST, lower(s.name), s.id;
 
 -- The run a fire started, once the fire's row holds its time: the row goes
 -- first, so a time already fired starts nothing.

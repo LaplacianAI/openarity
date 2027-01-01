@@ -11,18 +11,30 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers"
 )
 
-// Schedules are the ones done on a device, which says when it is time.
-type Schedules interface {
+// Triggers are the schedules and the watchers on a device, which says when it is
+// time, and what it found.
+type Triggers interface {
 	DeviceSchedules(ctx context.Context, device uuid.UUID) ([]triggers.DeviceSchedule, error)
 	ItIsTime(ctx context.Context, c triggers.DeviceCall) (triggers.Begun, error)
+	SwitchOnDevice(ctx context.Context, team, user, device, schedule uuid.UUID, on bool) error
+
+	DeviceWatchers(ctx context.Context, device uuid.UUID) ([]triggers.DeviceWatcher, error)
+	ItFound(ctx context.Context, f triggers.DeviceFind) (triggers.Begun, error)
+	SwitchWatcherOnDevice(ctx context.Context, team, user, device, watcher uuid.UUID, on bool) error
 }
 
-// scheduled is one that the device is to begin, at its next time.
+// scheduled is one that is done on the device: to begin at its next time, or paused.
 type scheduled struct {
 	ID    uuid.UUID `json:"id"`
 	Name  string    `json:"name"`
 	Agent string    `json:"agent"`
-	Next  time.Time `json:"next_at"`
+	// Next is null while it is paused.
+	Next   *time.Time `json:"next_at"`
+	Paused bool       `json:"paused"`
+}
+
+type pausedRequest struct {
+	Paused *bool `json:"paused"`
 }
 
 type dueRequest struct {
@@ -42,7 +54,7 @@ type begun struct {
 	Outcome string     `json:"outcome"`
 }
 
-// schedules lists what this device keeps the time of. They are few, by the
+// schedules lists what is done on this device. They are few, by the
 // team's limit for a person, so they come as one page.
 func (h *handler) schedules(w http.ResponseWriter, r *http.Request, s speaker) {
 	rows, err := h.times.DeviceSchedules(r.Context(), s.Device.ID)
@@ -52,7 +64,7 @@ func (h *handler) schedules(w http.ResponseWriter, r *http.Request, s speaker) {
 	}
 	out := make([]scheduled, len(rows))
 	for i, row := range rows {
-		out[i] = scheduled{ID: row.ID, Name: row.Name, Agent: row.AgentName, Next: row.NextFireAt}
+		out[i] = scheduled{ID: row.ID, Name: row.Name, Agent: row.AgentName, Next: row.NextFireAt, Paused: row.Status == triggers.Paused}
 	}
 	api.WriteJSON(w, h.logger, http.StatusOK, api.Page[scheduled]{Items: out})
 }
@@ -89,9 +101,13 @@ func (h *handler) due(w http.ResponseWriter, r *http.Request, s speaker) {
 	}
 	got, err := h.times.ItIsTime(r.Context(), call)
 	if err != nil {
-		h.notBegun(w, r, err)
+		h.notBegun(w, r, "schedule", err)
 		return
 	}
+	h.writeBegun(w, got)
+}
+
+func (h *handler) writeBegun(w http.ResponseWriter, got triggers.Begun) {
 	out := begun{Outcome: got.Outcome}
 	if got.Run != uuid.Nil {
 		out.RunID = &got.Run
@@ -99,9 +115,37 @@ func (h *handler) due(w http.ResponseWriter, r *http.Request, s speaker) {
 	api.WriteJSON(w, h.logger, http.StatusOK, out)
 }
 
+// pauses is their person pausing one here, or having it go on.
+func (h *handler) pauses(w http.ResponseWriter, r *http.Request, s speaker) {
+	h.switches(w, r, s, "schedule", h.times.SwitchOnDevice)
+}
+
+func (h *handler) switches(w http.ResponseWriter, r *http.Request, s speaker, what string,
+	to func(ctx context.Context, team, user, device, id uuid.UUID, on bool) error,
+) {
+	id, err := uuid.Parse(r.PathValue(what))
+	if err != nil {
+		http.Error(w, what+" must be a uuid", http.StatusBadRequest)
+		return
+	}
+	var req pausedRequest
+	if !api.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Paused == nil {
+		http.Error(w, "paused is true or false", http.StatusBadRequest)
+		return
+	}
+	if err := to(r.Context(), s.Device.TeamID, s.Device.UserID, s.Device.ID, id, !*req.Paused); err != nil {
+		h.notBegun(w, r, what, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // notBegun says why nothing began: whether to read the list again, or to say it
-// once more in a while.
-func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, err error) {
+// once more in a while. It says why one was not switched as well.
+func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, noun string, err error) {
 	switch triggers.KindOf(err) { //nolint:exhaustive // it refuses in no other way
 	case triggers.NotFound:
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -112,6 +156,6 @@ func (h *handler) notBegun(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 	default:
-		h.fail(w, r, "failed to begin a schedule on its device", err)
+		h.fail(w, r, "failed to begin a "+noun+" on its device", err)
 	}
 }

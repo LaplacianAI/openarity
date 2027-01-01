@@ -30,6 +30,8 @@ type toolArgs struct {
 	URL       string  `json:"url"`
 	Selector  *string `json:"selector"`
 	Cooldown  string  `json:"cooldown"`
+	Place     string  `json:"place"`
+	Once      bool    `json:"once"`
 }
 
 // toolArgKeys are the keys toolArgs takes, exactly as its tags spell them.
@@ -117,13 +119,25 @@ func (t heldRun) targetOf(name string) (Target, error) {
 	return Target{}, refuse(Invalid, "target is here or me")
 }
 
+// watcherTarget is where one of a source answers: on the computer that the run
+// works for what is looked at there.
+func (t heldRun) watcherTarget(source, name string) (Target, error) {
+	if !onDevice(source) {
+		return t.targetOf(name)
+	}
+	if name != "" && name != TargetDevice {
+		return Target{}, refuse(Invalid, "a window or a folder is looked at on their computer, and answered in your chat there; leave target out")
+	}
+	return t.scheduleTarget(TargetDevice)
+}
+
 // scheduleTarget is targetOf, or the person's computer that the run works.
 func (t heldRun) scheduleTarget(name string) (Target, error) {
 	if name != TargetDevice {
 		return t.targetOf(name)
 	}
 	if t.Device == nil {
-		return Target{}, refuse(Invalid, "you work no computer of theirs in this conversation, so target is here or me")
+		return Target{}, refuse(Invalid, "you work no computer of theirs in this conversation, so nothing can be set to happen on one")
 	}
 	return Target{Kind: TargetDevice, DeviceID: *t.Device}, nil
 }
@@ -239,7 +253,7 @@ func (t heldRun) watcherPatchOf(ctx context.Context, a toolArgs) (WatcherPatch, 
 	switch {
 	case a.Target != "":
 		return WatcherPatch{}, refuse(Invalid, "where it answers cannot change; delete it and make another")
-	case a.URL != "" || a.Source != "":
+	case a.URL != "" || a.Source != "" || a.Place != "" || a.Once:
 		return WatcherPatch{}, refuse(Invalid, "what it watches cannot change; delete it and make another")
 	case a.At != "" || a.Cron != "" || a.Timezone != nil:
 		return WatcherPatch{}, refuse(Invalid, "a watcher takes every and cooldown, not at, cron or timezone")
