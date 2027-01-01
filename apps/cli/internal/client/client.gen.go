@@ -6018,6 +6018,14 @@ type SayOnDeviceRequest struct {
 	// Text At most 100 KiB
 	Text string `json:"text" yaml:"text"`
 
+	// Unasked A notice has work go on that no words of its person led to, as the
+	// `device` events of that work said: they said yes to one step of it,
+	// and were asked for no more than that. So what comes of it is
+	// `unasked` as well, and whatever that hands on. Only with `notice`,
+	// and not with `only_at_work`, which has nothing go on: else it is a
+	// 400.
+	Unasked *bool `json:"unasked,omitempty" yaml:"unasked,omitempty"`
+
 	// With The bot it is said to, where it calls nobody. The app knows whose
 	// question stands on its screen as its person says something else.
 	// Without it that is the agent they are talking with. One that does not
@@ -8680,10 +8688,11 @@ type ClientInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -8806,10 +8815,11 @@ type ClientInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -11264,7 +11274,8 @@ type ClientInterface interface {
 	//
 	// Requires `schedule:read` in this team, and the schedule to be the
 	// caller's own or the caller to hold `schedule:manage` (404
-	// otherwise). Newest first; each schedule keeps its newest 200.
+	// otherwise). Newest first; each schedule keeps its newest 200, and one
+	// that began a run until nothing goes on in that conversation.
 	//
 	// Corresponds with GET /teams/{id}/schedules/{scheduleID}/fires (the `ListScheduleFires` operationId).
 	ListScheduleFires(ctx context.Context, id TeamID, scheduleID ScheduleID, params *ListScheduleFiresParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12081,7 +12092,8 @@ type ClientInterface interface {
 	//
 	// Requires `schedule:read` in this team. The caller's own watcher, or
 	// anyone's with `schedule:manage` (404 otherwise). Newest first; each
-	// watcher keeps its newest 200.
+	// watcher keeps its newest 200, and one that began a run until nothing
+	// goes on in that conversation.
 	//
 	// Corresponds with GET /teams/{id}/watchers/{watcherID}/checks (the `ListWatcherChecks` operationId).
 	ListWatcherChecks(ctx context.Context, id TeamID, watcherID WatcherID, params *ListWatcherChecksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12542,10 +12554,11 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -12678,10 +12691,11 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -16667,7 +16681,8 @@ func (c *Client) ConfirmSchedule(ctx context.Context, id TeamID, scheduleID Sche
 //
 // Requires `schedule:read` in this team, and the schedule to be the
 // caller's own or the caller to hold `schedule:manage` (404
-// otherwise). Newest first; each schedule keeps its newest 200.
+// otherwise). Newest first; each schedule keeps its newest 200, and one
+// that began a run until nothing goes on in that conversation.
 //
 // Corresponds with GET /teams/{id}/schedules/{scheduleID}/fires (the `ListScheduleFires` operationId).
 func (c *Client) ListScheduleFires(ctx context.Context, id TeamID, scheduleID ScheduleID, params *ListScheduleFiresParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -17894,7 +17909,8 @@ func (c *Client) UpdateWatcher(ctx context.Context, id TeamID, watcherID Watcher
 //
 // Requires `schedule:read` in this team. The caller's own watcher, or
 // anyone's with `schedule:manage` (404 otherwise). Newest first; each
-// watcher keeps its newest 200.
+// watcher keeps its newest 200, and one that began a run until nothing
+// goes on in that conversation.
 //
 // Corresponds with GET /teams/{id}/watchers/{watcherID}/checks (the `ListWatcherChecks` operationId).
 func (c *Client) ListWatcherChecks(ctx context.Context, id TeamID, watcherID WatcherID, params *ListWatcherChecksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -27162,10 +27178,11 @@ type ClientWithResponsesInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -27288,10 +27305,11 @@ type ClientWithResponsesInterface interface {
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-	// whether a schedule or a watcher led to it and no words of its person:
-	// they may be away, so the app asks before anything that it could ever
-	// ask about, whatever they let agents do by themselves. An app to which a
-	// brain does not say it takes it for true.
+	// whether a schedule or a watcher led to it, or a notice that said
+	// `unasked`, and no words of its person: they may be away, so the app asks
+	// before anything that it could ever ask about, whatever they let agents
+	// do by themselves. An app to which a brain does not say it takes it for
+	// true.
 	//
 	// | `do` | What it does |
 	// | --- | --- |
@@ -29890,7 +29908,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `schedule:read` in this team, and the schedule to be the
 	// caller's own or the caller to hold `schedule:manage` (404
-	// otherwise). Newest first; each schedule keeps its newest 200.
+	// otherwise). Newest first; each schedule keeps its newest 200, and one
+	// that began a run until nothing goes on in that conversation.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -30757,7 +30776,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `schedule:read` in this team. The caller's own watcher, or
 	// anyone's with `schedule:manage` (404 otherwise). Newest first; each
-	// watcher keeps its newest 200.
+	// watcher keeps its newest 200, and one that began a run until nothing
+	// goes on in that conversation.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -38939,10 +38959,11 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -39071,10 +39092,11 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, `do`, the step, and `unasked`,
-// whether a schedule or a watcher led to it and no words of its person:
-// they may be away, so the app asks before anything that it could ever
-// ask about, whatever they let agents do by themselves. An app to which a
-// brain does not say it takes it for true.
+// whether a schedule or a watcher led to it, or a notice that said
+// `unasked`, and no words of its person: they may be away, so the app asks
+// before anything that it could ever ask about, whatever they let agents
+// do by themselves. An app to which a brain does not say it takes it for
+// true.
 //
 // | `do` | What it does |
 // | --- | --- |
@@ -42592,7 +42614,8 @@ func (c *ClientWithResponses) ConfirmScheduleWithResponse(ctx context.Context, i
 //
 // Requires `schedule:read` in this team, and the schedule to be the
 // caller's own or the caller to hold `schedule:manage` (404
-// otherwise). Newest first; each schedule keeps its newest 200.
+// otherwise). Newest first; each schedule keeps its newest 200, and one
+// that began a run until nothing goes on in that conversation.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -43705,7 +43728,8 @@ func (c *ClientWithResponses) UpdateWatcherWithResponse(ctx context.Context, id 
 //
 // Requires `schedule:read` in this team. The caller's own watcher, or
 // anyone's with `schedule:manage` (404 otherwise). Newest first; each
-// watcher keeps its newest 200.
+// watcher keeps its newest 200, and one that began a run until nothing
+// goes on in that conversation.
 //
 // Returns a wrapper object for the known response body format(s).
 //

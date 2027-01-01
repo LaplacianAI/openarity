@@ -648,6 +648,7 @@ type Message struct {
 	Mentions []byte
 	Choice   []byte
 	DeviceID *uuid.UUID
+	Unasked  bool
 }
 
 type MessageAsk struct {

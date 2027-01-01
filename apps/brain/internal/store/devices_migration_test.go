@@ -16,13 +16,15 @@ const (
 )
 
 // channelsOfToday lends a database from before it what the brain of today reads of a
-// channel, for as long as a test makes some. What it returns takes that back.
+// channel, and writes of a message, for as long as a test makes some. What it returns takes that back.
 func channelsOfToday(t *testing.T, s *Store) (later func()) {
 	t.Helper()
 	exec(t, s, `ALTER TABLE channels ADD COLUMN fast_model text`)
+	exec(t, s, `ALTER TABLE messages ADD COLUMN unasked boolean NOT NULL DEFAULT false`)
 	return func() {
 		t.Helper()
 		exec(t, s, `ALTER TABLE channels DROP COLUMN fast_model`)
+		exec(t, s, `ALTER TABLE messages DROP COLUMN unasked`)
 	}
 }
 

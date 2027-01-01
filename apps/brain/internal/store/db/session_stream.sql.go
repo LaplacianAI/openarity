@@ -365,7 +365,7 @@ func (q *Queries) DashboardChannel(ctx context.Context, teamID uuid.UUID) (Chann
 }
 
 const getMessageByExternalID = `-- name: GetMessageByExternalID :one
-SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice, device_id FROM messages WHERE channel_id = $1 AND external_id = $2
+SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice, device_id, unasked FROM messages WHERE channel_id = $1 AND external_id = $2
 `
 
 type GetMessageByExternalIDParams struct {
@@ -394,6 +394,7 @@ func (q *Queries) GetMessageByExternalID(ctx context.Context, arg GetMessageByEx
 		&i.Mentions,
 		&i.Choice,
 		&i.DeviceID,
+		&i.Unasked,
 	)
 	return i, err
 }

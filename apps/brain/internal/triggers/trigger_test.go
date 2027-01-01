@@ -834,6 +834,10 @@ func TestWhatBeganWorkIsKeptUntilThatIsOver(t *testing.T) {
 		}
 	}
 	stays("it goes on", 1)
+	c.exec(t, `UPDATE runs SET status = 'waiting', waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, fired)
+	stays("it waits", 1)
+	c.exec(t, `UPDATE runs SET status = 'queued', waiting_since = NULL, waiting_for = NULL WHERE id = $1`, fired)
+	c.personRun(t, c.session(t, c.slack, "C0RELEASE:1700000000.000100", "thread", &c.maker, c.clock), "quill") // elsewhere, which keeps nothing
 	c.startedHandover(t, dm, fired, fired, "pending")
 	c.finish(t, fired, "succeeded", "@ledger take it.")
 	stays("it is on its way to another", 1)
