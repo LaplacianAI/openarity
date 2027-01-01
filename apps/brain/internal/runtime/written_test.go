@@ -219,7 +219,7 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 }
 
 // A run that waits comes to an end: where nothing comes, and where a clock on the screen changes it all the
-// time. Two of them waited 24 and 25 times in a row, for a minute and more, until their person stopped them.
+// time. In four days of real runs two waited 24 and 25 times in a row.
 func TestARunThatWaitsComesToAnEnd(t *testing.T) {
 	t.Parallel()
 	type turn struct{ args, done, problem string }

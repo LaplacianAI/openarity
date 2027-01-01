@@ -264,8 +264,8 @@ func (c *computer) round(idle bool, done []string, problem string) string {
 const (
 	// emptyMost is how many waits in a row may come to nothing, and waitsMost how many
 	// there may be while something changes: a clock on the screen does all the time, and
-	// runs waited by one until their person stopped them. Of those that got what they
-	// waited for, none had more than three.
+	// a run may wait by one until its person stops it. In four days of real runs two
+	// waited 24 and 25 times in a row, and all others three times at most.
 	emptyMost = 3
 	waitsMost = 8
 	waitEnds  = "You waited long enough: what you wait for takes its time, and the person waits with you. Stop calling tools and answer now, in one or two short sentences: " +
