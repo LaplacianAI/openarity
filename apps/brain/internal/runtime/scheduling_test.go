@@ -23,10 +23,11 @@ type fakeScheduling struct {
 	yes    string
 	yesErr error
 	yesOf  []uuid.UUID
+	yesIn  SchedulingRun // the last of them
 }
 
 func (f *fakeScheduling) TakeYes(_ context.Context, r SchedulingRun) (string, error) {
-	f.yesOf = append(f.yesOf, r.Run)
+	f.yesOf, f.yesIn = append(f.yesOf, r.Run), r
 	return f.yes, f.yesErr
 }
 
@@ -143,6 +144,41 @@ func TestARunThatMayNotScheduleSaysWhy(t *testing.T) {
 	}
 	if !slices.Equal(said, ScheduleToolNames) {
 		t.Errorf("unavailable %+v, want both tools saying why", built.Unavailable)
+	}
+}
+
+// A run that holds no tools, as the team, its person or its agent may not schedule, still looks whether its
+// message is a yes: its person is told that it came to nothing. One of nobody, or a replay, does not.
+func TestAYesIsLookedForWhereverOneMayBeSaid(t *testing.T) {
+	for name, c := range map[string]struct {
+		set       func(*fixture, *fakeScheduling)
+		looks     bool
+		ungranted bool
+	}{
+		"the hub":                    {func(f *fixture, _ *fakeScheduling) { f.asOrchestrator() }, true, false},
+		"where none may schedule":    {func(f *fixture, s *fakeScheduling) { f.asOrchestrator(); s.why = "the team's settings" }, true, false},
+		"an agent without the grant": {func(*fixture, *fakeScheduling) {}, true, true},
+		"its replay":                 {func(f *fixture, _ *fakeScheduling) { f.builder.replay = true }, false, false},
+		"the builder":                {func(f *fixture, _ *fakeScheduling) { f.asBuilder() }, false, false},
+		"no person":                  {func(f *fixture, _ *fakeScheduling) { f.run.UserID = nil }, false, false},
+		"delegated":                  {func(f *fixture, _ *fakeScheduling) { f.run.ParentRunID = ptr(uuid.New()) }, false, false},
+	} {
+		f, s := newSchedulingFixture()
+		c.set(f, s)
+		built := f.build(t)
+		if got := built.takeYes != nil; got != c.looks {
+			t.Errorf("%s: it looks for a yes: %v, want %v", name, got, c.looks)
+			continue
+		}
+		if !c.looks {
+			continue
+		}
+		if _, err := built.takeYes(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if r := s.yesIn; r.Ungranted != c.ungranted || r.Run != f.run.ID || r.User != *f.run.UserID || r.Session != f.run.SessionID || r.Team != f.run.TeamID {
+			t.Errorf("%s: it is looked for in %+v", name, r)
+		}
 	}
 }
 

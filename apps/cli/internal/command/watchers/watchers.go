@@ -445,8 +445,8 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 		Use:   "confirm <team> <watcher>",
 		Short: "Confirm what an agent proposed or asked of one of your watchers",
 		Long: "An agent's proposal starts, and what it asked of one that runs is done,\n" +
-			"only once you confirm it. In the chat you reply with its code; here you\n" +
-			"need none. A webhook one is confirmed by making its secret: `secret`.",
+			"only once you confirm it. In the chat you reply yes and its code; here\n" +
+			"you need none. A webhook one is confirmed by making its secret: `secret`.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			api, team, id, err := one(cmd.Context(), opts, args, false)

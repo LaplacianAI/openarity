@@ -77,6 +77,9 @@ type ToolRun struct {
 	NoteRead func()
 	// Dashboard is the origin the dashboard is served from, for a link.
 	Dashboard string
+	// Ungranted is that the agent may not hold the tools (any more): a yes to what it
+	// proposed is not taken.
+	Ungranted bool
 }
 
 // heldRun is a run the tools were built for, with what its checks found.

@@ -41,6 +41,9 @@ type SchedulingRun struct {
 	Self *uuid.UUID
 	// Device is the person's computer that the run may work, nil for none.
 	Device *uuid.UUID
+	// Ungranted is that the agent may not schedule: it holds no tools, and a yes to what
+	// it proposed before is not taken.
+	Ungranted bool
 	// Agent finds an agent the run may hand work to, by name.
 	Agent func(ctx context.Context, name string) (uuid.UUID, error)
 	// ReadOutside is whether the run has called a tool other than these
@@ -67,9 +70,17 @@ func (b *Builder) WithScheduling(s Scheduling) *Builder {
 // schedulingFor is the run's schedule and watch tools: only a top-level run
 // a person is there for, of the hub or an agent granted them. The builder's
 // is neither: it is never the hub, and its agent holds no grant. A run a
-// schedule or watcher started gets neither; Scheduling says so.
+// schedule or watcher started gets neither; Scheduling says so. An agent that is
+// granted them no more is told why a yes to what it proposed is not taken.
 func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, built *Built) error {
-	if b.scheduling == nil || !isTopLevel(run) || run.UserID == nil || (!run.Hub && !a.Schedule) {
+	if b.scheduling == nil || !isTopLevel(run) || run.UserID == nil || run.Builder {
+		return nil
+	}
+	if !run.Hub && !a.Schedule {
+		if !b.replay {
+			r := SchedulingRun{Team: run.TeamID, User: *run.UserID, Run: run.ID, Session: run.SessionID, Ungranted: true}
+			built.takeYes = func(ctx context.Context) (string, error) { return b.scheduling.TakeYes(ctx, r) }
+		}
 		return nil
 	}
 	if b.replay {

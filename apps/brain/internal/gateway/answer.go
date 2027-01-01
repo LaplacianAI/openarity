@@ -113,23 +113,25 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 	// A yes that names nobody is no word to a run at work, which may be somebody
 	// else's: it answers nothing, steers nothing and gives up no request.
+	// Its writer is told, as they take it for done otherwise.
 	if unnamed && root != nil {
-		return outcome{unanswered: yesWhileAtWork}, nil
+		out, err := c.tell(ctx, *root, sendYesAgain, ReplyNotice{})
+		out.unanswered = yesWhileAtWork
+		return out, err
 	}
 
 	// A run that asked its person something is waiting on this: the
-	// message is their answer, never a steer that would give it up. With no run at
-	// work it may be one of their automations', which a yes to something else is no
-	// answer to.
-	elsewhere := unnamed
-	if root == nil && !unnamed {
+	// message is their answer, never a steer that would give it up. It may be one of
+	// their automations', which a yes to what this bot proposed is no answer to.
+	proposed := unnamed
+	if !unnamed {
 		var err error
-		if elsewhere, err = c.yesIsOurs(ctx); err != nil {
+		if proposed, err = c.yesIsOurs(ctx); err != nil {
 			return outcome{}, err
 		}
 	}
-	if !m.Notice && !elsewhere {
-		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
+	if !m.Notice {
+		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root, !proposed); answered || err != nil {
 			return out, err
 		}
 	}
@@ -224,8 +226,14 @@ func (c chat) yesIsOurs(ctx context.Context) (bool, error) {
 }
 
 // namesSomebody is whether a message that does not ask the bot names somebody else,
-// whom it is for then.
-func namesSomebody(m Delivery) bool { return len(m.Mentions) > 0 || strings.Contains(m.Text, "@") }
+// whom it is for then. It may name this bot: one that is called by a word of its own is
+// not asked by its name. Where the platform tells of no mentions, an @ may be anybody's.
+func namesSomebody(m Delivery) bool {
+	if len(m.Mentions) > 0 {
+		return slices.ContainsFunc(m.Mentions, func(x Mention) bool { return !x.IsUs })
+	}
+	return strings.Contains(m.Text, "@")
+}
 
 // taken notes that a message went to a run for what it is, an answer or a
 // stop, and not as its input (store query RecordTaken): the same message
@@ -333,6 +341,9 @@ const (
 	nothingAtWork  = "it has nothing at work that this is for"
 	yesWhileAtWork = "a yes to a schedule or a watcher came while the agent was at work: it has to be sent again after that"
 )
+
+// sendYesAgain is what the chat is told of such a yes.
+const sendYesAgain = "I am still at work, so that yes is not taken yet. Please send it again once I have answered."
 
 // mayStart is why the sender may not start runs, or "" when they may: the
 // one check for a typed message and a tap alike.

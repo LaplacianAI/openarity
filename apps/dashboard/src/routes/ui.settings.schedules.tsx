@@ -127,7 +127,7 @@ function Form({
     >
       <SwitchField
         label="Agents may propose schedules and watchers"
-        description="An agent with the grant may propose one in a chat. It starts only once the person confirms it, with the code the agent gives them."
+        description="An agent with the grant may propose one in a chat. It starts only once the person confirms it, by a yes with the code the agent gives them."
         checked={draft.agents}
         onCheckedChange={(agents: boolean) => set({ agents })}
       />

@@ -91,14 +91,15 @@ func TestAYesInAGroupGoesToTheBotThatAskedForIt(t *testing.T) {
 func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		named, atWork, asks bool
-		runs, steers        int
+		named, atWork, asks, automation bool
+		runs, steers, told              int
 	}{
-		"while it is at work":             {false, true, false, 0, 0},
-		"while its run asks something":    {false, true, true, 0, 0},
-		"while an automation asks":        {false, false, true, 1, 0},
-		"named, while it is at work":      {true, true, false, 0, 1},
-		"named, while an automation asks": {true, false, true, 1, 0},
+		"while it is at work":                          {atWork: true, told: 1},
+		"while its run asks something":                 {atWork: true, asks: true, told: 1},
+		"while an automation asks":                     {automation: true, runs: 1},
+		"named, while it is at work":                   {named: true, atWork: true, steers: 1},
+		"named, while an automation asks":              {named: true, automation: true, runs: 1},
+		"named, while it works and an automation asks": {named: true, atWork: true, automation: true, steers: 1},
 	} {
 		a := newAnswering()
 		a.store.yesWaits = true
@@ -110,9 +111,11 @@ func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
 			root = a.store.created[0].ID
 		}
 		before := len(a.store.created)
-		if asked := (&db.Question{ID: uuid.New(), RootRunID: root, Status: "pending"}); c.asks && c.atWork {
+		asked := &db.Question{ID: uuid.New(), RootRunID: root, Status: "pending"}
+		if c.asks {
 			a.store.sessionQuestion = asked
-		} else if c.asks {
+		}
+		if c.automation {
 			a.store.automationQuestion = asked
 		}
 		d := inGroup(delivery("m-1", "yes 4821"), c.named)
@@ -126,6 +129,41 @@ func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
 		if runs != c.runs || steers != c.steers || len(a.store.answered) != 0 || len(a.store.superseded) != c.steers {
 			t.Errorf("%s: %d runs, %d steers, %d answers and %d given up; want %d, %d, none and %d",
 				name, runs, steers, len(a.store.answered), len(a.store.superseded), c.runs, c.steers, c.steers)
+		}
+		if got := a.store.notices; len(got) != c.told || c.told == 1 && (got[0].Text != sendYesAgain || got[0].RunID != root) {
+			t.Errorf("%s: the chat is told %+v, want %d words", name, got, c.told)
+		}
+	}
+}
+
+// A bot with a word of its own is not asked by its name, and a yes that answers its message, or names it, is
+// its all the same. One that names another is not, whoever else it names.
+func TestAYesMayNameTheBotThatAskedForIt(t *testing.T) {
+	t.Parallel()
+	us, other := Mention{Token: "@openarity", DisplayName: "Openarity", IsUs: true}, Mention{Token: "@other", DisplayName: "Other"}
+	for name, c := range map[string]struct {
+		text     string
+		mentions []Mention
+		runs     int
+	}{
+		"this bot":          {"@openarity yes 4821", []Mention{us}, 1},
+		"a reply to it":     {"yes 4821", []Mention{us}, 1},
+		"another":           {"@other yes 4821", []Mention{other}, 0},
+		"both":              {"@openarity @other yes 4821", []Mention{us, other}, 0},
+		"nobody knows whom": {"@somebody yes 4821", nil, 0},
+		"nobody":            {"yes 4821", nil, 1},
+		"this bot, no yes":  {"@openarity lunch?", []Mention{us}, 0},
+	} {
+		a := newAnswering()
+		a.ch.TriggerWord = "scout"
+		a.store.yesWaits = true
+		d := inGroup(delivery("m-1", c.text), false)
+		d.Mentions = c.mentions
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := len(a.store.created); got != c.runs {
+			t.Errorf("%s: it started %d runs, want %d", name, got, c.runs)
 		}
 	}
 }

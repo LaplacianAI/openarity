@@ -41,6 +41,9 @@ func (s *Service) TakeYes(ctx context.Context, r ToolRun) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if r.Ungranted {
+		why = "you may not propose schedules or watchers any more, which an admin of the team decides"
+	}
 	if why != "" {
 		return "[Their message is the yes to what waits for it, and was not acted on: " + why + ". Tell them.]", nil
 	}

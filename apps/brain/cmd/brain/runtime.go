@@ -215,6 +215,7 @@ func (s scheduling) toolRun(r runtime.SchedulingRun) triggers.ToolRun {
 			return id, agentRefusal(err)
 		},
 		ReadOutside: r.ReadOutside, NoteRead: r.NoteRead, Dashboard: s.dashboard,
+		Ungranted: r.Ungranted,
 	}
 }
 
