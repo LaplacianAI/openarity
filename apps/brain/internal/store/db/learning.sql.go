@@ -166,10 +166,10 @@ WHERE ts.memory AND ts.memory_learn
   AND (s.kind <> 'direct' OR (ts.memory_user AND tm.memory_learn
        AND EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role = tm.role AND rp.action = $3::text)))
   AND EXISTS (SELECT 1 FROM messages m
-              WHERE m.session_id = s.id AND m.session_seq > coalesce(r.read_to, 0) AND NOT m.answer
+              WHERE m.session_id = s.id AND m.session_seq > coalesce(r.read_to, 0) AND NOT m.answer AND NOT m.notice
                 AND m.received_at >= from_then.since)
   AND NOT EXISTS (SELECT 1 FROM messages m
-                  WHERE m.session_id = s.id AND m.received_at > now() - make_interval(secs => $4::int))
+                  WHERE m.session_id = s.id AND NOT m.notice AND m.received_at > now() - make_interval(secs => $4::int))
   AND NOT EXISTS (SELECT 1 FROM runs q WHERE q.session_id = s.id AND q.status IN ('queued', 'running'))
 ORDER BY s.id
 LIMIT $5
@@ -344,6 +344,9 @@ FROM conversation c
 WHERE c.session_id = $2::uuid AND c.session_seq > $3::bigint
   AND ($4::bigint = 0 OR c.session_seq <= $4::bigint)
   AND c.at >= $5::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.id = c.message_id AND n.notice)
+  AND NOT EXISTS (SELECT 1 FROM runs r JOIN runs root ON root.id = r.root_run_id JOIN messages n ON n.id = root.message_id
+                  WHERE r.id = c.run_id AND n.notice)
 ORDER BY c.session_seq
 LIMIT $6
 `
@@ -369,6 +372,8 @@ type ListStretchRow struct {
 
 // What was said in a conversation after a point and up to another, 0 for its
 // end, oldest first, and no earlier than since; each cut to a size, as a person may paste a book.
+// Not what an app told an agent: it stands under its person's name, and they never said it. Nor what a
+// run said that such a notice began, which may be what was on their screen.
 func (q *Queries) ListStretch(ctx context.Context, arg ListStretchParams) ([]ListStretchRow, error) {
 	rows, err := q.db.Query(ctx, listStretch,
 		arg.Longest,

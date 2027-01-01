@@ -142,6 +142,13 @@ func (w *world) says(t *testing.T, session uuid.UUID, ago, text string) int64 {
 	return seq
 }
 
+// tells is what their app told an agent some time ago, which nobody said.
+func (w *world) tells(t *testing.T, session uuid.UUID, ago, text string) (message uuid.UUID) {
+	t.Helper()
+	w.scan(t, &message, `UPDATE messages SET notice = true WHERE session_id = $1 AND session_seq = $2 RETURNING id`, session, w.says(t, session, ago, text))
+	return message
+}
+
 // replies is an agent's answer some time ago.
 func (w *world) replies(t *testing.T, session uuid.UUID, ago, text string) int64 {
 	t.Helper()
@@ -224,6 +231,15 @@ func TestWhatIsRead(t *testing.T) {
 			return w.chat
 		}, false},
 		"only an agent spoke": {func(t *testing.T, w *world) uuid.UUID { w.replies(t, w.chat, "4 hours", "Hello."); return w.chat }, false},
+		"only their app spoke": {func(t *testing.T, w *world) uuid.UUID {
+			w.tells(t, w.chat, "4 hours", "[From this computer] The build is done.")
+			return w.chat
+		}, false},
+		"one their app told something since": {func(t *testing.T, w *world) uuid.UUID {
+			quiet(t, w)
+			w.tells(t, w.chat, "1 minute", "[From this computer] The build is done.")
+			return w.chat
+		}, true},
 		"only a yes to a question": {func(t *testing.T, w *world) uuid.UUID {
 			quiet(t, w)
 			w.exec(t, `UPDATE messages SET answer = true`)
@@ -332,6 +348,38 @@ func TestEachStretchIsReadOnce(t *testing.T) {
 	w.reading(t, w.chat)
 	if got := w.model.last(); strings.Contains(got, "I work in IST") || !strings.Contains(got, "review on Mondays") {
 		t.Errorf("the next stretch is not only what came after:\n%s", got)
+	}
+}
+
+// What an app told an agent stands under its person's name, and they never said
+// it: the reader is not shown it.
+func TestWhatAnAppToldAnAgentIsNotTheirWords(t *testing.T) {
+	w := newWorld(t)
+	w.says(t, w.chat, "5 hours", "I work in IST.")
+	w.tells(t, w.chat, "5 hours", "[From this computer] Something new is on their screen.")
+	w.replies(t, w.chat, "4 hours", "I see it.")
+	w.reading(t, w.chat)
+	if got := w.model.last(); strings.Contains(got, "From this computer") || !strings.Contains(got, "I work in IST") || !strings.Contains(got, "I see it") {
+		t.Errorf("the reader is shown\n%s\nwant what they said and the answer, and not what their app told", got)
+	}
+}
+
+// Nor is it shown what a run says that such a notice began, or one it handed on
+// to, as that may be what was on their screen.
+func TestWhatComesOfANoticeIsNotRead(t *testing.T) {
+	w := newWorld(t)
+	said := w.says(t, w.chat, "5 hours", "I work in IST.")
+	w.replies(t, w.chat, "5 hours", "Noted.")
+	notice := w.tells(t, w.chat, "4 hours", "[From this computer] Something new is on their screen.")
+	w.replies(t, w.chat, "4 hours", "It says the rent is due.")
+	w.replies(t, w.chat, "4 hours", "The helper read it too.")
+	w.exec(t, `UPDATE runs SET message_id = (SELECT id FROM messages WHERE session_seq = $1) WHERE id = (SELECT run_id FROM posts WHERE text = 'Noted.')`, said)
+	w.exec(t, `UPDATE runs SET message_id = $1 WHERE id = (SELECT run_id FROM posts WHERE text LIKE 'It says%')`, notice)
+	w.exec(t, `UPDATE runs SET root_run_id = p.run_id, parent_run_id = p.run_id, parent_tool_call = 'call-1', depth = 1 FROM posts p
+		WHERE p.text LIKE 'It says%' AND runs.id = (SELECT run_id FROM posts WHERE text LIKE 'The helper%')`)
+	w.reading(t, w.chat)
+	if got := w.model.last(); strings.Contains(got, "rent") || strings.Contains(got, "helper") || !strings.Contains(got, "Noted") {
+		t.Errorf("the reader is shown\n%s\nwant the answer to what they said alone", got)
 	}
 }
 

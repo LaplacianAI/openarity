@@ -21,12 +21,12 @@ const (
 func columnsOfToday(t *testing.T, s *Store) (later func()) {
 	t.Helper()
 	exec(t, s, `ALTER TABLE channels ADD COLUMN fast_model text`)
-	exec(t, s, `ALTER TABLE messages ADD COLUMN unasked boolean NOT NULL DEFAULT false`)
+	exec(t, s, `ALTER TABLE messages ADD COLUMN unasked boolean NOT NULL DEFAULT false, ADD COLUMN notice boolean NOT NULL DEFAULT false`)
 	exec(t, s, `ALTER TABLE team_members ADD COLUMN memory_learn boolean NOT NULL DEFAULT true, ADD COLUMN memory_learn_since timestamptz NOT NULL DEFAULT now()`)
 	return func() {
 		t.Helper()
 		exec(t, s, `ALTER TABLE channels DROP COLUMN fast_model`)
-		exec(t, s, `ALTER TABLE messages DROP COLUMN unasked`)
+		exec(t, s, `ALTER TABLE messages DROP COLUMN notice, DROP COLUMN unasked`)
 		exec(t, s, `ALTER TABLE team_members DROP COLUMN memory_learn_since, DROP COLUMN memory_learn`)
 	}
 }

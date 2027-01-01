@@ -187,9 +187,12 @@ type settled struct {
 	reason                        string
 	memory, proposal, duplicateOf *uuid.UUID
 	// A found fact's alone: how it reads now and until when, the memory it
-	// would replace, and the one found before that it repeats.
+	// would replace, the one found before that it repeats, and outsider.
 	draft           memory.Draft
 	changes, sameAs *uuid.UUID
+	// outsider is that what it took the place of came from a chat with an
+	// outsider in it, whoever spoke in its own.
+	outsider bool
 }
 
 func refusal(reason string) settled { return settled{status: statusRefused, reason: reason} }
