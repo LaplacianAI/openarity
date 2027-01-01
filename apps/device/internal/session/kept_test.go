@@ -288,6 +288,7 @@ func TestAYesThatReachesNobody(t *testing.T) {
 				if did() != c.did || (s.Next() != nil) != c.asked {
 					t.Errorf("it was done %d times, and %+v is asked; want %d, %v", did(), s.Next(), c.did, c.asked)
 				}
+				synctest.Wait()
 				equal(t, "they are told", sam.untold, c.told)
 			})
 		})
@@ -311,6 +312,7 @@ func TestAYesThatNobodyTakes(t *testing.T) {
 		if did() != 0 || s.Next() != nil {
 			t.Errorf("it was done %d times, and %+v is kept", did(), s.Next())
 		}
+		synctest.Wait()
 		equal(t, "they are told", sam.untold, []string{"Max: " + noTaker})
 	})
 }
@@ -360,6 +362,11 @@ func TestWhatIsNotAskedAnyMore(t *testing.T) {
 			t.Errorf("%+v is asked, want the newest", k)
 		}
 		time.Sleep(keptFor + time.Second)
+		s.keeps["bot of Max"].sending = true // its agent is being told of a yes, and what comes of that is known soon
+		if _ = s.Next(); s.keeps["bot of Max"] == nil {
+			t.Error("it is over in the middle of that")
+		}
+		s.keeps["bot of Max"].sending = false
 		if k := s.Next(); k != nil {
 			t.Errorf("%+v is asked after a day", k)
 		}
@@ -385,8 +392,8 @@ func TestAnAppThatTheyAllowLater(t *testing.T) {
 		if err := s.GoesOn(t.Context(), k); err != nil {
 			t.Fatal(err)
 		}
-		if len(b.said) != 1 || b.said[0].Text != goOnIn || len(s.given) != 0 {
-			t.Errorf("its agent is told %+v, and goes by %v", b.said, s.given)
+		if len(b.said) != 1 || b.said[0].Text != goOnIn || len(s.given) != 0 || s.Keeps(k) {
+			t.Errorf("its agent is told %+v, goes by %v, and it is kept: %v", b.said, s.given, s.Keeps(k))
 		}
 		s.Allow(true)
 		b.works = func(r *run) { r.does(`press "one"`); _, _ = r.sees() }
@@ -418,11 +425,11 @@ func TestAnAnswerSettlesWhatIsKept(t *testing.T) {
 		s.mu.Lock()
 		s.keeps[k.bot], s.given[k.bot] = k, given{k.deed, s.wall().Add(goodFor)}
 		s.mu.Unlock()
-		s.settled(k.bot, func(k *Kept) bool { return k.app == "Notes" })
+		s.settled(k.bot, Kept{app: "Notes"})
 		if !s.Keeps(k) || len(s.given) != 1 {
 			t.Error("an answer to something else settles it")
 		}
-		s.settled(k.bot, func(is *Kept) bool { return is.deed.Same(k.deed) })
+		s.settled(k.bot, Kept{deed: k.deed})
 		if s.Keeps(k) || len(s.given) != 0 {
 			t.Error("the same was answered, and it is kept, or may be done once more")
 		}
@@ -463,5 +470,103 @@ func TestAYesThatIsOnItsWayAsItEnds(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Their yes is on its way, or the answer to it got lost, and the step is done meanwhile: they were asked live, or its
+// agent did hear of the yes. Then it is told no more, and the step is done once.
+func TestAYesIsNeverDoneTwice(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		meanwhile func(t *testing.T, s *Session, k *Kept)
+		told      []string
+	}{
+		"they answered it live": {func(_ *testing.T, s *Session, k *Kept) { s.settled(k.bot, Kept{deed: k.deed}) }, nil},
+		"its agent went by it": {func(t *testing.T, s *Session, k *Kept) {
+			t.Helper()
+			if !s.goesBy(k.bot, k.deed) || s.goesBy(k.bot, k.deed) {
+				t.Error("it goes by the yes once")
+			}
+		}, nil},
+		"it went by it after the answer got lost": {func(t *testing.T, s *Session, k *Kept) {
+			t.Helper()
+			time.Sleep(10 * time.Second)
+			if !s.Keeps(k) || !s.goesBy(k.bot, k.deed) {
+				t.Error("it heard of the yes, and may not go by it")
+			}
+		}, []string{"Max: " + untold}},
+		"another took its place": {func(_ *testing.T, s *Session, k *Kept) {
+			_ = (&job{s: s, agent: "Max"}).keeps(k.bot, &Kept{app: "Notes"})
+		}, []string{"Max: " + noTaker}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sam := &person{}
+				s, b, k, did := keptOne(t, sam)
+				b.mu.Lock()
+				b.lost[goOn], b.late[goOn] = errors.New("the server cannot be reached"), 5*time.Second
+				b.mu.Unlock()
+				_, _ = s.AsksAgain(t.Context(), k)
+				over := later(0, func() { _ = s.GoesOn(t.Context(), k) })
+				time.Sleep(2 * time.Second)
+				c.meanwhile(t, s, k)
+				time.Sleep(10 * time.Second)
+				b.mu.Lock()
+				delete(b.lost, goOn)
+				b.mu.Unlock()
+				time.Sleep(time.Hour)
+				over()
+				if did() != 0 || s.Keeps(k) || len(s.given) != 0 {
+					t.Errorf("its agent was told once more and did it %d times, kept %v, and may go by %v", did(), s.Keeps(k), s.given)
+				}
+				synctest.Wait()
+				equal(t, "they are told", sam.untold, c.told)
+			})
+		})
+	}
+}
+
+// They say something else as the question is up, as they may have begun to before they saw it. It is no no: they are
+// asked again in a while.
+func TestSomethingElseIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	for name, says := range map[string]func(ctx context.Context) act.Answer{
+		"to a step":    func(context.Context) act.Answer { return act.Answer{Said: "open the calendar"} },
+		"to using one": func(ctx context.Context) act.Answer { Other(ctx); return act.Answer{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sam := &person{}
+				s, _, k, _ := keptOne(t, sam)
+				k.ask = func(ctx context.Context, _ *Kept) (act.Answer, error) { return says(ctx), nil }
+				if a, err := s.AsksAgain(t.Context(), k); err != nil || a.Yes || !s.Keeps(k) || s.Next() != nil {
+					t.Errorf("%+v, %v: kept %v, and %+v is asked at once", a, err, s.Keeps(k), s.Next())
+				}
+				if time.Sleep(restsFor); s.Next() != k {
+					t.Error("they are not asked again")
+				}
+				k.ask = func(context.Context, *Kept) (act.Answer, error) { return act.Answer{}, nil }
+				if _, _ = s.AsksAgain(t.Context(), k); s.Keeps(k) {
+					t.Error("they said no, and it is kept")
+				}
+				synctest.Wait()
+				equal(t, "they are told", sam.untold, nil)
+			})
+		})
+	}
+}
+
+// Leave to work in an app is none to see its pictures, and the other way round.
+func TestUsingAnAppIsNotSeeingIt(t *testing.T) {
+	t.Parallel()
+	s := New(newBrain(func(*run) {}), mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
+	_ = (&job{s: s, agent: "Max"}).keeps("max", &Kept{app: "Notes", sees: true})
+	if s.settled("max", Kept{app: "Notes"}); s.Next() == nil {
+		t.Error("they let it use the app, and are not asked any more whether it may see it")
+	}
+	if s.settled("max", Kept{app: "Notes", sees: true}); s.Next() != nil {
+		t.Error("they let it see the app, and are asked once more")
 	}
 }

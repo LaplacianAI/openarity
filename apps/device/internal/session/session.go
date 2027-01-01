@@ -185,6 +185,7 @@ type words struct {
 	said    time.Time // when they said it aloud, or none where they typed it
 	ours    bool
 	unasked bool   // of ours: whether it has work go on that no words of theirs led to
+	yesTo   *Kept  // of ours: the question that it tells their yes to
 	bot     string // whom this computer tells, or whose question they said it to
 	instead bool   // whether it stands for what was heard otherwise (Meant)
 	wrong   string // and what that was
@@ -1032,7 +1033,9 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		s.order.any = max(s.order.any, w.number)
 	}
 	// Nobody takes a notice where its agent has no model, say, or no budget left.
-	w.lost = w.ours && !unclear && len(w.runs) == 0
+	if w.lost = w.ours && !unclear && len(w.runs) == 0; w.yesTo != nil && !w.lost {
+		s.drops(w.yesTo)
+	}
 	for run, j := range s.jobs {
 		message := to.MessageID
 		if slices.Contains(s.early[run].read, message) {

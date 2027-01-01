@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 )
 
 // Wherever they let agents see an app, a picture of its window goes along. Where it names nothing, agents
@@ -57,6 +58,7 @@ func (p person) MaySee(ctx context.Context, agent string, app act.App, _ bool) (
 		return false, err
 	}
 	if a.Said != "" { // another wish, which is neither
+		session.Other(ctx)
 		if _, team, _ := p.session(); team != nil {
 			go p.says(team, a.Said, a.Aloud, nil)
 		}

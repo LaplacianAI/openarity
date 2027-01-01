@@ -590,7 +590,7 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 		}})
 	}
 	if err == nil {
-		s.settled(bot, func(k *Kept) bool { return q.Same(k.deed) || out.Of.Same(k.deed) })
+		s.settled(bot, Kept{deed: q}, Kept{deed: out.Of})
 	}
 	if err != nil || !out.Yes {
 		return out, err
@@ -642,14 +642,14 @@ func (a asker) Still(ctx context.Context) error {
 }
 
 func (a asker) MayUse(ctx context.Context, app act.App, bare bool) (bool, error) {
-	return a.may(ctx, app, bare, a.Person.MayUse)
+	return a.may(ctx, app, bare, false, a.Person.MayUse)
 }
 
 func (a asker) MaySee(ctx context.Context, app act.App, bare bool) (bool, error) {
-	return a.may(ctx, app, bare, a.Person.MaySee)
+	return a.may(ctx, app, bare, true, a.Person.MaySee)
 }
 
-func (a asker) may(ctx context.Context, app act.App, bare bool, ask func(context.Context, string, act.App, bool) (bool, error)) (may bool, err error) {
+func (a asker) may(ctx context.Context, app act.App, bare, sees bool, ask func(context.Context, string, act.App, bool) (bool, error)) (may bool, err error) {
 	err = a.j.asking(ctx, func(ctx context.Context) error {
 		may, err = ask(ctx, a.j.agent, app, bare)
 		return err
@@ -657,13 +657,13 @@ func (a asker) may(ctx context.Context, app act.App, bare bool, ask func(context
 	a.j.since = time.Now()
 	bot := a.j.s.botOf(a.j)
 	if errors.Is(err, act.Held(noAnswer)) {
-		return false, a.j.keeps(bot, &Kept{app: app.Name, ask: func(ctx context.Context, k *Kept) (act.Answer, error) {
+		return false, a.j.keeps(bot, &Kept{app: app.Name, sees: sees, ask: func(ctx context.Context, k *Kept) (act.Answer, error) {
 			yes, err := ask(ctx, k.Agent, app, bare)
 			return act.Answer{Yes: yes}, err
 		}})
 	}
 	if err == nil {
-		a.j.s.settled(bot, func(k *Kept) bool { return k.app == app.Name })
+		a.j.s.settled(bot, Kept{app: app.Name, sees: sees})
 	}
 	return may && err == nil, err
 }

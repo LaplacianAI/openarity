@@ -79,7 +79,7 @@ func (s *Shell) asksNext(ctx context.Context, on keeper, k *session.Kept) {
 	case err != nil: // it is asked once more, if it is kept still
 	case a.Yes:
 		go func() { s.wentWrong(ctx, on.GoesOn(ctx, k)) }()
-	case a.Said != "": // another wish, which is no yes
+	case a.Said != "": // another wish, and it is asked again in a while
 		go s.says(ctx, a.Said, a.Aloud, nil)
 	}
 }

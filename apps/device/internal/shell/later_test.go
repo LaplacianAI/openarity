@@ -235,3 +235,39 @@ func TestWhoIsThereToBeAsked(t *testing.T) {
 		t.Error("they are asked, and no agent may use it")
 	}
 }
+
+// To "may your agents use this?" they say something else. That is neither, and whoever asked can tell.
+func TestSomethingElseToLeave(t *testing.T) {
+	t.Parallel()
+	for name, ask := range map[string]func(person, context.Context) (bool, error){
+		"to use": func(p person, ctx context.Context) (bool, error) {
+			return p.MayUse(ctx, "Max", act.App{Name: "Notes"}, false)
+		},
+		"to see": func(p person, ctx context.Context) (bool, error) {
+			return p.MaySee(ctx, "Max", act.App{Name: "Notes"}, false)
+		},
+	} {
+		for said, want := range map[string]bool{"open the calendar": true, "no": false} {
+			synctest.Test(t, func(t *testing.T) {
+				at, _ := atDesk()
+				ctx, other := session.Asking(t.Context())
+				over := make(chan struct{})
+				go func() {
+					defer close(over)
+					if may, err := ask(person{at.Shell, t.Context()}, ctx); may || err != nil {
+						t.Errorf("%s, %q: %v, %v", name, said, may, err)
+					}
+				}()
+				is := at.ask()
+				if is == nil {
+					t.Fatalf("%s: they are not asked", name)
+				}
+				time.Sleep(time.Second)
+				at.answers(said, Does{Ask: is.ID, MS: 1000}, false)
+				if <-over; other() != want {
+					t.Errorf("%s, %q: something else %v, want %v", name, said, other(), want)
+				}
+			})
+		}
+	}
+}
