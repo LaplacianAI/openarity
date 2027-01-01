@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -74,9 +73,9 @@ type looked struct {
 	next time.Time // when it is looked at again
 	seen bool      // whether was is something
 	was  []string
-	// pages is how each page of a window was, by its title. They go to another one and back, and what changed is
+	// pages is how each page of a window was. They go to another one and back, and what changed is
 	// told by how that one was.
-	pages map[string][]string
+	pages [][]string // the one they were at last at the end, each with its title first
 	// told is a find that the server has not taken yet, and back has all of it be as it was until then, for it to
 	// be found once more.
 	told *agents.Find
@@ -88,8 +87,8 @@ type looked struct {
 // before is how what is there now was.
 func (l *looked) before(now []string) []string {
 	if len(now) > 0 && !l.samePage(now) {
-		if was, met := l.pages[now[0]]; met {
-			return was
+		if at := l.at(now[0]); at >= 0 {
+			return l.pages[at]
 		}
 	}
 	return l.was
@@ -111,10 +110,16 @@ func (l *looked) keeps(w agents.Watcher, now []string) {
 	if w.Source != "window" || len(now) == 0 {
 		return
 	}
-	if _, met := l.pages[now[0]]; l.pages == nil || !met && len(l.pages) >= pagesMost {
-		l.pages = map[string][]string{}
+	if at := l.at(now[0]); at >= 0 {
+		l.pages = slices.Delete(l.pages, at, at+1)
 	}
-	l.pages[now[0]] = now
+	l.pages = append(l.pages, now)
+	l.pages = l.pages[max(0, len(l.pages)-pagesMost):]
+}
+
+// at is where a page is among those known, or -1.
+func (l *looked) at(title string) int {
+	return slices.IndexFunc(l.pages, func(p []string) bool { return p[0] == title })
 }
 
 // NewLooks looks with these eyes.
@@ -232,7 +237,7 @@ func (l *Looks) once(ctx context.Context, w agents.Watcher, is *looked) (anew bo
 			is.keeps(w, now)
 			return false, ctx.Err()
 		}
-		last, pages := is.was, maps.Clone(is.pages)
+		last, pages := is.was, slices.Clone(is.pages)
 		is.back = func() { is.was, is.pages = last, pages }
 		is.keeps(w, now)
 		is.told = &agents.Find{Key: rand.Text(), What: what(came, went)}
