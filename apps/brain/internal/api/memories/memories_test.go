@@ -252,6 +252,24 @@ func TestListingAnOwnerTheTeamDoesNotHaveIsRefused(t *testing.T) {
 	want(t, w.serve(t, w.person, "GET", "/memories?session="+w.group.String(), nil), http.StatusOK, "")
 }
 
+func TestListingAConversationThatIsNotTheTeamsGroupIsRefused(t *testing.T) {
+	w := newWorld(t)
+	var direct, elsewhere, ch, theirs uuid.UUID
+	w.scan(t, &direct, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind)
+		SELECT team_id, channel_id, 'D1', 'direct' FROM sessions WHERE id = $1 RETURNING id`, w.group)
+	w.scan(t, &elsewhere, `INSERT INTO teams (name) VALUES ('dev') RETURNING id`)
+	w.scan(t, &ch, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'Other') RETURNING id`, elsewhere)
+	w.scan(t, &theirs, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'C2', 'group') RETURNING id`, elsewhere, ch)
+
+	// Without leave to read conversations, neither is told apart.
+	for _, session := range []uuid.UUID{direct, theirs} {
+		want(t, w.serve(t, w.person, "GET", "/memories?session="+session.String(), nil), http.StatusForbidden, "")
+	}
+	w.holds[readConversations] = true
+	want(t, w.serve(t, w.person, "GET", "/memories?session="+direct.String(), nil), http.StatusBadRequest, "not a direct one")
+	want(t, w.serve(t, w.person, "GET", "/memories?session="+theirs.String(), nil), http.StatusNotFound, "conversation not found")
+}
+
 func TestAPersonsOwnMemoryIsNeverReadByAnyoneElse(t *testing.T) {
 	w := newWorld(t)
 	rec := w.serve(t, w.person, "POST", "/me/memories", map[string]any{"text": "Works in IST.", "always": true})
