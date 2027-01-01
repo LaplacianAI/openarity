@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,16 +22,18 @@ type Finder interface {
 
 // Eyes look at a window or a folder, without touching anything.
 type Eyes interface {
+	Lender
 	// Knows is told of all that is looked for here, also of what is paused, as it is read.
 	Knows(all []agents.Watcher)
 	// Look is what is there, a line for each thing. It is an error where that is not to be seen just now, as an
-	// app that is closed or a private window: then nothing is known, and nothing has changed.
+	// app that is closed or a private window: then nothing is known, and nothing has changed. Of a window its
+	// title comes first.
 	Look(ctx context.Context, w agents.Watcher) ([]string, error)
 	// Matters is whether a change is what they wait for: what came there, and what went. It says no only where
 	// it is sure.
 	Matters(ctx context.Context, w agents.Watcher, came, went []string) bool
-	// Shows is the leave to work this computer, with the window that it was found in.
-	Shows(ctx context.Context, w agents.Watcher) agents.Computer
+	// May is whether what was seen for a watcher may be told still. They may have said no since.
+	May(w agents.Watcher) bool
 	// Found is told that a watcher found something, or why the server took none of it.
 	Found(w agents.Watcher, what string, b agents.Begun, why error)
 }
@@ -45,6 +48,8 @@ const (
 	// calms is how long it is left alone after a false alarm. It is twice as long after each more, up to calmsMost:
 	// a window that is never still would have an agent at work all day.
 	calms, calmsMost = 5 * time.Minute, time.Hour
+	// pagesMost is how many pages of one window are known, by their titles.
+	pagesMost = 30
 )
 
 // Looks looks for what is to be found on this computer.
@@ -70,9 +75,37 @@ type looked struct {
 	next time.Time // when it is looked at again
 	seen bool      // whether was is something
 	was  []string
-	// told is a find that the server has not taken yet, and before how it was until then.
-	told   *agents.Find
-	before []string
+	// pages is how each page of a window was, by its title. They go to another one and back, and what changed is
+	// told by how that one was.
+	pages map[string][]string
+	// told is a find that the server has not taken yet, and back has all of it be as it was until then, for it to
+	// be found once more.
+	told *agents.Find
+	back func()
+	// full is that they were told that the team's agents have done as much as they may.
+	full bool
+}
+
+// before is how what is there now was.
+func (l *looked) before(now []string) []string {
+	if len(now) > 0 {
+		if was, met := l.pages[now[0]]; met {
+			return was
+		}
+	}
+	return l.was
+}
+
+// keeps is that it is so from now on.
+func (l *looked) keeps(w agents.Watcher, now []string) {
+	l.seen, l.was = true, now
+	if w.Source != "window" || len(now) == 0 {
+		return
+	}
+	if _, met := l.pages[now[0]]; l.pages == nil || !met && len(l.pages) >= pagesMost {
+		l.pages = map[string][]string{}
+	}
+	l.pages[now[0]] = now
 }
 
 // NewLooks looks with these eyes.
@@ -180,37 +213,59 @@ func (l *Looks) once(ctx context.Context, w agents.Watcher, is *looked) (anew bo
 		if err != nil {
 			return false, ctx.Err() // closed, or not to be seen: it may come back as it was
 		}
-		was := is.was
+		was := is.before(now)
 		if !is.seen || slices.Equal(was, now) {
-			is.seen, is.was = true, now
+			is.keeps(w, now)
 			return false, nil
 		}
 		came, went := without(now, was), without(was, now)
-		if len(came)+len(went) == 0 { // in another order alone
-			is.was = now
-			return false, nil
-		}
-		if !l.eyes.Matters(ctx, w, came, went) {
-			is.was = now
+		if len(came)+len(went) == 0 || !l.eyes.Matters(ctx, w, came, went) { // or in another order alone
+			is.keeps(w, now)
 			return false, ctx.Err()
 		}
-		is.was, is.before = now, was
+		last, pages := is.was, maps.Clone(is.pages)
+		is.back = func() { is.was, is.pages = last, pages }
+		is.keeps(w, now)
 		is.told = &agents.Find{Key: rand.Text(), What: what(came, went)}
 	}
-	is.told.Computer = l.eyes.Shows(ctx, w)
+	return l.tells(ctx, w, is)
+}
+
+// tells has the server know of a find.
+func (l *Looks) tells(ctx context.Context, w agents.Watcher, is *looked) (anew bool, err error) {
+	if !l.eyes.May(w) {
+		is.told = nil
+		is.back()
+		return false, nil
+	}
+	c, began := l.eyes.Lends(ctx, "the watcher "+w.ID)
+	is.told.Computer = c
 	b, err := l.brain.ItFound(ctx, w.ID, *is.told)
 	no, out := new(agents.RefusedError), new(agents.SignedOutError)
+	if err == nil || errors.As(err, &no) {
+		began(b.Run)
+	}
+	said := is.told.What
 	switch {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
 	case errors.As(err, &out):
 		return false, err
 	case err == nil && b.Outcome == agents.Held:
-		is.told, is.was = nil, is.before // it is found once more when it may be, if it is so still
-		return true, nil                 // which the list tells
+		is.told = nil
+		is.back()        // it is found once more when it may be, if it is so still
+		return true, nil // which the list tells
+	case err == nil && b.Outcome == agents.Capped:
+		is.told = nil
+		is.back()
+		is.next = l.wall().Add(max(calms, time.Duration(w.Every)*time.Second))
+		if !is.full {
+			is.full = true
+			l.eyes.Found(w, said, b, nil)
+		}
+		return false, nil
 	case err == nil:
-		said := is.told.What
-		if is.told = nil; b.Outcome != agents.Duplicate {
+		if is.told, is.full = nil, false; b.Outcome != agents.Duplicate {
 			l.eyes.Found(w, said, b, nil)
 		}
 		if w.Once && b.Run != "" {
@@ -223,7 +278,6 @@ func (l *Looks) once(ctx context.Context, w agents.Watcher, is *looked) (anew bo
 		}
 		return true, nil
 	case errors.As(err, &no) && no.Status/100 == 4:
-		said := is.told.What
 		if is.told = nil; no.Status != http.StatusNotFound && no.Status != http.StatusConflict {
 			l.eyes.Found(w, said, agents.Begun{}, err)
 		}
@@ -233,14 +287,16 @@ func (l *Looks) once(ctx context.Context, w agents.Watcher, is *looked) (anew bo
 	return false, nil
 }
 
-// without are those of a that are not in b.
+// without are those of a that are not in b, each as often as it is there more often.
 func without(a, b []string) (out []string) {
-	has := make(map[string]bool, len(b))
+	has := make(map[string]int, len(b))
 	for _, s := range b {
-		has[s] = true
+		has[s]++
 	}
 	for _, s := range a {
-		if !has[s] {
+		if has[s] > 0 {
+			has[s]--
+		} else {
 			out = append(out, s)
 		}
 	}

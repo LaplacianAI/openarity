@@ -31,11 +31,14 @@ func TestTheLinesOfAWindow(t *testing.T) {
 		&pretend.Program{App: act.App{PID: 4, Name: "Settings", Kind: act.Locked}, Draw: window("Settings", text)},
 		&pretend.Program{App: act.App{PID: 5, Name: "Refused"}, Draw: window("Refused", text)},
 		&pretend.Program{App: act.App{PID: 6, Name: "Drawing"}, Draw: window("Drawing")},
+		&pretend.Program{App: act.App{PID: 7, Name: "Busy"}, Draw: func() []screen.Item {
+			return []screen.Item{{Kind: screen.Window, Name: "Half of it", Parent: -1, Enabled: true, Cut: true}, text}
+		}},
 	)
 	uses := func(a act.App) bool { return a.Name != "Refused" }
-	want := []string{"Film", "Rendering, 40 of 200", "Sound, on", "Name: film.mov", "Code"}
+	want := []string{"Film", "Rendering, 40 of 200", "Rendering, 40 of 200", "Sound, on", "Name: film.mov", "Code"}
 	for _, name := range []string{"Video Editor 2027", "video editor"} {
-		if got, err := act.Lines(t.Context(), mac, name, uses); err != nil || !slices.Equal(got, want) {
+		if _, got, err := act.Lines(t.Context(), mac, name, uses); err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s says %q, %v, want %q", name, got, err, want)
 		}
 	}
@@ -45,9 +48,9 @@ func TestTheLinesOfAWindow(t *testing.T) {
 		reads    int
 	}{
 		"Refused": {unusable: true}, "Settings": {unusable: true}, "1Password": {unusable: true},
-		"Browser": {reads: 1}, "Drawing": {is: act.ErrMute, reads: 1}, "Mail": {is: act.ErrClosed},
+		"Browser": {reads: 1}, "Drawing": {is: act.ErrMute, reads: 1}, "Mail": {is: act.ErrClosed}, "Busy": {is: act.ErrSlow, reads: 1},
 	} {
-		got, err := act.Lines(t.Context(), mac, name, uses)
+		_, got, err := act.Lines(t.Context(), mac, name, uses)
 		if err == nil || got != nil || act.Unusable(err) != c.unusable || c.is != nil && !errors.Is(err, c.is) {
 			t.Errorf("%s: %q, %v", name, got, err)
 		}
@@ -59,7 +62,7 @@ func TestTheLinesOfAWindow(t *testing.T) {
 		t.Errorf("to look it did %q", did)
 	}
 	asked := 0 // they say no while it is read
-	if got, err := act.Lines(t.Context(), mac, "Notes", func(act.App) bool { asked++; return asked == 1 }); got != nil || !act.Unusable(err) {
+	if _, got, err := act.Lines(t.Context(), mac, "Notes", func(act.App) bool { asked++; return asked == 1 }); got != nil || !act.Unusable(err) {
 		t.Errorf("refused meanwhile: %q, %v", got, err)
 	}
 }

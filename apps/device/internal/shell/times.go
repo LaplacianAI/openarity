@@ -26,34 +26,34 @@ var _ watch.Person = atTime{}
 
 // Ready waits while the computer is locked, or no agent may use it. It begins at once where nobody is at it,
 // and else they are asked. What they leave open, or put off, begins once they pause.
-func (t atTime) Ready(ctx context.Context, is agents.Scheduled) (begin bool, err error) {
+func (t atTime) Ready(ctx context.Context, is agents.Scheduled) (watch.Answer, error) {
 	late := false // whether they put it off
 	for time.Now().Round(0).Sub(is.Next) < stale {
 		switch locked, since := t.o.Away(); {
 		case locked, !t.lent():
 		case since >= pauses:
-			return true, nil
+			return watch.Begin, nil
 		case !late:
 			a, err := t.offers(ctx, is)
 			switch {
 			case ctx.Err() != nil:
-				return false, ctx.Err()
+				return watch.Skip, ctx.Err()
 			case err != nil: // they paused, or left
 				continue
 			case a.Yes:
-				return true, nil
+				return watch.Begin, nil
 			case !a.Later:
-				return false, nil
+				return watch.Skip, nil
 			}
 			late = true
 		}
 		select {
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return watch.Skip, ctx.Err()
 		case <-time.After(looks):
 		}
 	}
-	return false, nil // the server knows that it is over
+	return watch.Lapsed, nil
 }
 
 // lent is whether agents may use this computer.
@@ -97,13 +97,15 @@ func orAgent(name string) string {
 	return name
 }
 
-// Window is the leave to work this computer. No window goes along, as none is what this is about: the agent
-// opens what it needs, and looks.
-func (t atTime) Window(context.Context) agents.Computer {
-	if on, _, linked := t.session(); linked && on != nil {
-		on.Unasked()
+// Lends is the leave to work this computer, for a run that they said nothing for (watch.Lender). No window goes along,
+// as none is what this is about: the agent opens what it needs, and looks.
+func (s *Shell) Lends(_ context.Context, of string) (c agents.Computer, began func(run string)) {
+	on, _, _ := s.session()
+	if on == nil {
+		return c, func(string) {}
 	}
-	return agents.Computer{}
+	on.Unasked(of)
+	return c, func(run string) { on.Began(of, run) }
 }
 
 // Began tells them that something began, or why it did not.

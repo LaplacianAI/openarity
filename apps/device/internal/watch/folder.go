@@ -15,6 +15,8 @@ import (
 const (
 	// settles is how long nothing was written to a file for it to be whole: until then it is one that comes.
 	settles = 5 * time.Second
+	// empties is that for one with nothing in it: most often what comes into it is still on its way.
+	empties = time.Minute
 	// folderMost is how much a folder may hold.
 	folderMost = 5000
 )
@@ -47,7 +49,7 @@ func (f *Folder) Look(place string, now time.Time) ([]string, error) {
 	}
 	lines, there := make([]string, 0, len(all)), make(map[string]string, len(all))
 	for _, e := range all {
-		if hidden(e.Name()) {
+		if hidden(e.Name()) || comes.MatchString(e.Name()) {
 			continue
 		}
 		line := e.Name() + ", a folder"
@@ -57,7 +59,11 @@ func (f *Folder) Look(place string, now time.Time) ([]string, error) {
 				continue
 			}
 			line = fmt.Sprintf("%s, %s, changed %s", e.Name(), size(is.Size()), is.ModTime().Format("2 Jan 2006 15:04"))
-			if age := now.Sub(is.ModTime()); age >= 0 && age < settles {
+			whole := settles
+			if is.Size() == 0 {
+				whole = empties
+			}
+			if age := now.Sub(is.ModTime()); age >= 0 && age < whole {
 				was, before := f.was[e.Name()]
 				if !before {
 					continue
@@ -95,30 +101,50 @@ func nameIn(line string) string { return about.ReplaceAllString(line, "") }
 
 func hidden(name string) bool { return strings.HasPrefix(name, ".") }
 
-// folderAt is where a folder lies that is called as people write it: ~/Downloads. A hidden one is not looked at,
-// nor is one that another name leads to: programs keep there what is nobody else's business, as keys.
+// comes are the names that something has until all of it is there, a file or a folder. Then it has its own.
+var comes = regexp.MustCompile(`(?i)\.(?:download|crdownload|part|partial|tmp)$`)
+
+// kept are the folders of a home where programs keep what is theirs.
+var kept = regexp.MustCompile(`(?i)^(?:library|appdata)$`)
+
+// folderAt is where a folder lies that is called as people write it: ~/Downloads. It is one in their own home, by
+// whichever name it is called. A hidden one is not looked at, nor is where programs keep what is nobody else's
+// business, as keys.
 func folderAt(place string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		home, err = filepath.EvalSymlinks(home)
+	}
+	if err != nil {
+		return "", fmt.Errorf("find the home folder: %w", err)
+	}
 	path := filepath.FromSlash(strings.TrimSpace(place))
-	if in, home := strings.CutPrefix(path, "~"); home && (in == "" || os.IsPathSeparator(in[0])) {
-		at, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("find the home folder: %w", err)
-		}
-		path = filepath.Join(at, in)
+	if in, is := strings.CutPrefix(path, "~"); is && (in == "" || os.IsPathSeparator(in[0])) {
+		path = filepath.Join(home, in)
 	}
 	if !filepath.IsAbs(path) {
 		return "", PlaceError(fmt.Sprintf("%s does not say where that folder is", place))
 	}
-	leads := path
-	if at, err := filepath.EvalSymlinks(path); err == nil {
-		leads = at
+	at, err := filepath.EvalSymlinks(path)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "", PlaceError(fmt.Sprintf("the system does not let this app look into %s", place))
+	case err != nil:
+		return "", PlaceError(fmt.Sprintf("there is no folder %s", place))
 	}
-	for _, p := range []string{path, leads} {
-		if slices.ContainsFunc(strings.Split(filepath.ToSlash(filepath.Clean(p)), "/"), hidden) {
-			return "", PlaceError(fmt.Sprintf("%s is a hidden folder, and those are not looked at", place))
-		}
+	in, err := filepath.Rel(home, at)
+	parts := strings.Split(filepath.ToSlash(in), "/")
+	switch {
+	case err != nil || parts[0] == "..":
+		return "", PlaceError(fmt.Sprintf("%s is not in your home folder, and others are not looked at", place))
+	case in == ".":
+		return "", PlaceError("your whole home folder is not looked at. Name one that is in it")
+	case slices.ContainsFunc(parts, hidden):
+		return "", PlaceError(fmt.Sprintf("%s is a hidden folder, and those are not looked at", place))
+	case kept.MatchString(parts[0]):
+		return "", PlaceError(fmt.Sprintf("%s is where programs keep what is theirs, and that is not looked at", place))
 	}
-	return path, nil
+	return at, nil
 }
 
 // size is how large a file is, as people say it.

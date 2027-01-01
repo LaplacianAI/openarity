@@ -65,6 +65,7 @@ func TestWhenItIsNext(t *testing.T) {
 	for want, at := range map[string]time.Time{
 		"today at 23:00": now.Add(30 * time.Minute), "tomorrow at 00:30": now.Add(2 * time.Hour), "Monday at 09:00": time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC),
 		"Thursday at 09:00": time.Date(2027, 1, 7, 9, 0, 0, 0, time.UTC), "8 January at 09:00": time.Date(2027, 1, 8, 9, 0, 0, 0, time.UTC),
+		"today at 21:00": now.Add(-90 * time.Minute), "31 December at 21:00": now.Add(-25*time.Hour - 30*time.Minute),
 	} {
 		if got := nextOn(at, now); got != want {
 			t.Errorf("%v is %s, want %s", at, got, want)

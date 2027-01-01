@@ -27,6 +27,9 @@ type desk struct {
 	rests  time.Duration
 	told   []string
 	known  []agents.Watcher
+	no     bool     // what was seen may not be told any more
+	capped int      // how often the team's agents have done as much as they may
+	lent   []string // which run each find began, as far as it is known
 }
 
 func (d *desk) Watchers(context.Context) ([]agents.Watcher, error) {
@@ -43,6 +46,10 @@ func (d *desk) ItFound(_ context.Context, id string, f agents.Find) (agents.Begu
 		err := d.errs[0]
 		d.errs = d.errs[1:]
 		return agents.Begun{}, err
+	}
+	if d.capped > 0 {
+		d.capped--
+		return agents.Begun{Outcome: agents.Capped}, nil
 	}
 	i := slices.IndexFunc(d.list, func(w agents.Watcher) bool { return w.ID == id })
 	if at := d.list[i].Ready; at != nil && time.Now().Before(*at) {
@@ -78,8 +85,18 @@ func (d *desk) Matters(_ context.Context, _ agents.Watcher, came, went []string)
 	return slices.ContainsFunc(came, func(line string) bool { return strings.Contains(line, "done") })
 }
 
-func (d *desk) Shows(context.Context, agents.Watcher) agents.Computer {
-	return agents.Computer{Screen: "App: Editor."}
+func (d *desk) Lends(_ context.Context, of string) (agents.Computer, func(string)) {
+	return agents.Computer{Screen: "App: Editor."}, func(run string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.lent = append(d.lent, of+": "+run)
+	}
+}
+
+func (d *desk) May(agents.Watcher) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.no
 }
 
 func (d *desk) Found(w agents.Watcher, what string, b agents.Begun, why error) {
@@ -165,6 +182,9 @@ func TestAFindIsSaidUntilItIsTaken(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := &desk{list: []agents.Watcher{watcher(30, true)}, window: []string{"Exporting"}, errs: c.errs}
 			seen(t, d, func() { time.Sleep(time.Minute); d.shows("done"); time.Sleep(20 * time.Minute) })
+			if known := slices.DeleteFunc(slices.Clone(c.errs), func(err error) bool { return !errors.As(err, new(*agents.RefusedError)) }); len(d.lent) != len(known)+c.finds-len(c.errs) {
+				t.Errorf("%s: which run it was is told as %q", name, d.lent)
+			}
 			if len(d.finds) != c.finds || len(d.told) != c.told {
 				t.Errorf("%s: said %d times, and they were told %q", name, len(d.finds), d.told)
 			}
@@ -310,6 +330,85 @@ func TestFalseAlarmsAreFewer(t *testing.T) {
 			if gap := at[i+1] - at[i]; gap < least-time.Minute || gap > least+5*time.Minute {
 				t.Errorf("after alarm %d it was left alone for %s, want about %s", i+1, gap, least)
 			}
+		}
+	})
+}
+
+// They say no after something was seen, and before the server took it. Nothing more is told of it. Where they say
+// yes again, and it is so still, it is found then.
+func TestWhatTheyRefusedSinceIsNotTold(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &desk{list: []agents.Watcher{watcher(30, true)}, window: []string{"Exporting"}, errs: slices.Repeat([]error{&agents.RefusedError{Status: 503}}, 5)}
+		no := func(yes bool) { d.mu.Lock(); d.no = yes; d.mu.Unlock() }
+		seen(t, d, func() {
+			time.Sleep(time.Minute)
+			d.shows("done")
+			time.Sleep(90 * time.Second)
+			no(true)
+			_, _, finds := d.so()
+			time.Sleep(time.Hour)
+			if _, _, now := d.so(); finds == 0 || now != finds {
+				t.Errorf("it was told %d times before they said no, and %d times after", finds, now-finds)
+			}
+			no(false)
+			time.Sleep(20 * time.Minute)
+		})
+		if len(d.told) != 1 {
+			t.Errorf("they said yes again, and are told %q", d.told)
+		}
+	})
+}
+
+// The team's agents have done as much as they may in an hour. What was found then is not lost, they are told of it
+// once, and the server is not asked at each look.
+func TestWhatIsFoundAtTheLimitIsFoundAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &desk{list: []agents.Watcher{watcher(30, true)}, window: []string{"Exporting"}, capped: 6}
+		seen(t, d, func() { time.Sleep(time.Minute); d.shows("done"); time.Sleep(time.Hour) })
+		if len(d.finds) != 7 || len(d.told) != 2 || !strings.HasSuffix(d.told[1], " r <nil>") {
+			t.Errorf("the server was told %d times, and they %q", len(d.finds), d.told)
+		}
+		if len(d.looks) < 7 || d.looks[6].Sub(d.looks[3]) < 2*calms {
+			t.Errorf("it looked at %v", d.looks)
+		}
+	})
+}
+
+// A line that is there once more is news, as “Build done” after each build, and so is what comes at the end of a
+// very long window.
+func TestALineMoreIsNews(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		long := slices.Repeat([]string{"GET / 200"}, 4000)
+		d := &desk{list: []agents.Watcher{watcher(60, false)}, window: append(long, "Build is done")}
+		seen(t, d, func() {
+			time.Sleep(2 * time.Minute)
+			d.shows(append(long, "Build is done", "Build is done")...)
+			time.Sleep(2 * time.Minute)
+		})
+		if len(d.finds) != 1 || d.finds[0].What != "New there: “Build is done”" {
+			t.Errorf("it found %+v", d.finds)
+		}
+	})
+}
+
+// They go to another page of a window and back. What is judged then is what changed on that page since, and not
+// that all of it is there again.
+func TestTheyTurnAPage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &desk{list: []agents.Watcher{watcher(60, false)}, window: []string{"Plan", "a", "b"}}
+		seen(t, d, func() {
+			for _, page := range [][]string{{"News", "x", "y"}, {"Plan", "a", "b"}, {"News", "x", "y"}, {"Plan", "a", "b is done"}} {
+				time.Sleep(2 * time.Minute)
+				d.shows(page...)
+			}
+			time.Sleep(2 * time.Minute)
+		})
+		if want := []string{"Plan · a · b -> News · x · y", "b -> b is done"}; !slices.Equal(d.judged, want) {
+			t.Errorf("judged were %q, want %q", d.judged, want)
 		}
 	})
 }

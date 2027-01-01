@@ -17,12 +17,17 @@ type looksAt struct {
 	*Shell
 	folders map[string]*watch.Folder // by their watcher
 	told    map[string]string        // why one cannot be looked at, as they were told
+	apps    map[string]act.App       // whose window was seen last for each that looks at one
+	slow    map[string]int           // how often one after the other a window was too slow to say what is in it
 }
+
+// slowMost is how often that is for them to be told. Once is nothing: an app may be busy.
+const slowMost = 5
 
 var _ watch.Eyes = looksAt{}
 
 func (s *Shell) looksAt() looksAt {
-	return looksAt{s, map[string]*watch.Folder{}, map[string]string{}}
+	return looksAt{s, map[string]*watch.Folder{}, map[string]string{}, map[string]act.App{}, map[string]int{}}
 }
 
 var (
@@ -38,7 +43,7 @@ func (l looksAt) Look(ctx context.Context, w agents.Watcher) (lines []string, er
 	}
 	switch w.Source {
 	case "window":
-		lines, err = l.window(ctx, w.Place)
+		lines, err = l.window(ctx, w)
 	case "folder":
 		if l.folders[w.ID] == nil {
 			l.folders[w.ID] = &watch.Folder{}
@@ -55,15 +60,26 @@ func (l looksAt) Look(ctx context.Context, w agents.Watcher) (lines []string, er
 }
 
 // window is what the window of an app says. One that was locked while it was read is not to be gone by either.
-func (l looksAt) window(ctx context.Context, app string) ([]string, error) {
+func (l looksAt) window(ctx context.Context, w agents.Watcher) ([]string, error) {
 	if locked, _ := l.o.Away(); locked {
 		return nil, errLocked
 	}
-	lines, err := act.Lines(ctx, l.o.Hands, app, person{l.Shell, ctx}.Uses)
+	app, lines, err := act.Lines(ctx, l.o.Hands, w.Place, person{l.Shell, ctx}.Uses)
 	if locked, _ := l.o.Away(); locked {
 		return nil, errLocked
+	}
+	if l.slow[w.ID]++; !errors.Is(err, act.ErrSlow) {
+		delete(l.slow, w.ID)
+	}
+	if err == nil {
+		l.apps[w.ID] = app
 	}
 	return lines, err
+}
+
+// May is that agents may use this computer still, and the app whose window it was. That one may be closed by now.
+func (l looksAt) May(w agents.Watcher) bool {
+	return l.lent() && (w.Source != "window" || person{Shell: l.Shell}.Uses(l.apps[w.ID]))
 }
 
 // tells them once why one cannot be looked at, where that does not end by itself. An app that is closed may be
@@ -73,7 +89,7 @@ func (l looksAt) tells(w agents.Watcher, err error) {
 	switch {
 	case err == nil:
 		delete(l.told, w.ID)
-	case act.Unusable(err), errors.Is(err, act.ErrMute), errors.As(err, place):
+	case act.Unusable(err), errors.Is(err, act.ErrMute), l.slow[w.ID] >= slowMost, errors.As(err, place):
 		if why := sentence(Clean(err.Error())) + "."; l.told[w.ID] != why {
 			l.told[w.ID] = why
 			e := Entry{Title: "“" + Clean(w.Name) + "” cannot look", Text: why}
@@ -93,17 +109,14 @@ func (l looksAt) Matters(ctx context.Context, w agents.Watcher, came, went []str
 	return l.o.Wanted == nil || l.o.Wanted(ctx, w.Objective, w.Place, came, went)
 }
 
-// Shows gives no window along: the agent looks for itself first, as only a small model judged it.
-func (l looksAt) Shows(ctx context.Context, _ agents.Watcher) agents.Computer {
-	return atTime{l.Shell}.Window(ctx)
-}
-
 // Found tells them that a watcher found something, and who sees to it, or why nobody does.
 func (l looksAt) Found(w agents.Watcher, what string, b agents.Begun, why error) {
 	name := "“" + Clean(w.Name) + "”"
 	switch {
 	case why != nil:
 		l.note(Entry{Title: name + " found something, but nothing began", Text: sentence(Clean(why.Error())) + "."})
+	case b.Outcome == agents.Capped:
+		l.note(Entry{Title: name + " found something, but nothing began", Text: "Your team’s agents have done as much as they may in an hour. It is tried again every few minutes."})
 	case b.Run == "":
 		l.note(Entry{Title: name + " found something, but nothing began", Text: notBegun(b.Outcome)})
 	default:

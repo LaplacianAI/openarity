@@ -13,6 +13,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/watch"
 )
 
 // atDesk is a shell that is linked, with agents let in, and whoever is at the computer.
@@ -26,6 +27,7 @@ func atDesk() (atTime, *dana) {
 // answer is what comes of Ready, and when.
 type answer struct {
 	begin bool
+	over  bool // its time is over
 	err   error
 	after time.Duration
 }
@@ -34,8 +36,8 @@ func (t atTime) readies(ctx context.Context) <-chan answer {
 	got := make(chan answer, 1)
 	began := time.Now()
 	go func() {
-		begin, err := t.Ready(ctx, agents.Scheduled{Name: "Weekly report", Agent: "Max", Next: began})
-		got <- answer{begin, err, time.Since(began)}
+		is, err := t.Ready(ctx, agents.Scheduled{Name: "Weekly report", Agent: "Max", Next: began})
+		got <- answer{is == watch.Begin, is == watch.Lapsed, err, time.Since(began)}
 	}()
 	return got
 }
@@ -93,7 +95,7 @@ func TestWhatIsDueWhileTheyAreThere(t *testing.T) {
 					go c.then(at, d)
 				}
 				is := <-got
-				if is.err != nil || is.begin != c.begin || is.after < c.after || is.after > c.after+10*time.Second+time.Second {
+				if is.err != nil || is.begin != c.begin || is.over != (name == "not for a day") || is.after < c.after || is.after > c.after+10*time.Second+time.Second {
 					t.Errorf("it is %+v, want to begin: %v, after %s", is, c.begin, c.after)
 				}
 				if at.ask() != nil {
@@ -189,7 +191,7 @@ func TestWhatNobodySpokeForIsAlwaysAsked(t *testing.T) {
 }
 
 // The whole way: something is due and nobody is at the computer. It begins by itself, works there, and still asks
-// before it deletes, though they gave agents full access: nobody spoke for this.
+// before it deletes, though they gave agents full access and say something else meanwhile: nobody spoke for this.
 //
 //nolint:paralleltest // the key store is the process's
 func TestSomethingBeginsByItself(t *testing.T) {
@@ -204,6 +206,10 @@ func TestSomethingBeginsByItself(t *testing.T) {
 	}}
 	allowed := make(chan struct{})
 	s := newTeam(t, func(r *run) {
+		if r.id != "due w" {
+			r.writes("2", "It is four.")
+			return
+		}
 		<-allowed
 		r.does(`press "Delete"`)
 		got := r.sees()
@@ -219,13 +225,13 @@ func TestSomethingBeginsByItself(t *testing.T) {
 	a.until("agents may use it", func(now Shows) bool {
 		return now.Asks.Way == WayFull && slices.ContainsFunc(now.Apps, func(is App) bool { return is.Name == "Board" && is.May })
 	})
+	a.until("it began", says("“Weekly report” began."))
+	a.does(Does{Do: DoSay, Text: "what is the time"}) // which is no yes to any of it
+	a.until("they are answered", says("It is four."))
 	close(allowed)
 	ask := a.asked("Delete")
 	a.does(Does{Do: DoAnswer, Ask: ask.ID, MS: 900})
-	now := a.until("it is over", says("Not deleted"))
-	if !says("“Weekly report” began.")(now) {
-		t.Errorf("they are not told that it began: %q", lines(now))
-	}
+	a.until("it is over", says("Not deleted"))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.dues) != 1 || s.dues[0].Computer == nil || s.dues[0].Skip {

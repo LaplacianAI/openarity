@@ -194,7 +194,7 @@ func TestWhatAStreamSaysOfItself(t *testing.T) {
 	t.Parallel()
 
 	b := newBrain(t, streams(false,
-		frame(4, "", stream.Custom{Name: "decided"}), frame(4, "", stream.Custom{Name: atWork}), frame(5, "r1", stream.Custom{Name: atWork}),
+		frame(4, "", stream.Custom{Name: "decided"}), frame(4, "", stream.Custom{Name: AtWork}), frame(5, "r1", stream.Custom{Name: AtWork}),
 		frame(6, "", stream.Custom{Name: "other"}), frame(7, "", stream.Message{ID: "m"}), ends(7)))
 	var own []bool
 	for e, err := range b.client().Decide(t.Context(), "a", 4, true, "") {
@@ -503,7 +503,7 @@ func TestListeningGoesOnFromWhatWasHeard(t *testing.T) {
 
 	// Lost before anything comes, it goes on from where the stream began: what
 	// a schedule said meanwhile is news.
-	b = newBrain(t, streams(true, frame(4, "", stream.Custom{Name: atWork, Value: []byte(`{"runs":[]}`)})), streams(false, frame(4, "", stream.Custom{Name: atWork}), started))
+	b = newBrain(t, streams(true, frame(4, "", stream.Custom{Name: AtWork, Value: []byte(`{"runs":[]}`)})), streams(false, frame(4, "", stream.Custom{Name: AtWork}), started))
 	for env, err := range b.client().Listen(ctx, stream.Start) {
 		if err != nil {
 			t.Fatal(err)
@@ -516,7 +516,7 @@ func TestListeningGoesOnFromWhatWasHeard(t *testing.T) {
 		t.Errorf("asked after %+v, want from where the first stream began", seen)
 	}
 	// So is the first word of a chat in which nothing was said yet.
-	b = newBrain(t, streams(true, frame(0, "", stream.Custom{Name: atWork})), streams(false, frame(0, "", stream.Custom{Name: atWork}), frame(1, "r1", stream.RunStarted{Agent: "coder"})))
+	b = newBrain(t, streams(true, frame(0, "", stream.Custom{Name: AtWork})), streams(false, frame(0, "", stream.Custom{Name: AtWork}), frame(1, "r1", stream.RunStarted{Agent: "coder"})))
 	for env, err := range b.client().Listen(ctx, stream.Start) {
 		if err != nil {
 			t.Fatal(err)

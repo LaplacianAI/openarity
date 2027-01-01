@@ -43,7 +43,8 @@ Agents can also do something at a time you set, such as a report each Friday at 
 aren't using the Mac, and asks first when you are. Sending, deleting and paying always need your yes then.
 
 They can wait for something too: “tell me when the export is done”, or “each time an invoice lands in Downloads”.
-Your Mac looks at that window or folder every minute, also behind other windows, and touches nothing. A small
+Your Mac looks at that window or folder (one in your home folder) every minute, also behind other windows, and
+touches nothing. What comes while Openarity isn't open isn't noticed. A small
 model on your Mac decides whether it's what you wait for, and only then does your agent start. While the Mac
 is locked it can't see windows, so it looks again when you're back.
 

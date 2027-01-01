@@ -31,10 +31,12 @@ type Find struct {
 	Computer Computer `json:"computer"`
 }
 
-// What comes of a find that begins nothing: it was said before, or too soon after the last one.
+// What comes of a find that begins nothing: it was said before, or too soon after the last one, or the team's
+// agents have done as much as they may in an hour.
 const (
 	Duplicate = "duplicate"
 	Held      = "held"
+	Capped    = "skipped_cap"
 )
 
 // Watchers is all that this computer is to look for.

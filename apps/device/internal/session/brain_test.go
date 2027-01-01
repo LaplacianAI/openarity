@@ -300,8 +300,17 @@ func (b *brain) Listen(ctx context.Context, after int64) agents.Heard {
 		if after == stream.Start {
 			after = int64(len(b.chat))
 		}
+		at := struct {
+			Runs []map[string]string `json:"runs"`
+		}{}
+		for id, r := range b.runs {
+			if r.state == "" {
+				at.Runs = append(at.Runs, map[string]string{"run_id": id, "parent_run_id": b.of[id]})
+			}
+		}
 		b.mu.Unlock()
-		if yield(agents.Event{Envelope: stream.Envelope{Seq: after, Event: stream.Custom{Name: "at_work"}}, Own: true}, nil) {
+		value, _ := json.Marshal(at)
+		if yield(agents.Event{Envelope: stream.Envelope{Seq: after, Event: stream.Custom{Name: agents.AtWork, Value: value}}, Own: true}, nil) {
 			b.follow(ctx, "", after, func() bool { return false }, yield)
 		}
 	}

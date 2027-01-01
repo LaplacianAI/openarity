@@ -144,6 +144,8 @@ func nextOn(at, now time.Time) string {
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
 	clock := at.Format("15:04")
 	switch {
+	case at.Before(today):
+		return at.Format("2 January") + " at " + clock
 	case at.Before(today.AddDate(0, 0, 1)):
 		return "today at " + clock
 	case at.Before(today.AddDate(0, 0, 2)):

@@ -26,8 +26,12 @@ func (l looksAt) notes() (all []string) {
 }
 
 // It looks only where agents may, and says once why it cannot, where that does not end by itself.
+//
+//nolint:paralleltest // where the home folder is is the process's
 func TestWhereItLooks(t *testing.T) {
-	t.Parallel()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	film := []screen.Item{{Kind: screen.Window, Name: "Film", Parent: -1, Enabled: true}, {Kind: screen.Text, Value: "Export finished", Enabled: true}}
 	mac := pretend.New(
 		&pretend.Program{App: act.App{PID: 1, Name: "Notes"}},
@@ -67,7 +71,10 @@ func TestWhereItLooks(t *testing.T) {
 	if _, err := l.Look(t.Context(), agents.Watcher{ID: "4", Name: "W4", Source: "smell", Place: "kitchen"}); err == nil {
 		t.Error("it looks at what it does not know")
 	}
-	at := t.TempDir()
+	at := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(at, "a.pdf"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +102,14 @@ func TestWhereItLooks(t *testing.T) {
 	if got := l.notes(); !slices.Equal(got, append(want, want[0], want[0])) {
 		t.Errorf("each time that it ends they are told: %q", got)
 	}
+	_, _ = l.Look(t.Context(), window("1", "Video Editor"))
+	if l.May(window("1", "Video Editor")) || !l.May(folder) {
+		t.Error("they took it back, and what was seen there is told still, or of a folder is not")
+	}
 	s.now.May = false
+	if l.May(folder) {
+		t.Error("agents may not use this computer, and what was seen is told still")
+	}
 	for _, w := range []agents.Watcher{window("1", "Video Editor"), folder} {
 		if got, err := l.Look(t.Context(), w); !errors.Is(err, errNotLent) || got != nil {
 			t.Errorf("agents may not use this computer, and it reads %q, %v", got, err)
@@ -105,8 +119,15 @@ func TestWhereItLooks(t *testing.T) {
 
 // A window that is locked says nothing, and that is no change, nor a reason to tell them of. A folder is there all
 // the same.
+//
+//nolint:paralleltest // where the home folder is is the process's
 func TestALockedComputerShowsNoWindow(t *testing.T) {
-	t.Parallel()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.Mkdir(filepath.Join(home, "Downloads"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	d, reads := &dana{}, 0
 	locks := false // while it is read
 	mac := pretend.New(&pretend.Program{App: act.App{PID: 3, Name: "Drawing"}, Draw: func() []screen.Item {
@@ -138,7 +159,7 @@ func TestALockedComputerShowsNoWindow(t *testing.T) {
 	if got := stands(); got != "Drawing, every minute, waits until you unlock" {
 		t.Errorf("it stands as %q", got)
 	}
-	if _, err := l.Look(t.Context(), agents.Watcher{ID: "2", Source: "folder", Place: t.TempDir()}); err != nil {
+	if _, err := l.Look(t.Context(), agents.Watcher{ID: "2", Source: "folder", Place: "~/Downloads"}); err != nil {
 		t.Errorf("a folder: %v", err)
 	}
 	d.locked.Store(false)
@@ -186,7 +207,7 @@ func TestWhatItFinds(t *testing.T) {
 	l.Found(w, "New there: “a.pdf”", agents.Begun{}, &agents.RefusedError{Status: 400, Why: "it is too long"})
 	want := []string{
 		"“Invoices” found something. Max looks into it New there: “a.pdf”",
-		"“Invoices” found something, but nothing began " + notBegun("skipped_cap"),
+		"“Invoices” found something, but nothing began Your team’s agents have done as much as they may in an hour. It is tried again every few minutes.",
 		"“Invoices” found something, but nothing began It is too long.",
 	}
 	if got := l.notes(); !slices.Equal(got, want) {
@@ -208,5 +229,42 @@ func TestALinkedComputerLooks(t *testing.T) {
 	now := a.until("it looked", says("There is no folder "+none+"."))
 	if says("“Paused” cannot look")(now) {
 		t.Error("it looks for what is paused")
+	}
+}
+
+// A window that is too slow now and then is nothing to tell them of. One that always is they hear of, once. An app
+// that they closed since may be told of still.
+func TestASlowWindow(t *testing.T) {
+	t.Parallel()
+	slow := true
+	busy := &pretend.Program{App: act.App{PID: 3, Name: "Busy"}, Draw: func() []screen.Item {
+		return []screen.Item{{Kind: screen.Window, Name: "Plan", Parent: -1, Enabled: true, Cut: slow}, {Kind: screen.Text, Value: "Draft", Enabled: true}}
+	}}
+	s := New(Options{System: &dana{}, Hands: pretend.New(busy), Show: func(Shows) {}, Called: "Mac"})
+	s.now.Linked, s.now.May, s.now.Allowed = &Linked{}, true, true
+	if err := s.choices.set("Busy", true); err != nil {
+		t.Fatal(err)
+	}
+	l := s.looksAt()
+	w := agents.Watcher{ID: "1", Name: "W1", Source: "window", Place: "Busy"}
+	looks := func(n int) {
+		for range n {
+			_, _ = l.Look(t.Context(), w)
+		}
+	}
+	looks(slowMost - 1)
+	slow = false
+	looks(1)
+	slow = true
+	looks(slowMost - 1)
+	if got := l.notes(); len(got) != 0 {
+		t.Errorf("they are told %q", got)
+	}
+	looks(3)
+	if got := l.notes(); !slices.Equal(got, []string{"“W1” cannot look Busy: its window is too slow to say what is in it."}) {
+		t.Errorf("they are told %q", got)
+	}
+	if !l.May(w) {
+		t.Error("what was seen may not be told")
 	}
 }

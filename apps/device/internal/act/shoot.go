@@ -41,50 +41,51 @@ func (viewer) NoPictures()                 {}
 func (viewer) Waits(App, bool)             {}
 func (viewer) Aims(Mouse)                  {}
 
-// linesMost is how many things of a window are told of. One that holds more changes with each turn of the wheel.
-const linesMost = 1500
-
 var (
 	// ErrClosed is an app that is not open, and ErrMute one that names nothing in its window: what changes
-	// there nobody can tell without a picture.
+	// there nobody can tell without a picture. ErrSlow is one that did not tell all of it in time. By half of it
+	// things would come and go that are there all along.
 	ErrClosed = errors.New("it is not open")
 	ErrMute   = errors.New("its window does not say what is in it")
+	ErrSlow   = errors.New("its window is too slow to say what is in it")
 )
 
-// Lines is what the window of an app says, a line for each thing, wherever it lies: also behind others.
+// Lines is what the window of an app says, a line for each thing and its title first, wherever it lies: also
+// behind others. app is the one that goes by that name, as far as it is known.
 // Nothing is touched and nobody is asked. It is an error for one that agents may not use (Unusable), for a
 // private window, and for an app that is closed.
-func Lines(ctx context.Context, on Computer, name string, uses func(App) bool) ([]string, error) {
+func Lines(ctx context.Context, on Computer, name string, uses func(App) bool) (app App, lines []string, err error) {
 	if untouchable(App{Name: name}) {
-		return nil, errNever(name)
+		return app, nil, errNever(name)
 	}
 	all, err := on.Running(ctx)
 	if err != nil {
-		return nil, err
+		return app, nil, err
 	}
 	app, is := amongOpen(all, name)
 	switch {
 	case !is:
-		return nil, fmt.Errorf("%s: %w", name, ErrClosed)
+		return app, nil, fmt.Errorf("%s: %w", name, ErrClosed)
 	case untouchable(app):
-		return nil, errNever(app.Name)
+		return app, nil, errNever(app.Name)
 	case !uses(app):
-		return nil, NotAllowedError(app.Name)
+		return app, nil, NotAllowedError(app.Name)
 	}
 	v, err := on.Read(ctx, app)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("%s: %w", app.Name, err)
+		return app, nil, fmt.Errorf("%s: %w", app.Name, err)
 	case private(v):
-		return nil, errPrivate
+		return app, nil, errPrivate
 	case !uses(app): // they said no while it was read
-		return nil, NotAllowedError(app.Name)
+		return app, nil, NotAllowedError(app.Name)
+	case v.Cut():
+		return app, nil, fmt.Errorf("%s: %w", app.Name, ErrSlow)
 	}
-	lines := v.Lines(linesMost)
-	if len(lines) < 2 { // its title alone
-		return nil, fmt.Errorf("%s: %w", app.Name, ErrMute)
+	if lines = v.Lines(); len(lines) < 2 { // its title alone
+		return app, nil, fmt.Errorf("%s: %w", app.Name, ErrMute)
 	}
-	return lines, nil
+	return app, lines, nil
 }
 
 // amongOpen is the one of some apps that goes by a name: by all of it first.

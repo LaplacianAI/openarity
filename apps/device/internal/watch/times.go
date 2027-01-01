@@ -1,5 +1,6 @@
-// Package watch keeps the time of what is to be done on this computer. When it comes it says so to the
-// server, which begins the work. It knows no system, and what the times are is the server's to say.
+// Package watch is what this computer does without a word of theirs: it keeps the time of what is to begin here
+// (Times), and looks for what they wait for in a window or a folder (Looks). It says so to the server, which has
+// both lists and begins the work. It knows no system.
 package watch
 
 import (
@@ -7,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
@@ -18,18 +20,33 @@ type Brain interface {
 	ItIsTime(ctx context.Context, id string, d agents.Due) (agents.Begun, error)
 }
 
+// Lender lends this computer to work that they said nothing for. began is to be told which run that is, or none
+// where nothing began. It is not told where nobody knows, as where the connection broke. of is what the work is
+// of, and lent again for the same it is the same work.
+type Lender interface {
+	Lends(ctx context.Context, of string) (c agents.Computer, began func(run string))
+}
+
 // Person is whose computer it is.
 type Person interface {
+	Lender
 	// Knows is told of all that is to begin here, also of what is paused, as it is read.
 	Knows(all []agents.Scheduled)
 	// Ready waits until something may begin, and tells whether it shall. They are asked where they use the
-	// computer just then. It is an error once ctx ends.
-	Ready(ctx context.Context, s agents.Scheduled) (begin bool, err error)
-	// Window is the leave to work this computer, with what is in front.
-	Window(ctx context.Context) agents.Computer
+	// computer just then. It is an error once ctx ends. Several may wait at a time.
+	Ready(ctx context.Context, s agents.Scheduled) (Answer, error)
 	// Began is told what came of one, or why the server refused it for good.
 	Began(s agents.Scheduled, b agents.Begun, why error)
 }
+
+// Answer is what comes of one whose time has come.
+type Answer int
+
+const (
+	Skip   Answer = iota // they do not want it this time
+	Begin                // it shall begin
+	Lapsed               // its time is over, and nobody said no
+)
 
 const (
 	// ticks is how often it looks at the clock on the wall: a timer stands still while a computer sleeps.
@@ -40,12 +57,25 @@ const (
 	again = time.Minute
 )
 
-// Times begins what is to begin on this computer, one after the other.
+// Times begins what is to begin on this computer. One does not wait for another.
 type Times struct {
 	brain   Brain
 	who     Person
 	changed chan struct{}
 	wall    func() time.Time
+}
+
+// waiting is one whose time has come, and leave that it is not to begin any more.
+type waiting struct {
+	next  time.Time
+	leave context.CancelFunc
+}
+
+// came is what came of one.
+type came struct {
+	id     string
+	lapsed bool
+	err    error
 }
 
 // New keeps the time for a person at their computer.
@@ -63,8 +93,13 @@ func (t *Times) Changed() {
 
 // Run goes on until ctx ends, or this computer is signed out.
 func (t *Times) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	var all sync.WaitGroup
+	defer all.Wait()
+	defer stop()
 	var list []agents.Scheduled
 	var read time.Time // when the list is to be asked for
+	on, lapsed, over := map[string]waiting{}, map[string]time.Time{}, make(chan came)
 	for ctx.Err() == nil {
 		if !t.wall().Before(read) {
 			now, err := t.brain.Schedules(ctx)
@@ -74,17 +109,39 @@ func (t *Times) Run(ctx context.Context) error {
 			if read = t.wall().Add(again); err == nil {
 				t.who.Knows(slices.Clone(now))
 				list, read = slices.DeleteFunc(now, func(s agents.Scheduled) bool { return s.Paused || s.Next.IsZero() }), t.wall().Add(reads)
+				for id, w := range on { // it was switched off, or has another time
+					if !slices.ContainsFunc(list, func(s agents.Scheduled) bool { return s.ID == id && s.Next.Equal(w.next) }) {
+						w.leave()
+					}
+				}
 			}
 		}
-		if len(list) > 0 && !list[0].Next.After(t.wall()) {
-			if err := t.begins(ctx, list[0]); err != nil {
-				return err
+		for _, s := range list {
+			if _, waits := on[s.ID]; waits || s.Next.After(t.wall()) || lapsed[s.ID].Equal(s.Next) {
+				continue
 			}
-			list, read = nil, time.Time{} // it has another time now, or none
-			continue
+			left, leave := context.WithCancel(ctx)
+			on[s.ID] = waiting{s.Next, leave}
+			all.Go(func() {
+				defer leave()
+				gone, err := t.begins(ctx, left, s)
+				select {
+				case over <- came{s.ID, gone, err}:
+				case <-ctx.Done():
+				}
+			})
 		}
 		select {
 		case <-ctx.Done():
+		case c := <-over:
+			if c.err != nil {
+				return c.err
+			}
+			if c.lapsed {
+				lapsed[c.id] = on[c.id].next
+			}
+			delete(on, c.id)
+			list, read = slices.DeleteFunc(list, func(s agents.Scheduled) bool { return s.ID == c.id }), time.Time{} // it has another time now, or none
 		case <-t.changed:
 			read = time.Time{}
 		case <-time.After(ticks):
@@ -93,47 +150,54 @@ func (t *Times) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// begins has one begin, or leaves it out as they say. They are asked once, however often the server has to be.
-func (t *Times) begins(ctx context.Context, s agents.Scheduled) error {
-	begin, err := t.who.Ready(ctx, s)
+// begins has one begin, or leaves it out as they say, until left ends. They are asked once, however often the
+// server has to be.
+func (t *Times) begins(ctx, left context.Context, s agents.Scheduled) (lapsed bool, err error) {
+	is, err := t.who.Ready(left, s)
 	if err != nil {
-		return err
+		return false, ctx.Err()
 	}
-	for {
-		d := agents.Due{For: s.Next, Skip: !begin}
-		if begin {
-			window := t.who.Window(ctx)
-			d.Computer = &window
+	if is == Lapsed { // the server knows that by itself, and nobody skipped it
+		t.who.Began(s, agents.Begun{}, nil)
+		return true, nil
+	}
+	for left.Err() == nil {
+		d, began := agents.Due{For: s.Next, Skip: is == Skip}, func(string) {}
+		if is == Begin {
+			c, did := t.who.Lends(ctx, "the schedule "+s.ID)
+			d.Computer, began = &c, did
 		}
 		got, err := t.brain.ItIsTime(ctx, s.ID, d)
 		no, out := new(agents.RefusedError), new(agents.SignedOutError)
+		if err == nil || errors.As(err, &no) {
+			began(got.Run)
+		}
 		switch {
 		case ctx.Err() != nil:
-			return ctx.Err()
+			return false, ctx.Err()
 		case errors.As(err, &out):
-			return err
+			return false, err
 		case err == nil:
-			if begin {
+			if is == Begin {
 				t.who.Began(s, got, nil)
 			}
-			return nil
+			return false, nil
 		case errors.As(err, &no) && (no.Status == http.StatusNotFound || no.Status == http.StatusConflict):
-			return t.rests(ctx) // it was changed, or the clocks differ: the list tells, and they are not asked at once again
+			rests(left) // it was changed, or the clocks differ: the list tells, and they are not asked at once again
+			return false, ctx.Err()
 		case errors.As(err, &no) && no.Status/100 == 4:
 			t.who.Began(s, agents.Begun{}, err)
-			return t.rests(ctx)
+			rests(left)
+			return false, ctx.Err()
 		}
-		if err := t.rests(ctx); err != nil { // its agent is at work, or the server is away
-			return err
-		}
+		rests(left) // its agent is at work, or the server is away
 	}
+	return false, ctx.Err()
 }
 
-func (t *Times) rests(ctx context.Context) error {
+func rests(ctx context.Context) {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
 	case <-time.After(again):
-		return nil
 	}
 }

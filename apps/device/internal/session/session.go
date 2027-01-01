@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -106,10 +105,6 @@ type Session struct {
 	stepped, stirred time.Time
 	times            func(what string, took time.Duration)
 
-	// unasked is that work began here at a time, and they said nothing since. A run that nobody knows any
-	// words of is of that then, also one that the work was handed to.
-	unasked atomic.Bool
-
 	hearing sync.Mutex // one event is heard at a time
 
 	mu     sync.Mutex
@@ -128,6 +123,7 @@ type Session struct {
 	finds  bool              // whether a stream finds out where the chat is
 	early  map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 	order  *order            // what came after what
+	doubts *doubts           // which runs they may have said nothing for
 	why    string            // what an agent is told of the last words that got lost
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
@@ -141,7 +137,7 @@ type Session struct {
 func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, mind Mind) *Session {
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
-		aloft: map[string]*words{}, halves: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(),
+		aloft: map[string]*words{}, halves: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(), doubts: newDoubts(),
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
@@ -165,10 +161,6 @@ func (s *Session) Allow(may bool) {
 	}
 }
 
-// Unasked is that work begins here now which they said nothing for just then. What of it needs a yes is
-// always asked, whatever they let agents do by themselves: they may be away.
-func (s *Session) Unasked() { s.unasked.Store(true) }
-
 func (s *Session) allowed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -184,6 +176,7 @@ type words struct {
 	heard   string    // the same as it was heard, where a name in it is written otherwise (HeardAs)
 	said    time.Time // when they said it aloud, or none where they typed it
 	ours    bool
+	unasked bool   // of ours: whether it is about a run that they may have said nothing for
 	bot     string // whom this computer tells, or whose question they said it to
 	instead bool   // whether it stands for what was heard otherwise (Meant)
 	wrong   string // and what that was
@@ -453,9 +446,6 @@ func (s *Session) lifts(w *words, j *job) bool {
 
 // sends has what was lifted reach its agents, and follows what comes of it.
 func (s *Session) sends(ctx context.Context, w *words) error {
-	if !w.ours {
-		s.unasked.Store(false)
-	}
 	out := agents.Words{Key: w.key, Text: w.text}
 	if out.Notice = w.ours; w.ours {
 		out.BotID = w.bot
@@ -718,6 +708,7 @@ func (s *Session) quits(j *job) bool {
 func (s *Session) forgets(run string) {
 	delete(s.jobs, run)
 	s.order.over(run)
+	s.doubts.over(run)
 }
 
 // follow hears what comes of w, nil where nothing was said, and waits until what
@@ -839,6 +830,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 	case stream.RunStarted:
 		if is.ParentRunID == "" { // a part is given no computer
 			s.order.begins(e.RunID)
+			s.doubts.begins(e.RunID)
 		}
 	case stream.ApprovalDecided: // which comes before anything its run does by that
 		s.decided(is, e)
@@ -850,7 +842,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 			if j == nil {
 				// One that nobody here asked: it was handed the work.
 				from := words{}
-				if w != nil {
+				if w != nil && !s.doubts.runs[e.RunID] {
 					from = words{theirs: w.theirs, ours: w.ours, app: w.app, nth: w.turn(), uttered: w.uttered}
 				}
 				j = s.begin(e.RunID, e.Agent, from)
@@ -863,11 +855,15 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 			}
 			return false
 		}
+		if e.Own && e.RunID == "" {
+			s.wasAtWork(e)
+		}
 		if e.Own && is.Name == agents.Delivered && w != nil {
 			s.reached(ctx, w, agents.ReachOf(is), did)
 		}
 	case stream.MessageConsumed:
 		s.order.takes(e.RunID, is.MessageIDs)
+		s.readsOf(e.RunID, is.MessageIDs)
 		if j == nil {
 			s.hearsOf(e.RunID, early{read: is.MessageIDs})
 			break
@@ -990,6 +986,12 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		}
 		w.runs = append(w.runs, t.RunID)
 		s.order.reaches(t.RunID, w.number)
+		switch {
+		case w.unasked:
+			s.doubts.is(t.RunID)
+		case !t.Steered:
+			s.doubts.began(t.RunID)
+		}
 		if s.early[t.RunID].over { // before it was known that it has them
 			continue
 		}

@@ -68,3 +68,35 @@ func TestWhatTheyWaitFor(t *testing.T) {
 		}
 	}
 }
+
+// A clock that went on is no news. A price, a version, a score and a meeting at another time may be.
+func TestWhatIsAClock(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		was, is string
+		ticks   bool
+	}{
+		{"Film, 14:03:10", "Film, 14:04:09", true},
+		{"Updated 14:02", "Updated 14:03", true},
+		{"Updated 9:59 AM", "Updated 10:00 AM", true},
+		{"1:02", "1:12", true},
+		{"00:41", "00:42", true},
+		{"From 10:30 to 14:02", "From 10:30 to 14:03", true},
+		{"$49.99", "$39.99", false},
+		{"Version 2.10", "Version 2.11", false},
+		{"India 2.1", "India 2.2", false},
+		{"Call at 10:30", "Call at 17:45", false},
+		{"Call at 10:30", "Call at 10:45", false},
+		{"Call at 10:30", "Call at 9:30", false},
+		{"0:05 left", "0:00 left", false},
+		{"Kim 14:02", "Ravi 14:03", false},
+		{"Done", "Done", false},
+	} {
+		if got := onlyTicks([]string{c.is}, []string{c.was}); got != c.ticks {
+			t.Errorf("%q and then %q is a clock: %v", c.was, c.is, got)
+		}
+	}
+	if !onlyTicks([]string{"b 14:03", "a 14:03"}, []string{"a 14:02", "b 14:02"}) || onlyTicks([]string{"a 14:03", "a 14:03"}, []string{"a 14:02", "b 14:02"}) || onlyTicks([]string{"14:03"}, nil) {
+		t.Error("each line that came is to be one that went")
+	}
+}

@@ -321,11 +321,10 @@ func (v View) Texts(most int) []string {
 	return out
 }
 
-// Lines are what a view shows, a line for each thing, each once and in its order: its title first. Whether a
-// box is ticked is told, and of a password that there is a field for one.
-func (v View) Lines(most int) []string {
+// Lines are what a view shows, a line for each thing in its order, and its title first. Whether a box is ticked is
+// told, and of a password that there is a field for one.
+func (v View) Lines() []string {
 	var out []string
-	said := map[string]bool{}
 	for i, t := range v {
 		if i > 0 && !t.Kind.Usable() && t.Kind != Text && t.Kind != Heading && t.Kind != Dialog {
 			continue
@@ -341,8 +340,7 @@ func (v View) Lines(most int) []string {
 			line += ", off"
 		case Neither:
 		}
-		if len(out) < most && line != "" && !said[line] {
-			said[line] = true
+		if line != "" {
 			out = append(out, line)
 		}
 	}

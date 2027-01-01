@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +29,8 @@ const (
 )
 
 var (
-	clocks  = regexp.MustCompile(`\b\d{1,2}[:.]\d\d(?:[:.]\d\d)?(?: ?[ap]\.?m\b)?`)
+	clocks  = regexp.MustCompile(`\b\d{1,2}:\d\d(?::\d\d)?\b`)
+	played  = regexp.MustCompile(`^0?\d:\d\d$`) // how far a film or a song is
 	numbers = regexp.MustCompile(`\d[\d.,:]*`)
 )
 
@@ -42,10 +44,54 @@ func without(p *regexp.Regexp, lines []string) []string {
 	return slices.Compact(out)
 }
 
+// onlyTicks is whether each line that came is one that went, but for a clock that went on.
+func onlyTicks(came, went []string) bool {
+	if len(came) != len(went) {
+		return false
+	}
+	rest := slices.Clone(went)
+	for _, is := range came {
+		at := slices.IndexFunc(rest, func(was string) bool { return ticks(was, is) })
+		if at < 0 {
+			return false
+		}
+		rest = slices.Delete(rest, at, at+1)
+	}
+	return len(came) > 0
+}
+
+// ticks is whether a line is another one, but for clocks that went on for a minute or so since.
+func ticks(was, is string) bool {
+	before, now := clocks.FindAllString(was, -1), clocks.FindAllString(is, -1)
+	if len(now) == 0 || !slices.Equal(clocks.Split(was, -1), clocks.Split(is, -1)) {
+		return false
+	}
+	for i := range now {
+		a, b := strings.Split(before[i], ":"), strings.Split(now[i], ":")
+		if len(a) != len(b) {
+			return false
+		}
+		went := 0 // in what its last number counts
+		for k := range b {
+			x, _ := strconv.Atoi(a[k])
+			y, _ := strconv.Atoi(b[k])
+			went = went*60 + y - x
+		}
+		most := 1 // minutes of the day
+		if len(b) == 3 || played.MatchString(strings.TrimSpace(is)) {
+			most = 90 // seconds
+		}
+		if went < 0 || went > most {
+			return false
+		}
+	}
+	return true
+}
+
 // Is tells it by what they wait for, by the place, and by what came there and what went, a line for each. A clock
-// that goes on is never it, and no model is asked.
+// that goes on is never it, and no model is asked. A meeting at another time may well be, and a price.
 func (w Wanted) Is(ctx context.Context, wants, place string, came, went []string) bool {
-	if len(came) == len(went) && slices.Equal(without(clocks, came), without(clocks, went)) {
+	if onlyTicks(came, went) {
 		return false
 	}
 	if w.Model == nil {
