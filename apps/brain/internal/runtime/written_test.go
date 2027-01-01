@@ -120,22 +120,25 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 	nothing, same, other := turn{args: pic}, turn{scroll, still, ""}, turn{press, "Pressed “A”" + unchanged, ""}
 	for name, c := range map[string]struct {
 		turns []turn
-		ends  int // at which of them, 0 for none
-		again int // how many of them are told that it did the same before
+		ends  int  // at which of them, 0 for none
+		again int  // how many of them are told that it did the same before
+		blind bool // whether no picture ever comes
 	}{
-		"only looks":               {[]turn{nothing, nothing, nothing, nothing, nothing}, 4, 0},
-		"does the same":            {[]turn{same, same, same, same, same}, 5, 4},
-		"both":                     {[]turn{nothing, nothing, same, nothing, nothing, same, same}, 0, 1},
-		"something else":           {[]turn{same, other, same, other, same, other}, 0, 0},
-		"it changes something":     {[]turn{{scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}}, 0, 0},
-		"then changes something":   {[]turn{same, same, same, {scroll, moved, ""}, same, same, same}, 0, 5},
-		"it waits between":         {[]turn{nothing, nothing, {args: wait}, nothing, nothing, nothing}, 0, 0},
-		"they spoke between":       {[]turn{nothing, nothing, {pic, "", "They said something"}, nothing, nothing, nothing}, 0, 0},
-		"it is stopped every time": {[]turn{{scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}}, 0, 0},
+		"only looks":               {[]turn{nothing, nothing, nothing, nothing, nothing}, 4, 0, false},
+		"does the same":            {[]turn{same, same, same, same, same}, 5, 4, false},
+		"both":                     {[]turn{nothing, nothing, same, nothing, nothing, same, same}, 0, 1, false},
+		"something else":           {[]turn{same, other, same, other, same, other}, 0, 0, false},
+		"it changes something":     {[]turn{{scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}, {scroll, moved, ""}}, 0, 0, false},
+		"then changes something":   {[]turn{same, same, same, {scroll, moved, ""}, same, same, same}, 0, 5, false},
+		"it waits between":         {[]turn{nothing, nothing, {args: wait}, nothing, nothing, nothing}, 0, 0, false},
+		"they spoke between":       {[]turn{nothing, nothing, {pic, "", "They said something"}, nothing, nothing, nothing}, 0, 0, false},
+		"it is stopped every time": {[]turn{{scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}, {scroll, "", "“A” is greyed out"}}, 0, 0, false},
+		"no picture ever comes":    {[]turn{nothing, nothing, nothing, nothing, nothing, nothing}, 5, 0, true},
+		"it comes to do something": {[]turn{nothing, nothing, {press, "Pressed “A”", ""}, nothing, nothing, nothing}, 0, 0, true},
 	} {
 		says := &sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }}
 		c2 := aComputer(says)
-		c2.pictured, c2.every = true, time.Millisecond
+		c2.pictured, c2.every = !c.blind, time.Millisecond
 		ends, again, asks := 0, 0, 0
 		for i, turn := range c.turns {
 			c2.end = func(text string) bool {
@@ -147,7 +150,7 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 				}
 				return asks == 1
 			}
-			row := db.TakeLooksRow{ID: uuid.New(), Shows: true, Pictured: true, Problem: turn.problem}
+			row := db.TakeLooksRow{ID: uuid.New(), Shows: true, Pictured: !c.blind, Problem: turn.problem}
 			if turn.done != "" {
 				row.Done = []string{turn.done}
 			}

@@ -114,6 +114,9 @@ type computer struct {
 	// back is whether it looked back, and nothing was done since. To wait for
 	// something new counts as well: there may be more to look back at then.
 	back bool
+	// looked is whether the look before gave no step and asked for a picture. One more
+	// is no more use where none came than where one did.
+	looked bool
 	// steps are those of the look that is being answered, before those of the one
 	// before it, and rounds how many looks in a row came to nothing. end asks the
 	// run to finish, nil for one that cannot be asked.
@@ -181,7 +184,7 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 				}
 			}
 			if len(steps) > 0 {
-				c.back = false
+				c.back, c.looked = false, false
 			}
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
@@ -193,9 +196,11 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 }
 
 // idles is whether a look with no step only passes the time: it asks for a picture
-// where it has one, or looks back a second time. One that asks for neither waits
+// where it has one or just asked for one, or looks back a second time. One that asks for neither waits
 // at the computer for something new, and after that there may be more to look back at.
 func (c *computer) idles(look devicePayload) bool {
+	asked := c.looked
+	c.looked = look.Picture && !look.before()
 	switch {
 	case look.before():
 		had := c.back
@@ -204,7 +209,7 @@ func (c *computer) idles(look devicePayload) bool {
 	case !look.Picture:
 		c.back = false
 	}
-	return look.Picture && c.pictured
+	return look.Picture && (c.pictured || asked)
 }
 
 const (
@@ -356,7 +361,7 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	idle := again
 	for _, l := range looks {
 		if len(l.Done) > 0 { // also a step that was written in the answer
-			c.back = false
+			c.back, c.looked = false, false
 		}
 		done = append(done, l.Done...)
 		told, window, moments = append(told, wasDone(l.Done, l.Problem)), nil, momentsOf(l.ID, l.MomentsAt)
