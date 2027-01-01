@@ -269,22 +269,30 @@ func looked(msgs []agent.Message) bool {
 }
 
 // began is what the run began with: their words, before anything else of its message.
-// Only a short order is the fast model's to try.
+// Only a short order is the fast model's to try. So is half of what they say, as how
+// that goes on is not known yet.
 func (l *fastLane) began(said string) {
-	l.over = l.over || !shortOrder(said)
 	if isHalf(said) {
 		l.half = said
+		return
 	}
+	l.over = l.over || !shortOrder(said)
 }
 
 // shortWords is how many words a short order has at most.
 const shortWords = 8
 
-var fastOrder = regexp.MustCompile(`(?i)^\W*(?:(?:ok|okay|hey|so|now|and|then|please|just|can you|could you|will you)\b\W*)*(?:open|go|switch|show|scroll|search|find|play|pause|next|back)\b`)
+// fastOrder is how a short order begins: by a name that they call, a word or two with
+// which people begin to ask, and what to do.
+var fastOrder = regexp.MustCompile(`(?i)^[^\p{L}\p{N}]*(?:@\S+\s+|\p{L}+,\s+)?` +
+	`(?:(?:um|uh|ok|okay|hey|so|now|and|then|please|just|let['’]s|(?:can|could|will|would) you|i(?: want|['’]d like) to)[^\p{L}\p{N}]+)*` +
+	`(?:(?:open|launch|go (?:back )?to|switch|show|bring up|pull up|take me to|scroll|search|find|play|pause|press|click)(?:[^\p{L}\p{N}-]|$)` +
+	`|go back[^\p{L}\p{N}]*$|(?:next|back)(?:\s+\p{L}+)?[^\p{L}\p{N}]*$)`)
 
-// shortOrder is whether they ask to go to one thing, which needs nobody to plan it. In
-// a day of real runs 15 of the fast model's 16 tries at a beginning came to nothing,
-// each after two seconds in which the agent could have begun.
+// shortOrder is whether they ask for one thing that needs nobody to plan it, as far as
+// its first words and its length tell. In a day of real runs 15 of the fast model's 16
+// tries at a beginning came to nothing, each after two seconds in which the agent could
+// have begun.
 func shortOrder(said string) bool {
 	return len(strings.Fields(said)) <= shortWords && fastOrder.MatchString(said)
 }
