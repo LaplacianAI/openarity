@@ -36,7 +36,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa teams settings set <team> --daily-runs <n>` | The judged runs an agent needs since its last pass before the daily improver pass looks at it, 1 to 100; 5 until set |
 | `oa teams settings set <team> --efficiency on\|off` | The weekly efficiency pass, which proposes making an agent's good runs cheaper and faster; off until set, and it runs only while improvement is on. Its numbers: `--efficiency-runs` (10 to 500 good runs needed; 20), `--efficiency-days` (7 to 60; 14), `--efficiency-spread` (125 to 1000, in percent of the usual run, 200 being twice; 200), `--efficiency-mark-runs` (2 to 50 runs a sign of waste must show in, at most `--efficiency-runs`; 3) and `--efficiency-margin` (0 to 3 bad runs sooner an applied efficiency change is flagged; 1) |
 | `oa teams settings set <team> --memory on\|off` | Whether the team's agents remember; off keeps every memory but puts none in a prompt and refuses changes. `--memory-user on\|off` does the same for people's own memory alone. Its numbers: `--memory-max-chars` (100 to 2000; 500), `--memory-always-bytes` (512 to 8192, one owner's always memories; 2048) and `--memory-max-per-owner` (10 to 1000; 200) |
-| `oa teams settings set <team> --handovers on\|off` | Whether the team's agents hand work to each other in a conversation; off, a tag is a mention. `--max-handovers` (1 to 20; 5) is how many one chain takes |
+| `oa teams settings set <team> --handovers on\|off` | Whether the team's agents hand work to each other in a conversation; off, a tag is a mention. `--max-handovers` (1 to 20; 10) is how many one chain takes |
 | `oa teams settings set <team> --replay on\|off` | Try each proposed change on a few of its agent's past runs before it is decided, sending and changing nothing; off until set, and it runs only while improvement is on. Its numbers: `--replay-runs` (1 to 10 past runs a change; 4), `--replay-tokens` (20000 to 1000000 a try; 200000), `--replay-minutes` (1 to 30 a try; 10) and `--replay-daily` (1 to 500 tries the team runs a day; 40) |
 | `oa improvements list <team>` | List the changes agents propose to themselves: waiting for an approver, applied for everyone else; `--status`, `--agent` and `--query` narrow it, and `--status flagged` lists the applied changes whose watch flagged them |
 | `oa improvements show <team> <proposal>` | Show one proposal: why, what it expects, what it reaches, the improver pass that wrote it and the change, and for an applied one how it went: its runs after against the ones before, the agent's usual rate and the bar it sets, cost, and the pattern it targeted; and, once tried on past runs, how each went before and after |
@@ -48,7 +48,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa improvements clear <team> <proposal>` | Keep a change its watch flagged: a person looked (needs `improvement:approve` only) |
 | `oa channels list <team>`      | List a team's channels                                   |
 | `oa channels create <team> <name>` | Connect a channel: `--provider` and `--agent`, the agent that answers it, and optionally `--reply-url`, `--secret-stdin`, or `--credential-stdin NAME` for a provider's credential such as Telegram's `bot_token` |
-| `oa channels update <team> <channel>` | Rename a channel (`--name`), set where its replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
+| `oa channels update <team> <channel>` | Rename a channel (`--name`), set where its replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), give it another agent to answer it (`--agent`), or name the [fast model](../platform/channels.md#a-fast-model-for-quick-steps) of the team's app (`--fast-model`) |
 | `oa channels delete <team> <channel>` | Disconnect a channel                              |
 | `oa channels bots list <team> <channel>` (alias `ls`) | List a channel's bots: each one's agent, where it answers, its word, and which is the first |
 | `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp, and the name people call it by in the team's app), `--credential-stdin NAME`, and with it `--secret-file PATH` for a Slack app's signing secret |
@@ -149,3 +149,91 @@ tells you the command to run for the next page under `-o table`; `--limit` and
 
     This table is the command tree as `oa --help` prints it. For the flags and the
     prose belonging to one command, ask it: `oa channels senders approve --help`.
+
+## Signing in, and more than one brain
+
+More than one brain is a context — an address, and the credential that brain
+issued under the same name, because a token is only valid where it came from:
+
+```sh
+oa context create staging --server https://brain.staging.example.com
+oa context use local
+oa context list
+# * local    http://127.0.0.1:21120             no token
+#   staging  https://brain.staging.example.com  no token
+```
+
+Anywhere that is not a development brain, log in. `oa` asks the brain which
+identity provider it trusts, prints a code and an address, and waits:
+
+```sh
+oa context use staging
+oa login
+# open  https://auth.example.com/device
+# code  WXYZ-ABCD
+# or open https://auth.example.com/device?code=WXYZ-ABCD — the code is already in it
+# waiting for approval, up to 5m0s…
+# logged in  staging  https://brain.staging.example.com
+
+oa logout          # this context only; the others keep theirs
+```
+
+The browser does not have to be on the same machine as the terminal — the code
+is what proves it is you approving, which is what makes this work over SSH.
+
+After that, nothing else needs doing: an expired token is renewed in the
+background on the next command. `oa login` comes back when the provider says the
+login itself is over, not when it merely had a bad minute.
+
+
+## Settings
+
+`oa config show` reports every setting and where it came from, which is the
+answer to "I set it and it did not take":
+
+```text
+context  local                   (~/.config/openarity/config.yaml)
+server   http://127.0.0.1:21120  (~/.config/openarity/config.yaml)
+theme    auto                    (default)
+output   table                   (default)
+token    set (1174 characters)   (the macOS keychain)
+```
+
+A flag beats an environment variable, which beats the config file, which beats
+the built-in. The token value is never printed — not truncated, not masked; only
+its length and where it was found.
+
+That last source is the whole of the credential design. A login is written to
+the OS keychain — the macOS keychain, Windows Credential Manager, or whatever
+`libsecret` is fronting on Linux — and never to `config.yaml`. Where there is no
+keychain, or the token is too large for one, it lands in `credentials.yaml`
+beside the config file at `0600`. Reads try the keychain first and fall through,
+so the two never disagree about which is current.
+
+`oa` reads these variables too. Each one overrides the file for one shell:
+
+| Variable                 | Default           | What it does                     |
+| ------------------------ | ----------------- | -------------------------------- |
+| `OPENARITY_SERVER`       | `127.0.0.1:21120` | Which brain to talk to           |
+| `OPENARITY_TOKEN`        | empty             | The credential to send           |
+| `OPENARITY_OUTPUT`       | `table`           | `table`, `json`, `yaml`          |
+| `OPENARITY_THEME`        | `auto`            | `auto`, `dark`, `light`          |
+| `OPENARITY_DEV_TOKEN`    | empty             | Sent only to a loopback address  |
+| `OPENARITY_CONFIG_DIR`   | see below         | Where the config file lives      |
+| `OPENARITY_NO_KEYCHAIN`  | empty             | Any value: use the file, not it  |
+
+`oa` sends `OPENARITY_DEV_TOKEN` only when the resolved server is loopback.
+Letting the server decide would mean any host reached by a typo could claim to
+be in development and collect the secret from your shell.
+
+`OPENARITY_TOKEN` is for CI, where there is no browser to complete a login. It
+overrides whatever is stored, and it is not renewed — there is no refresh token
+behind a value pasted into a shell.
+
+The config file lives at `oa config path` — `~/.config/openarity/config.yaml`
+on Linux, `~/Library/Application Support/openarity/config.yaml` on macOS, and
+under `OPENARITY_CONFIG_DIR` when that is set. It is written with `oa config`
+and `oa context`, so it never needs a text editor, and it holds no credential:
+`oa login` writes to the OS keychain, or to `credentials.yaml` in the same
+directory at `0600` where there is none. `OPENARITY_NO_KEYCHAIN` forces the
+file — useful on a headless box where unlocking a keyring is its own problem.

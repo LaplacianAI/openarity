@@ -3,7 +3,6 @@ package agents
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 
@@ -15,16 +14,28 @@ import (
 // left out where the words are not about it: the agent looks if they are.
 type Computer struct {
 	Screen string `json:"screen,omitempty"`
+	// Picture is that window as a JPEG, where they let agents see it.
+	Picture []byte `json:"picture,omitempty"`
 }
 
 // Asked is what an agent asks of one computer of the person's: to Do a step, in
 // the words that steps.Parse reads, or, by its name, a Look, which is to tell what
-// became of the steps before it and to show the window as it is now.
+// became of the steps before it and to show the window as it is now, with a Picture of it
+// where the agent wants one.
 type Asked struct {
 	DeviceID string `json:"device_id"`
 	Do       string `json:"do"`
 	Look     string `json:"look"`
+	Picture  bool   `json:"picture"`
+	// At are times that it was told of, to be shown how the window looked then, and From and To a while to
+	// be shown some of.
+	At   []string `json:"at"`
+	From string   `json:"from"`
+	To   string   `json:"to"`
 }
+
+// Before is whether a look asks for how the window looked before it.
+func (a Asked) Before() bool { return len(a.At) > 0 || a.From != "" }
 
 // AskedIn is what an event asks of a computer, if it does.
 func AskedIn(e Event) (Asked, bool) {
@@ -56,7 +67,22 @@ type Answer struct {
 	Done    []string `json:"done,omitempty"`
 	Problem string   `json:"problem,omitempty"`
 	Screen  *string  `json:"screen,omitempty"`
+	Picture []byte   `json:"picture,omitempty"` // of it, as a JPEG
+	// Moments are how it looked before, at the times that the look asked for: MomentsMost at most, of
+	// MomentMost bytes each.
+	Moments []Moment `json:"moments,omitempty"`
 }
+
+// Moment is a window as it looked at a time, as a JPEG.
+type Moment struct {
+	At      string `json:"at"` // as 22:08:21.4
+	Picture []byte `json:"picture"`
+}
+
+const (
+	MomentsMost = 6
+	MomentMost  = 160 << 10
+)
 
 // answerTries is how often an answer is sent before it is given up: the agent
 // waits no longer than that takes.
@@ -74,13 +100,4 @@ func (c *Client) Answer(ctx context.Context, look string, a Answer) error {
 			return err
 		}
 	}
-}
-
-// Stop asks a run to stop. One that is over already is as good.
-func (c *Client) Stop(ctx context.Context, run string) error {
-	err := c.call(ctx, http.MethodPost, "/device/stop", map[string]string{"run_id": run}, nil)
-	if no := new(RefusedError); errors.As(err, &no) && no.Status == http.StatusConflict {
-		return nil
-	}
-	return err
 }

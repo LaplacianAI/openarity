@@ -41,12 +41,18 @@ func LengthSays(sec int64) string {
 	return d.String()
 }
 
+// found is why the brain paused a watcher that looks for one thing.
+const found = "found"
+
 // Failed is why the brain paused a schedule that kept failing.
 const Failed = "5 failed runs in a row"
 
 // PausedSays is why one is paused, as a person says it. failing is what its
 // failing means.
 func PausedSays(reason, failing string) string {
+	if reason == found {
+		return "it found what it was looking for"
+	}
 	switch client.SchedulePausedReason(reason) {
 	case client.ByPerson:
 		return "by a person"
@@ -58,6 +64,8 @@ func PausedSays(reason, failing string) string {
 		return "its maker left the team"
 	case client.NoAgent:
 		return "it has no agent to run it"
+	case client.DeviceGone:
+		return "the device it runs on was signed out"
 	}
 	return cli.Safe(reason)
 }

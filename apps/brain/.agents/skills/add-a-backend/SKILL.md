@@ -225,8 +225,8 @@ attachments not appearing" before anything else does.
 
 ## Step 7 — the documentation, which is part of the change
 
-- `README.md` — the secrets and object storage table. Every variable, its
-  default copied from the struct tag, not typed from memory.
+- `site/content/docs/platform/configuration.md` — the secrets and object
+  storage table. Every variable, its default copied from the struct tag, not typed from memory.
 - `apps/brain/.env.example` — a commented block showing the new backend.
 - `deployment/` — a compose overlay and a `make` target if it needs a service,
   following `docker-compose.objects.yml`. Publish on a `1`-prefixed host port

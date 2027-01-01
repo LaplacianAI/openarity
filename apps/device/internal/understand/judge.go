@@ -2,6 +2,7 @@ package understand
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"strconv"
 	"strings"
@@ -19,8 +20,14 @@ import (
 type Judge struct {
 	Model Model
 
+	// Changed is closed once another model does this, if one can.
+	Changed func() <-chan struct{}
+
 	mu    sync.Mutex
 	knows map[string]bool // what it said, by the app and the button
+	eyes  chan struct{}   // held while it is tried whether it sees
+	sees  <-chan struct{} // the model that was found to: closed once it is another
+	blind bool            // or that does not
 }
 
 const (
@@ -79,4 +86,96 @@ func (j *Judge) Risky(ctx context.Context, app act.App, button string) (bool, er
 	}
 	j.knows[of] = is
 	return is, nil
+}
+
+var riskyThere = Question{
+	Text:    "The picture shows a button. Does pressing it send or publish something to other people, delete something, or spend or move money?",
+	YesOrNo: true,
+	Answers: risky.Answers,
+}
+
+// seesIn is how long the model has for a picture.
+const seesIn = 4 * time.Second
+
+// tried are two pictures whose answers are known: a button that says Delete, and one that says
+// Zoom in.
+//
+//go:embed tried/delete.jpg
+var triedYes []byte
+
+//go:embed tried/zoom.jpg
+var triedNo []byte
+
+var errBlind = errors.New("the small model takes no pictures")
+
+// RiskyAt is the same of what is in the middle of a picture. It is told none of the agent's words,
+// which come from what others wrote. A model that takes no pictures says that all of them are
+// harmless, so it has to tell two known ones apart before it is asked anything.
+func (j *Judge) RiskyAt(ctx context.Context, app act.App, spot []byte) (bool, error) {
+	ctx, done := context.WithTimeout(ctx, 3*seesIn)
+	defer done()
+	if err := j.canSee(ctx); err != nil {
+		return false, err
+	}
+	how, err := j.there(ctx, app.Name, spot)
+	return how >= .5, err
+}
+
+func (j *Judge) there(ctx context.Context, app string, spot []byte) (float64, error) {
+	ctx, done := context.WithTimeout(ctx, seesIn)
+	defer done()
+	q := riskyThere
+	q.Pictures = [][]byte{spot}
+	likely, err := j.Model.Ask(ctx, Facts{{"app", app}}, q)
+	if err != nil {
+		return 0, err
+	}
+	how, ok := likely[Yes]
+	if !ok {
+		return 0, errUntold
+	}
+	return how, nil
+}
+
+// canSee is nil where the model of now tells the two apart. It is tried once for each model.
+func (j *Judge) canSee(ctx context.Context) error {
+	j.mu.Lock()
+	if j.eyes == nil {
+		j.eyes = make(chan struct{}, 1)
+	}
+	turn := j.eyes
+	j.mu.Unlock()
+	select {
+	case turn <- struct{}{}:
+		defer func() { <-turn }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if j.sees != nil {
+		select {
+		case <-j.sees: // it is another by now
+		default:
+			if j.blind {
+				return errBlind
+			}
+			return nil
+		}
+	}
+	never := make(<-chan struct{})
+	changes := never
+	if j.Changed != nil {
+		changes = j.Changed() // before it is tried, so that no change is missed
+	}
+	yes, err := j.there(ctx, "Files", triedYes)
+	if err != nil {
+		return err
+	}
+	no, err := j.there(ctx, "Files", triedNo)
+	if err != nil {
+		return err
+	}
+	if j.sees, j.blind = changes, yes < .5 || no >= .5; j.blind {
+		return errBlind
+	}
+	return nil
 }

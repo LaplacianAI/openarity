@@ -65,6 +65,11 @@ func finishWatched(ctx context.Context, q *db.Queries, run db.Run, finish db.Fin
 	if err != nil {
 		return false, fmt.Errorf("record how run %s's check went: %w", run.ID, err)
 	}
+	if silent || finish.Status == "failed" {
+		if _, err := q.WatcherLooksAgain(ctx, watcher); err != nil {
+			return false, fmt.Errorf("have run %s's watcher look again: %w", run.ID, err)
+		}
+	}
 	if _, err := q.CountWatcherRun(ctx, db.CountWatcherRunParams{
 		ID: watcher, Failed: finish.Status == "failed", Succeeded: finish.Status == "succeeded", PauseAfter: PauseAfter,
 	}); err != nil {

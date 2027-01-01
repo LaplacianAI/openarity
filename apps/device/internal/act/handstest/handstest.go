@@ -617,14 +617,15 @@ func stopped(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 
 // sam says yes to all, and notes what was asked.
 type sam struct {
+	pretend.Unseen
 	asked []string
 	ask   func(q act.Question, changed <-chan act.Question) act.Answer
 }
 
-func (s *sam) MayUse(context.Context, act.App) (bool, error) { return true, nil }
-func (s *sam) Uses(act.App) bool                             { return true }
-func (s *sam) Still(ctx context.Context) error               { return ctx.Err() }
-func (s *sam) Did(string)                                    {}
+func (s *sam) MayUse(context.Context, act.App, bool) (bool, error) { return true, nil }
+func (s *sam) Uses(act.App) bool                                   { return true }
+func (s *sam) Still(ctx context.Context) error                     { return ctx.Err() }
+func (s *sam) Did(string)                                          {}
 func (s *sam) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
 	s.asked = append(s.asked, q.Text)
 	if s.ask != nil {
@@ -642,7 +643,7 @@ func inbox() *pretend.Mail {
 
 func does(t *testing.T, w *act.Worker, lines ...string) act.Report {
 	t.Helper()
-	sight, err := w.Look(t.Context())
+	sight, err := w.Look(t.Context(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

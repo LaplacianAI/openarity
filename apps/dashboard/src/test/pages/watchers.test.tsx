@@ -628,3 +628,46 @@ describe("the watchers list", () => {
     );
   });
 });
+
+describe("a watcher on a person's device", () => {
+  const there = () =>
+    watcher({
+      source: "window",
+      url: undefined,
+      place: "Video editor",
+      once: true,
+      every_seconds: 90,
+      cooldown_seconds: 300,
+      target: { kind: "device", label: "Dana's laptop" },
+    });
+
+  it("says that it ends once it found that, and that it found nothing so far", async () => {
+    brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": { body: there() },
+      "GET /teams/{id}/watchers/{wid}/checks": { body: { items: [] } },
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByText("Once it found that")).toBeInTheDocument();
+    expect(await screen.findByText("It has found nothing yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Look now" })).not.toBeInTheDocument();
+  });
+
+  it("is renamed with its 90 seconds left as they are", async () => {
+    const seen = brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": { body: there() },
+      "GET /teams/{id}/watchers/{wid}/checks": { body: { items: [] } },
+      "PATCH /teams/{id}/watchers/{wid}": { body: { ...there(), name: "export" } },
+    });
+    at("/ui/schedules/watchers/w1");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const name = await screen.findByLabelText("Name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "export");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(bodyOf(seen, "PATCH", `/teams/${TEAM}/watchers/w1`)).toEqual({ name: "export" }),
+    );
+  });
+});

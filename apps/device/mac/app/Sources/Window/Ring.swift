@@ -5,14 +5,20 @@ import SwiftUI
 /// click through.
 @MainActor
 public final class Ring {
-	private let panel: NSPanel
+	private let panel = Ring.panel()
 	private let model: Model
 	private var box: Box?
 
 	public init(model: Model) {
 		self.model = model
-		panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-		panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1) // beneath the bubble
+		panel.contentView = NSHostingView(rootView: Round())
+		follow()
+	}
+
+	/// A window that only shows something, over every app and beneath the bubble.
+	static func panel() -> NSPanel {
+		let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+		panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
 		panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 		panel.isOpaque = false
 		panel.backgroundColor = .clear
@@ -21,8 +27,7 @@ public final class Ring {
 		panel.hidesOnDeactivate = false
 		panel.isReleasedWhenClosed = false
 		panel.animationBehavior = .none
-		panel.contentView = NSHostingView(rootView: Round())
-		follow()
+		return panel
 	}
 
 	private func follow() {

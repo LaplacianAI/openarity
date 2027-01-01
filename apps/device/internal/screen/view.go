@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"hash/maphash"
 	"iter"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,6 +79,10 @@ type Item struct {
 	State State
 
 	Enabled, Focused bool
+	// Cut is said of a window: that not all of it was read, and nobody knows what is missing.
+	Cut bool
+	// Turns is that the wheel of the mouse changes what it holds, as of a slider.
+	Turns bool
 
 	// Where it is, in points of the screen from its top left.
 	X, Y, W, H float64
@@ -90,15 +95,51 @@ type Item struct {
 	// and what the item is known by (identity.go).
 	Of    string
 	known known
+	// With are the texts after it that make up the name it was found by (Shown).
+	With []Item
+	// Near is what is shown in it, or beside it as if it were one with it (Shown): a click on it may
+	// do what these say.
+	Near []string
+}
+
+// Words are all that an item goes by, each once: what it is called and shows, its hint, and that of
+// what is one with it.
+func (t Item) Words() []string {
+	all := append([]string{t.Label(), t.Says(), t.Name, t.Hint}, t.Near...)
+	for _, p := range t.With {
+		all = append(all, p.Says(), p.Name, p.Hint)
+	}
+	var out []string
+	for _, s := range all {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // Label is what a person would call it.
 func (t Item) Label() string {
+	if len(t.With) > 0 {
+		all := make([]string, 0, len(t.With)+1)
+		first := t
+		first.With = nil
+		for _, p := range append([]Item{first}, t.With...) {
+			all = append(all, p.Label())
+		}
+		return strings.Join(all, " ")
+	}
 	if t.unnamed() {
 		return "text field" // what it holds is not its name
 	}
+	if t.Kind == Text || t.Kind == Heading { // their words are on show, and a hint is a page's to choose
+		return cmp.Or(t.Says(), t.Hint)
+	}
 	return cmp.Or(t.Name, t.Hint, t.Value)
 }
+
+// Shows is whether an item only shows something, and can be pressed by its words.
+func (k Kind) Shows() bool { return k == Text || k == Heading || k == Image || k == Group }
 
 func (t Item) unnamed() bool { return t.Kind.TakesText() && t.Name == "" && t.Hint == "" }
 
@@ -111,6 +152,12 @@ func (t Item) Says() string { return cmp.Or(t.Value, t.Name) }
 // View is one window as it was read: its items in reading order, each after
 // the one it is in. The first is the window itself.
 type View []Item
+
+// Cursor is the place of the field the cursor is in, one that can be typed in, or -1. A field
+// that is greyed out, or too small to be seen, is none.
+func (v View) Cursor() int {
+	return slices.IndexFunc(v, func(t Item) bool { return t.Focused && t.Kind.TakesText() && t.Enabled && t.W >= 2 && t.H >= 2 })
+}
 
 // New makes a view of what hands read. What a program calls a thing is made
 // one line, each item is given what it is known by, and a row is named after
@@ -154,6 +201,9 @@ func (v View) Title() string {
 	return v[0].Name
 }
 
+// Cut is whether there is more in the window than was read.
+func (v View) Cut() bool { return len(v) > 0 && v[0].Cut }
+
 // Mark differs between two views when what they show does. Where the cursor is
 // makes no difference: it moves before what is typed there arrives.
 func (v View) Mark() uint64 {
@@ -176,6 +226,23 @@ func flag(on bool) byte {
 	return 0
 }
 
+// TurnsAt is whether the wheel of the mouse would change what stands at a place: a slider, or a field with a number.
+func (v View) TurnsAt(x, y float64) bool {
+	return slices.ContainsFunc(v, func(t Item) bool {
+		return (t.Turns || t.Kind == Field) && x >= t.X && y >= t.Y && x < t.X+t.W && y < t.Y+t.H
+	})
+}
+
+// At is the smallest thing that a person can use at a place of the screen, if there is one.
+func (v View) At(x, y float64) (at Item, ok bool) {
+	for _, t := range v {
+		if t.Kind.Usable() && x >= t.X && y >= t.Y && x < t.X+t.W && y < t.Y+t.H && (!ok || t.W*t.H <= at.W*at.H) {
+			at, ok = t, true
+		}
+	}
+	return at, ok
+}
+
 // First is the place of the first item of a kind, or -1.
 func (v View) First(k Kind) int {
 	return slices.IndexFunc(v, func(t Item) bool { return t.Kind == k })
@@ -194,6 +261,61 @@ func (v View) Names(most int) []string {
 				continue
 			}
 			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Spoken are the names in a view that a person may say, so many at most, each once: of what can be
+// used, and of who and what else is there, as the people in a list of chats. What a web page has
+// comes first.
+func (v View) Spoken(most int) []string {
+	var out []string
+	page := v.First(Page)
+	for _, inPage := range []bool{true, false} {
+		for i, t := range v {
+			if len(out) == most {
+				return out
+			}
+			name := ""
+			switch {
+			case (page >= 0 && v.Inside(i, page)) != inPage:
+			case t.Kind.Usable() || t.Kind == Heading:
+				name = bare(t.Label(), labelMost)
+			case t.Kind == Text && isName(t.Says()) && !v.partOfUsable(i): // a row says it already
+				name = bare(t.Says(), labelMost)
+			}
+			if name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// isName is whether a text looks like the name of somebody or something: a few words, the first
+// of them with a capital, or in letters that have none.
+func isName(s string) bool {
+	if n := len(strings.Fields(s)); n == 0 || n > 4 || utf8.RuneCountInString(s) < 3 {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsLetter(r) && !unicode.IsLower(r)
+}
+
+// Texts are the first few things that a view only shows, each once: an error, a price. What is on a
+// page comes before what is around it.
+func (v View) Texts(most int) []string {
+	var out []string
+	page := v.First(Page)
+	for _, onPage := range []bool{true, false} {
+		for i, t := range v {
+			if len(out) == most || t.Kind != Text || (page >= 0 && v.Inside(i, page)) != onPage {
+				continue
+			}
+			if said := bare(t.Says(), labelMost); said != "" && !slices.Contains(out, said) {
+				out = append(out, said)
+			}
 		}
 	}
 	return out
@@ -376,6 +498,128 @@ func (v View) Named(called string, takesText bool) ([]Item, Fit) {
 	return nil, None
 }
 
+// Shown is every item that only shows something and goes by a name as surely as any does: many a
+// page makes a text or a picture of what can be pressed, and tells nobody that it can. So it is
+// with a field, which gets the cursor. Words that stand side by side in one block may be the name
+// together, as the letters that were searched for are often set apart. It is none where something
+// to press goes by the name but is greyed out.
+func (v View) Shown(called string) ([]Item, Fit) {
+	n := newName(called)
+	front, rest := v.order()
+	var got []int
+	parts := map[int][]int{}   // of those that are a name only together
+	best, greyed := None, None // the last is how well something fits that cannot be used now
+	takes := func(i int, fit Fit) {
+		if fit == None || fit < best {
+			return
+		}
+		if fit > best {
+			best, got = fit, nil
+		}
+		got = slices.DeleteFunc(got, func(j int) bool { return v.Inside(i, j) }) // the smallest that says it
+		got = append(got, i)
+	}
+	for _, i := range append(front, rest...) {
+		t := v[i]
+		if t.Kind.Usable() && !t.Enabled {
+			greyed = max(greyed, n.fits(t.Label()))
+		}
+		if t.W < 2 || t.H < 2 || v.partOfUsable(i) {
+			continue
+		}
+		switch t.Kind {
+		case Field, Search, Document:
+			if v.usable(i) && !t.unnamed() {
+				takes(i, n.fits(t.Label()))
+			}
+		case Text, Heading:
+			fit := n.fits(t.Says())
+			if whole, with := v.together(i, n); whole > fit {
+				fit, parts[i] = whole, with
+			}
+			if fit != None && !v.holdsUsable(i) { // or a click in its middle may land on what it holds
+				takes(i, fit)
+			}
+		case Image, Group:
+			if fit := n.fits(t.Name); fit != None && !v.holdsUsable(i) {
+				takes(i, fit)
+			}
+		case Window, Dialog, Page, Button, Link, Checkbox, Choice, Row, Password, MenuName, Menu, Command:
+		}
+	}
+	if greyed >= best { // that is meant, and nothing else is pressed for it
+		return nil, None
+	}
+	out := make([]Item, len(got))
+	for at, i := range got {
+		out[at] = v[i]
+		for _, j := range parts[i] {
+			out[at].With = append(out[at].With, v[j])
+		}
+		out[at].Near = v.near(i)
+	}
+	return out, best
+}
+
+// apart is how many texts side by side may be one name.
+const apart = 8
+
+// near is what a click on an item that only shows something may be about beside its own words: what
+// is shown in it, and what goes on in the same line, as "Pay" and "now" set apart.
+func (v View) near(i int) (out []string) {
+	for j := range v {
+		if j != i && v.Inside(j, i) && v[j].Says() != "" {
+			out = append(out, v[j].Says())
+		}
+	}
+	if v[i].Kind != Text {
+		return out
+	}
+	const gap = 12 // points between two words
+	joins := func(a, b Item) bool {
+		return a.Kind == Text && b.Kind == Text && a.Parent == b.Parent && math.Abs(a.Y-b.Y) < 4 && b.X >= a.X+a.W-2 && b.X <= a.X+a.W+gap
+	}
+	from, to := i, i
+	for from > 0 && joins(v[from-1], v[from]) {
+		from--
+	}
+	for to+1 < len(v) && joins(v[to], v[to+1]) {
+		to++
+	}
+	if from == to {
+		return out
+	}
+	var line []string
+	for _, t := range v[from : to+1] {
+		line = append(line, t.Says())
+	}
+	return append(out, strings.Join(line, " "))
+}
+
+// together is whether a text and those that come after it in its block are a name.
+func (v View) together(i int, n name) (Fit, []int) {
+	var with []int
+	all, parts := v[i].Says(), 1
+	for j := i + 1; j < len(v) && parts < apart; j++ {
+		if v[j].Parent != v[i].Parent {
+			if v.Inside(j, i) || v[j].Parent > i {
+				continue
+			}
+			break
+		}
+		if v[j].Kind != Text {
+			break
+		}
+		parts++
+		all += " " + v[j].Says()
+		with = append(with, j)
+		if n.fits(all) == Whole {
+			return Whole, with
+		}
+	}
+	return None, nil
+}
+
 // Nameless is whether a window shows next to nothing by name, as a drawing, a
 // map or a game does. What a browser has around its page does not count.
 func (v View) Nameless() bool {
@@ -446,6 +690,16 @@ func (v View) nameRows() {
 			}
 		}
 	}
+}
+
+// holdsUsable is whether something that can be used is in an item.
+func (v View) holdsUsable(i int) bool {
+	for j := i + 1; j < len(v); j++ {
+		if v[j].Kind.Usable() && v.Inside(j, i) {
+			return true
+		}
+	}
+	return false
 }
 
 // partOfUsable is whether an item is in one that can be used, which speaks for

@@ -27,6 +27,7 @@ import {
   answersInChat,
   checkSays,
   fireSays,
+  looksOnDevice,
   needsAgent,
   newsSays,
   SCHEDULE_STATUSES,
@@ -321,7 +322,9 @@ function ScheduleList({ teamId, all }: { teamId: string; all: boolean }) {
 
 function ScheduleRow({ s }: { s: Schedule }) {
   const next = s.next_fire_at ? timeBoth(s.next_fire_at, s.timezone) : null;
-  const last = s.last_outcome ? fireSays(s.last_outcome, answersInChat(s.target)) : null;
+  const last = s.last_outcome
+    ? fireSays(s.last_outcome, answersInChat(s.target), s.target.kind === "device")
+    : null;
   return (
     <Link to="/ui/schedules/$scheduleId" params={{ scheduleId: s.id }} className={ROW}>
       <span className="flex min-w-0 items-center gap-2">
@@ -385,6 +388,8 @@ function WatcherRow({ w }: { w: Watcher }) {
           </>
         ) : w.source === "webhook" ? (
           "not called yet"
+        ) : looksOnDevice(w) ? (
+          "nothing found yet"
         ) : (
           "not looked yet"
         )}

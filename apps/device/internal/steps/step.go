@@ -37,12 +37,13 @@ const (
 )
 
 // Target is what a step is about: an item of the list by its number, one by
-// its name, or a point of the picture. With both a number and a name, the name
+// its name, the field that the cursor is in, or a point of the picture. With both a number and a name, the name
 // is what the agent takes that number for, and it has to be checked: List.Pick
 // does.
 type Target struct {
 	Item  int
 	Name  string
+	Here  bool // the field that the cursor is in
 	Point bool
 	X, Y  float64
 }
@@ -55,6 +56,10 @@ type Step struct {
 	// Text is what to type or say, the app, address, command or keys, up or
 	// down for a scroll, or what the agent sees at a point.
 	Text string
+	Why  string // what keys do, where the agent says so
+	// Way is what the mouse is dragged along, where that is more than from one place to another: one line
+	// after the other, as Lines reads them. On is where the first begins, and To where the last ends.
+	Way string
 }
 
 var (
@@ -167,10 +172,10 @@ func read(s string) (Step, error) {
 // shapes is how what follows each verb is read. None of them passes over what
 // it does not know: "press 3 - do not" is not a press of 3.
 var shapes = map[Verb]func(rest string) (Step, error){
-	Press: onItem, Enter: onItem,
+	Press: onItem, Enter: inField,
 	Type: intoItem, Add: intoItem,
 	Click: atPlace, DoubleClick: atPlace, RightClick: atPlace, Hover: atPlace,
-	Drag: fromTo, Open: opens, Scroll: scrolls, Menu: menu, Key: key, Web: address,
+	Drag: drags, Open: opens, Scroll: scrolls, Menu: menu, Key: key, Web: address,
 	Look: stops, See: stops, Say: says,
 }
 
@@ -207,15 +212,32 @@ func onItem(rest string) (Step, error) {
 	return Step{On: on}, nil
 }
 
+// here is a field that no name is known of, as in a window that is yet to open: the one
+// that the cursor is in.
+var here = regexp.MustCompile(`(?i)^here(?:\s+|[.;]?$)`)
+
+// inField reads a field.
+func inField(rest string) (Step, error) {
+	if at := here.FindString(rest); at != "" && period.MatchString(rest[len(at):]) {
+		return Step{On: Target{Here: true}}, nil
+	}
+	return onItem(rest)
+}
+
 // intoItem reads a field and a text. Some models write what is there now
 // before what is to be, so of several texts it is the last. One that starts
 // where another ends is none: a model that doubles the quotes in a text, as in
 // "He said ""yes""", means one text, and nobody can tell which. Nor is an
 // empty one after another, which would clear the field.
 func intoItem(rest string) (Step, error) {
-	on, rest, err := target(rest)
-	if err != nil {
-		return Step{}, err
+	on := Target{}
+	if at := here.FindString(rest); at != "" {
+		on.Here, rest = true, rest[len(at):]
+	} else {
+		var err error
+		if on, rest, err = target(rest); err != nil {
+			return Step{}, err
+		}
 	}
 	text, rest, ok := quoted(rest)
 	if !ok {
@@ -275,7 +297,7 @@ func fromTo(rest string) (Step, error) {
 	}
 	from, rest = from.named(rest)
 	rest, ok := strings.CutPrefix(rest, "to ")
-	if !ok {
+	if !ok && (!from.Point || !point.MatchString(rest)) { // two places need no word between
 		return Step{}, ErrUnclear
 	}
 	to, rest, err := place(strings.TrimSpace(rest))
@@ -292,6 +314,99 @@ func fromTo(rest string) (Step, error) {
 		return Step{}, ErrUnclear
 	}
 	return out, nil
+}
+
+// drags reads where from and where to, or a longer way.
+func drags(rest string) (Step, error) {
+	out, err := fromTo(rest)
+	if err != nil && point.MatchString(rest) {
+		return along(rest)
+	}
+	if err == nil && out.On.Point && out.On == out.To { // that would be a click
+		return Step{}, ErrUnclear
+	}
+	return out, err
+}
+
+// pointsMost is through how many places one drag goes at most.
+const pointsMost = 1000
+
+// between is what stands between two lines, where the button is let go.
+var between = regexp.MustCompile(`^[/|]\s*`)
+
+// next is a place of a way, and what may stand right after one.
+var (
+	next  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?`)
+	after = regexp.MustCompile(`^(?:\s|[/|.;]|$)`)
+)
+
+// along reads lines, a place after the other, and what they are. One of them may be a dot, as an eye is in
+// a face, with its place once or more often. Dots alone would be clicks.
+func along(rest string) (Step, error) {
+	out, n, here := Step{}, 0, 0 // places in all, and in this line
+	var begins Target            // of this line
+	moves := false               // one of them does
+	var way []string
+	ends := func() {
+		if here == 1 {
+			way = append(way, out.To.String())
+		}
+		here = 0
+	}
+	for {
+		if at := between.FindString(rest); at != "" {
+			if here == 0 {
+				return Step{}, ErrUnclear
+			}
+			ends()
+			way, rest = append(way, "/"), rest[len(at):]
+			continue
+		}
+		at := next.FindString(rest)
+		if at == "" || !after.MatchString(rest[len(at):]) {
+			break
+		}
+		on, _, _ := place(at)
+		if n++; n > pointsMost {
+			return Step{}, ErrUnclear
+		}
+		if n == 1 {
+			out.On = on
+		}
+		if here++; here == 1 {
+			begins = on
+		}
+		moves = moves || on != begins
+		way, out.To, rest = append(way, on.String()), on, strings.TrimSpace(rest[len(at):])
+	}
+	if here == 0 || !moves {
+		return Step{}, ErrUnclear
+	}
+	ends()
+	out.Text, rest, _ = quotedOr(rest)
+	if out.Way = strings.Join(way, " "); !period.MatchString(rest) {
+		return Step{}, ErrUnclear
+	}
+	return out, nil
+}
+
+// Lines is what a drag goes along, each line by its places.
+func (s Step) Lines() (lines [][]Target) {
+	if s.Way == "" {
+		return [][]Target{{s.On, s.To}}
+	}
+	for line := range strings.SplitSeq(s.Way, "/") {
+		var one []Target
+		for at := range strings.FieldsSeq(line) {
+			if on, _, err := place(at); err == nil && on.Point {
+				one = append(one, on)
+			}
+		}
+		if len(one) > 0 {
+			lines = append(lines, one)
+		}
+	}
+	return lines
 }
 
 func opens(rest string) (Step, error) {
@@ -315,15 +430,32 @@ func menu(rest string) (Step, error) {
 
 var quotedPath = regexp.MustCompile(`^(?:"[^"]+"|“[^”]+”)(?:\s*[>→›]\s*(?:"[^"]+"|“[^”]+”))+[.;]?$`)
 
+// key reads keys, and after these, in quotes, what they do.
 func key(rest string) (Step, error) {
+	if g := keyWhy.FindStringSubmatch(rest); g != nil {
+		if _, ok := ParseKeys(g[1]); ok {
+			if why, after, ok := quoted(g[2]); ok && strings.TrimSpace(why) != "" && period.MatchString(strings.TrimSpace(after)) {
+				return Step{Text: g[1], Why: strings.TrimSpace(why)}, nil
+			}
+		}
+	}
 	return alone(rest, func(s string) bool { _, ok := ParseKeys(s); return ok })
 }
+
+var keyWhy = regexp.MustCompile(`^["“]([^"”]+)["”]\s+(["“].*)$`)
 
 func address(rest string) (Step, error) {
 	return alone(rest, func(s string) bool { return !strings.ContainsAny(s, " \t") })
 }
 
 func scrolls(rest string) (Step, error) {
+	if way, at, ok := strings.Cut(strings.TrimSpace(rest), " "); ok {
+		if on, after, err := place(strings.TrimSpace(at)); err == nil && on.Point && period.MatchString(after) {
+			out, err := scrolls(way)
+			out.On = on
+			return out, err
+		}
+	}
 	out, err := alone(strings.ToLower(rest), func(s string) bool { return s == "up" || s == "down" })
 	if out.Text != "up" && out.Text != "down" {
 		return Step{}, ErrUnclear
@@ -438,6 +570,8 @@ func (t Target) String() string {
 	switch {
 	case t.Point:
 		return fmt.Sprintf("%.0f,%.0f", t.X, t.Y)
+	case t.Here:
+		return "here"
 	case t.Item > 0 && t.Name != "":
 		return strconv.Itoa(t.Item) + " " + quote(t.Name)
 	case t.Item > 0:
@@ -454,6 +588,13 @@ func quote(s string) string {
 // String is the step as an agent writes it.
 func (s Step) String() string {
 	out := string(s.Verb)
+	if s.Way != "" {
+		out += " " + s.Way
+		if s.Text != "" {
+			out += " " + quote(s.Text)
+		}
+		return out
+	}
 	if s.On != (Target{}) {
 		out += " " + s.On.String()
 	}
@@ -461,8 +602,12 @@ func (s Step) String() string {
 		out += " to " + s.To.String()
 	}
 	switch {
+	case s.Verb == Scroll && s.On.Point:
+		out = string(s.Verb) + " " + s.Text + " " + s.On.String()
 	case s.Verb == Scroll:
 		out += " " + s.Text
+	case s.Why != "":
+		out += " " + quote(s.Text) + " " + quote(s.Why)
 	case s.Text != "" || s.Verb == Type || s.Verb == Add:
 		out += " " + quote(s.Text)
 	}

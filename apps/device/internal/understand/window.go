@@ -25,6 +25,9 @@ type Question struct {
 	Text    string
 	Answers Facts
 	YesOrNo bool
+	// Pictures are what it is about, each a JPEG. A model that takes none passes over them and
+	// answers all the same, so one is tried first (Judge).
+	Pictures [][]byte
 }
 
 // The answers to a yes or a no, as such models name them.
@@ -71,6 +74,9 @@ type Window struct {
 	Off   bool
 }
 
+// comes is a model that may not be there yet. Then no window is looked at for it.
+type comes interface{ There() bool }
+
 const (
 	inWindow = "the window in front"
 	// surely is how likely it has to be. Both together, 55 of 60 windows that
@@ -100,6 +106,9 @@ func (w Window) About(ctx context.Context, said string, front func(context.Conte
 	case w.Model == nil:
 		return false
 	}
+	if m, is := w.Model.(comes); is && !m.There() {
+		return false
+	}
 	sight, err := front(ctx)
 	if err != nil {
 		return false
@@ -113,7 +122,7 @@ func (w Window) About(ctx context.Context, said string, front func(context.Conte
 }
 
 // things are what stands in a window, by the words people have for it.
-const things = `(?:mails?|e-?mails?|messages?|page|tabs?|window|screen|form|fields?|box|boxes|buttons?|links?|files?|folders?|sheet|rows?|columns?|cells?|slides?|paragraphs?|sentences?|headings?|titles?|pictures?|photos?|images?|comments?|cart|basket|document|doc|pdf|chat|thread|post|menu|list|table|chart|text|selection|attachments?|function|line|error|invoice|description|caption|video|song|track|playlist|search box|address bar|terminal)`
+const things = `(?:mails?|e-?mails?|messages?|page|tabs?|window|screen|browser|desktop|form|fields?|box|boxes|buttons?|links?|files?|folders?|sheet|rows?|columns?|cells?|slides?|paragraphs?|sentences?|headings?|titles?|pictures?|photos?|images?|comments?|cart|basket|document|doc|pdf|chat|thread|post|menu|list|table|chart|text|selection|attachments?|function|line|error|invoice|description|caption|video|song|track|playlist|search box|address bar|terminal)`
 
 const (
 	// this is a word for something in front of them, and alone what comes after it where

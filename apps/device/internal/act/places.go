@@ -38,6 +38,16 @@ func (w *Worker) meant(ctx context.Context, called string) (string, error) {
 	return name, nil
 }
 
+// AppOf is the one of all apps that somebody calls so, where nothing else is meant by it, or none.
+// Nor is it one that nobody works in.
+func AppOf(all []string, called string) string {
+	name, _ := words.Meant(all, called)
+	if called == "" || name == "" || words.Calls(name, called) < words.Ending || untouchable(App{Name: name}) {
+		return ""
+	}
+	return name
+}
+
 const (
 	severalMost   = 8  // apps that are named where one of them may be meant
 	installedMost = 60 // and where none is, so that an agent can tell which is "the editor"
@@ -76,7 +86,11 @@ func (w *Worker) launch(ctx context.Context, name string) error {
 	if err := w.goTo(ctx, func(a App) bool { return a.PID == app.PID || words.Calls(name, a.Name) >= words.Ending }, name); err != nil {
 		return err
 	}
+	if w.app.Kind != Browser { // which says nothing of what is wanted there
+		w.opens = Home{App: name}
+	}
 	w.did("Opened " + name)
+	w.opens = Home{}
 	// Its window may still be opening. One that opens none has its menus.
 	for began := time.Now(); time.Since(began) < frontIn; {
 		v, err := w.look(ctx)
@@ -126,7 +140,7 @@ func toSite(u *url.URL) Question {
 	bare := *u
 	bare.Host = "site" // which would be written in signs nobody can read, had it such letters
 	all := strings.TrimPrefix(strings.Replace(bare.String(), "://site", "://"+u.Host, 1), "https://")
-	q := Question{Text: "Open " + screen.Quote(all, wordsMost) + "?", Yes: "Open", Holds: all}
+	q := Question{Text: "Open " + screen.Quote(all, wordsMost) + "?", Yes: "Open", Holds: all, Opens: true}
 	if host := strings.ToLower(u.Hostname()); strings.Contains(host, "xn--") || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		q.Text = "The name of this site has letters of another alphabet. " + q.Text
 	}
@@ -140,7 +154,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	if browsing(u, w.allSaid()) != free {
-		if _, err := w.yes(ctx, toSite(u), nil); err != nil {
+		if err := w.once(ctx, toSite(u)); err != nil {
 			return err
 		}
 	}
@@ -163,6 +177,9 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	at, err := w.lands(ctx, host, before)
+	if at == host && u.RawQuery == "" { // a search is of that moment alone
+		w.opens = Home{App: w.app.Name, Address: Kept(u.String(), w.allSaid()), Called: w.pageCalled(ctx, host)}
+	}
 	switch {
 	case at == host:
 		w.did("Opened " + host)
@@ -171,6 +188,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 	default:
 		w.did("Opened " + host + ", and its page is not there yet")
 	}
+	w.opens = Home{} // which is of that step alone
 	return err
 }
 

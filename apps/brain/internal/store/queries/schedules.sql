@@ -3,14 +3,14 @@
 -- name: CreateSchedule :one
 INSERT INTO schedules (
     id, team_id, created_by, agent_id, name, objective, kind, rule, anchor, timezone,
-    status, next_fire_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label
+    status, next_fire_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label, device_id
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('team_id'), sqlc.arg('created_by')::uuid, sqlc.arg('agent_id')::uuid,
     sqlc.arg('name'), sqlc.arg('objective'), sqlc.arg('kind'), sqlc.arg('rule'), sqlc.arg('anchor'),
     sqlc.arg('timezone'), sqlc.arg('status'), sqlc.narg('next_fire_at'),
     sqlc.narg('proposed_run'), sqlc.narg('proposed_in'),
     CASE WHEN sqlc.narg('proposed_in')::uuid IS NULL THEN NULL ELSE now() END, sqlc.narg('yes_code'),
-    sqlc.arg('target'), sqlc.arg('target_label')
+    sqlc.arg('target'), sqlc.arg('target_label'), sqlc.narg('device_id')
 )
 RETURNING *;
 
@@ -149,17 +149,22 @@ SELECT * FROM sessions WHERE schedule_id = $1;
 UPDATE sessions SET status = 'closed'
 WHERE (schedule_id = sqlc.narg('schedule_id')::uuid OR watcher_id = sqlc.narg('watcher_id')::uuid);
 
--- How many schedules are due: what the tick fans out by.
+-- How many schedules are due: what the tick fans out by, as ClaimDueSchedule
+-- takes them.
 -- name: CountDueSchedules :one
 SELECT count(*)::int FROM schedules
 WHERE status = 'active' AND next_fire_at <= sqlc.arg('now')::timestamptz
+  AND (target <> 'device' OR next_fire_at <= sqlc.arg('lapsed')::timestamptz)
   AND (retry_at IS NULL OR retry_at <= sqlc.arg('now')::timestamptz);
 
 -- One due schedule, taken for the rest of the transaction. Skipped while
--- another worker holds it, so workers split the due ones between them.
+-- another worker holds it, so workers split the due ones between them. One on a
+-- device is that device's to begin, and is taken here only once it lapsed: then
+-- its time is over.
 -- name: ClaimDueSchedule :one
 SELECT * FROM schedules
 WHERE status = 'active' AND next_fire_at <= sqlc.arg('now')::timestamptz
+  AND (target <> 'device' OR next_fire_at <= sqlc.arg('lapsed')::timestamptz)
   AND (retry_at IS NULL OR retry_at <= sqlc.arg('now')::timestamptz)
 ORDER BY next_fire_at
 LIMIT 1
@@ -171,6 +176,29 @@ INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, fired_at, outco
 VALUES (sqlc.arg('schedule_id'), sqlc.arg('team_id'), sqlc.arg('scheduled_for'), sqlc.arg('fired_at'),
         sqlc.arg('outcome'), sqlc.narg('run_id'))
 ON CONFLICT (schedule_id, scheduled_for) DO NOTHING;
+
+-- What a time led to: its outcome and its run, or those of the newest time that
+-- was due with it, recorded in the same moment; caught_up is empty for the newest
+-- itself. No row: nothing yet.
+-- name: FireOfTime :one
+SELECT f.outcome, f.run_id, c.run_id AS caught_up_run, coalesce(c.outcome, '')::text AS caught_up
+FROM schedule_fires f
+LEFT JOIN LATERAL (
+    SELECT n.run_id, n.outcome FROM schedule_fires n
+    WHERE n.schedule_id = f.schedule_id AND n.fired_at = f.fired_at AND n.scheduled_for > f.scheduled_for
+    ORDER BY n.scheduled_for DESC LIMIT 1
+) c ON true
+WHERE f.schedule_id = sqlc.arg('schedule_id')::uuid AND f.scheduled_for = sqlc.arg('scheduled_for')::timestamptz
+LIMIT 1;
+
+-- What is done on a device: the active ones, which it begins when it is time, the
+-- next first, and then those that are paused, which have no next time.
+-- name: ListDeviceSchedules :many
+SELECT s.id, s.name, s.status, s.next_fire_at,
+       coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name
+FROM schedules s
+WHERE s.device_id = sqlc.arg('device_id')::uuid AND s.status IN ('active', 'paused')
+ORDER BY s.next_fire_at NULLS LAST, lower(s.name), s.id;
 
 -- The run a fire started, once the fire's row holds its time: the row goes
 -- first, so a time already fired starts nothing.
@@ -206,9 +234,12 @@ SELECT
 -- It speaks through its agent's bot on the channel, where that bot is known
 -- to be in the conversation (session_bots), or is the channel's own. With
 -- none, NULL: the reply goes out as the channel's own bot.
+--
+-- With a device it may work that one, which is its maker's, linked, and on the
+-- channel it answers in, or nothing is inserted.
 -- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, reply_to_channel, transcript, bot_id)
+                  token_budget, hub, builder, reply_to_channel, transcript, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
        a.id, a.name, sqlc.arg('user_id')::uuid, sqlc.arg('input')::text,
        a.token_budget, false, false,
@@ -219,13 +250,18 @@ SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
         WHERE b.channel_id = ss.channel_id AND b.agent_id = a.id
           AND (b.id = ss.channel_id
                OR EXISTS (SELECT 1 FROM session_bots sb
-                          WHERE sb.bot_id = b.id AND sb.session_id IN (ss.id, sqlc.arg('own')::uuid))))
+                          WHERE sb.bot_id = b.id AND sb.session_id IN (ss.id, sqlc.arg('own')::uuid)))),
+       sqlc.narg('device_id')::uuid
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
 JOIN agents a ON a.team_id = ss.team_id AND a.id = sqlc.arg('agent_id')::uuid
 WHERE ss.id = sqlc.arg('session_id') AND ss.team_id = sqlc.arg('team_id')
   AND (ss.id = sqlc.arg('own')::uuid
        OR ss.id = trigger_chat(sqlc.arg('own')::uuid, sqlc.arg('target')::text))
+  AND (sqlc.narg('device_id')::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM devices d
+                  WHERE d.id = sqlc.narg('device_id')::uuid AND d.key_hash IS NOT NULL
+                    AND d.user_id = sqlc.arg('user_id')::uuid AND d.channel_id = ss.channel_id))
 RETURNING *;
 
 -- The open conversation of the chat a trigger answers in (trigger_chat), or

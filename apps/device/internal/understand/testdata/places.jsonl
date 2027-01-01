@@ -1,0 +1,81 @@
+{"said": "Check my mail", "at": "mail", "likely": {"calendar": 0.0061, "elsewhere": 0.1142, "login screen design": 0.0047, "mail": 0.8549, "tasks": 0.0151, "team chat": 0.005}}
+{"said": "Is there any mail I need to reply to?", "at": "mail", "likely": {"calendar": 0.007, "elsewhere": 0.2481, "login screen design": 0.0055, "mail": 0.7069, "tasks": 0.0166, "team chat": 0.0158}}
+{"said": "Did Priya write to me today?", "at": "mail", "likely": {"calendar": 0.0105, "elsewhere": 0.4733, "login screen design": 0.0079, "mail": 0.3768, "tasks": 0.0229, "team chat": 0.1086}}
+{"said": "Any new emails?", "at": "mail", "likely": {"calendar": 0.0079, "elsewhere": 0.3426, "login screen design": 0.007, "mail": 0.4768, "tasks": 0.0168, "team chat": 0.1489}}
+{"said": "Open my inbox", "at": "mail", "likely": {"calendar": 0.0109, "elsewhere": 0.178, "login screen design": 0.0152, "mail": 0.7161, "tasks": 0.0601, "team chat": 0.0196}}
+{"said": "Reply to Priya that Friday works", "at": "mail", "likely": {"calendar": 0.0925, "elsewhere": 0.6384, "login screen design": 0.0122, "mail": 0.0205, "tasks": 0.0311, "team chat": 0.2053}}
+{"said": "Write to the landlord about the leak", "at": "mail", "likely": {"calendar": 0.0128, "elsewhere": 0.57, "login screen design": 0.0078, "mail": 0.3807, "tasks": 0.018, "team chat": 0.0107}}
+{"said": "Open my calendar", "at": "calendar", "likely": {"calendar": 0.9566, "elsewhere": 0.018, "login screen design": 0.004, "mail": 0.0076, "tasks": 0.0094, "team chat": 0.0044}}
+{"said": "Am I free on Friday afternoon?", "at": "calendar", "likely": {"calendar": 0.1341, "elsewhere": 0.824, "login screen design": 0.0056, "mail": 0.0128, "tasks": 0.0131, "team chat": 0.0103}}
+{"said": "What meetings do I have tomorrow?", "at": "calendar", "likely": {"calendar": 0.9524, "elsewhere": 0.0239, "login screen design": 0.0021, "mail": 0.0042, "tasks": 0.011, "team chat": 0.0064}}
+{"said": "Move my two o'clock to three", "at": "calendar", "likely": {"calendar": 0.0728, "elsewhere": 0.5673, "login screen design": 0.0491, "mail": 0.0997, "tasks": 0.1462, "team chat": 0.0648}}
+{"said": "When is the dentist?", "at": "calendar", "likely": {"calendar": 0.0236, "elsewhere": 0.946, "login screen design": 0.0054, "mail": 0.0084, "tasks": 0.0099, "team chat": 0.0066}}
+{"said": "Put lunch with Sam on Thursday", "at": "calendar", "likely": {"calendar": 0.114, "elsewhere": 0.8036, "login screen design": 0.011, "mail": 0.0267, "tasks": 0.0272, "team chat": 0.0176}}
+{"said": "Any news from the team?", "at": "chat", "likely": {"calendar": 0.0074, "elsewhere": 0.2219, "login screen design": 0.006, "mail": 0.0683, "tasks": 0.0118, "team chat": 0.6847}}
+{"said": "Open the team chat", "at": "chat", "likely": {"calendar": 0.002, "elsewhere": 0.0153, "login screen design": 0.0026, "mail": 0.0043, "tasks": 0.0036, "team chat": 0.9722}}
+{"said": "Tell the team I'm running late", "at": "chat", "likely": {"calendar": 0.0325, "elsewhere": 0.1567, "login screen design": 0.0069, "mail": 0.0395, "tasks": 0.0197, "team chat": 0.7447}}
+{"said": "What did Ann say in the chat?", "at": "chat", "likely": {"calendar": 0.0135, "elsewhere": 0.6229, "login screen design": 0.0115, "mail": 0.0872, "tasks": 0.0185, "team chat": 0.2464}}
+{"said": "Message Dana that I'm on my way", "at": "chat", "likely": {"calendar": 0.0244, "elsewhere": 0.5936, "login screen design": 0.0081, "mail": 0.2104, "tasks": 0.0202, "team chat": 0.1434}}
+{"said": "Open my tasks", "at": "tasks", "likely": {"calendar": 0.0114, "elsewhere": 0.1063, "login screen design": 0.008, "mail": 0.0166, "tasks": 0.8446, "team chat": 0.0131}}
+{"said": "What do I have to do today?", "at": "tasks", "likely": {"calendar": 0.0725, "elsewhere": 0.279, "login screen design": 0.0095, "mail": 0.0232, "tasks": 0.5923, "team chat": 0.0236}}
+{"said": "Add buy milk to my tasks", "at": "tasks", "likely": {"budget": 0.0123, "calendar": 0.015, "elsewhere": 0.1194, "mail": 0.0136, "tasks": 0.8282, "team chat": 0.0116}}
+{"said": "Which task is due this week?", "at": "tasks", "likely": {"calendar": 0.0537, "elsewhere": 0.2203, "login screen design": 0.0088, "mail": 0.0168, "tasks": 0.678, "team chat": 0.0224}}
+{"said": "Mark the login bug as done", "at": "tasks", "likely": {"calendar": 0.0086, "elsewhere": 0.6294, "login screen design": 0.0176, "mail": 0.0101, "pull requests": 0.3122, "team chat": 0.0221}}
+{"said": "Show me my designs", "at": "designs", "likely": {"calendar": 0.0094, "elsewhere": 0.4082, "login screen design": 0.5281, "mail": 0.0175, "tasks": 0.0191, "team chat": 0.0177}}
+{"said": "Open the checkout design", "at": "designs", "likely": {"calendar": 0.0061, "elsewhere": 0.5338, "login screen design": 0.4114, "mail": 0.0165, "tasks": 0.0154, "team chat": 0.0168}}
+{"said": "Change the button colour in the design", "at": "designs", "likely": {"calendar": 0.0142, "elsewhere": 0.8225, "login screen design": 0.0801, "mail": 0.0145, "pull requests": 0.0503, "team chat": 0.0183}}
+{"said": "Go to my designs", "at": "designs", "likely": {"calendar": 0.0088, "elsewhere": 0.3921, "login screen design": 0.5396, "mail": 0.0251, "tasks": 0.016, "team chat": 0.0185}}
+{"said": "Open the budget", "at": "budget", "likely": {"budget": 0.9099, "calendar": 0.0066, "elsewhere": 0.0446, "mail": 0.013, "tasks": 0.0178, "team chat": 0.0082}}
+{"said": "How much did we plan for travel next year?", "at": "budget", "likely": {"budget": 0.6374, "calendar": 0.0116, "elsewhere": 0.3137, "mail": 0.0075, "next song": 0.008, "team chat": 0.0219}}
+{"said": "Put 400 for the hotel into the budget", "at": "budget", "likely": {"budget": 0.9638, "calendar": 0.0042, "elsewhere": 0.0095, "mail": 0.0097, "tasks": 0.0069, "team chat": 0.0059}}
+{"said": "What is left in the budget?", "at": "budget", "likely": {"budget": 0.8916, "calendar": 0.0057, "elsewhere": 0.0668, "mail": 0.0114, "tasks": 0.0153, "team chat": 0.0093}}
+{"said": "Play some music", "at": "music", "likely": {"calendar": 0.0049, "elsewhere": 0.2559, "mail": 0.0108, "next song": 0.7086, "tasks": 0.0104, "team chat": 0.0093}}
+{"said": "Put on something quiet", "at": "music", "likely": {"calendar": 0.0127, "elsewhere": 0.1816, "mail": 0.038, "next song": 0.7145, "tasks": 0.026, "team chat": 0.0272}}
+{"said": "Skip this song", "at": "music", "likely": {"calendar": 0.0054, "elsewhere": 0.2085, "mail": 0.0138, "next song": 0.7557, "tasks": 0.0093, "team chat": 0.0072}}
+{"said": "Turn the music down", "at": "music", "likely": {"calendar": 0.0081, "elsewhere": 0.2581, "mail": 0.0085, "next song": 0.7042, "notes": 0.0109, "team chat": 0.0103}}
+{"said": "Open my pull requests", "at": "reviews", "likely": {"calendar": 0.0033, "elsewhere": 0.0288, "mail": 0.009, "pull requests": 0.9438, "tasks": 0.0079, "team chat": 0.0072}}
+{"said": "Is my pull request approved?", "at": "reviews", "likely": {"calendar": 0.0036, "elsewhere": 0.1785, "mail": 0.0086, "pull requests": 0.7911, "tasks": 0.0081, "team chat": 0.01}}
+{"said": "What do I have to review?", "at": "reviews", "likely": {"calendar": 0.0129, "elsewhere": 0.214, "mail": 0.0174, "pull requests": 0.5777, "tasks": 0.1597, "team chat": 0.0183}}
+{"said": "Merge the pull request about the login", "at": "reviews", "likely": {"calendar": 0.0061, "elsewhere": 0.0505, "login screen design": 0.0179, "mail": 0.0063, "pull requests": 0.9049, "team chat": 0.0142}}
+{"said": "Show me my photos", "at": "photos", "likely": {"calendar": 0.0025, "elsewhere": 0.0291, "mail": 0.0048, "photo": 0.9552, "tasks": 0.0048, "team chat": 0.0037}}
+{"said": "Find the picture from the beach", "at": "photos", "likely": {"calendar": 0.0027, "elsewhere": 0.0497, "mail": 0.0057, "photo": 0.9334, "tasks": 0.005, "team chat": 0.0034}}
+{"said": "Open my photos from last summer", "at": "photos", "likely": {"calendar": 0.0038, "elsewhere": 0.0264, "mail": 0.009, "photo": 0.9485, "tasks": 0.007, "team chat": 0.0053}}
+{"said": "Open my notes", "at": "notes", "likely": {"calendar": 0.0037, "elsewhere": 0.0239, "mail": 0.0095, "notes": 0.9407, "tasks": 0.0148, "team chat": 0.0074}}
+{"said": "Write down that the code is 4471", "at": "notes", "likely": {"calendar": 0.0083, "elsewhere": 0.6727, "mail": 0.0236, "notes": 0.2564, "tasks": 0.0156, "team chat": 0.0234}}
+{"said": "Find my note about the wifi", "at": "notes", "likely": {"calendar": 0.0038, "elsewhere": 0.3174, "mail": 0.0181, "notes": 0.6399, "tasks": 0.0111, "team chat": 0.0097}}
+{"said": "Make a note about the meeting", "at": "notes", "likely": {"calendar": 0.0256, "elsewhere": 0.2851, "mail": 0.03, "notes": 0.5715, "tasks": 0.04, "team chat": 0.0477}}
+{"said": "How are you?", "likely": {"calendar": 0.0124, "elsewhere": 0.8976, "login screen design": 0.0109, "mail": 0.0184, "tasks": 0.0165, "team chat": 0.0443}}
+{"said": "What is the capital of Peru?", "likely": {"calendar": 0.0053, "elsewhere": 0.971, "login screen design": 0.0038, "mail": 0.0081, "tasks": 0.0067, "team chat": 0.0051}}
+{"said": "Remind me to check my mail tomorrow"}
+{"said": "Every Monday send me the news"}
+{"said": "Thank you", "likely": {"calendar": 0.0131, "elsewhere": 0.888, "login screen design": 0.0158, "mail": 0.0156, "tasks": 0.0192, "team chat": 0.0483}}
+{"said": "Yeah okay", "likely": {"calendar": 0.0302, "elsewhere": 0.7064, "login screen design": 0.0357, "mail": 0.0268, "tasks": 0.0638, "team chat": 0.1371}}
+{"said": "What does this say?", "likely": {"calendar": 0.0203, "elsewhere": 0.822, "login screen design": 0.0328, "mail": 0.0446, "tasks": 0.0308, "team chat": 0.0495}}
+{"said": "Make it bigger", "likely": {"calendar": 0.0244, "elsewhere": 0.6092, "login screen design": 0.2437, "mail": 0.0243, "tasks": 0.0502, "team chat": 0.0482}}
+{"said": "Scroll a bit further", "likely": {"calendar": 0.0189, "elsewhere": 0.7776, "login screen design": 0.0458, "mail": 0.0298, "tasks": 0.0785, "team chat": 0.0496}}
+{"said": "Translate this paragraph", "likely": {"calendar": 0.0293, "elsewhere": 0.7706, "login screen design": 0.0401, "mail": 0.0505, "tasks": 0.0436, "team chat": 0.066}}
+{"said": "Close this window", "likely": {"calendar": 0.0131, "elsewhere": 0.911, "login screen design": 0.0155, "mail": 0.0154, "tasks": 0.0264, "team chat": 0.0187}}
+{"said": "Ask Coder to fix the server"}
+{"said": "Research, look into cheap flights", "likely": {"calendar": 0.0073, "elsewhere": 0.9614, "login screen design": 0.0053, "mail": 0.0085, "tasks": 0.0115, "team chat": 0.0061}}
+{"said": "Search for red running shoes", "likely": {"calendar": 0.0036, "elsewhere": 0.9832, "login screen design": 0.0027, "mail": 0.0043, "tasks": 0.0038, "team chat": 0.0024}}
+{"said": "Book a table for two tonight", "likely": {"calendar": 0.5172, "elsewhere": 0.4327, "login screen design": 0.0091, "mail": 0.0155, "tasks": 0.0116, "team chat": 0.0139}}
+{"said": "How do I write a good email?", "likely": {"calendar": 0.0048, "elsewhere": 0.9713, "login screen design": 0.0037, "mail": 0.0115, "tasks": 0.0051, "team chat": 0.0037}}
+{"said": "Why is mail called mail?", "likely": {"calendar": 0.0063, "elsewhere": 0.6294, "login screen design": 0.0084, "mail": 0.3289, "tasks": 0.0175, "team chat": 0.0095}}
+{"said": "What is a budget?", "likely": {"budget": 0.6863, "calendar": 0.0039, "elsewhere": 0.2847, "mail": 0.0092, "tasks": 0.0084, "team chat": 0.0074}}
+{"said": "Tell me a joke", "likely": {"calendar": 0.0089, "elsewhere": 0.9496, "login screen design": 0.0061, "mail": 0.0111, "tasks": 0.0099, "team chat": 0.0144}}
+{"said": "Write a poem about music", "likely": {"calendar": 0.007, "elsewhere": 0.9246, "mail": 0.014, "next song": 0.038, "tasks": 0.0085, "team chat": 0.0079}}
+{"said": "What time is it?", "likely": {"calendar": 0.0069, "elsewhere": 0.9604, "login screen design": 0.0048, "mail": 0.0084, "tasks": 0.0117, "team chat": 0.0079}}
+{"said": "Turn on dark mode", "likely": {"calendar": 0.012, "elsewhere": 0.7826, "login screen design": 0.1548, "mail": 0.0134, "tasks": 0.0221, "team chat": 0.0152}}
+{"said": "Open the terminal", "likely": {"calendar": 0.0083, "elsewhere": 0.9009, "login screen design": 0.0125, "mail": 0.01, "tasks": 0.0534, "team chat": 0.015}}
+{"said": "What is 14 times 23?", "likely": {"calendar": 0.0089, "elsewhere": 0.9465, "login screen design": 0.0068, "mail": 0.0119, "tasks": 0.0149, "team chat": 0.011}}
+{"said": "Summarise this page", "likely": {"calendar": 0.0112, "elsewhere": 0.9223, "login screen design": 0.0163, "mail": 0.0157, "tasks": 0.0193, "team chat": 0.0151}}
+{"said": "Fill in the form", "likely": {"calendar": 0.0253, "elsewhere": 0.6889, "login screen design": 0.101, "mail": 0.0336, "tasks": 0.0816, "team chat": 0.0696}}
+{"said": "Press the blue button", "likely": {"calendar": 0.0248, "elsewhere": 0.5372, "login screen design": 0.2687, "mail": 0.0319, "tasks": 0.0872, "team chat": 0.0501}}
+{"said": "It's too loud in here", "likely": {"calendar": 0.0142, "elsewhere": 0.8659, "login screen design": 0.0189, "mail": 0.0195, "tasks": 0.0263, "team chat": 0.0552}}
+{"said": "I was at the beach last summer", "likely": {"calendar": 0.0125, "elsewhere": 0.9565, "login screen design": 0.0042, "mail": 0.0123, "tasks": 0.0072, "team chat": 0.0073}}
+{"said": "She said the design is fine", "likely": {"calendar": 0.0093, "elsewhere": 0.8617, "login screen design": 0.0351, "mail": 0.0454, "tasks": 0.0175, "team chat": 0.031}}
+{"said": "Let me think", "likely": {"calendar": 0.0162, "elsewhere": 0.8876, "login screen design": 0.0216, "mail": 0.0153, "tasks": 0.0344, "team chat": 0.0249}}
+{"said": "Hmm, no", "likely": {"calendar": 0.0257, "elsewhere": 0.8332, "login screen design": 0.0306, "mail": 0.0305, "tasks": 0.0432, "team chat": 0.0367}}
+{"said": "Where is the contract PDF?", "likely": {"calendar": 0.003, "elsewhere": 0.9699, "login screen design": 0.0024, "mail": 0.0139, "tasks": 0.0069, "team chat": 0.004}}
+{"said": "Download the latest version of Go", "likely": {"calendar": 0.0064, "elsewhere": 0.9609, "login screen design": 0.0063, "mail": 0.0084, "tasks": 0.0115, "team chat": 0.0065}}
+{"said": "Start a new project", "likely": {"calendar": 0.0131, "elsewhere": 0.8467, "login screen design": 0.026, "mail": 0.0131, "tasks": 0.0699, "team chat": 0.0312}}

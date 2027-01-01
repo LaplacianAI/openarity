@@ -32,23 +32,26 @@ type team struct {
 	*httptest.Server
 	works func(r *run) // what the agent does with something said
 
-	mu      sync.Mutex
-	news    chan struct{} // closed as something changes
-	chat    []stream.Envelope
-	key     string // the one key that opens anything
-	out     string // what a key that opens nothing is told
-	away    bool   // it answers nobody
-	keeps   bool   // it signs nobody out
-	hears   bool   // somebody listens, and misses nothing from here on
-	listens int    // how many streams are open
-	said    []agents.Words
-	posts   int // how often something was sent to be said
-	runs    []*run
-	decided []string
-	goesOn  chan struct{} // until it is closed, more may come of what they decided
-	cut     bool          // somebody stopped listening to that before
-	stopped []string
-	looks   map[string]chan agents.Answer
+	mu    sync.Mutex
+	news  chan struct{} // closed as something changes
+	chat  []stream.Envelope
+	key   string // the one key that opens anything
+	out   string // what a key that opens nothing is told
+	away  bool   // it answers nobody
+	keeps bool   // it signs nobody out
+	// signsOut is what comes before it does, if set.
+	signsOut func()
+	hears    bool // somebody listens, and misses nothing from here on
+	listens  int  // how many streams are open
+	said     []agents.Words
+	posts    int // how often something was sent to be said
+	runs     []*run
+	decided  []string
+	goesOn   chan struct{} // until it is closed, more may come of what they decided
+	cut      bool          // somebody stopped listening to that before
+	stopped  []string
+	refuses  string // what it does not take
+	looks    map[string]chan agents.Answer
 }
 
 // run is the agent at work.
@@ -70,6 +73,9 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 		_, _ = io.WriteString(w, `{"id":"d1","name":"Dana’s MacBook Air","person":"Dana","team":{"name":"Acme"},"bots":[{"agent":"Max","word":null}]}`)
 	})
 	mux.HandleFunc("DELETE /device", func(w http.ResponseWriter, _ *http.Request) {
+		if s.signsOut != nil {
+			s.signsOut()
+		}
 		s.change(func() {
 			if s.keeps {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -82,6 +88,13 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 	mux.HandleFunc("POST /device/say", func(w http.ResponseWriter, r *http.Request) {
 		var a agents.Words
 		_ = json.NewDecoder(r.Body).Decode(&a)
+		s.mu.Lock()
+		no := a.Text == s.refuses
+		s.mu.Unlock()
+		if no {
+			http.Error(w, "that is too long", http.StatusRequestEntityTooLarge)
+			return
+		}
 		var is *run
 		s.change(func() {
 			s.posts++
@@ -100,7 +113,7 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 				is.ends(stream.RunFinished{Status: stream.StatusSucceeded})
 			}()
 		})
-		s.stream(w, r, func() bool { return is.over })
+		s.stream(w, r, is.id, func() bool { return is.over })
 	})
 	mux.HandleFunc("POST /device/approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var a struct {
@@ -112,7 +125,7 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 			s.decided = append(s.decided, fmt.Sprintf("%s: %v %s", r.PathValue("id"), a.Approve, a.Reason))
 			s.put("r1", stream.ApprovalDecided{ApprovalID: r.PathValue("id"), Decision: "approved"})
 		})
-		s.stream(w, r, func() bool {
+		s.stream(w, r, "", func() bool {
 			select {
 			case <-s.goesOn:
 				return true
@@ -132,12 +145,16 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 	})
 	mux.HandleFunc("POST /device/stop", func(_ http.ResponseWriter, r *http.Request) {
 		var a struct {
-			RunID string `json:"run_id"`
+			RunID  string `json:"run_id"`
+			Behind int32  `json:"behind"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&a)
+		if a.Behind != 0 {
+			a.RunID += fmt.Sprint(" ", a.Behind)
+		}
 		s.change(func() { s.stopped = append(s.stopped, a.RunID) })
 	})
-	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, nil) })
+	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, "", nil) })
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		away, key, out := s.away, s.key, s.out
@@ -171,8 +188,9 @@ func (s *team) put(run string, e stream.Event) {
 }
 
 // stream gives the chat from after what was heard on, until it is over, or for as long as
-// someone listens and the key opens it.
-func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) {
+// someone listens and the key opens it. Who has some words is said on the stream of these alone,
+// which is by the run that has them.
+func (s *team) stream(w http.ResponseWriter, r *http.Request, by string, over func() bool) {
 	after, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
 	s.mu.Lock()
 	if err != nil {
@@ -207,8 +225,13 @@ func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) 
 			return
 		}
 		for _, env := range more {
-			write(env)
 			after = env.Seq
+			if is, custom := env.Event.(stream.Custom); custom && is.Name == agents.Delivered {
+				if id := agents.ReachOf(is).MessageID; id != "" && id != by+"m" {
+					continue
+				}
+			}
+			write(env)
 		}
 		if done {
 			write(stream.Envelope{Seq: after, At: time.Now(), Event: stream.Custom{Name: "over"}})
@@ -267,12 +290,16 @@ func (r *run) does(lines ...string) {
 }
 
 // sees is what the computer answers to a look.
-func (r *run) sees() agents.Answer {
+func (r *run) sees() agents.Answer { return r.asks(agents.Asked{}) }
+
+// asks is a look that may ask for more than the window.
+func (r *run) asks(a agents.Asked) agents.Answer {
 	got := make(chan agents.Answer, 1)
 	r.t.change(func() {
 		id := fmt.Sprintf("look%d", len(r.t.looks))
 		r.t.looks[id] = got
-		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Look: id})
+		a.DeviceID, a.Look = "d1", id
+		is, _ := json.Marshal(a)
 		r.t.put(r.id, stream.Custom{Name: "device", Value: is})
 	})
 	select {
@@ -293,11 +320,17 @@ type dana struct {
 	allowed atomic.Int32 // how often they were shown where to allow it
 }
 
-func (*dana) Name(context.Context) string { return "Dana’s MacBook Air" }
-func (*dana) Platform() string            { return "macos" }
-func (d *dana) Allowed() bool             { return !d.not.Load() }
+func (*dana) Name(context.Context) string   { return "Dana’s MacBook Air" }
+func (*dana) Platform() string              { return "macos" }
+func (*dana) Locale(context.Context) string { return "en_IN" }
+func (d *dana) Allowed() bool               { return !d.not.Load() }
 func (d *dana) Allow(context.Context) error {
 	d.allowed.Add(1)
+	return nil
+}
+
+func (d *dana) AllowPictures(context.Context) error {
+	d.allowed.Add(100)
 	return nil
 }
 

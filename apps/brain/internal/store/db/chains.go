@@ -11,8 +11,9 @@ import (
 var ErrNoChain = errors.New("the run is in no chain")
 
 // DefaultMaxHandovers is how many hand-overs one chain takes in a team that
-// has not said: the API's default and the column's.
-const DefaultMaxHandovers = 5
+// has not said: the API's default and the column's. It leaves room for an
+// agent to hand parts to three others and be handed each back.
+const DefaultMaxHandovers = 10
 
 // ReasonChainStopped is why a hand-over still on its way is refused when its
 // chain is stopped: what the chat and the dashboard are told, and how one

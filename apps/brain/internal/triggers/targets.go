@@ -28,6 +28,9 @@ const (
 	// TargetDirect is its maker's direct conversation with the bot, opened
 	// by the platform when it can (Slack).
 	TargetDirect = "direct"
+	// TargetDevice is a device of its maker's: its run works that one, begins
+	// when that says it is time, and answers in their chat there.
+	TargetDevice = "device"
 )
 
 // Why a place is listed but cannot be picked.
@@ -84,6 +87,8 @@ type Target struct {
 	SessionID uuid.UUID
 	ChannelID uuid.UUID
 	Ref       string
+	// DeviceID is the device, for TargetDevice.
+	DeviceID uuid.UUID
 }
 
 // A TargetItem is one place a person may pick, or may see and not pick.

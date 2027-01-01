@@ -93,7 +93,7 @@ func TestSomeTextIsNotTyped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mail := inbox()
 		w := act.New(pretend.New(&mail.Program), &person{}, nil, mail.App, "write it down")
-		sight, _ := w.Look(t.Context())
+		sight, _ := w.Look(t.Context(), false)
 		for _, step := range []string{`type 1 "milk"`, `add 1 "milk"`, `enter 1`} {
 			if got := w.Run(t.Context(), sight.List, steps(step), nil); got.Next != act.Failed || got.Text != "“Dana Kim, Lunch?, 11:10” is no field to type in" {
 				t.Errorf("%s: %+v, want a row refused", step, got)

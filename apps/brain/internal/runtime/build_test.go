@@ -49,9 +49,14 @@ type fakeStore struct {
 	attached    []db.Attachment
 	attachedErr error
 	// screens are the windows that computers showed, by look and session.
-	screens   map[db.ScreenOfLookParams]string
-	looked    bool // whether there was a look after them, which had no window or is gone
-	screenErr error
+	screens    map[db.ScreenOfLookParams]string
+	earlierErr error
+	pictures   map[db.PictureOfLookParams][]byte
+	moments    map[db.MomentsOfLookParams][][]byte
+	looked     bool // whether there was a look after them, which had no window or is gone
+	screenErr  error
+	// momentsRead is how often moments were.
+	momentsRead int
 	// history is every session's conversation, newest first.
 	history    map[uuid.UUID][]db.ListSessionHistoryRow
 	historyErr error
@@ -173,6 +178,68 @@ func (f *fakeStore) ScreenOfLook(_ context.Context, arg db.ScreenOfLookParams) (
 		return db.ScreenOfLookRow{Screen: &s, Newest: !f.looked}, nil
 	}
 	return db.ScreenOfLookRow{}, pgx.ErrNoRows
+}
+
+// EarlierWindows is the last look at each of the last other windows, as the query has it: the ones a
+// test keeps, by the first line of what they said.
+func (f *fakeStore) EarlierWindows(_ context.Context, arg db.EarlierWindowsParams) ([]db.EarlierWindowsRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.earlierErr != nil {
+		return nil, f.earlierErr
+	}
+	window := func(id uuid.UUID) string {
+		for line := range strings.Lines(f.screens[db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}]) {
+			if strings.HasPrefix(line, "App: ") {
+				return strings.TrimSpace(line)
+			}
+		}
+		return ""
+	}
+	front := window(arg.Front)
+	if front == "" {
+		return nil, nil
+	}
+	had := map[string]bool{} // and whether it had a picture
+	var out []db.EarlierWindowsRow
+	for _, id := range slices.Backward(arg.Ids) {
+		at := db.ScreenOfLookParams{ID: id, SessionID: arg.SessionID}
+		of, picture := window(id), f.pictures[db.PictureOfLookParams(at)]
+		pictured, seen := had[of]
+		if of == "" || of == front || !seen && len(had) == int(arg.Most) || seen && (pictured || picture == nil) {
+			continue
+		}
+		had[of] = pictured || picture != nil
+		out = append(out, db.EarlierWindowsRow{ID: id, Screen: f.screens[at], Picture: picture})
+	}
+	return out, nil
+}
+
+// PictureOfLook is how it looked, as ScreenOfLook has what it said.
+func (f *fakeStore) PictureOfLook(_ context.Context, arg db.PictureOfLookParams) (db.PictureOfLookRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.screenErr != nil {
+		return db.PictureOfLookRow{}, f.screenErr
+	}
+	if p, ok := f.pictures[arg]; ok {
+		return db.PictureOfLookRow{Picture: p, Newest: !f.looked}, nil
+	}
+	return db.PictureOfLookRow{}, pgx.ErrNoRows
+}
+
+// MomentsOfLook is how it looked before, as ScreenOfLook has what it said.
+func (f *fakeStore) MomentsOfLook(_ context.Context, arg db.MomentsOfLookParams) (db.MomentsOfLookRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.momentsRead++
+	if f.screenErr != nil {
+		return db.MomentsOfLookRow{}, f.screenErr
+	}
+	if m, ok := f.moments[arg]; ok {
+		return db.MomentsOfLookRow{Moments: m, Newest: !f.looked}, nil
+	}
+	return db.MomentsOfLookRow{}, pgx.ErrNoRows
 }
 
 func (f *fakeStore) GetAttachmentInSession(_ context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error) {

@@ -3,9 +3,42 @@
 {"do":"answer","yes":false,"ask":8,"ms":900}
 {"do":"again"}
 {"do":"stop"}
+{"do":"stop","text":"r8 1"}
 {"do":"link","text":"openarity.example.com"}
 {"do":"unlink"}
 {"do":"forget"}
 {"do":"allow"}
 {"do":"may","yes":true}
 {"do":"app","text":"Slack","yes":true}
+{"do":"sees","text":"Blender","yes":true}
+{"do":"home","text":"Notes","by":"2"}
+{"do":"home","by":"2"}
+{"do":"asks","text":"auto"}
+{"do":"asks","text":"full","yes":true}
+{"do":"keeps","text":"60"}
+{"do":"forgets"}
+{"do":"moments","yes":true}
+{"do":"pictures"}
+{"do":"hear","yes":true}
+{"do":"hear"}
+{"do":"mic"}
+{"do":"pick","text":"saaras:v4","by":"sarvam","for":"hears"}
+{"do":"try","text":"saaras:v4","yes":true,"by":"sarvam","for":"hears"}
+{"do":"try"}
+{"do":"has","by":"sarvam"}
+{"do":"key","by":"sarvam","key":"3f2a"}
+{"do":"where","text":"https://gateway.example.com","by":"gateway"}
+{"do":"speak","text":"en-IN ta-IN"}
+{"do":"names","yes":true}
+{"do":"read","yes":true}
+{"do":"read","yes":false}
+{"do":"hush"}
+{"do":"know","text":"Meenakshi","yes":true}
+{"do":"know","text":"Meenakshi","yes":false}
+{"do":"spell","yes":true}
+{"do":"spell","yes":false}
+{"do":"right","text":"Ask Meenakshi","yes":false,"by":"3"}
+{"do":"right","text":"Ask Meenakshi","yes":true,"by":"3","names":["Meenakshi"]}
+{"do":"look","text":"whisper tamil","for":"hears"}
+{"do":"get","text":"a/b/ggml-model.bin","for":"hears"}
+{"do":"drop","text":"a/b/ggml-model.bin","for":"hears"}

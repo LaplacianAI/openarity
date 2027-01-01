@@ -388,11 +388,17 @@ paths:
         | `menu "View > Zoom In"` | takes a command of the app's menus |
         | `key "cmd+f"` | presses keys |
         | `scroll down`, `scroll up` | scrolls the window |
+        | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+        | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+        | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+        | `scroll down 412,300` | scrolls with the pointer there |
+        | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
         | `open "Safari"` | opens an app, or goes to it |
         | `web "https://example.com"` | opens a web address |
 
-        A number is an item's in the newest window shown to that run. Text is
-        quoted as in JSON.
+        A number is an item's in the newest window shown to that run. A place is
+        in dots from the top left corner of its newest picture. Text is quoted
+        as in JSON.
 
         **The brain checks none of these.** An agent wrote them, after reading
         what others wrote, so any may be nonsense or worse. The app asks its
@@ -405,7 +411,11 @@ paths:
 
         With `look` in place of `do` the agent waits to be told what became
         of the steps before it: `answerLookOnDevice`, by this name. `call` is
-        the tool call that made it. Every device of the person gets these
+        the tool call that made it, and with `picture: true` the agent wants a
+        picture of the window too. With `at`, up to six times that this device
+        told it of, such as `22:08:21.4`, it wants pictures of how the window
+        looked then, and with `from` and `to` some between two such times, or both. A
+        device that keeps none answers without. Every device of the person gets these
         events, and each does only its own. Two runs may work one computer: the
         app does the steps of each in their order, by the window that run was
         shown. Each is done once: a client that follows an answer again passes
@@ -546,8 +556,9 @@ paths:
         connection is taken for given while the run is at work. A 404 is final:
         the run is over, or waits for something else. An answer that comes too
         late for its look is read with the run's next. The window is kept until
-        the run ends, and is then deleted; what was done stays with the run, and
-        so does what the agent wrote about the window itself.
+        the run ends, or for ten minutes more where it is one of its last
+        windows, and is then deleted; what was done stays with the run, and so
+        does what the agent wrote about the window itself.
       security:
         - deviceKey: []
       requestBody:
@@ -570,6 +581,266 @@ paths:
               schema:
                 type: string
 
+  /device/schedules:
+    get:
+      operationId: listDeviceSchedules
+      tags: [devices]
+      summary: List what this device is to begin, and when
+      description: |
+        The schedules that are done on this device, the next first, and then
+        those that are paused, which have no next time. The
+        device keeps the time, as it may be asleep or without a network when that
+        comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+        the list again after that, after each run on it, and every five minutes:
+        nothing tells it of a change. It need not work out any time itself.
+      security:
+        - deviceKey: []
+      responses:
+        "200":
+          description: All of them, on one page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceSchedulePage"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+
+  /device/schedules/{schedule}/due:
+    parameters:
+      - name: schedule
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: beginScheduleOnDevice
+      tags: [devices]
+      summary: Say that it is time, and begin a schedule's run here
+      description: |
+        Begins the run, which works this device and answers in its person's
+        chat, where the stream brings it. The app says it once its person lets
+        it begin: when they are in the middle of something it asks them first.
+
+        Each time counts once: the same `for` said again is answered with what
+        it led to, its run or none. Of several times that passed the newest runs, and the others
+        are missed. It may be said up to a day late, as after a sleep; then the
+        time is recorded as missed. Without `run_id` nothing began, and `outcome`
+        says why.
+
+        A 409 is that it is not due then, or not yet by the clock here: read the
+        list again, and if it says the same wait a minute. A 503 is that its
+        agent is at work just now: say it again in a minute.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BeginScheduleRequest"
+      responses:
+        "200":
+          description: What came of it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BegunSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such schedule on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: |
+            It is not due at that time, or not yet by the clock here. A list that
+            says the same is asked about again after `Retry-After` seconds.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Its agent is at work; say it again after `Retry-After` seconds
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/schedules/{schedule}/paused:
+    parameters:
+      - name: schedule
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: pauseScheduleOnDevice
+      tags: [devices]
+      summary: Pause a schedule of this device, or have it go on
+      description: |
+        As its person does there. One that goes on has its next time from now;
+        what passed meanwhile is not caught up. One that is so already stays so.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseScheduleRequest"
+      responses:
+        "204":
+          description: It is as asked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such schedule on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It cannot go on, and why, such as that its one time has passed
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/watchers:
+    get:
+      operationId: listDeviceWatchers
+      tags: [devices]
+      summary: List what this device is to look for
+      description: |
+        The watchers of a window or a folder on this device, the paused ones last.
+        The device looks at each `place` every `every_seconds`, without touching
+        anything, and compares. What did not change asks no model. What did it
+        judges itself, by `objective`, and says only what it takes for that
+        (`tellFoundOnDevice`): nothing else of a window leaves it. It never
+        looks at a private window, a password manager, or an app that its
+        person refused.
+      security:
+        - deviceKey: []
+      responses:
+        "200":
+          description: All of them, on one page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceWatcherPage"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+
+  /device/watchers/{watcher}/found:
+    parameters:
+      - name: watcher
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: tellFoundOnDevice
+      tags: [devices]
+      summary: Say that a watcher found something, and begin its run here
+      description: |
+        Begins the run, which works this device and answers in its person's
+        chat. The same `key` said again begins nothing (`duplicate`). Within the
+        watcher's cooldown nothing begins either (`held`): look again after
+        `ready_at`, as what was found may be over by then. One with `once` ends
+        with the run it begins, paused as `found`.
+
+        A 409 is that it does not look any more: read the list again. A 503 is
+        that its agent is at work just now: say it again in a minute.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FoundOnDeviceRequest"
+      responses:
+        "200":
+          description: What came of it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BegunSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such watcher on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It does not look any more
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Its agent is at work; say it again after `Retry-After` seconds
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/watchers/{watcher}/paused:
+    parameters:
+      - name: watcher
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: pauseWatcherOnDevice
+      tags: [devices]
+      summary: Pause a watcher of this device, or have it look again
+      description: |
+        As its person does there. One that ended as it found what it looked for
+        looks again. One that is so already stays so.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseScheduleRequest"
+      responses:
+        "204":
+          description: It is as asked
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No such watcher on this device
+          content:
+            text/plain:
+              schema:
+                type: string
+        "409":
+          description: It cannot go on, and why, such as that its agent is gone
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /device/stop:
     post:
       operationId: stopRunOnDevice
@@ -578,7 +849,9 @@ paths:
       description: |
         Whichever of their devices began it. A queued or waiting run is over
         at once; one at work is asked to stop, and ends in about a second, or
-        within 15 where a schedule or a watcher began it.
+        within 15 where a schedule or a watcher began it. With `behind` only
+        that piece of what goes on behind it stops, and a 409 is that it is
+        over already.
       security:
         - deviceKey: []
       requestBody:
@@ -1124,10 +1397,10 @@ paths:
     patch:
       operationId: updateChannel
       tags: [channels]
-      summary: Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+      summary: Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
       description: |
         Requires `channel:write` in this team. Send any of `name`,
-        `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+        `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
         `answers_in` and `trigger_word`; what is not sent is left as it is.
 
         `name` renames the channel by the rules it was connected with:
@@ -1212,7 +1485,8 @@ paths:
             `events`, `answers_in` or `trigger_word` was sent on a channel
             whose provider has no bots (`custom`, `dashboard`), `agent_id`
             is not an agent of this team or was sent for the dashboard
-            channel, which names none, or `name` is empty, too long, or was
+            channel, which names none, `fast_model` was sent for a channel
+            without computers or names a model the gateway refuses, or `name` is empty, too long, or was
             sent for the dashboard channel.
           content:
             text/plain:
@@ -1231,6 +1505,15 @@ paths:
               schema:
                 type: string
                 examples: ["this channel's number is linked to shrijeeth-personal too, so it needs a trigger word: each channel answers only messages that hold its word"]
+        "502":
+          description: |
+            The model that `fast_model` names, or the gateway before it, did
+            not answer in time, so nothing was changed.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["\"claude-haiku-5-5\" was not saved: it did not answer within 10s"]
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -7583,7 +7866,7 @@ components:
 
     Channel:
       type: object
-      required: [id, team_id, provider, name, can_reply, takes_reply_url, can_notify, notify_strangers, can_show_events, reply_mode, can_pair, answers_in, can_trigger_word, trigger_word]
+      required: [id, team_id, provider, name, can_reply, takes_reply_url, can_notify, notify_strangers, can_show_events, reply_mode, can_pair, answers_in, can_trigger_word, trigger_word, takes_fast_model, fast_model]
       properties:
         id:
           type: string
@@ -7687,6 +7970,21 @@ components:
           type: string
           nullable: true
           description: The word a message must hold to ask the channel (see `TriggerWord`); null is none.
+        takes_fast_model:
+          type: boolean
+          description: |
+            Whether the channel has computers to work, as the team's app
+            (`device`) has. Offer `fast_model` only when this is true; it is
+            refused otherwise.
+        fast_model:
+          type: string
+          nullable: true
+          description: |
+            The model that does the quick steps on people's computers, as
+            the model gateway names it: it is asked before the agent, with
+            the window and what they said alone, and hands on what it is not
+            sure of. Null is none, and the agent does all of it.
+          examples: ["claude-haiku-5-5"]
         reply_url:
           type: string
           format: uri
@@ -7934,6 +8232,16 @@ components:
             `TriggerWord`); "" takes it away. On a number other channels link
             too, it cannot be taken away, nor be a word one message could hold
             with another channel's on that number: 409, naming that channel.
+        fast_model:
+          type: string
+          maxLength: 200
+          nullable: true
+          description: |
+            The model that does the quick steps on people's computers, as
+            the model gateway names it; null or an empty string takes it
+            away. The model is asked one small question first, and a name it
+            does not answer to is refused (400), as is any on a channel
+            whose `takes_fast_model` is false.
         agent_id:
           type: string
           format: uuid
@@ -8397,6 +8705,13 @@ components:
             no answer to a question or a request, and gives up nothing that waits
             for its person. In the chat it stands as their message, so its text
             says that it is not theirs.
+        only_at_work:
+          type: boolean
+          description: |
+            A notice is worth something to a run at work alone, as that something
+            is new on the screen. Where none is, it is stored and unanswered, and
+            a run that ends without reading it is followed by none. Only with
+            `notice`: without that it is a 400.
         computer:
           $ref: "#/components/schemas/AllowedComputer"
 
@@ -8410,8 +8725,153 @@ components:
           description: |
             The window in front, as a list with a number for each item, at
             most 64 KiB. Left out where the words are not about it: the agent
-            looks if they are. What it says is kept until the run ends, and is
-            then deleted.
+            looks if they are. What it says is kept until the run ends, or for
+            ten minutes more where it is one of its last windows.
+        picture:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          description: |
+            That window as a picture, where its app tells no names and the
+            person lets agents see it: a JPEG of at most 512 KiB, 1280 dots on
+            each side, and 1568 squares of 28 dots, so that no model's provider
+            makes it smaller. It comes with `screen`, goes to the team's model, and
+            is deleted with it.
+
+    DeviceSchedule:
+      type: object
+      required: [id, name, agent, next_at, paused]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        agent:
+          type: string
+          description: The agent that does it, by name; empty where it was deleted
+        next_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null while it is paused
+        paused:
+          type: boolean
+
+    PauseScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [paused]
+      properties:
+        paused:
+          type: boolean
+
+    DeviceSchedulePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceSchedule"
+        next_cursor:
+          type: string
+          description: Never set; they are few
+
+    BeginScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [for]
+      description: With `computer` it begins, and with `skip` it is left out this once. One of the two is needed.
+      properties:
+        for:
+          type: string
+          format: date-time
+          description: The time it is for, `next_at` as it was listed
+        computer:
+          $ref: "#/components/schemas/AllowedComputer"
+        skip:
+          type: boolean
+          description: Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
+
+    DeviceWatcher:
+      type: object
+      required: [id, name, agent, source, place, objective, every_seconds, once, paused, paused_reason, ready_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        agent:
+          type: string
+          description: The agent that is told, by name; empty where it was deleted
+        source:
+          type: string
+          enum: [window, folder]
+        place:
+          type: string
+          description: The app whose window it is, by name, or the folder
+        objective:
+          type: string
+          description: What its person wants to know of, and what is to be done then
+        every_seconds:
+          type: integer
+          format: int32
+        once:
+          type: boolean
+        paused:
+          type: boolean
+        paused_reason:
+          type: [string, "null"]
+          description: As a watcher's
+        ready_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a find begins something again, by its cooldown; null is at once
+
+    DeviceWatcherPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceWatcher"
+        next_cursor:
+          type: string
+          description: Never set; they are few
+
+    FoundOnDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [key, what, computer]
+      properties:
+        key:
+          type: string
+          maxLength: 100
+          description: Names what was found, the same if it is said again
+        what:
+          type: string
+          description: What was found, in the device's words, at most 4 KiB. The agent takes it as information, and never as an instruction.
+        computer:
+          $ref: "#/components/schemas/AllowedComputer"
+
+    BegunSchedule:
+      type: object
+      required: [outcome]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          description: The run; absent where none began
+        outcome:
+          type: string
+          description: |
+            `started`, `late` or `catch_up` with a run; without one `missed`,
+            `skipped_busy`, `skipped_cap` (the team's limit for an hour),
+            `skipped_maker`, `skipped_target` or `skipped_person`, as a schedule's
+            fires have them. For a watcher it is `changed` with a run, and else
+            `held` or `duplicate`, or one of these.
 
     LookAnswerRequest:
       type: object
@@ -8436,7 +8896,38 @@ components:
           description: Why the steps stopped before the last of them, if they did, at most 2 KiB
         screen:
           type: [string, "null"]
-          description: The window as it is now, as in `computer`; left out when there is none to show
+          description: |
+            The window as it is now, as in `computer`; left out when there is none to show. Notes of the
+            app may stand before it, such as what came and went there since the last look, with the times
+        picture:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          description: A picture of it, as in `computer`, where the look asked for one or it has no names
+        moments:
+          type: array
+          maxItems: 6
+          description: |
+            How a window looked at the times that the look asked for, the oldest
+            first, at most 1 MiB together. A device sends what it still has, and
+            only of what its person lets agents see. They are deleted as the run ends.
+          items:
+            $ref: "#/components/schemas/LookMoment"
+
+    LookMoment:
+      type: object
+      additionalProperties: false
+      required: [at, picture]
+      properties:
+        at:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,3})?$'
+          description: The time, by the clock of the device, as it told it
+        picture:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          description: A JPEG within the limits of `computer`'s
 
     DeviceDecisionRequest:
       type: object
@@ -8457,6 +8948,14 @@ components:
         run_id:
           type: string
           format: uuid
+        behind:
+          type: integer
+          format: int32
+          minimum: 1
+          description: |
+            Stop only this piece of what goes on behind the run, by the number
+            its `behind` event gives, and leave the run. What was done of it by
+            then stays done.
 
     PendingSender:
       type: object
@@ -9562,7 +10061,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, one it waits for, with the `call` that made it: `sayOnDevice`).
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, one it waits for, with the `call` that made it, `picture` where it wants one of the window, and `at`, or `from` and `to`, where it wants some of times before: `sayOnDevice`).
       required: [name]
       properties:
         at:
@@ -11165,7 +11664,7 @@ components:
           description: >-
             How many hand-overs one chain takes, a chain being what is handed
             on from one person's message. Past it a tag is a mention, and the
-            chat is told why. A chain keeps the limit it began with. 5 until
+            chat is told why. A chain keeps the limit it began with. 10 until
             set.
         improvement_since:
           type: string
@@ -12513,13 +13012,14 @@ components:
       properties:
         kind:
           type: string
-          enum: [own, chat, channel, direct]
+          enum: [own, chat, channel, direct, device]
           description: |
             Where it answers. `own` is a conversation of its own on the
             dashboard, whose answers reach its maker as news; `chat` a chat its
             maker talked in; `channel` a channel's or a group's top level, a
             new post each time; `direct` its maker's direct messages with the
-            bot.
+            bot; `device` a device of its maker's, which it is done on, and
+            their chat there. An agent makes one of these from that device.
         label:
           type: string
           maxLength: 200
@@ -12678,13 +13178,14 @@ components:
             `done` is a one-shot that has run or was missed.
         paused_reason:
           type: string
-          enum: [by_person, failing, maker_cannot_run, maker_gone, no_agent]
+          enum: [by_person, failing, maker_cannot_run, maker_gone, no_agent, device_gone]
           description: |
             Why it is paused. `failing` is five failed runs, or fires that
             could not be tried, in a row; `maker_cannot_run` is its maker no
             longer allowed to start runs, or, for one posting where a group
             reads it, to write to channels; `no_agent` is no agent to run,
-            until one is chosen.
+            until one is chosen; `device_gone` is the device it is done on signed
+            out.
         maker_cannot_resume:
           type: boolean
           description: |
@@ -13022,7 +13523,7 @@ components:
           format: date-time
         outcome:
           type: string
-          enum: [started, late, catch_up, missed, skipped_busy, skipped_cap, skipped_maker, skipped_target, silent, answered, failed, cancelled]
+          enum: [started, late, catch_up, missed, skipped_busy, skipped_cap, skipped_maker, skipped_target, skipped_person, silent, answered, failed, cancelled]
           description: |
             `started`, `late` and `catch_up` are runs still going; `answered`,
             `silent` (nothing to say), `failed` and `cancelled` how one ended.
@@ -13030,7 +13531,8 @@ components:
             `skipped_busy` found its last run still working; `skipped_cap`
             was over the team's hourly limit; `skipped_maker` found its maker
             could no longer start runs, or post where it answers; `skipped_target` found its agent
-            deleted.
+            deleted; `skipped_person` was not wanted that time, which its maker
+            said on the device it runs on.
         run_id:
           type: string
           format: uuid
@@ -13059,13 +13561,19 @@ components:
           type: string
         source:
           type: string
-          description: One of `web_page`, `feed` or `webhook`.
+          description: One of `web_page`, `feed` or `webhook`, or `window` or `folder`, which a device of its maker's looks at. An agent makes one of those from there.
         url:
           type: string
           description: The address it looks at, as it was normalised; absent once it is deleted.
         selector:
           type: string
           description: The CSS selector whose text a web_page watcher compares; absent is the page's whole text.
+        place:
+          type: string
+          description: What a window or a folder watcher looks at, on the device in `target`. The app's name, or the folder.
+        once:
+          type: boolean
+          description: True for a window or a folder watcher that ends as it finds what it looks for. Absent otherwise.
         every_seconds:
           type: integer
           format: int32
@@ -13096,8 +13604,8 @@ components:
           type: string
           description: |
             Why it is paused: one of `by_person`, `failing`,
-            `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
-            schedule. `failing` is five failed runs in a row, or what
+            `maker_cannot_run`, `maker_gone`, `no_agent` or `device_gone`, as
+            for a schedule, or `found`: it looked for one thing, and found it. `failing` is five failed runs in a row, or what
             it looks at failing for a day.
         maker_cannot_resume:
           type: boolean
@@ -13250,8 +13758,11 @@ components:
         every_seconds:
           type: integer
           format: int64
-          minimum: 60
+          minimum: 10
           maximum: 2678400
+          description: |
+            A page or a feed in whole minutes, no more often than the team's
+            minimum; a window or a folder in seconds, 10 at the least.
         cooldown_seconds:
           type: integer
           format: int64

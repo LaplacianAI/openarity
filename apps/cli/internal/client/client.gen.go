@@ -603,6 +603,24 @@ func (e DevicePlatform) Valid() bool {
 	}
 }
 
+// Defines values for DeviceWatcherSource.
+const (
+	Folder DeviceWatcherSource = "folder"
+	Window DeviceWatcherSource = "window"
+)
+
+// Valid indicates whether the value is a known member of the DeviceWatcherSource enum.
+func (e DeviceWatcherSource) Valid() bool {
+	switch e {
+	case Folder:
+		return true
+	case Window:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GraphEdgeType.
 const (
 	CONTAINS GraphEdgeType = "CONTAINS"
@@ -1716,6 +1734,7 @@ func (e SandboxTemplateBuildStatus) Valid() bool {
 // Defines values for SchedulePausedReason.
 const (
 	ByPerson       SchedulePausedReason = "by_person"
+	DeviceGone     SchedulePausedReason = "device_gone"
 	Failing        SchedulePausedReason = "failing"
 	MakerCannotRun SchedulePausedReason = "maker_cannot_run"
 	MakerGone      SchedulePausedReason = "maker_gone"
@@ -1726,6 +1745,8 @@ const (
 func (e SchedulePausedReason) Valid() bool {
 	switch e {
 	case ByPerson:
+		return true
+	case DeviceGone:
 		return true
 	case Failing:
 		return true
@@ -1779,6 +1800,7 @@ const (
 	ScheduleFireOutcomeSkippedBusy   ScheduleFireOutcome = "skipped_busy"
 	ScheduleFireOutcomeSkippedCap    ScheduleFireOutcome = "skipped_cap"
 	ScheduleFireOutcomeSkippedMaker  ScheduleFireOutcome = "skipped_maker"
+	ScheduleFireOutcomeSkippedPerson ScheduleFireOutcome = "skipped_person"
 	ScheduleFireOutcomeSkippedTarget ScheduleFireOutcome = "skipped_target"
 	ScheduleFireOutcomeStarted       ScheduleFireOutcome = "started"
 )
@@ -1805,6 +1827,8 @@ func (e ScheduleFireOutcome) Valid() bool {
 	case ScheduleFireOutcomeSkippedCap:
 		return true
 	case ScheduleFireOutcomeSkippedMaker:
+		return true
+	case ScheduleFireOutcomeSkippedPerson:
 		return true
 	case ScheduleFireOutcomeSkippedTarget:
 		return true
@@ -1867,6 +1891,7 @@ func (e SchedulePlaceReason) Valid() bool {
 const (
 	ScheduleTargetKindChannel ScheduleTargetKind = "channel"
 	ScheduleTargetKindChat    ScheduleTargetKind = "chat"
+	ScheduleTargetKindDevice  ScheduleTargetKind = "device"
 	ScheduleTargetKindDirect  ScheduleTargetKind = "direct"
 	ScheduleTargetKindOwn     ScheduleTargetKind = "own"
 )
@@ -1877,6 +1902,8 @@ func (e ScheduleTargetKind) Valid() bool {
 	case ScheduleTargetKindChannel:
 		return true
 	case ScheduleTargetKindChat:
+		return true
+	case ScheduleTargetKindDevice:
 		return true
 	case ScheduleTargetKindDirect:
 		return true
@@ -2625,10 +2652,17 @@ type AgentSummary struct {
 
 // AllowedComputer The computer something is said on, which the agent may work for it. Left out, it may not.
 type AllowedComputer struct {
+	// Picture That window as a picture, where its app tells no names and the
+	// person lets agents see it: a JPEG of at most 512 KiB, 1280 dots on
+	// each side, and 1568 squares of 28 dots, so that no model's provider
+	// makes it smaller. It comes with `screen`, goes to the team's model, and
+	// is deleted with it.
+	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
+
 	// Screen The window in front, as a list with a number for each item, at
 	// most 64 KiB. Left out where the words are not about it: the agent
-	// looks if they are. What it says is kept until the run ends, and is
-	// then deleted.
+	// looks if they are. What it says is kept until the run ends, or for
+	// ten minutes more where it is one of its last windows.
 	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 }
 
@@ -2884,6 +2918,31 @@ type AuthConfig struct {
 // AuthConfigEnvironment What this deployment considers itself. A client uses it to decide
 // whether a shared token is even worth trying.
 type AuthConfigEnvironment string
+
+// BeginScheduleRequest With `computer` it begins, and with `skip` it is left out this once. One of the two is needed.
+type BeginScheduleRequest struct {
+	// Computer The computer something is said on, which the agent may work for it. Left out, it may not.
+	Computer *AllowedComputer `json:"computer,omitempty" yaml:"computer,omitempty"`
+
+	// For The time it is for, `next_at` as it was listed
+	For time.Time `json:"for" yaml:"for"`
+
+	// Skip Its person does not want it this time. It moves on to its next, and this one is recorded as missed.
+	Skip *bool `json:"skip,omitempty" yaml:"skip,omitempty"`
+}
+
+// BegunSchedule defines model for BegunSchedule.
+type BegunSchedule struct {
+	// Outcome `started`, `late` or `catch_up` with a run; without one `missed`,
+	// `skipped_busy`, `skipped_cap` (the team's limit for an hour),
+	// `skipped_maker`, `skipped_target` or `skipped_person`, as a schedule's
+	// fires have them. For a watcher it is `changed` with a run, and else
+	// `held` or `duplicate`, or one of these.
+	Outcome string `json:"outcome" yaml:"outcome"`
+
+	// RunID The run; absent where none began
+	RunID *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
+}
 
 // Blueprint What a team should hold. Items refer to each other, and to the team's
 // own, by name. At most 50 of each kind.
@@ -3283,6 +3342,15 @@ type Channel struct {
 	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -3335,6 +3403,11 @@ type Channel struct {
 	//
 	// Examples: https://support.example.com/openarity/replies
 	ReplyURL *string `json:"reply_url,omitempty" yaml:"reply_url,omitempty"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -3719,6 +3792,15 @@ type CreatedChannel struct {
 	// `hook_url` with `signing_secret`.
 	Connected bool `json:"connected" yaml:"connected"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -3783,6 +3865,11 @@ type CreatedChannel struct {
 	//
 	// Examples: oawh_EXAMPLE-NOT-A-REAL-SECRET
 	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -3911,10 +3998,65 @@ type DevicePass struct {
 // DevicePlatform defines model for DevicePlatform.
 type DevicePlatform string
 
+// DeviceSchedule defines model for DeviceSchedule.
+type DeviceSchedule struct {
+	// Agent The agent that does it, by name; empty where it was deleted
+	Agent string             `json:"agent" yaml:"agent"`
+	ID    openapi_types.UUID `json:"id" yaml:"id"`
+	Name  string             `json:"name" yaml:"name"`
+
+	// NextAt Null while it is paused
+	NextAt *time.Time `json:"next_at" yaml:"next_at"`
+	Paused bool       `json:"paused" yaml:"paused"`
+}
+
+// DeviceSchedulePage defines model for DeviceSchedulePage.
+type DeviceSchedulePage struct {
+	Items []DeviceSchedule `json:"items" yaml:"items"`
+
+	// NextCursor Never set; they are few
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
 // DeviceTeam defines model for DeviceTeam.
 type DeviceTeam struct {
 	ID   openapi_types.UUID `json:"id" yaml:"id"`
 	Name string             `json:"name" yaml:"name"`
+}
+
+// DeviceWatcher defines model for DeviceWatcher.
+type DeviceWatcher struct {
+	// Agent The agent that is told, by name; empty where it was deleted
+	Agent        string             `json:"agent" yaml:"agent"`
+	EverySeconds int32              `json:"every_seconds" yaml:"every_seconds"`
+	ID           openapi_types.UUID `json:"id" yaml:"id"`
+	Name         string             `json:"name" yaml:"name"`
+
+	// Objective What its person wants to know of, and what is to be done then
+	Objective string `json:"objective" yaml:"objective"`
+	Once      bool   `json:"once" yaml:"once"`
+	Paused    bool   `json:"paused" yaml:"paused"`
+
+	// PausedReason As a watcher's
+	PausedReason *string `json:"paused_reason" yaml:"paused_reason"`
+
+	// Place The app whose window it is, by name, or the folder
+	Place string `json:"place" yaml:"place"`
+
+	// ReadyAt When a find begins something again, by its cooldown; null is at once
+	ReadyAt *time.Time          `json:"ready_at" yaml:"ready_at"`
+	Source  DeviceWatcherSource `json:"source" yaml:"source"`
+}
+
+// DeviceWatcherSource defines model for DeviceWatcher.Source.
+type DeviceWatcherSource string
+
+// DeviceWatcherPage defines model for DeviceWatcherPage.
+type DeviceWatcherPage struct {
+	Items []DeviceWatcher `json:"items" yaml:"items"`
+
+	// NextCursor Never set; they are few
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 }
 
 // EditMemoryRequest defines model for EditMemoryRequest.
@@ -3940,6 +4082,18 @@ type Egress struct {
 // ForgottenMemories defines model for ForgottenMemories.
 type ForgottenMemories struct {
 	Deleted int64 `json:"deleted" yaml:"deleted"`
+}
+
+// FoundOnDeviceRequest defines model for FoundOnDeviceRequest.
+type FoundOnDeviceRequest struct {
+	// Computer The computer something is said on, which the agent may work for it. Left out, it may not.
+	Computer AllowedComputer `json:"computer" yaml:"computer"`
+
+	// Key Names what was found, the same if it is said again
+	Key string `json:"key" yaml:"key"`
+
+	// What What was found, in the device's words, at most 4 KiB. The agent takes it as information, and never as an instruction.
+	What string `json:"what" yaml:"what"`
 }
 
 // GraphEdge defines model for GraphEdge.
@@ -4557,6 +4711,15 @@ type ListedChannel struct {
 	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it: it is asked before the agent, with
+	// the window and what they said alone, and hands on what it is not
+	// sure of. Null is none, and the agent does all of it.
+	//
+	//
+	// Examples: claude-haiku-5-5
+	FastModel string `json:"fast_model" yaml:"fast_model"`
+
 	// HookURL The full address to give the provider: the brain's public
 	// webhook address, then `/hooks/<provider>/<id>` and the
 	// provider's route. Absent when the brain has no
@@ -4615,6 +4778,11 @@ type ListedChannel struct {
 
 	// Sessions24H Its sessions with a message in the last 24 hours, on the brain's clock
 	Sessions24H int64 `json:"sessions_24h" yaml:"sessions_24h"`
+
+	// TakesFastModel Whether the channel has computers to work, as the team's app
+	// (`device`) has. Offer `fast_model` only when this is true; it is
+	// refused otherwise.
+	TakesFastModel bool `json:"takes_fast_model" yaml:"takes_fast_model"`
 
 	// TakesReplyURL Whether replies go to an address the channel names. `custom`
 	// posts to `reply_url`; `telegram` and `slack` reply in the
@@ -4676,11 +4844,20 @@ type LookAnswerRequest struct {
 	// Done What was done since the last look, a line for each step, each at most 2 KiB
 	Done *[]string `json:"done,omitempty" yaml:"done,omitempty"`
 
+	// Moments How a window looked at the times that the look asked for, the oldest
+	// first, at most 1 MiB together. A device sends what it still has, and
+	// only of what its person lets agents see. They are deleted as the run ends.
+	Moments *[]LookMoment `json:"moments,omitempty" yaml:"moments,omitempty"`
+
+	// Picture A picture of it, as in `computer`, where the look asked for one or it has no names
+	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
+
 	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB
 	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
 	RunID   openapi_types.UUID `json:"run_id" yaml:"run_id"`
 
-	// Screen The window as it is now, as in `computer`; left out when there is none to show
+	// Screen The window as it is now, as in `computer`; left out when there is none to show. Notes of the
+	// app may stand before it, such as what came and went there since the last look, with the times
 	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 
 	// Still Why the answer is yet to come. It is sent alone, and left out with the answer.
@@ -4689,6 +4866,15 @@ type LookAnswerRequest struct {
 
 // LookAnswerRequestStill Why the answer is yet to come. It is sent alone, and left out with the answer.
 type LookAnswerRequestStill string
+
+// LookMoment defines model for LookMoment.
+type LookMoment struct {
+	// At The time, by the clock of the device, as it told it
+	At string `json:"at" yaml:"at"`
+
+	// Picture A JPEG within the limits of `computer`'s
+	Picture openapi_types.File `json:"picture" yaml:"picture"`
+}
 
 // Loop defines model for Loop.
 type Loop struct {
@@ -5187,6 +5373,11 @@ type ParserModel struct {
 	MaxTokens   *int32   `json:"max_tokens,omitempty" yaml:"max_tokens,omitempty"`
 	Name        string   `json:"name" yaml:"name"`
 	Temperature *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty"`
+}
+
+// PauseScheduleRequest defines model for PauseScheduleRequest.
+type PauseScheduleRequest struct {
+	Paused bool `json:"paused" yaml:"paused"`
 }
 
 // PendingSender defines model for PendingSender.
@@ -5818,6 +6009,12 @@ type SayOnDeviceRequest struct {
 	// says that it is not theirs.
 	Notice *bool `json:"notice,omitempty" yaml:"notice,omitempty"`
 
+	// OnlyAtWork A notice is worth something to a run at work alone, as that something
+	// is new on the screen. Where none is, it is stored and unanswered, and
+	// a run that ends without reading it is followed by none. Only with
+	// `notice`: without that it is a 400.
+	OnlyAtWork *bool `json:"only_at_work,omitempty" yaml:"only_at_work,omitempty"`
+
 	// Text At most 100 KiB
 	Text string `json:"text" yaml:"text"`
 
@@ -5930,7 +6127,8 @@ type Schedule struct {
 	// could not be tried, in a row; `maker_cannot_run` is its maker no
 	// longer allowed to start runs, or, for one posting where a group
 	// reads it, to write to channels; `no_agent` is no agent to run,
-	// until one is chosen.
+	// until one is chosen; `device_gone` is the device it is done on signed
+	// out.
 	PausedReason *SchedulePausedReason `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
 
 	// SessionID The conversation its runs run in: the chat it answers in, so a
@@ -5968,7 +6166,8 @@ type Schedule struct {
 // could not be tried, in a row; `maker_cannot_run` is its maker no
 // longer allowed to start runs, or, for one posting where a group
 // reads it, to write to channels; `no_agent` is no agent to run,
-// until one is chosen.
+// until one is chosen; `device_gone` is the device it is done on signed
+// out.
 type SchedulePausedReason string
 
 // ScheduleStatus `proposed` waits for its maker to confirm what an agent proposed;
@@ -5985,7 +6184,8 @@ type ScheduleFire struct {
 	// `skipped_busy` found its last run still working; `skipped_cap`
 	// was over the team's hourly limit; `skipped_maker` found its maker
 	// could no longer start runs, or post where it answers; `skipped_target` found its agent
-	// deleted.
+	// deleted; `skipped_person` was not wanted that time, which its maker
+	// said on the device it runs on.
 	Outcome      ScheduleFireOutcome `json:"outcome" yaml:"outcome"`
 	RunID        *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
 	ScheduledFor time.Time           `json:"scheduled_for" yaml:"scheduled_for"`
@@ -5997,7 +6197,8 @@ type ScheduleFire struct {
 // `skipped_busy` found its last run still working; `skipped_cap`
 // was over the team's hourly limit; `skipped_maker` found its maker
 // could no longer start runs, or post where it answers; `skipped_target` found its agent
-// deleted.
+// deleted; `skipped_person` was not wanted that time, which its maker
+// said on the device it runs on.
 type ScheduleFireOutcome string
 
 // ScheduleFirePage defines model for ScheduleFirePage.
@@ -6114,7 +6315,8 @@ type ScheduleTarget struct {
 	// dashboard, whose answers reach its maker as news; `chat` a chat its
 	// maker talked in; `channel` a channel's or a group's top level, a
 	// new post each time; `direct` its maker's direct messages with the
-	// bot.
+	// bot; `device` a device of its maker's, which it is done on, and
+	// their chat there. An agent makes one of these from that device.
 	Kind ScheduleTargetKind `json:"kind" yaml:"kind"`
 
 	// Label How the place was shown when it was picked, with its channel's name; absent for `own`.
@@ -6127,7 +6329,8 @@ type ScheduleTarget struct {
 // dashboard, whose answers reach its maker as news; `chat` a chat its
 // maker talked in; `channel` a channel's or a group's top level, a
 // new post each time; `direct` its maker's direct messages with the
-// bot.
+// bot; `device` a device of its maker's, which it is done on, and
+// their chat there. An agent makes one of these from that device.
 type ScheduleTargetKind string
 
 // ScheduleTargetPick A place as `listScheduleTargets` lists it, in its `target`, sent back
@@ -6529,7 +6732,11 @@ type SkillUpload struct {
 
 // StopOnDeviceRequest defines model for StopOnDeviceRequest.
 type StopOnDeviceRequest struct {
-	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+	// Behind Stop only this piece of what goes on behind the run, by the number
+	// its `behind` event gives, and leave the run. What was done of it by
+	// then stays done.
+	Behind *int32             `json:"behind,omitempty" yaml:"behind,omitempty"`
+	RunID  openapi_types.UUID `json:"run_id" yaml:"run_id"`
 }
 
 // Team defines model for Team.
@@ -6708,7 +6915,7 @@ type TeamSettings struct {
 	// JudgeModel The model that judges and digests runs; null means the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
 
-	// MaxHandovers How many hand-overs one chain takes, a chain being what is handed on from one person's message. Past it a tag is a mention, and the chat is told why. A chain keeps the limit it began with. 5 until set.
+	// MaxHandovers How many hand-overs one chain takes, a chain being what is handed on from one person's message. Past it a tag is a mention, and the chat is told why. A chain keeps the limit it began with. 10 until set.
 	MaxHandovers *int32 `json:"max_handovers,omitempty" yaml:"max_handovers,omitempty"`
 
 	// Memory Whether the team's agents remember: memories written by hand go
@@ -6942,6 +7149,13 @@ type UpdateChannelRequest struct {
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
+	// FastModel The model that does the quick steps on people's computers, as
+	// the model gateway names it; null or an empty string takes it
+	// away. The model is asked one small question first, and a name it
+	// does not answer to is refused (400), as is any on a channel
+	// whose `takes_fast_model` is false.
+	FastModel *string `json:"fast_model,omitempty" yaml:"fast_model,omitempty"`
+
 	// Name A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
@@ -6996,9 +7210,12 @@ type UpdateWatcherRequest struct {
 	// AgentID Refused when its bot cannot answer where this one does, which never moves.
 	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 	CooldownSeconds *int64              `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
-	EverySeconds    *int64              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
-	Name            *string             `json:"name,omitempty" yaml:"name,omitempty"`
-	Objective       *string             `json:"objective,omitempty" yaml:"objective,omitempty"`
+
+	// EverySeconds A page or a feed in whole minutes, no more often than the team's
+	// minimum; a window or a folder in seconds, 10 at the least.
+	EverySeconds *int64  `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
+	Name         *string `json:"name,omitempty" yaml:"name,omitempty"`
+	Objective    *string `json:"objective,omitempty" yaml:"objective,omitempty"`
 
 	// Selector An empty string clears it.
 	Selector *string `json:"selector,omitempty" yaml:"selector,omitempty"`
@@ -7104,11 +7321,17 @@ type Watcher struct {
 	NextCheckAt       *time.Time `json:"next_check_at,omitempty" yaml:"next_check_at,omitempty"`
 	Objective         string     `json:"objective" yaml:"objective"`
 
+	// Once True for a window or a folder watcher that ends as it finds what it looks for. Absent otherwise.
+	Once *bool `json:"once,omitempty" yaml:"once,omitempty"`
+
 	// PausedReason Why it is paused: one of `by_person`, `failing`,
-	// `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
-	// schedule. `failing` is five failed runs in a row, or what
+	// `maker_cannot_run`, `maker_gone`, `no_agent` or `device_gone`, as
+	// for a schedule, or `found`: it looked for one thing, and found it. `failing` is five failed runs in a row, or what
 	// it looks at failing for a day.
 	PausedReason *string `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
+
+	// Place What a window or a folder watcher looks at, on the device in `target`. The app's name, or the folder.
+	Place *string `json:"place,omitempty" yaml:"place,omitempty"`
 
 	// Secret A webhook watcher's signing secret, only in the answer that made
 	// it or took it over. It is not shown again; make a new one to
@@ -7121,7 +7344,7 @@ type Watcher struct {
 	// SessionID The conversation its runs run in, as a schedule's `session_id`.
 	SessionID openapi_types.UUID `json:"session_id" yaml:"session_id"`
 
-	// Source One of `web_page`, `feed` or `webhook`.
+	// Source One of `web_page`, `feed` or `webhook`, or `window` or `folder`, which a device of its maker's looks at. An agent makes one of those from there.
 	Source string `json:"source" yaml:"source"`
 
 	// Status One of `proposed`, `waiting_secret`, `active`, `paused` or `deleted`.
@@ -7927,8 +8150,20 @@ type AnswerLookOnDeviceJSONRequestBody = LookAnswerRequest
 // SayOnDeviceJSONRequestBody defines body for SayOnDevice for application/json ContentType.
 type SayOnDeviceJSONRequestBody = SayOnDeviceRequest
 
+// BeginScheduleOnDeviceJSONRequestBody defines body for BeginScheduleOnDevice for application/json ContentType.
+type BeginScheduleOnDeviceJSONRequestBody = BeginScheduleRequest
+
+// PauseScheduleOnDeviceJSONRequestBody defines body for PauseScheduleOnDevice for application/json ContentType.
+type PauseScheduleOnDeviceJSONRequestBody = PauseScheduleRequest
+
 // StopRunOnDeviceJSONRequestBody defines body for StopRunOnDevice for application/json ContentType.
 type StopRunOnDeviceJSONRequestBody = StopOnDeviceRequest
+
+// TellFoundOnDeviceJSONRequestBody defines body for TellFoundOnDevice for application/json ContentType.
+type TellFoundOnDeviceJSONRequestBody = FoundOnDeviceRequest
+
+// PauseWatcherOnDeviceJSONRequestBody defines body for PauseWatcherOnDevice for application/json ContentType.
+type PauseWatcherOnDeviceJSONRequestBody = PauseScheduleRequest
 
 // CreateTeamJSONRequestBody defines body for CreateTeam for application/json ContentType.
 type CreateTeamJSONRequestBody = CreateTeamRequest
@@ -8340,8 +8575,9 @@ type ClientInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8362,8 +8598,9 @@ type ClientInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8454,11 +8691,17 @@ type ClientInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -8471,7 +8714,11 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times, or both. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8566,11 +8813,17 @@ type ClientInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -8583,7 +8836,11 @@ type ClientInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times, or both. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -8594,11 +8851,87 @@ type ClientInterface interface {
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
 	SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListDeviceSchedules List what this device is to begin, and when
+	//
+	// The schedules that are done on this device, the next first, and then
+	// those that are paused, which have no next time. The
+	// device keeps the time, as it may be asleep or without a network when that
+	// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+	// the list again after that, after each run on it, and every five minutes:
+	// nothing tells it of a change. It need not work out any time itself.
+	//
+	// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+	ListDeviceSchedules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginScheduleOnDeviceWithBody Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDeviceWithBody(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginScheduleOnDevice Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDevice(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseScheduleOnDeviceWithBody Pause a schedule of this device, or have it go on
+	//
+	// As its person does there. One that goes on has its next time from now;
+	// what passed meanwhile is not caught up. One that is so already stays so.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+	PauseScheduleOnDeviceWithBody(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseScheduleOnDevice Pause a schedule of this device, or have it go on
+	//
+	// As its person does there. One that goes on has its next time from now;
+	// what passed meanwhile is not caught up. One that is so already stays so.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+	PauseScheduleOnDevice(ctx context.Context, schedule openapi_types.UUID, body PauseScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// StopRunOnDeviceWithBody Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8609,12 +8942,79 @@ type ClientInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
 	StopRunOnDevice(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListDeviceWatchers List what this device is to look for
+	//
+	// The watchers of a window or a folder on this device, the paused ones last.
+	// The device looks at each `place` every `every_seconds`, without touching
+	// anything, and compares. What did not change asks no model. What did it
+	// judges itself, by `objective`, and says only what it takes for that
+	// (`tellFoundOnDevice`): nothing else of a window leaves it. It never
+	// looks at a private window, a password manager, or an app that its
+	// person refused.
+	//
+	// Corresponds with GET /device/watchers (the `ListDeviceWatchers` operationId).
+	ListDeviceWatchers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TellFoundOnDeviceWithBody Say that a watcher found something, and begin its run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat. The same `key` said again begins nothing (`duplicate`). Within the
+	// watcher's cooldown nothing begins either (`held`): look again after
+	// `ready_at`, as what was found may be over by then. One with `once` ends
+	// with the run it begins, paused as `found`.
+	//
+	// A 409 is that it does not look any more: read the list again. A 503 is
+	// that its agent is at work just now: say it again in a minute.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+	TellFoundOnDeviceWithBody(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TellFoundOnDevice Say that a watcher found something, and begin its run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat. The same `key` said again begins nothing (`duplicate`). Within the
+	// watcher's cooldown nothing begins either (`held`): look again after
+	// `ready_at`, as what was found may be over by then. One with `once` ends
+	// with the run it begins, paused as `found`.
+	//
+	// A 409 is that it does not look any more: read the list again. A 503 is
+	// that its agent is at work just now: say it again in a minute.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+	TellFoundOnDevice(ctx context.Context, watcher openapi_types.UUID, body TellFoundOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseWatcherOnDeviceWithBody Pause a watcher of this device, or have it look again
+	//
+	// As its person does there. One that ended as it found what it looked for
+	// looks again. One that is so already stays so.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+	PauseWatcherOnDeviceWithBody(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseWatcherOnDevice Pause a watcher of this device, or have it look again
+	//
+	// As its person does there. One that ended as it found what it looked for
+	// looks again. One that is so already stays so.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+	PauseWatcherOnDevice(ctx context.Context, watcher openapi_types.UUID, body PauseWatcherOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetHealth Liveness
 	//
@@ -9084,10 +9484,10 @@ type ClientInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -9156,10 +9556,10 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -12009,8 +12409,9 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12041,8 +12442,9 @@ func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, look string, co
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12143,11 +12545,17 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -12160,7 +12568,11 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times, or both. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12265,11 +12677,17 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -12282,7 +12700,11 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times, or both. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -12303,11 +12725,137 @@ func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, bod
 	return c.Client.Do(req)
 }
 
+// ListDeviceSchedules List what this device is to begin, and when
+//
+// The schedules that are done on this device, the next first, and then
+// those that are paused, which have no next time. The
+// device keeps the time, as it may be asleep or without a network when that
+// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+// the list again after that, after each run on it, and every five minutes:
+// nothing tells it of a change. It need not work out any time itself.
+//
+// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+func (c *Client) ListDeviceSchedules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListDeviceSchedulesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginScheduleOnDeviceWithBody Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *Client) BeginScheduleOnDeviceWithBody(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginScheduleOnDeviceRequestWithBody(c.Server, schedule, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginScheduleOnDevice Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *Client) BeginScheduleOnDevice(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginScheduleOnDeviceRequest(c.Server, schedule, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseScheduleOnDeviceWithBody Pause a schedule of this device, or have it go on
+//
+// As its person does there. One that goes on has its next time from now;
+// what passed meanwhile is not caught up. One that is so already stays so.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+func (c *Client) PauseScheduleOnDeviceWithBody(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseScheduleOnDeviceRequestWithBody(c.Server, schedule, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseScheduleOnDevice Pause a schedule of this device, or have it go on
+//
+// As its person does there. One that goes on has its next time from now;
+// what passed meanwhile is not caught up. One that is so already stays so.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+func (c *Client) PauseScheduleOnDevice(ctx context.Context, schedule openapi_types.UUID, body PauseScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseScheduleOnDeviceRequest(c.Server, schedule, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // StopRunOnDeviceWithBody Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12328,13 +12876,130 @@ func (c *Client) StopRunOnDeviceWithBody(ctx context.Context, contentType string
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
 func (c *Client) StopRunOnDevice(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStopRunOnDeviceRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListDeviceWatchers List what this device is to look for
+//
+// The watchers of a window or a folder on this device, the paused ones last.
+// The device looks at each `place` every `every_seconds`, without touching
+// anything, and compares. What did not change asks no model. What did it
+// judges itself, by `objective`, and says only what it takes for that
+// (`tellFoundOnDevice`): nothing else of a window leaves it. It never
+// looks at a private window, a password manager, or an app that its
+// person refused.
+//
+// Corresponds with GET /device/watchers (the `ListDeviceWatchers` operationId).
+func (c *Client) ListDeviceWatchers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListDeviceWatchersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TellFoundOnDeviceWithBody Say that a watcher found something, and begin its run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat. The same `key` said again begins nothing (`duplicate`). Within the
+// watcher's cooldown nothing begins either (`held`): look again after
+// `ready_at`, as what was found may be over by then. One with `once` ends
+// with the run it begins, paused as `found`.
+//
+// A 409 is that it does not look any more: read the list again. A 503 is
+// that its agent is at work just now: say it again in a minute.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+func (c *Client) TellFoundOnDeviceWithBody(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTellFoundOnDeviceRequestWithBody(c.Server, watcher, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TellFoundOnDevice Say that a watcher found something, and begin its run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat. The same `key` said again begins nothing (`duplicate`). Within the
+// watcher's cooldown nothing begins either (`held`): look again after
+// `ready_at`, as what was found may be over by then. One with `once` ends
+// with the run it begins, paused as `found`.
+//
+// A 409 is that it does not look any more: read the list again. A 503 is
+// that its agent is at work just now: say it again in a minute.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+func (c *Client) TellFoundOnDevice(ctx context.Context, watcher openapi_types.UUID, body TellFoundOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTellFoundOnDeviceRequest(c.Server, watcher, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseWatcherOnDeviceWithBody Pause a watcher of this device, or have it look again
+//
+// As its person does there. One that ended as it found what it looked for
+// looks again. One that is so already stays so.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+func (c *Client) PauseWatcherOnDeviceWithBody(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseWatcherOnDeviceRequestWithBody(c.Server, watcher, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseWatcherOnDevice Pause a watcher of this device, or have it look again
+//
+// As its person does there. One that ended as it found what it looked for
+// looks again. One that is so already stays so.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+func (c *Client) PauseWatcherOnDevice(ctx context.Context, watcher openapi_types.UUID, body PauseWatcherOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseWatcherOnDeviceRequest(c.Server, watcher, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13173,10 +13838,10 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 	return c.Client.Do(req)
 }
 
-// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -13255,10 +13920,10 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 	return c.Client.Do(req)
 }
 
-// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -17788,6 +18453,127 @@ func NewSayOnDeviceRequestWithBody(server string, params *SayOnDeviceParams, con
 	return req, nil
 }
 
+// NewListDeviceSchedulesRequest constructs an http.Request for the ListDeviceSchedules method
+func NewListDeviceSchedulesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/schedules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewBeginScheduleOnDeviceRequest calls the generic BeginScheduleOnDevice builder with application/json body
+func NewBeginScheduleOnDeviceRequest(server string, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginScheduleOnDeviceRequestWithBody(server, schedule, "application/json", bodyReader)
+}
+
+// NewBeginScheduleOnDeviceRequestWithBody constructs an http.Request for the BeginScheduleOnDevice method, with any body, and a specified content type
+func NewBeginScheduleOnDeviceRequestWithBody(server string, schedule openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "schedule", schedule, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/schedules/%s/due", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPauseScheduleOnDeviceRequest calls the generic PauseScheduleOnDevice builder with application/json body
+func NewPauseScheduleOnDeviceRequest(server string, schedule openapi_types.UUID, body PauseScheduleOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPauseScheduleOnDeviceRequestWithBody(server, schedule, "application/json", bodyReader)
+}
+
+// NewPauseScheduleOnDeviceRequestWithBody constructs an http.Request for the PauseScheduleOnDevice method, with any body, and a specified content type
+func NewPauseScheduleOnDeviceRequestWithBody(server string, schedule openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "schedule", schedule, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/schedules/%s/paused", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewStopRunOnDeviceRequest calls the generic StopRunOnDevice builder with application/json body
 func NewStopRunOnDeviceRequest(server string, body StopRunOnDeviceJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -17819,6 +18605,127 @@ func NewStopRunOnDeviceRequestWithBody(server string, contentType string, body i
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListDeviceWatchersRequest constructs an http.Request for the ListDeviceWatchers method
+func NewListDeviceWatchersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/watchers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewTellFoundOnDeviceRequest calls the generic TellFoundOnDevice builder with application/json body
+func NewTellFoundOnDeviceRequest(server string, watcher openapi_types.UUID, body TellFoundOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewTellFoundOnDeviceRequestWithBody(server, watcher, "application/json", bodyReader)
+}
+
+// NewTellFoundOnDeviceRequestWithBody constructs an http.Request for the TellFoundOnDevice method, with any body, and a specified content type
+func NewTellFoundOnDeviceRequestWithBody(server string, watcher openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "watcher", watcher, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/watchers/%s/found", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPauseWatcherOnDeviceRequest calls the generic PauseWatcherOnDevice builder with application/json body
+func NewPauseWatcherOnDeviceRequest(server string, watcher openapi_types.UUID, body PauseWatcherOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPauseWatcherOnDeviceRequestWithBody(server, watcher, "application/json", bodyReader)
+}
+
+// NewPauseWatcherOnDeviceRequestWithBody constructs an http.Request for the PauseWatcherOnDevice method, with any body, and a specified content type
+func NewPauseWatcherOnDeviceRequestWithBody(server string, watcher openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "watcher", watcher, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/watchers/%s/paused", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -26134,8 +27041,9 @@ type ClientWithResponsesInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26156,8 +27064,9 @@ type ClientWithResponsesInterface interface {
 	// connection is taken for given while the run is at work. A 404 is final:
 	// the run is over, or waits for something else. An answer that comes too
 	// late for its look is read with the run's next. The window is kept until
-	// the run ends, and is then deleted; what was done stays with the run, and
-	// so does what the agent wrote about the window itself.
+	// the run ends, or for ten minutes more where it is one of its last
+	// windows, and is then deleted; what was done stays with the run, and so
+	// does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26248,11 +27157,17 @@ type ClientWithResponsesInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -26265,7 +27180,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times, or both. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26360,11 +27279,17 @@ type ClientWithResponsesInterface interface {
 	// | `menu "View > Zoom In"` | takes a command of the app's menus |
 	// | `key "cmd+f"` | presses keys |
 	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+	// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+	// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+	// | `scroll down 412,300` | scrolls with the pointer there |
+	// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to that run. Text is
-	// quoted as in JSON.
+	// A number is an item's in the newest window shown to that run. A place is
+	// in dots from the top left corner of its newest picture. Text is quoted
+	// as in JSON.
 	//
 	// **The brain checks none of these.** An agent wrote them, after reading
 	// what others wrote, so any may be nonsense or worse. The app asks its
@@ -26377,7 +27302,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `look` in place of `do` the agent waits to be told what became
 	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
-	// the tool call that made it. Every device of the person gets these
+	// the tool call that made it, and with `picture: true` the agent wants a
+	// picture of the window too. With `at`, up to six times that this device
+	// told it of, such as `22:08:21.4`, it wants pictures of how the window
+	// looked then, and with `from` and `to` some between two such times, or both. A
+	// device that keeps none answers without. Every device of the person gets these
 	// events, and each does only its own. Two runs may work one computer: the
 	// app does the steps of each in their order, by the window that run was
 	// shown. Each is done once: a client that follows an answer again passes
@@ -26388,11 +27317,89 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
 	SayOnDeviceWithResponse(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
 
+	// ListDeviceSchedulesWithResponse List what this device is to begin, and when
+	//
+	// The schedules that are done on this device, the next first, and then
+	// those that are paused, which have no next time. The
+	// device keeps the time, as it may be asleep or without a network when that
+	// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+	// the list again after that, after each run on it, and every five minutes:
+	// nothing tells it of a change. It need not work out any time itself.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+	ListDeviceSchedulesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDeviceSchedulesResponse, error)
+
+	// BeginScheduleOnDeviceWithBodyWithResponse Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDeviceWithBodyWithResponse(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error)
+
+	// BeginScheduleOnDeviceWithResponse Say that it is time, and begin a schedule's run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat, where the stream brings it. The app says it once its person lets
+	// it begin: when they are in the middle of something it asks them first.
+	//
+	// Each time counts once: the same `for` said again is answered with what
+	// it led to, its run or none. Of several times that passed the newest runs, and the others
+	// are missed. It may be said up to a day late, as after a sleep; then the
+	// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+	// says why.
+	//
+	// A 409 is that it is not due then, or not yet by the clock here: read the
+	// list again, and if it says the same wait a minute. A 503 is that its
+	// agent is at work just now: say it again in a minute.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+	BeginScheduleOnDeviceWithResponse(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error)
+
+	// PauseScheduleOnDeviceWithBodyWithResponse Pause a schedule of this device, or have it go on
+	//
+	// As its person does there. One that goes on has its next time from now;
+	// what passed meanwhile is not caught up. One that is so already stays so.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+	PauseScheduleOnDeviceWithBodyWithResponse(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseScheduleOnDeviceResponse, error)
+
+	// PauseScheduleOnDeviceWithResponse Pause a schedule of this device, or have it go on
+	//
+	// As its person does there. One that goes on has its next time from now;
+	// what passed meanwhile is not caught up. One that is so already stays so.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+	PauseScheduleOnDeviceWithResponse(ctx context.Context, schedule openapi_types.UUID, body PauseScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseScheduleOnDeviceResponse, error)
+
 	// StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -26403,12 +27410,81 @@ type ClientWithResponsesInterface interface {
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
 	// at once; one at work is asked to stop, and ends in about a second, or
-	// within 15 where a schedule or a watcher began it.
+	// within 15 where a schedule or a watcher began it. With `behind` only
+	// that piece of what goes on behind it stops, and a 409 is that it is
+	// over already.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
 	StopRunOnDeviceWithResponse(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*StopRunOnDeviceResponse, error)
+
+	// ListDeviceWatchersWithResponse List what this device is to look for
+	//
+	// The watchers of a window or a folder on this device, the paused ones last.
+	// The device looks at each `place` every `every_seconds`, without touching
+	// anything, and compares. What did not change asks no model. What did it
+	// judges itself, by `objective`, and says only what it takes for that
+	// (`tellFoundOnDevice`): nothing else of a window leaves it. It never
+	// looks at a private window, a password manager, or an app that its
+	// person refused.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /device/watchers (the `ListDeviceWatchers` operationId).
+	ListDeviceWatchersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDeviceWatchersResponse, error)
+
+	// TellFoundOnDeviceWithBodyWithResponse Say that a watcher found something, and begin its run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat. The same `key` said again begins nothing (`duplicate`). Within the
+	// watcher's cooldown nothing begins either (`held`): look again after
+	// `ready_at`, as what was found may be over by then. One with `once` ends
+	// with the run it begins, paused as `found`.
+	//
+	// A 409 is that it does not look any more: read the list again. A 503 is
+	// that its agent is at work just now: say it again in a minute.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+	TellFoundOnDeviceWithBodyWithResponse(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TellFoundOnDeviceResponse, error)
+
+	// TellFoundOnDeviceWithResponse Say that a watcher found something, and begin its run here
+	//
+	// Begins the run, which works this device and answers in its person's
+	// chat. The same `key` said again begins nothing (`duplicate`). Within the
+	// watcher's cooldown nothing begins either (`held`): look again after
+	// `ready_at`, as what was found may be over by then. One with `once` ends
+	// with the run it begins, paused as `found`.
+	//
+	// A 409 is that it does not look any more: read the list again. A 503 is
+	// that its agent is at work just now: say it again in a minute.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+	TellFoundOnDeviceWithResponse(ctx context.Context, watcher openapi_types.UUID, body TellFoundOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*TellFoundOnDeviceResponse, error)
+
+	// PauseWatcherOnDeviceWithBodyWithResponse Pause a watcher of this device, or have it look again
+	//
+	// As its person does there. One that ended as it found what it looked for
+	// looks again. One that is so already stays so.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+	PauseWatcherOnDeviceWithBodyWithResponse(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseWatcherOnDeviceResponse, error)
+
+	// PauseWatcherOnDeviceWithResponse Pause a watcher of this device, or have it look again
+	//
+	// As its person does there. One that ended as it found what it looked for
+	// looks again. One that is so already stays so.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+	PauseWatcherOnDeviceWithResponse(ctx context.Context, watcher openapi_types.UUID, body PauseWatcherOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseWatcherOnDeviceResponse, error)
 
 	// GetHealthWithResponse Liveness
 	//
@@ -26914,10 +27990,10 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteChannelResponse, error)
 
-	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -26986,10 +28062,10 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
 
-	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 	//
 	// Requires `channel:write` in this team. Send any of `name`,
-	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 	// `answers_in` and `trigger_word`; what is not sent is left as it is.
 	//
 	// `name` renames the channel by the rules it was connected with:
@@ -30171,6 +31247,164 @@ func (r SayOnDeviceResponse) ContentType() string {
 	return ""
 }
 
+// ListDeviceSchedulesResponse401Headers the declared response headers of an HTTP 401 response for ListDeviceSchedules
+type ListDeviceSchedulesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListDeviceSchedulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DeviceSchedulePage
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListDeviceSchedulesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListDeviceSchedulesResponse) GetJSON200() *DeviceSchedulePage {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListDeviceSchedulesResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r ListDeviceSchedulesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListDeviceSchedulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListDeviceSchedulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListDeviceSchedulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// BeginScheduleOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for BeginScheduleOnDevice
+type BeginScheduleOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type BeginScheduleOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BegunSchedule
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *BeginScheduleOnDeviceResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginScheduleOnDeviceResponse) GetJSON200() *BegunSchedule {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r BeginScheduleOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginScheduleOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginScheduleOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginScheduleOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginScheduleOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// PauseScheduleOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for PauseScheduleOnDevice
+type PauseScheduleOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type PauseScheduleOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *PauseScheduleOnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PauseScheduleOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r PauseScheduleOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PauseScheduleOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PauseScheduleOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PauseScheduleOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // StopRunOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for StopRunOnDevice
 type StopRunOnDeviceResponse401Headers struct {
 	WWWAuthenticate *string
@@ -30213,6 +31447,164 @@ func (r StopRunOnDeviceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r StopRunOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListDeviceWatchersResponse401Headers the declared response headers of an HTTP 401 response for ListDeviceWatchers
+type ListDeviceWatchersResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListDeviceWatchersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DeviceWatcherPage
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListDeviceWatchersResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListDeviceWatchersResponse) GetJSON200() *DeviceWatcherPage {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListDeviceWatchersResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r ListDeviceWatchersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListDeviceWatchersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListDeviceWatchersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListDeviceWatchersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// TellFoundOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for TellFoundOnDevice
+type TellFoundOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type TellFoundOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BegunSchedule
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *TellFoundOnDeviceResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TellFoundOnDeviceResponse) GetJSON200() *BegunSchedule {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r TellFoundOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r TellFoundOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TellFoundOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TellFoundOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TellFoundOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// PauseWatcherOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for PauseWatcherOnDevice
+type PauseWatcherOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type PauseWatcherOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *PauseWatcherOnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PauseWatcherOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r PauseWatcherOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PauseWatcherOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PauseWatcherOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PauseWatcherOnDeviceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -37406,8 +38798,9 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37434,8 +38827,9 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context
 // connection is taken for given while the run is at work. A 404 is final:
 // the run is over, or waits for something else. An answer that comes too
 // late for its look is read with the run's next. The window is kept until
-// the run ends, and is then deleted; what was done stays with the run, and
-// so does what the agent wrote about the window itself.
+// the run ends, or for ten minutes more where it is one of its last
+// windows, and is then deleted; what was done stays with the run, and so
+// does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37532,11 +38926,17 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -37549,7 +38949,11 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times, or both. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37650,11 +39054,17 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // | `menu "View > Zoom In"` | takes a command of the app's menus |
 // | `key "cmd+f"` | presses keys |
 // | `scroll down`, `scroll up` | scrolls the window |
+// | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+// | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+// | `drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines"` | drags along a way, with the button held down. A `/` lets it go, and the next place begins anew |
+// | `scroll down 412,300` | scrolls with the pointer there |
+// | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to that run. Text is
-// quoted as in JSON.
+// A number is an item's in the newest window shown to that run. A place is
+// in dots from the top left corner of its newest picture. Text is quoted
+// as in JSON.
 //
 // **The brain checks none of these.** An agent wrote them, after reading
 // what others wrote, so any may be nonsense or worse. The app asks its
@@ -37667,7 +39077,11 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 //
 // With `look` in place of `do` the agent waits to be told what became
 // of the steps before it: `answerLookOnDevice`, by this name. `call` is
-// the tool call that made it. Every device of the person gets these
+// the tool call that made it, and with `picture: true` the agent wants a
+// picture of the window too. With `at`, up to six times that this device
+// told it of, such as `22:08:21.4`, it wants pictures of how the window
+// looked then, and with `from` and `to` some between two such times, or both. A
+// device that keeps none answers without. Every device of the person gets these
 // events, and each does only its own. Two runs may work one computer: the
 // app does the steps of each in their order, by the window that run was
 // shown. Each is done once: a client that follows an answer again passes
@@ -37684,11 +39098,119 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, param
 	return ParseSayOnDeviceResponse(rsp)
 }
 
+// ListDeviceSchedulesWithResponse List what this device is to begin, and when
+//
+// The schedules that are done on this device, the next first, and then
+// those that are paused, which have no next time. The
+// device keeps the time, as it may be asleep or without a network when that
+// comes: at `next_at` it says so (`beginScheduleOnDevice`), and it reads
+// the list again after that, after each run on it, and every five minutes:
+// nothing tells it of a change. It need not work out any time itself.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /device/schedules (the `ListDeviceSchedules` operationId).
+func (c *ClientWithResponses) ListDeviceSchedulesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDeviceSchedulesResponse, error) {
+	rsp, err := c.ListDeviceSchedules(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListDeviceSchedulesResponse(rsp)
+}
+
+// BeginScheduleOnDeviceWithBodyWithResponse Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *ClientWithResponses) BeginScheduleOnDeviceWithBodyWithResponse(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error) {
+	rsp, err := c.BeginScheduleOnDeviceWithBody(ctx, schedule, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginScheduleOnDeviceResponse(rsp)
+}
+
+// BeginScheduleOnDeviceWithResponse Say that it is time, and begin a schedule's run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat, where the stream brings it. The app says it once its person lets
+// it begin: when they are in the middle of something it asks them first.
+//
+// Each time counts once: the same `for` said again is answered with what
+// it led to, its run or none. Of several times that passed the newest runs, and the others
+// are missed. It may be said up to a day late, as after a sleep; then the
+// time is recorded as missed. Without `run_id` nothing began, and `outcome`
+// says why.
+//
+// A 409 is that it is not due then, or not yet by the clock here: read the
+// list again, and if it says the same wait a minute. A 503 is that its
+// agent is at work just now: say it again in a minute.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/schedules/{schedule}/due (the `BeginScheduleOnDevice` operationId).
+func (c *ClientWithResponses) BeginScheduleOnDeviceWithResponse(ctx context.Context, schedule openapi_types.UUID, body BeginScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginScheduleOnDeviceResponse, error) {
+	rsp, err := c.BeginScheduleOnDevice(ctx, schedule, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginScheduleOnDeviceResponse(rsp)
+}
+
+// PauseScheduleOnDeviceWithBodyWithResponse Pause a schedule of this device, or have it go on
+//
+// As its person does there. One that goes on has its next time from now;
+// what passed meanwhile is not caught up. One that is so already stays so.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+func (c *ClientWithResponses) PauseScheduleOnDeviceWithBodyWithResponse(ctx context.Context, schedule openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseScheduleOnDeviceResponse, error) {
+	rsp, err := c.PauseScheduleOnDeviceWithBody(ctx, schedule, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseScheduleOnDeviceResponse(rsp)
+}
+
+// PauseScheduleOnDeviceWithResponse Pause a schedule of this device, or have it go on
+//
+// As its person does there. One that goes on has its next time from now;
+// what passed meanwhile is not caught up. One that is so already stays so.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /device/schedules/{schedule}/paused (the `PauseScheduleOnDevice` operationId).
+func (c *ClientWithResponses) PauseScheduleOnDeviceWithResponse(ctx context.Context, schedule openapi_types.UUID, body PauseScheduleOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseScheduleOnDeviceResponse, error) {
+	rsp, err := c.PauseScheduleOnDevice(ctx, schedule, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseScheduleOnDeviceResponse(rsp)
+}
+
 // StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37705,7 +39227,9 @@ func (c *ClientWithResponses) StopRunOnDeviceWithBodyWithResponse(ctx context.Co
 //
 // Whichever of their devices began it. A queued or waiting run is over
 // at once; one at work is asked to stop, and ends in about a second, or
-// within 15 where a schedule or a watcher began it.
+// within 15 where a schedule or a watcher began it. With `behind` only
+// that piece of what goes on behind it stops, and a 409 is that it is
+// over already.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37716,6 +39240,103 @@ func (c *ClientWithResponses) StopRunOnDeviceWithResponse(ctx context.Context, b
 		return nil, err
 	}
 	return ParseStopRunOnDeviceResponse(rsp)
+}
+
+// ListDeviceWatchersWithResponse List what this device is to look for
+//
+// The watchers of a window or a folder on this device, the paused ones last.
+// The device looks at each `place` every `every_seconds`, without touching
+// anything, and compares. What did not change asks no model. What did it
+// judges itself, by `objective`, and says only what it takes for that
+// (`tellFoundOnDevice`): nothing else of a window leaves it. It never
+// looks at a private window, a password manager, or an app that its
+// person refused.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /device/watchers (the `ListDeviceWatchers` operationId).
+func (c *ClientWithResponses) ListDeviceWatchersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDeviceWatchersResponse, error) {
+	rsp, err := c.ListDeviceWatchers(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListDeviceWatchersResponse(rsp)
+}
+
+// TellFoundOnDeviceWithBodyWithResponse Say that a watcher found something, and begin its run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat. The same `key` said again begins nothing (`duplicate`). Within the
+// watcher's cooldown nothing begins either (`held`): look again after
+// `ready_at`, as what was found may be over by then. One with `once` ends
+// with the run it begins, paused as `found`.
+//
+// A 409 is that it does not look any more: read the list again. A 503 is
+// that its agent is at work just now: say it again in a minute.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+func (c *ClientWithResponses) TellFoundOnDeviceWithBodyWithResponse(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TellFoundOnDeviceResponse, error) {
+	rsp, err := c.TellFoundOnDeviceWithBody(ctx, watcher, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTellFoundOnDeviceResponse(rsp)
+}
+
+// TellFoundOnDeviceWithResponse Say that a watcher found something, and begin its run here
+//
+// Begins the run, which works this device and answers in its person's
+// chat. The same `key` said again begins nothing (`duplicate`). Within the
+// watcher's cooldown nothing begins either (`held`): look again after
+// `ready_at`, as what was found may be over by then. One with `once` ends
+// with the run it begins, paused as `found`.
+//
+// A 409 is that it does not look any more: read the list again. A 503 is
+// that its agent is at work just now: say it again in a minute.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/watchers/{watcher}/found (the `TellFoundOnDevice` operationId).
+func (c *ClientWithResponses) TellFoundOnDeviceWithResponse(ctx context.Context, watcher openapi_types.UUID, body TellFoundOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*TellFoundOnDeviceResponse, error) {
+	rsp, err := c.TellFoundOnDevice(ctx, watcher, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTellFoundOnDeviceResponse(rsp)
+}
+
+// PauseWatcherOnDeviceWithBodyWithResponse Pause a watcher of this device, or have it look again
+//
+// As its person does there. One that ended as it found what it looked for
+// looks again. One that is so already stays so.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+func (c *ClientWithResponses) PauseWatcherOnDeviceWithBodyWithResponse(ctx context.Context, watcher openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseWatcherOnDeviceResponse, error) {
+	rsp, err := c.PauseWatcherOnDeviceWithBody(ctx, watcher, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseWatcherOnDeviceResponse(rsp)
+}
+
+// PauseWatcherOnDeviceWithResponse Pause a watcher of this device, or have it look again
+//
+// As its person does there. One that ended as it found what it looked for
+// looks again. One that is so already stays so.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /device/watchers/{watcher}/paused (the `PauseWatcherOnDevice` operationId).
+func (c *ClientWithResponses) PauseWatcherOnDeviceWithResponse(ctx context.Context, watcher openapi_types.UUID, body PauseWatcherOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseWatcherOnDeviceResponse, error) {
+	rsp, err := c.PauseWatcherOnDevice(ctx, watcher, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseWatcherOnDeviceResponse(rsp)
 }
 
 // GetHealthWithResponse Liveness
@@ -38438,10 +40059,10 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 	return ParseDeleteChannelResponse(rsp)
 }
 
-// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -38516,10 +40137,10 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 	return ParseUpdateChannelResponse(rsp)
 }
 
-// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers, its trigger word or its fast model
 //
 // Requires `channel:write` in this team. Send any of `name`,
-// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `agent_id`, `fast_model`, `reply_url`, `notify_strangers`, `reply_mode`,
 // `answers_in` and `trigger_word`; what is not sent is left as it is.
 //
 // `name` renames the channel by the rules it was connected with:
@@ -42559,6 +44180,149 @@ func ParseSayOnDeviceResponse(rsp *http.Response) (*SayOnDeviceResponse, error) 
 	return response, nil
 }
 
+// ParseListDeviceSchedulesResponse parses an HTTP response from a ListDeviceSchedulesWithResponse call
+func ParseListDeviceSchedulesResponse(rsp *http.Response) (*ListDeviceSchedulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListDeviceSchedulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DeviceSchedulePage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListDeviceSchedulesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseBeginScheduleOnDeviceResponse parses an HTTP response from a BeginScheduleOnDeviceWithResponse call
+func ParseBeginScheduleOnDeviceResponse(rsp *http.Response) (*BeginScheduleOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginScheduleOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BegunSchedule
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers BeginScheduleOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePauseScheduleOnDeviceResponse parses an HTTP response from a PauseScheduleOnDeviceWithResponse call
+func ParsePauseScheduleOnDeviceResponse(rsp *http.Response) (*PauseScheduleOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PauseScheduleOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers PauseScheduleOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseStopRunOnDeviceResponse parses an HTTP response from a StopRunOnDeviceWithResponse call
 func ParseStopRunOnDeviceResponse(rsp *http.Response) (*StopRunOnDeviceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -42591,6 +44355,149 @@ func ParseStopRunOnDeviceResponse(rsp *http.Response) (*StopRunOnDeviceResponse,
 	switch {
 	case rsp.StatusCode == 401:
 		var headers StopRunOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListDeviceWatchersResponse parses an HTTP response from a ListDeviceWatchersWithResponse call
+func ParseListDeviceWatchersResponse(rsp *http.Response) (*ListDeviceWatchersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListDeviceWatchersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DeviceWatcherPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListDeviceWatchersResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseTellFoundOnDeviceResponse parses an HTTP response from a TellFoundOnDeviceWithResponse call
+func ParseTellFoundOnDeviceResponse(rsp *http.Response) (*TellFoundOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TellFoundOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BegunSchedule
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers TellFoundOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePauseWatcherOnDeviceResponse parses an HTTP response from a PauseWatcherOnDeviceWithResponse call
+func ParsePauseWatcherOnDeviceResponse(rsp *http.Response) (*PauseWatcherOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PauseWatcherOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers PauseWatcherOnDeviceResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

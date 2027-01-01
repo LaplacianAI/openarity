@@ -70,6 +70,7 @@ type AgentSteer struct {
 	Session   string
 	Text      string
 	CreatedAt time.Time
+	Passing   bool
 }
 
 type AgentToolNote struct {
@@ -193,6 +194,7 @@ type Channel struct {
 	ReplyMode       string
 	AccountRef      *string
 	DefaultAgentID  *uuid.UUID
+	FastModel       *string
 }
 
 type ChannelSender struct {
@@ -483,15 +485,18 @@ type ImproverPass struct {
 }
 
 type Look struct {
-	ID      uuid.UUID
-	RunID   uuid.UUID
-	Look    string
-	State   string
-	At      time.Time
-	Done    []string
-	Problem string
-	Screen  *string
-	Read    bool
+	ID        uuid.UUID
+	RunID     uuid.UUID
+	Look      string
+	State     string
+	At        time.Time
+	Done      []string
+	Problem   string
+	Screen    *string
+	Read      bool
+	Picture   []byte
+	MomentsAt []string
+	Moments   [][]byte
 }
 
 type McpOauthClient struct {
@@ -833,6 +838,19 @@ type Run struct {
 	DeviceID          *uuid.UUID
 }
 
+type RunBehind struct {
+	RunID   uuid.UUID
+	N       int32
+	CallID  string
+	Tool    string
+	BeganAt time.Time
+	StopAt  *time.Time
+	EndedAt *time.Time
+	State   *string
+	Output  string
+	ToldAt  *time.Time
+}
+
 type RunDigest struct {
 	RunID        uuid.UUID
 	AgentID      uuid.UUID
@@ -943,6 +961,7 @@ type Schedule struct {
 	PendingIn           *uuid.UUID
 	PendingAt           *time.Time
 	YesCode             *string
+	DeviceID            *uuid.UUID
 }
 
 type ScheduleFire struct {
@@ -1158,6 +1177,9 @@ type Watcher struct {
 	PendingIn           *uuid.UUID
 	PendingAt           *time.Time
 	YesCode             *string
+	DeviceID            *uuid.UUID
+	Place               *string
+	Once                bool
 }
 
 type WatcherCheck struct {

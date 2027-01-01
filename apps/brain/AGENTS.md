@@ -147,6 +147,7 @@ apps/brain/
     servers.go         a run's MCP servers, each opened by the first call to one of its tools
     attachments.go     attachments() and read_attachment(id): a conversation's files, handed over by reference
     resolve.go         Resolving: the model client that fetches those files' bytes for each request
+    fast.go            FastFirst: the channel's fast model, asked before a run's agent at a person's computer, with the window alone; its steps stand in the transcript as the agent's, and what is no quick step is the agent's from there on
     keep.go            a tool's file kept as its conversation's attachment: reserved, sealed, its call recorded
     sendfile.go        send_file(id, caption): a conversation's file handed to its person, a file_sent event and, on a channel, a reply
     reply.go           reply(text): telling the person something mid-run, a said event and, on a channel, a step; a delegate's too, under its name
@@ -174,6 +175,7 @@ apps/brain/
     roomwait.go        a workspace call the sandbox had no room for: the run's wait kept, the sweep making the room and queuing the root, or giving up after an hour
     delegate.go        delegate(agent, objective, output, boundaries, background?): the checks, then a child run (started under the lock, at most 4 in the background); one that waits reported as waiting; background a root's only, its schema derived from the delegate's
     background.go      a root's delegate in the background: run in a goroutine on the worker's life (refused without one), its end waking a root parked for it (Queries.WakeParked), its report read as a note and given back if it cannot be recorded
+    behind.go          a run at a person's computer hears them while it works: a call not done as they speak, or after 3 seconds, is answered with that it goes on and goes on behind the run (run_behind, at most 4), its result a note before a later request; those that may change something keep their order, what asks the person or works the computer is waited for as ever, and a turn that ends with work behind it leaves the run open (agent.Spec.Around and Stays); a delegate of such a run is in the background by itself
     events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered, or written as each line ends where someone hears it (Lineage.Live)
     execute.go         one run: claim, heartbeat, run to the end, finish; a root woken with nothing new parks again quietly
     cancel_steers.go   the session store a run reads between steps: its steers, unless it is being cancelled, and a root's reports as notes (TakeNotes)

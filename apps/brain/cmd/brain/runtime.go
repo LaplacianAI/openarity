@@ -69,7 +69,8 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 		return nil, err
 	}
 	// Each request carries the bytes of the files its transcript names.
-	clients := runtime.Resolving(openaicompat.Factory(), dbStore, attachments)
+	// A run at a computer asks its channel's fast model first.
+	clients := runtime.FastFirst(runtime.Resolving(openaicompat.Factory(), dbStore, attachments))
 	// Whoever runs it seals the error it hands back with runpanic.Seal, and
 	// recovers with runpanic.Recover on any goroutine it starts beside a run.
 	runner, err := agent.New(clients, runtime.Patterns()...)
@@ -200,7 +201,7 @@ type scheduling struct {
 
 func (s scheduling) Tools(ctx context.Context, r runtime.SchedulingRun) ([]agent.Tool, string, error) {
 	return s.service.Tools(ctx, triggers.ToolRun{
-		Team: r.Team, User: r.User, Run: r.Run, Session: r.Session, Self: r.Self,
+		Team: r.Team, User: r.User, Run: r.Run, Session: r.Session, Self: r.Self, Device: r.Device,
 		Agent: func(ctx context.Context, name string) (uuid.UUID, error) {
 			id, err := r.Agent(ctx, name)
 			return id, agentRefusal(err)

@@ -71,10 +71,10 @@ INSERT INTO team_settings (
     COALESCE(sqlc.narg(memory_max_chars)::smallint, 500),
     COALESCE(sqlc.narg(memory_always_bytes)::integer, 2048),
     COALESCE(sqlc.narg(memory_max_per_owner)::integer, 200),
-    -- Null keeps what is stored, or the default on a first save: on, five
+    -- Null keeps what is stored, or the default on a first save: on, ten
     -- per chain (db.DefaultMaxHandovers, which a test holds this to).
     COALESCE(sqlc.narg(handovers)::bool, true),
-    COALESCE(sqlc.narg(max_handovers)::integer, 5)
+    COALESCE(sqlc.narg(max_handovers)::integer, 10)
 )
 ON CONFLICT (team_id) DO UPDATE SET
     model_name          = EXCLUDED.model_name,

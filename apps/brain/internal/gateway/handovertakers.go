@@ -205,8 +205,8 @@ func (h *HandoverDecider) TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid
 // be on record in the conversation.
 type takerScope struct {
 	open, withBot, mustBeSeen bool
-	team, session, channel    uuid.UUID
-	asking                    *uuid.UUID
+	// asking is the run's own agent, left out.
+	team, session, channel, asking uuid.UUID
 }
 
 // takersOf asks the channel's own rule (CanHandTo) about an agent with no bot
@@ -214,9 +214,10 @@ type takerScope struct {
 // never changes the answer, as Handover says. A custom channel
 // is left out: what it is sent is mostly an automation's, which wants one
 // finished answer, so its agents hand over only when they name one
-// themselves.
+// themselves. A run with no agent, the built-in orchestrator's, hands to none
+// (refusal).
 func (h *HandoverDecider) takersOf(ctx context.Context, c db.HandoverContextRow) (takerScope, error) {
-	if !c.TopLevel {
+	if !c.TopLevel || c.AgentID == nil {
 		return takerScope{}, nil
 	}
 	if ok, err := handsOver(ctx, h.store, c); err != nil || !ok {
@@ -235,7 +236,7 @@ func (h *HandoverDecider) takersOf(ctx context.Context, c db.HandoverContextRow)
 	}
 	return takerScope{
 		open: true, withBot: !anyone, mustBeSeen: !unseen,
-		team: c.TeamID, session: c.SessionID, channel: channel, asking: c.AgentID,
+		team: c.TeamID, session: c.SessionID, channel: channel, asking: *c.AgentID,
 	}, nil
 }
 

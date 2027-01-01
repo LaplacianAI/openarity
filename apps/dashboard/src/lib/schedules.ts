@@ -37,6 +37,10 @@ export function pausedSays(
       return "Paused: its maker left the team.";
     case "no_agent":
       return "Paused: it has no agent to run it.";
+    case "found":
+      return "Paused: it found what it was looking for. Resume it to have it look again.";
+    case "device_gone":
+      return "Paused: the device it runs on was signed out. Delete it, and ask your agent for another on one that is linked.";
     default:
       return "Paused.";
   }
@@ -58,6 +62,7 @@ const FIRES: Record<string, Outcome> = {
   skipped_cap: { look: "skipped", says: "Skipped: the team's runs an hour were used" },
   skipped_maker: { look: "skipped", says: "Skipped: its maker may not run it now" },
   skipped_target: { look: "skipped", says: "Skipped: it had no agent to run it" },
+  skipped_person: { look: "skipped", says: "Skipped: not wanted that time" },
   silent: { look: "succeeded", says: "Ran, with nothing to say" },
   answered: { look: "answered", says: "Answered" },
   failed: { look: "failed", says: "Failed" },
@@ -82,14 +87,20 @@ const CHECKS: Record<string, Outcome> = {
  * one asks its conversation (useInChat); a list says no more than this.
  */
 export function answersInChat(t: Pick<ScheduleTarget, "kind">): boolean {
-  return t.kind === "chat" || t.kind === "direct";
+  return t.kind === "chat" || t.kind === "direct" || t.kind === "device";
 }
 
 const CHAT_BUSY: Outcome = { look: "skipped", says: "Skipped: the chat stayed busy" };
 
-/** `inChat` is whether its runs are in a chat, which is then what was busy. */
-export function fireSays(outcome: string, inChat = false): Outcome {
+const DEVICE_OFF: Outcome = { look: "missed", says: "Missed: its device was asleep or off" };
+
+/**
+ * `inChat` is whether its runs are in a chat, which is then what was busy, and `onDevice` whether
+ * a device begins it, which is then what was off.
+ */
+export function fireSays(outcome: string, inChat = false, onDevice = false): Outcome {
   if (inChat && outcome === "skipped_busy") return CHAT_BUSY;
+  if (onDevice && outcome === "missed") return DEVICE_OFF;
   return FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };
 }
 
@@ -107,8 +118,13 @@ export function lateSays(f: ScheduleFire): string {
   return `, ${Math.round(late / 60_000)} min after it was due`;
 }
 
-/** A news item's outcome, whichever kind made it. */
+/**
+ * A news item's outcome, whichever kind made it. It does not say where it runs, so one that was
+ * missed names neither the brain nor a device.
+ */
 export function newsSays(item: ScheduledNewsItem): Outcome {
+  if (item.schedule_id && item.outcome === "missed")
+    return { look: "missed", says: "Missed: what begins it was off" };
   return item.watcher_id ? checkSays(item.outcome) : fireSays(item.outcome);
 }
 
@@ -131,11 +147,23 @@ export function placeReason(p: SchedulePlace, agent: string): string | null {
   }
 }
 
+/** One that a person's device looks for by itself: nobody can have it look from here. */
+export function looksOnDevice(w: Pick<Watcher, "source">): boolean {
+  return w.source === "window" || w.source === "folder";
+}
+
 /** What a watcher looks at, and how often. */
-export function watchesSays(w: Pick<Watcher, "source" | "url" | "every_seconds">): string {
+export function watchesSays(
+  w: Pick<Watcher, "source" | "url" | "every_seconds"> & Partial<Pick<Watcher, "place" | "target">>,
+): string {
   if (w.source === "webhook") return "its address is called";
-  const what = w.source === "feed" ? "the feed" : "the page";
-  const at = w.url ? ` ${w.url.replace(/^https?:\/\//, "")}` : "";
+  const here = w.source === "window" ? "the window of" : "the folder";
+  const what = looksOnDevice(w) ? here : w.source === "feed" ? "the feed" : "the page";
+  const at = looksOnDevice(w)
+    ? ` ${w.place ?? ""} on ${w.target?.label ?? "a device"}`
+    : w.url
+      ? ` ${w.url.replace(/^https?:\/\//, "")}`
+      : "";
   const every = w.every_seconds ? `, every ${lengthSays(w.every_seconds)}` : "";
   return `${what}${at}${every}`;
 }

@@ -9,6 +9,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 const (
@@ -31,11 +33,16 @@ const (
 	saidElse  = "They said something else instead, which you get as their next words."
 	saidOther = "They did not say yes, but spoke to someone else."
 	theySpoke = "They said something before that was done, which you get as their next words."
+	stillTalk = "They still talk. Wait for the rest of it, with a look."
 	noLeave   = "They do not let agents use this computer."
-	noAnswer  = "They did not answer, so that was not done."
-	asleep    = "This computer was asleep or offline, so your steps were not done."
-	cutOff    = "Your steps were interrupted on this computer, so not all of them were done."
-	halted    = "They stopped all that went on at this computer, so your steps were not done."
+	// heardOtherwise is why a question from a misheard line is withdrawn.
+	heardOtherwise = "What they said was heard wrong, so that was not done."
+	// nothingNew stands among what was done: looking a third time shows no more.
+	nothingNew = "Waited for something new, and nothing changed since your last look. Do a step, or tell the person what you see"
+	noAnswer   = "They did not answer, so that was not done."
+	asleep     = "This computer was asleep or offline, so your steps were not done."
+	cutOff     = "Your steps were interrupted on this computer, so not all of them were done."
+	halted     = "They stopped all that went on at this computer, so your steps were not done."
 )
 
 // forThem is each of these in words for the person.
@@ -43,6 +50,7 @@ var forThem = strings.NewReplacer(
 	saidNo, "You said no.", saidElse, "You said something else instead.", saidOther, "You spoke to someone else instead.",
 	theySpoke, "You said something before that was done.", noLeave, "Agents may not use this computer.", noAnswer, "You did not answer.",
 	asleep, "This computer was asleep or offline.", cutOff, "It was interrupted.", halted, "You stopped it.",
+	heardOtherwise, "It was heard wrong.",
 )
 
 // ForThem is why something was not done, as Person.NotDone has it, in words for the
@@ -63,6 +71,8 @@ type job struct {
 	agent string // whose run it is, by name
 	bot   string // and by its bot, if that is known; under the session's lock
 	from  words  // what it began with
+	said  string // what of theirs its steps are for by now, or none
+	turn  int    // and which of all they said that is
 
 	// These are under the session's lock.
 	app     act.App                 // where it works
@@ -72,17 +82,21 @@ type job struct {
 	halt    context.CancelFunc      // ends that
 	ended   bool                    // whether nothing more is done for it, as they stopped it
 	skipped bool                    // whether something new was with its run by then, and it was not done
+	wish    string                  // what they asked of it, or none where it is at work for no words of theirs
 	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said is in news
 	retract context.CancelCauseFunc // takes back what the person is asked for it, while they are
+	asksFor []*act.Said             // and what of theirs it had as it asked
 
 	// And these are its own, as it works.
 	say   func(*words) // says something, and follows what comes of it
 	w     *act.Worker
 	list  screen.List // what its agent's numbers are of
 	since time.Time   // since when the step goes on, but for what the person took
-	done  []string    // what was done that the agent was not told of
+	// looked is when its agent was shown the window last, or the job began. It sees nothing from before it began.
+	looked, began time.Time
+	done          []string // what was done that the agent was not told of
 	// failed is why nothing more is done until the agent was told, by a look: what
 	// it wrote after that counted on it.
 	failed string
@@ -141,7 +155,7 @@ func (j *job) takeBack(why string) {
 func (j *job) asked(a agents.Asked, e agents.Event) {
 	if a.Look != "" && !j.ended {
 		j.looks = append(j.looks, a.Look)
-		j.give(ask{do: func(ctx context.Context) { j.look(ctx, a.Look) }})
+		j.give(ask{do: func(ctx context.Context) { j.look(ctx, a) }})
 	}
 	if a.Do == "" {
 		return
@@ -200,12 +214,32 @@ func (j *job) worker(ctx context.Context) *act.Worker {
 			j.from.app, _ = j.s.on.Front(context.WithoutCancel(ctx)) // for what is done later as well
 		}
 		j.w = act.New(j.s.on, asker{j.s.who, j}, j.s.judge, j.from.app, j.from.theirs)
+		if len(j.from.uttered) > 0 {
+			j.w.For(j.from.uttered)
+		}
+		j.s.mu.Lock()
+		if j.s.knows == nil {
+			j.s.knows = act.New(j.s.on, nil, nil, act.App{}, "") // that alone, and no pictures of a job that is over
+		}
+		j.w.Shares(j.s.knows)
+		j.s.mu.Unlock()
+		if j.from.saw != nil {
+			j.w.Saw(j.from.saw)
+		}
 	}
 	return j.w
 }
 
 // step does one step, unless one before it was not done.
 func (j *job) step(ctx context.Context, do string, late bool) {
+	if j.failed == "" && writes(do) {
+		switch done, more := j.hearsOut(ctx); {
+		case !done:
+			j.failed = stillTalk
+		case more: // it was written before that was known
+			j.failed = theySpoke
+		}
+	}
 	switch {
 	case j.failed != "":
 		return
@@ -227,10 +261,11 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	j.s.who.Does(Step{Agent: j.agent, App: on.App().Name, What: act.Soon(j.list, do)})
 	r := on.Run(ctx, j.list, line, nil)
 	j.s.who.Does(Step{})
+	j.s.steps()
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:
-		w := &words{key: agents.NewKey(), text: r.Text + noYes, theirs: r.Text, app: j.w.App(), bot: j.s.botOf(j)}
+		w := &words{key: agents.NewKey(), text: r.Text + noYes, theirs: r.Text, said: saidIf(r.Aloud), app: j.w.App(), bot: j.s.botOf(j)}
 		j.failed, j.heard = saidElse, w.key
 		j.say(w)
 	case act.Refused:
@@ -256,8 +291,27 @@ func (j *job) fails(why string) { j.failed, j.heard = why, "" }
 func (j *job) hears(ctx context.Context, w *words, message string) {
 	j.carries(w)
 	on := j.worker(ctx)
-	on.Hears(w.theirs)
-	j.from.theirs += " " + w.theirs
+	on.Hears(w.uttered...)
+	if w.saw != nil {
+		on.Saw(w.saw) // the picture that went with these, which its agent points in from now
+	}
+	if j.from.theirs += " " + w.theirs; w.instead { // what was said before that may be the wrong one
+		j.from.theirs = w.theirs
+	}
+	j.s.mu.Lock()
+	if j.wish != "" && !w.ours {
+		if j.wish += " " + w.theirs; w.instead {
+			j.wish = w.theirs
+		}
+	}
+	j.s.mu.Unlock()
+	switch {
+	case w.ours:
+	case w.turn() == j.turn || w.instead || understand.Corrects(w.theirs):
+		j.said, j.turn = w.theirs, w.turn()
+	default: // it may go on with what they said before
+		j.said = ""
+	}
 	if w.here && w.app.Name != "" {
 		on.At(w.app)
 	}
@@ -272,10 +326,23 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	}
 }
 
+// wishes notes what they ask of it. The session's lock is held.
+func (j *job) wishes(w *words) {
+	if j.wish = w.theirs; w.ours {
+		j.wish = ""
+	}
+}
+
 // begins is that the run began with what they said, or with what this computer told
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
 	j.from, j.list = *w, w.list
+	if j.said, j.turn = w.theirs, w.turn(); w.ours {
+		j.said = ""
+	}
+	if j.w != nil && w.saw != nil {
+		j.w.Saw(w.saw)
+	}
 	j.carries(w)
 }
 
@@ -325,31 +392,121 @@ func (j *job) reads(messages []string) {
 }
 
 // look tells the agent what was done, and why it stopped if it did, and shows it
-// the window as it is now, which its numbers are of from here on.
-func (j *job) look(ctx context.Context, look string) {
+// the window as it is now, which its numbers are of from here on, and what it points in. To be shown how it
+// looked before it waits for nothing new.
+func (j *job) look(ctx context.Context, asked agents.Asked) {
 	a := agents.Answer{Run: j.run, Problem: j.failed}
 	for _, did := range j.done[max(0, len(j.done)-doneMost):] {
 		a.Done = append(a.Done, cut(did, lineMost))
 	}
 	j.list = screen.List{}
+	if done, _ := j.hearsOut(ctx); !done && j.failed == "" {
+		a.Problem = stillTalk
+	}
 	var sight act.Sight
 	var err error
-	if j.s.allowed() {
-		sight, err = j.worker(ctx).Look(ctx)
+	began := time.Now()
+	if len(a.Done) == 0 && a.Problem == "" && !asked.Picture && !asked.Before() && j.s.allowed() && !j.worker(ctx).Changes(ctx, j.hasNews) {
+		a.Done = []string{nothingNew}
 	}
-	switch window := sight.String(); {
+	if j.s.allowed() {
+		began = time.Now()
+		sight, err = j.worker(ctx).Look(ctx, asked.Picture)
+		j.s.took("a look", began)
+		if sight.NoPicture != "" { // else nobody knows why an agent says that it sees nothing
+			why := strings.ReplaceAll(strings.TrimSuffix(sight.NoPicture, "."), sight.App.Name, "the app")
+			j.s.took(strings.ToLower(why[:1])+why[1:], began)
+		}
+		a.Moments = j.s.then(j.worker(ctx).App(), j.began, asked)
+	}
+	switch window, picture := shown(sight); {
 	case !j.s.allowed(): // or no more, by the time it was read
-		a.Problem, sight = noLeave, act.Sight{}
+		a.Problem, a.Moments, sight = noLeave, nil, act.Sight{}
 	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
 	default:
-		a.Screen = &window
+		news, said := j.s.between(sight.App, j.began, j.looked)
+		if window = news + window; said && slices.Equal(a.Done, []string{nothingNew}) {
+			a.Done = nil // something came, and is gone again
+		}
+		a.Screen, a.Picture = &window, picture
 	}
 	a.Problem = cut(a.Problem, lineMost)
-	if j.s.brain.Answer(ctx, look, a) != nil {
+	if j.s.brain.Answer(ctx, asked.Look, a) != nil {
 		return // it is told with its next look
 	}
+	if a.Screen != nil {
+		j.worker(ctx).Told(sight)
+		j.looked = began
+	}
 	j.list, j.done, j.failed, j.heard, j.unread = sight.List, nil, "", "", nil
+}
+
+// talksMost is how long an agent waits at most for the rest of what they say.
+const talksMost = 20 * time.Second
+
+// writes is whether a step puts something somewhere, or does more than go to a place: on half a sentence
+// that waits, whoever wrote it. To search is to go somewhere. A press that sends or deletes is asked about,
+// which waits as well.
+func writes(do string) bool {
+	s, err := steps.Parse(do)
+	if err != nil {
+		return false
+	}
+	switch s.Verb { //nolint:exhaustive // the others go somewhere, or look
+	case steps.Type, steps.Enter:
+		return !strings.HasPrefix(strings.ToLower(s.On.Name), "search")
+	case steps.Add, steps.Key, steps.Menu, steps.Drag:
+		return true
+	}
+	return false
+}
+
+// hearsOut waits until they said all of what the job goes by, and that is with its agent: with half a
+// sentence it would go on wrongly. It tells whether they are done, and whether more came as it waited.
+func (j *job) hearsOut(ctx context.Context) (over, more bool) {
+	ctx, done := context.WithTimeout(ctx, talksMost)
+	defer done()
+	defer context.AfterFunc(ctx, j.s.stir)()
+	j.s.mu.Lock()
+	defer j.s.mu.Unlock()
+	for first := j.half(); first != nil; first = j.half() {
+		if ctx.Err() != nil || j.ended {
+			return false, false
+		}
+		j.s.turn.Wait()
+		more = more || first.more
+	}
+	return true, more
+}
+
+// half is the first words it goes by, where they still go on with them or the rest is on its way, or none.
+// The lock is held.
+func (j *job) half() *words {
+	// A run that was handed the work may be heard of where nobody can tell what it goes by. It may be these.
+	unknown := j.from.key == "" && len(j.from.uttered) == 0
+	mine := func(w *words) bool {
+		return w != nil && (w.key == j.from.key || slices.Contains(w.runs, j.run) || unknown && !w.ours || // or one that was handed the work
+			len(w.uttered) > 0 && len(j.from.uttered) > 0 && w.uttered[0] == j.from.uttered[0])
+	}
+	for _, w := range j.s.halves {
+		if mine(w) {
+			return w
+		}
+	}
+	for _, w := range j.s.aloft {
+		if mine(w.on) {
+			return w.on
+		}
+	}
+	return nil
+}
+
+// hasNews is whether something came that is to be done before anything else.
+func (j *job) hasNews() bool {
+	j.s.mu.Lock()
+	defer j.s.mu.Unlock()
+	return len(j.news) > 0
 }
 
 // over is that the run ended as its agent meant it to. It may have promised what
@@ -363,7 +520,7 @@ func (j *job) over(ctx context.Context) {
 		j.s.who.NotDone(j.agent, j.failed)
 	default:
 		j.say(&words{
-			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot,
+			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot, uttered: j.worker(ctx).Said(),
 			app: j.worker(ctx).App(), done: j.done, failed: j.failed,
 		})
 	}
@@ -373,9 +530,17 @@ func (j *job) over(ctx context.Context) {
 // agents use, and nothing is done.
 type onlooker struct{ Person }
 
-func (o onlooker) MayUse(_ context.Context, app act.App) (bool, error) { return o.Uses(app), nil }
-func (onlooker) Still(context.Context) error                           { return act.Held(noLeave) }
-func (onlooker) Did(string)                                            {}
+func (o onlooker) MayUse(_ context.Context, app act.App, _ bool) (bool, error) {
+	return o.Uses(app), nil
+}
+
+func (o onlooker) MaySee(_ context.Context, app act.App, _ bool) (bool, error) {
+	return o.Sees(app), nil
+}
+func (onlooker) Still(context.Context) error { return act.Held(noLeave) }
+func (onlooker) Did(string)                  {}
+func (onlooker) NoPictures()                 {}
+func (onlooker) Waits(act.App, bool)         {}
 
 // asker is the person, as a job asks them: for as long as its agent waits, and
 // until something takes the question back.
@@ -390,8 +555,15 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 		return err
 	})
 	a.j.since = time.Now()
-	if err != nil {
-		return act.Answer{}, err
+	if err != nil || !out.Yes {
+		return out, err
+	}
+	// They may be done talking while the rest of it is not on its way yet: "… but only as a draft".
+	switch done, more := a.j.hearsOut(ctx); {
+	case !done:
+		return act.Answer{}, act.Held(stillTalk)
+	case more:
+		return act.Answer{}, act.Held(theySpoke)
 	}
 	return out, nil
 }
@@ -399,7 +571,7 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 // Did is of the step that goes on. One may do several things, one after the other.
 func (a asker) Did(what string) {
 	now := time.Now()
-	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since)})
+	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since), Opened: a.j.w.Opened(), Said: a.j.said, Turn: a.j.turn})
 	a.j.since = now
 }
 
@@ -411,6 +583,11 @@ func (a asker) Still(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slept := s.sleeps()
+	defer context.AfterFunc(ctx, func() { // whoever waits here hears of it
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.turn.Broadcast()
+	})()
 	for len(s.aloft) > 0 && ctx.Err() == nil {
 		s.turn.Wait()
 	}
@@ -427,14 +604,24 @@ func (a asker) Still(ctx context.Context) error {
 	return nil
 }
 
-func (a asker) MayUse(ctx context.Context, app act.App) (may bool, err error) {
+func (a asker) MayUse(ctx context.Context, app act.App, bare bool) (bool, error) {
+	return a.may(ctx, app, bare, a.Person.MayUse)
+}
+
+func (a asker) MaySee(ctx context.Context, app act.App, bare bool) (bool, error) {
+	return a.may(ctx, app, bare, a.Person.MaySee)
+}
+
+func (a asker) may(ctx context.Context, app act.App, bare bool, ask func(context.Context, string, act.App, bool) (bool, error)) (may bool, err error) {
 	err = a.j.asking(ctx, func(ctx context.Context) error {
-		may, err = a.Person.MayUse(ctx, a.j.agent, app)
+		may, err = ask(ctx, a.j.agent, app, bare)
 		return err
 	})
 	a.j.since = time.Now()
 	return may && err == nil, err
 }
+
+func (a asker) Waits(app act.App, yes bool) { a.Person.Waits(a.j.agent, app, yes) }
 
 // asking has the person asked something by ask. The time they have for it goes by
 // the clock on the wall. A question that slept with its computer is over before that:

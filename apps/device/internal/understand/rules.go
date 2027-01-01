@@ -33,7 +33,7 @@ var quick = []struct {
 	said *regexp.Regexp
 }{
 	{Stop, saying(`(?:stop|cancel|abort|halt)(?: (?:it|that|this|everything|all of it))?|never ?mind|forget (?:it|that|about it)`)},
-	{Mute, saying(`mute(?: yourself| the mic(?:rophone)?)?|stop listening|go to sleep|hang up|(?:good)?bye(?: bye)?`)},
+	{Mute, saying(`mutes?(?: yourself| the mic(?:rophone)?)?|stop listening|go to sleep|hang up|(?:good)?bye(?: bye)?`)},
 	{Down, saying(`(?:scroll|page) down` + howFar)},
 	{Up, saying(`(?:scroll|page) up` + howFar)},
 	{Back, saying(`(?:go|take me) back(?: one)?`)},

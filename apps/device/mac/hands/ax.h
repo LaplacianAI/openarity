@@ -64,6 +64,7 @@ char *ax_words(AXUIElementRef page);
 // As the person's own mouse and keys do, for what takes nothing else. Keys go to
 // one app, and a click only where the thing itself is on top: 1 is that it is not.
 int ax_click(int pid, AXUIElementRef what, double x, double y, int times);
+int ax_turns(int pid, double x, double y); // 1 or 0
 void ax_wheel(int pid, double x, double y, int by);
 void ax_letters(int pid, const UniChar *s, int n);
 void ax_key(int pid, int code, UniChar sign, CGEventFlags held);

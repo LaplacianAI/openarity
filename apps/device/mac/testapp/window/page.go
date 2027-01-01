@@ -33,6 +33,10 @@ const hold = all => all.forEach(([i, v]) => { const e = document.getElementById(
 		case screen.Heading:
 			fmt.Fprintf(&b, "<h1>%s</h1>", html.EscapeString(t.Says()))
 		case screen.Text:
+			if t.Hint == "takes a click" { // as the entries of many a list do, which tell nobody of it
+				fmt.Fprintf(&b, `<div onmousedown="did(%d,%d)"><span>%s</span></div>`, pressed, at, holds)
+				continue
+			}
 			fmt.Fprintf(&b, "<p>%s</p>", holds)
 		case screen.Button:
 			style := ""

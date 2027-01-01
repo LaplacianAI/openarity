@@ -49,6 +49,7 @@ type Store interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	DeviceRun(ctx context.Context, arg db.DeviceRunParams) (uuid.UUID, error)
 	RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error)
+	StopBehind(ctx context.Context, arg db.StopBehindParams) (int32, error)
 
 	AnswerLook(ctx context.Context, arg db.AnswerLookParams) (uuid.UUID, error)
 	LookAnswered(ctx context.Context, arg db.LookAnsweredParams) (bool, error)
@@ -69,6 +70,7 @@ type handler struct {
 	inbox   Deliverer
 	decider approvals.Decider
 	chats   Chats
+	times   Triggers
 	// answering and quiet are how often a chat is read, and check how often
 	// its device is looked up: answerPoll, quietPoll and checkEvery, unless a
 	// test shortens them.
@@ -83,13 +85,13 @@ type handler struct {
 const maxAppVersion = 40
 
 // New is the routes a device's key opens.
-func New(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats) *api.Router {
-	return newHandler(logger, s, inbox, decider, chats).routes()
+func New(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats, times Triggers) *api.Router {
+	return newHandler(logger, s, inbox, decider, chats, times).routes()
 }
 
-func newHandler(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats) *handler {
+func newHandler(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats, times Triggers) *handler {
 	return &handler{
-		logger: logger, store: s, inbox: inbox, decider: decider, chats: chats,
+		logger: logger, store: s, inbox: inbox, decider: decider, chats: chats, times: times,
 		answering: answerPoll, quiet: quietPoll, check: checkEvery, open: map[uuid.UUID]int{},
 	}
 }
@@ -103,6 +105,12 @@ func (h *handler) routes() *api.Router {
 	r.Post("/approvals/{approvalID}", h.linked(h.streaming(h.decide)))
 	r.Post("/stop", h.linked(h.stop))
 	r.Post("/looks/{look}", h.linked(h.look))
+	r.Get("/schedules", h.linked(h.schedules))
+	r.Post("/schedules/{schedule}/due", h.linked(h.due))
+	r.Put("/schedules/{schedule}/paused", h.linked(h.pauses))
+	r.Get("/watchers", h.linked(h.watchers))
+	r.Post("/watchers/{watcher}/found", h.linked(h.found))
+	r.Put("/watchers/{watcher}/paused", h.linked(h.pausesWatcher))
 	r.Get("/events", h.linked(h.streaming(h.events)))
 	return r
 }
@@ -284,11 +292,27 @@ func (h *handler) stop(w http.ResponseWriter, r *http.Request, s speaker) {
 		h.fail(w, r, "failed to read a run to stop", err)
 		return
 	}
+	if req.Behind != nil {
+		h.stopBehind(w, r, run, *req.Behind)
+		return
+	}
 	switch _, err := h.store.RequestRunCancel(r.Context(), run); {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "the run has already finished", http.StatusConflict)
 	case err != nil:
 		h.fail(w, r, "failed to stop a run", err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+// stopBehind stops one piece of what goes on behind a run, and leaves the run.
+func (h *handler) stopBehind(w http.ResponseWriter, r *http.Request, run uuid.UUID, n int32) {
+	switch _, err := h.store.StopBehind(r.Context(), db.StopBehindParams{RunID: run, N: n}); {
+	case errors.Is(err, pgx.ErrNoRows):
+		http.Error(w, "that is over already, or never went on behind this run", http.StatusConflict)
+	case err != nil:
+		h.fail(w, r, "failed to stop what goes on behind a run", err)
 	default:
 		w.WriteHeader(http.StatusAccepted)
 	}

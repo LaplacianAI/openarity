@@ -83,6 +83,8 @@ type sayRequest struct {
 	With *uuid.UUID `json:"with"`
 	// Notice is that nobody says it: the app tells BotID something.
 	Notice bool `json:"notice"`
+	// OnlyAtWork is that a notice is for a run at work alone: none begins for it.
+	OnlyAtWork bool `json:"only_at_work"`
 	// Computer is that the agent may work this computer for it, as its person
 	// allows; left out, it may not.
 	Computer *computer `json:"computer"`
@@ -92,6 +94,9 @@ type computer struct {
 	// Screen is the window in front, as the list the agent's steps go by. Left
 	// out where the words are not about it: the agent looks if they are.
 	Screen string `json:"screen"`
+	// Picture is that window as a JPEG, where its app tells no names and the
+	// person lets agents see it.
+	Picture []byte `json:"picture"`
 }
 
 // shown is it as the gateway takes it.
@@ -99,7 +104,7 @@ func (c *computer) shown() *gateway.Computer {
 	if c == nil {
 		return nil
 	}
-	return &gateway.Computer{Screen: c.Screen}
+	return &gateway.Computer{Screen: c.Screen, Picture: orNone(c.Picture)}
 }
 
 // lookAnswer is what the computer says to an agent's look.
@@ -114,6 +119,18 @@ type lookAnswer struct {
 	Problem string   `json:"problem"`
 	// Screen is the window as it is now; null when there is none to show.
 	Screen *string `json:"screen"`
+	// Picture is that window as a JPEG, where the look asked for one, or it has
+	// no names.
+	Picture []byte `json:"picture"`
+	// Moments are pictures of the times before it that the look asked for.
+	Moments []moment `json:"moments"`
+}
+
+// moment is a picture of a window as it looked at a time, which the look has as
+// it is here.
+type moment struct {
+	At      string `json:"at"`
+	Picture []byte `json:"picture"`
 }
 
 // delivered opens the answer to what was said: the message as it is stored,
@@ -170,4 +187,7 @@ type decided struct {
 
 type stopRequest struct {
 	RunID uuid.UUID `json:"run_id"`
+	// Behind is the number of one piece of what goes on behind the run, which
+	// alone is to stop.
+	Behind *int32 `json:"behind"`
 }

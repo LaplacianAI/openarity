@@ -123,6 +123,13 @@ export type Channel = {
   can_trigger_word?: boolean;
   /** The word a message must hold to ask it, such as `@Fduv`; null is none. */
   trigger_word?: string | null;
+  /**
+   * Whether the channel has computers to work, as the team's app has.
+   * Optional: a brain from before the field sends none.
+   */
+  takes_fast_model?: boolean;
+  /** The model that does the quick steps there before the agent is asked; null is none. */
+  fast_model?: string | null;
 };
 
 /**
@@ -182,6 +189,8 @@ export type UpdateChannelRequest = {
   trigger_word?: string;
   /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
   agent_id?: string;
+  /** The fast model, asked one question before it is saved; null takes it away. */
+  fast_model?: string | null;
 };
 
 /** The system a linked device runs. */
@@ -1904,14 +1913,15 @@ export type ScheduleWhen = {
   cron?: string;
 };
 
-export type ScheduleTargetKind = "own" | "chat" | "channel" | "direct";
+/** `device` is a device of its maker's, which it is done on: an agent makes one there. */
+export type ScheduleTargetKind = "own" | "chat" | "channel" | "direct" | "device";
 
 /** Where one answers, as the brain reads it back. */
 export type ScheduleTarget = { kind: ScheduleTargetKind; label?: string; channel_id?: string };
 
 /** A place as picked: opaque, sent back as `GET /schedule-targets` gave it. */
 export type ScheduleTargetPick = {
-  kind: ScheduleTargetKind;
+  kind: Exclude<ScheduleTargetKind, "device">;
   session_id?: string;
   channel_id?: string;
   ref?: string;
@@ -1921,7 +1931,14 @@ export type ScheduleTargetPick = {
 export type WaitingChange = { says: string; since: string };
 
 export type ScheduleStatus = "proposed" | "active" | "paused" | "done" | "deleted";
-export type PausedReason = "by_person" | "failing" | "maker_cannot_run" | "maker_gone" | "no_agent";
+export type PausedReason =
+  | "by_person"
+  | "failing"
+  | "maker_cannot_run"
+  | "maker_gone"
+  | "no_agent"
+  | "device_gone"
+  | "found";
 
 /** GET /teams/{id}/schedules/{scheduleID} */
 export type Schedule = {
@@ -1982,6 +1999,7 @@ export type ScheduleFireOutcome =
   | "skipped_cap"
   | "skipped_maker"
   | "skipped_target"
+  | "skipped_person"
   | "silent"
   | "answered"
   | "failed"
@@ -2000,7 +2018,8 @@ export type SchedulePreview = { timezone: string; upcoming: string[] };
 /** POST /teams/{id}/schedules/{scheduleID}/run */
 export type ScheduleRun = { run_id: string };
 
-export type WatcherSource = "web_page" | "feed" | "webhook";
+/** `window` and `folder` are looked at by a device of its maker's: an agent makes one there. */
+export type WatcherSource = "web_page" | "feed" | "webhook" | "window" | "folder";
 export type WatcherStatus = "proposed" | "waiting_secret" | "active" | "paused" | "deleted";
 
 /** GET /teams/{id}/watchers/{watcherID} */
@@ -2011,6 +2030,9 @@ export type Watcher = {
   source: WatcherSource;
   url?: string;
   selector?: string;
+  /** What a window or a folder watcher looks at, and that it ends as it finds what it looks for. */
+  place?: string;
+  once?: boolean;
   every_seconds?: number;
   cooldown_seconds: number;
   /** As a schedule's. */

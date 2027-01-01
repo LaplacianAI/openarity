@@ -4,6 +4,7 @@ package hands_test
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,13 +75,20 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 		mail.Hint = "styled"
 		hidden := thing(1, screen.Button, "Send all", "")
 		hidden.Hint = "hidden"
+		entry := thing(1, screen.Text, "", "Row twelve")
+		entry.Hint = "takes a click"
 		return []screen.Item{
 			page, thing(1, screen.Heading, "", "Two are left"), thing(1, screen.Text, "", "They cost 4 each."), thing(1, screen.Button, "Buy", ""), link,
 			thing(1, screen.Field, "Name", holds["Name"]), thing(1, screen.Password, "Password", ""), thing(1, screen.Document, "Message", holds["Message"]),
-			thing(1, screen.Document, "Note", holds["Note"]), mail, hidden,
+			thing(1, screen.Document, "Note", holds["Note"]), mail, hidden, entry,
 		}
 	})
-	p.Press = func(it screen.Item) { note("press " + it.Label()) }
+	p.Press = func(it screen.Item) {
+		if it.Kind == screen.Text { // its hint is how it is drawn
+			it.Hint = ""
+		}
+		note("press " + it.Label())
+	}
 	p.Return = func(it screen.Item, _ steps.Keys) { note("return in " + it.Label()) }
 	p.Write = func(it screen.Item, s string) { holds[it.Label()] = s }
 	on := show(t, p)
@@ -123,6 +131,13 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	if err := on.Press(t.Context(), p.App, item(t, on, p.App, "Read more")); err != nil {
 		t.Error(err)
 	}
+	texts, fit := v.Shown("Row twelve")
+	if len(texts) != 1 || fit != screen.Whole {
+		t.Fatalf("the text to click is %+v", texts)
+	}
+	if err := on.Press(t.Context(), p.App, texts[0]); err != nil {
+		t.Errorf("a text that takes a click: %v", err)
+	}
 	for name, w := range map[string]struct {
 		keep      int
 		put, want string
@@ -147,8 +162,8 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	if err := on.KeysIn(t.Context(), p.App, steps.Keys{Key: "return"}, name, []screen.Item{name}); err != nil {
 		t.Error(err)
 	}
-	want := []string{"press Buy", "press Read more", "return in Name"}
-	soon(t, "all three", func() bool { mu.Lock(); defer mu.Unlock(); return len(did) >= len(want) })
+	want := []string{"press Buy", "press Read more", "press Row twelve", "return in Name"}
+	soon(t, "all of them", func() bool { mu.Lock(); defer mu.Unlock(); return len(did) >= len(want) })
 	if mu.Lock(); !slices.Equal(did, want) {
 		t.Errorf("did %q, want %q", did, want)
 	}
@@ -179,6 +194,207 @@ func TestKeysGoWhereTheyAreMeant(t *testing.T) {
 		t.Errorf("pressed %q, want %q", got, want)
 	}
 	mu.Unlock()
+}
+
+// A shortcut that the window does nothing with is the menu's, as when a hand presses it.
+func TestKeysThatNobodyTakesAreTheMenus(t *testing.T) {
+	besides(t)
+	chosen := ""
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hello")} })
+	p.Menus = screen.Menus{{Kind: screen.MenuName, Name: "Edit", Parent: -1, Enabled: true}, {Kind: screen.Command, Name: "Undo", Hint: "cmd+z", Parent: 0, Enabled: true}}
+	p.Press = func(it screen.Item) { chosen = it.Name }
+	on := show(t, p)
+	item(t, on, p.App, "A window")
+	if err := on.Keys(t.Context(), p.App, steps.Keys{Key: "z", Mods: steps.Main}); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "the command is chosen", func() (ok bool) { on.Change(func() { ok = chosen == "Undo" }); return ok })
+}
+
+// partOf is a third of the time that it takes to read all of a window here, at its quickest: enough for some of it,
+// and never for all.
+func partOf(t *testing.T, on desk, app act.App) time.Duration {
+	t.Helper()
+	best := time.Duration(math.MaxInt64)
+	for range 4 {
+		began := time.Now()
+		if v, err := on.Read(t.Context(), app); err != nil || v.Cut() {
+			t.Fatalf("all of it is to be read at first: %v", err)
+		}
+		best = min(best, time.Since(began))
+	}
+	return best / 3
+}
+
+// A window with very much in it takes too long to read. It is one that tells nothing then, but for its
+// title and where the cursor is: half of the names would be no names to go by. It is typed in there all the same.
+func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
+	besides(t)
+	defer hands.WindowIn(time.Minute)() // however slow this Mac is, all of it is read at first
+	holds := ""
+	p := program(func() []screen.Item {
+		out := []screen.Item{thing(0, screen.Field, "Ask", holds)}
+		for i := range 300 {
+			out = append(out, thing(0, screen.Button, fmt.Sprintf("Button %d", i), ""))
+		}
+		return out
+	})
+	p.Write = func(_ screen.Item, s string) { holds = s }
+	on := show(t, p)
+	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Ask"), 0, "hello"); err != nil { // which puts the cursor there
+		t.Fatal(err)
+	}
+	soon(t, "the cursor is there", func() bool {
+		v, _ := on.Read(t.Context(), p.App)
+		return slices.ContainsFunc(v, func(t screen.Item) bool { return t.Focused && t.Label() == "Ask" })
+	})
+	defer hands.WindowIn(partOf(t, on, p.App))() // some of it is read, and never all, on any Mac
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil || v.Title() != "A window" || !act.Bare(v) || !v.Cut() {
+		t.Fatalf("it is read as (%v):\n%.400s", err, v.List().Text)
+	}
+	if w := v[0]; w.W < 40 || w.H < 40 || w.Kind != screen.Window {
+		t.Errorf("the window is %+v", w)
+	}
+	at := slices.IndexFunc(v, func(t screen.Item) bool { return t.Focused })
+	if at < 0 || len(v) != 2 {
+		t.Fatalf("the cursor is nowhere among %d things", len(v))
+	}
+	if err := on.Write(t.Context(), p.App, v[at], 0, "/compact"); err != nil {
+		t.Error(err)
+	}
+	soon(t, "it is typed", func() (ok bool) { on.Change(func() { ok = holds == "/compact" }); return ok })
+	began := time.Now()
+	if _, err := on.Read(t.Context(), p.App); err != nil || time.Since(began) > time.Second {
+		t.Errorf("it is read again after %s (%v)", time.Since(began), err)
+	}
+}
+
+// Of an app that does not answer macOS itself knows the window. Its title is told only where pictures are allowed.
+func TestTheWindowOfAnAppThatHangsIsKnown(t *testing.T) {
+	besides(t)
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hello")} })
+	on := show(t, p)
+	item(t, on, p.App, "A window")
+	v, err := hands.Titled(p.App)
+	switch {
+	case !hands.SeeAllowed():
+		if err == nil && v.Title() == "" {
+			t.Error("a window with no title is given, which may be a private one")
+		}
+	case err != nil || v.Title() != "A window" || v[0].W < 40 || !act.Bare(v):
+		t.Errorf("it is %+v (%v)", v, err)
+	}
+	if _, err := hands.Titled(act.App{Name: "None", PID: 999999}); err == nil {
+		t.Error("an app that is not there has a window")
+	}
+	p.Kind = act.Browser
+	if v, err := hands.Titled(p.App); err == nil {
+		t.Errorf("that of a browser, which may be a private one, is given: %+v", v)
+	}
+}
+
+// That one window was slow says nothing of another of its app, and nothing of itself for ever.
+func TestAnotherWindowOfASlowAppIsReadInFull(t *testing.T) {
+	besides(t)
+	defer hands.WindowIn(time.Minute)()
+	closed := false
+	p := program(func() []screen.Item {
+		out := []screen.Item{}
+		for i := range 300 {
+			out = append(out, thing(0, screen.Button, fmt.Sprintf("Button %d", i), ""))
+		}
+		return out
+	})
+	all := p.Draw
+	p.Draw = func() []screen.Item {
+		if closed {
+			return nil
+		}
+		return all()
+	}
+	on := show(t, p)
+	item(t, on, p.App, "Button 9") // those further down are asked as well, and left out, as nobody can see them
+	third := partOf(t, on, p.App)
+	slowed := func() {
+		t.Helper()
+		defer hands.WindowIn(third)()
+		soon(t, "it is too slow", func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && v.Cut() && v[0].Ref != nil })
+	}
+	full := func() bool { v, err := on.Read(t.Context(), p.App); return err == nil && !v.Cut() && len(v) > 9 }
+
+	undo := hands.Slow(third, time.Minute)
+	defer func() { undo() }()
+	slowed()
+	if full() {
+		t.Error("all of a window that is known to be slow is read again at once")
+	}
+	on.Change(func() { closed = true })
+	on.Change(func() { closed = false })
+	soon(t, "another window is read in full", full)
+
+	slowed()
+	undo()
+	undo = hands.Slow(third, 0)
+	if !full() {
+		t.Error("a window that was slow once is not tried again")
+	}
+}
+
+// What has the cursor in a web page is typed in by the ways of a page, though the page was not read that far.
+func TestAPageThatIsTooSlowIsTypedIn(t *testing.T) {
+	besides(t)
+	defer hands.WindowIn(time.Minute)()
+	defer hands.Slow(time.Minute, 0)()
+	const styled = "Dear <b>Priya</b>, <i>hi</i>"
+	holds := ""
+	p := program(func() []screen.Item {
+		out := []screen.Item{thing(0, screen.Page, "A new one", "https://shop.example/mail")}
+		for i := range 60 {
+			out = append(out, thing(1, screen.Button, fmt.Sprintf("Button %d", i), ""))
+		}
+		mail := thing(1, screen.Document, "Mail", styled)
+		mail.Hint = "styled"
+		return append(out, mail)
+	})
+	p.Write = func(_ screen.Item, s string) { holds = s }
+	on := show(t, p)
+	var v screen.View
+	soon(t, "the page is loaded", func() bool {
+		v, _ = on.Read(t.Context(), p.App)
+		page := v.First(screen.Page)
+		if page < 0 {
+			return false
+		}
+		is, err := on.Page(t.Context(), p.App, v[page])
+		return err == nil && is.Loaded && strings.Contains(is.Words, "Priya")
+	})
+	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Mail"), 14, "\nFriday works."); err != nil { // which puts the cursor there
+		t.Fatal(err)
+	}
+	soon(t, "the first of it is typed", func() (ok bool) {
+		on.Change(func() { ok = strings.Contains(holds, "Friday works.") })
+		return ok
+	})
+	at := -1
+	for try := 0; at < 0 && try < 400; try++ {
+		undo := hands.WindowIn(time.Duration(1+try%20) * time.Millisecond)
+		v, _ = on.Read(t.Context(), p.App)
+		undo()
+		if v.Cut() {
+			at = slices.IndexFunc(v, func(t screen.Item) bool { return t.Focused && t.Kind.TakesText() })
+		}
+	}
+	if at < 0 {
+		t.Fatal("where the cursor is was never told of a page that is too slow")
+	}
+	if err := on.Write(t.Context(), p.App, v[at], utf8.RuneCountInString(v[at].Lines), " Bye."); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "it is typed", func() (ok bool) {
+		on.Change(func() { ok = strings.Contains(holds, "Bye.") && strings.Contains(holds, "<b>Priya</b>") })
+		return ok
+	})
 }
 
 // Some apps draw what they show themselves, and it offers nothing by its name. It is
@@ -231,8 +447,8 @@ func TestAnAppThatHangs(t *testing.T) {
 	const hangs = 8 * time.Second
 	on.Hang(hangs)
 	began := time.Now()
-	if _, err := on.Read(t.Context(), p.App); err == nil {
-		t.Error("it was read while it hangs")
+	if v, err := on.Read(t.Context(), p.App); err == nil && (len(v) != 1 || v.Title() != "A window") { // that alone macOS knows
+		t.Errorf("it was read while it hangs:\n%s", v.List().Text)
 	}
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("that was known after %s", took)

@@ -479,7 +479,7 @@ func (q *Queries) HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]H
 
 const handoverCandidateIDs = `-- name: HandoverCandidateIDs :many
 SELECT a.id FROM agents a
-WHERE a.team_id = $1::uuid AND a.id IS DISTINCT FROM $2::uuid
+WHERE a.team_id = $1::uuid AND a.id <> $2::uuid
   AND (NOT $3::bool
        OR EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = $4::uuid AND b.agent_id = a.id))
 ORDER BY a.id
@@ -487,7 +487,7 @@ ORDER BY a.id
 
 type HandoverCandidateIDsParams struct {
 	TeamID    uuid.UUID
-	Asking    *uuid.UUID
+	Asking    uuid.UUID
 	WithBot   bool
 	ChannelID uuid.UUID
 }
@@ -524,7 +524,7 @@ SELECT a.id, a.name, a.description,
        (count(*) OVER ())::bigint AS total
 FROM agents a
 LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.agent_id = a.id
-WHERE a.team_id = $3::uuid AND a.id IS DISTINCT FROM $4::uuid
+WHERE a.team_id = $3::uuid AND a.id <> $4::uuid
   AND (b.id IS NOT NULL OR NOT $5::bool)
 ORDER BY seen DESC, lower(a.name), a.id
 LIMIT $6
@@ -534,7 +534,7 @@ type HandoverCandidatesParams struct {
 	SessionID uuid.UUID
 	ChannelID uuid.UUID
 	TeamID    uuid.UUID
-	Asking    *uuid.UUID
+	Asking    uuid.UUID
 	WithBot   bool
 	MaxRows   int32
 }
@@ -547,11 +547,11 @@ type HandoverCandidatesRow struct {
 	Total       int64
 }
 
-// The agents that could take work in a conversation, but the one asking
-// (null for none): all the team's, or with_bot those with a bot on the
-// channel. seen is whether the platform has delivered this conversation's
-// messages through that bot; those come first, then by name. total is how
-// many there are, past max_rows too.
+// The agents that could take work in a conversation, but the one asking:
+// all the team's, or with_bot those with a bot on the channel. seen is
+// whether the platform has delivered this conversation's messages through
+// that bot; those come first, then by name. total is how many there are,
+// past max_rows too.
 func (q *Queries) HandoverCandidates(ctx context.Context, arg HandoverCandidatesParams) ([]HandoverCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, handoverCandidates,
 		arg.SessionID,

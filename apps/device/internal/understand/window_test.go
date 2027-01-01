@@ -49,9 +49,12 @@ type model struct {
 	likely float64
 	err    error
 	takes  time.Duration
+	away   bool // it is on its way
 	asked  []Facts
 	q      Question
 }
+
+func (m *model) There() bool { return !m.away }
 
 func (m *model) Ask(ctx context.Context, state Facts, q Question) (map[string]float64, error) {
 	m.asked, m.q = append(m.asked, state), q
@@ -139,6 +142,7 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 		"it takes too long":     {said: "what does she want from me", model: &model{likely: .85, takes: time.Second}, asked: 1, takes: guessIn},
 		"the window takes long": {said: "what does she want from me", model: &model{likely: .85, takes: 300 * time.Millisecond}, reads: 300 * time.Millisecond, want: true, asked: 1, takes: 600 * time.Millisecond},
 		"there is none":         {said: "what does she want from me"},
+		"it is on its way":      {said: "what does she want from me", model: &model{likely: 1, away: true}},
 		"an app is kept out":    {said: "what does she want from me", model: &model{likely: 1}, no: errors.New("they do not want it used")},
 		"off, and a rule is":    {said: "reply that Friday works", model: &model{likely: 1}, off: true},
 		"off, and the model is": {said: "what does she want from me", model: &model{likely: 1}, off: true},
@@ -212,6 +216,19 @@ func TestWhatPointsAtTheWindow(t *testing.T) {
 	} {
 		if got := Here(said); got != want {
 			t.Errorf("%q points there: %v, want %v", said, got, want)
+		}
+	}
+}
+
+// What was asked of a Mac, and got no window.
+func TestAskedWhetherItSeesTheirScreen(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"Can you see my screen?": true, "Can you see my browser?": true, "Drag the menu.": true, "What is on my desktop?": true,
+		"Can you see my mail from last week in memory?": false, "Can you see her on Friday?": false, "Yeah, hi.": false,
+	} {
+		if got := Points(said); got != want {
+			t.Errorf("%q points at the window: %v", said, got)
 		}
 	}
 }

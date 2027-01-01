@@ -21,6 +21,10 @@
 	<!-- It lives in the menu bar and in its bubble, and has no place in the Dock. -->
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>It hears you while it is not muted. What you say becomes words on this Mac.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Your team’s Openarity may be on your network.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

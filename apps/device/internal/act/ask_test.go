@@ -679,3 +679,86 @@ func TestAQuestionFollowsItsButton(t *testing.T) {
 		t.Errorf("it is shown at %v, want %v", places, want)
 	}
 }
+
+// Whoever decides on a question without them has to know what they said for it, and whether it
+// pays or takes something away for good. An address that is only opened says so.
+func TestWhatAQuestionTells(t *testing.T) {
+	t.Parallel()
+	for step, c := range map[string]struct{ grave, opens bool }{
+		`press "Send"`:                {},
+		`press "Delete"`:              {},
+		`press "Pay now"`:             {grave: true},
+		`press "Buy"`:                 {grave: true},
+		`press "Delete my account"`:   {grave: true},
+		`press "Delete permanently"`:  {grave: true},
+		`press "Empty Trash"`:         {grave: true},
+		`press "Delete Immediately"`:  {grave: true},
+		`press "Send money"`:          {grave: true},
+		`press "Jetzt bezahlen"`:      {grave: true},
+		`press "购买"`:                  {grave: true},
+		`press "Überweisen"`:          {grave: true},
+		`press "Zapłać teraz"`:        {grave: true},
+		`web "https://quux.example/"`: {opens: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			desk := window(act.App{Name: "Desk"}, "Desk", func() (all []screen.Item) {
+				for _, b := range []string{"Send", "Delete", "Pay now", "Buy", "Delete my account", "Delete permanently", "Empty Trash", "Delete Immediately", "Send money", "Jetzt bezahlen", "购买", "Überweisen", "Zapłać teraz"} {
+					all = append(all, item(0, screen.Button, b))
+				}
+				return all
+			})
+			desk.Go = func(string) {}
+			var got []act.Question
+			who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+				got = append(got, q)
+				return act.Answer{Of: q}
+			}}}
+			run(t, pretend.New(desk), who, nil, desk.App, "look at this", step)
+			if len(got) != 1 || got[0].Said != "look at this" || got[0].Grave != c.grave || got[0].Opens != c.opens {
+				t.Errorf("%s: they are asked %+v", step, got)
+			}
+		})
+	}
+}
+
+// asking is a person who writes down each question they are asked, and says yes.
+func asking(all *[]act.Question) *person {
+	return &person{answers: slices.Repeat([]func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+		*all = append(*all, q)
+		return act.Answer{Yes: true, Of: q}
+	}}, 9)}
+}
+
+// Where a window takes money, or says that what comes does not come back, a plain button does that,
+// and so do keys.
+func TestWhatAWindowMakesOfAPlainButton(t *testing.T) {
+	t.Parallel()
+	files := act.App{Name: "Files", Kind: act.Files}
+	for name, c := range map[string]struct {
+		app   act.App
+		says  screen.Item
+		step  string
+		grave bool
+	}{
+		"a card is asked for":            {act.App{Name: "Desk"}, item(0, screen.Field, "Card number"), `press "Confirm"`, true},
+		"and by keys":                    {act.App{Name: "Desk"}, item(0, screen.Field, "Card number"), `key "return"`, true},
+		"in another language":            {act.App{Name: "Desk"}, item(0, screen.Field, "Kartennummer"), `press "Confirm"`, true},
+		"it does not come back":          {act.App{Name: "Desk"}, item(0, screen.Text, "This can’t be undone."), `press "Confirm"`, true},
+		"nothing of the like":            {act.App{Name: "Desk"}, item(0, screen.Text, "Friday at noon"), `press "Confirm"`, false},
+		"what somebody wrote":            {act.App{Name: "Desk"}, item(0, screen.Text, "I lost my card number "+strings.Repeat("and more ", 20)), `press "Confirm"`, false},
+		"a long word of warning":         {act.App{Name: "Desk"}, item(0, screen.Text, strings.Repeat("All that is in this folder goes with it. ", 5)+"This cannot be undone."), `press "Confirm"`, true},
+		"an entry of a list":             {act.App{Name: "Desk"}, item(0, screen.Row, "Total due: 40, from the shop"), `press "Confirm"`, false},
+		"files are deleted past the bin": {files, item(0, screen.Text, "Friday"), `key "option+cmd+delete"`, true},
+		"files go to the bin":            {files, item(0, screen.Text, "Friday"), `key "cmd+delete"`, false},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			desk := window(c.app, "Desk", func() []screen.Item { return []screen.Item{c.says, item(0, screen.Button, "Confirm")} })
+			desk.Go = func(string) {}
+			var got []act.Question
+			run(t, pretend.New(desk), asking(&got), nil, desk.App, "look at this", c.step)
+			if len(got) != 1 || got[0].Grave != c.grave {
+				t.Errorf("%s: they are asked %+v", name, got)
+			}
+		})
+	}
+}

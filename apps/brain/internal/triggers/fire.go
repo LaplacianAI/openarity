@@ -22,9 +22,11 @@ import (
 
 // The outcomes a fire is recorded with, beside when's.
 const (
-	skippedBusy   = "skipped_busy"
-	skippedCap    = "skipped_cap"
-	skippedMaker  = "skipped_maker"
+	skippedBusy  = "skipped_busy"
+	skippedCap   = "skipped_cap"
+	skippedMaker = "skipped_maker"
+	// skippedPerson is a time that its person did not want, said on their device.
+	skippedPerson = "skipped_person"
 	skippedTarget = "skipped_target"
 )
 
@@ -42,7 +44,7 @@ const (
 type FireStore interface {
 	InTx(ctx context.Context, fn func(*db.Queries) error) error
 	GetTeamSettings(ctx context.Context, teamID uuid.UUID) (db.TeamSetting, error)
-	CountDueSchedules(ctx context.Context, now time.Time) (int32, error)
+	CountDueSchedules(ctx context.Context, arg db.CountDueSchedulesParams) (int32, error)
 	DeferFailedFire(ctx context.Context, arg db.DeferFailedFireParams) (string, error)
 }
 
@@ -61,7 +63,7 @@ func NewFirer(s FireStore, runs Enqueuer, logger *slog.Logger) *Firer {
 
 // Due is how many schedules are due now.
 func (f *Firer) Due(ctx context.Context) (int, error) {
-	n, err := f.store.CountDueSchedules(ctx, f.now())
+	n, err := f.store.CountDueSchedules(ctx, db.CountDueSchedulesParams{Now: f.now(), Lapsed: f.now().Add(-lapsesAfter)})
 	if err != nil {
 		return 0, fmt.Errorf("count the due schedules: %w", err)
 	}
@@ -170,7 +172,7 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 	var run uuid.UUID
 	now := f.now()
 	err := f.store.InTx(ctx, func(q *db.Queries) error {
-		row, err := q.ClaimDueSchedule(ctx, now)
+		row, err := q.ClaimDueSchedule(ctx, db.ClaimDueScheduleParams{Now: now, Lapsed: now.Add(-lapsesAfter)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -179,69 +181,43 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 		}
 		claimed = row.ID
 
-		rule, err := when.Parse(row.Kind, row.Rule, row.Timezone, row.Anchor)
-		if err != nil {
-			// A rule that no longer reads (a zone gone from the database):
-			// it cannot fire, and saying so is better than trying each minute.
-			f.logger.ErrorContext(ctx, "A schedule's rule does not read; pausing it", "schedule_id", row.ID, "error", err)
-			row.Status, row.PausedReason, row.NextFireAt = Paused, ptr(Failing), nil
-			return save(ctx, q, row)
+		// Of one on a device what lapsed is over, and what is due since is still
+		// that device's to begin.
+		cutoff := now
+		if row.Target == TargetDevice {
+			cutoff = now.Add(-lapsesAfter)
 		}
-		lastLocal := ""
-		if row.LastLocal != nil {
-			lastLocal = *row.LastLocal
-		}
-		plan := when.Due(rule, *row.NextFireAt, now, lastLocal)
-
-		for _, t := range plan.Missed {
-			if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
-				ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: t, FiredAt: now, Outcome: string(when.Missed),
-			}); err != nil {
-				return fmt.Errorf("record a missed fire: %w", err)
+		st, err := advance(ctx, q, f.logger, row, cutoff, func(row *db.Schedule, rule when.Rule, slot when.Slot) (started, error) {
+			if row.Target == TargetDevice {
+				return recordPassed(ctx, q, row, slot, now, string(when.Missed))
 			}
-		}
-
-		if plan.Fire != nil {
-			row.LastFiredAt, row.LastLocal = &now, &plan.Fire.Local
+			row.LastFiredAt = &now
 			l, err := LimitsOf(q.GetTeamSettings(ctx, row.TeamID))
 			if err != nil {
-				return err
+				return started{}, err
 			}
 			// A busy chat is waited for within the fire's grace, as a late
 			// fire runs within it: tried again until then, then skipped. A
 			// catch-up whose newest time is past its grace is skipped at once.
-			until := plan.Fire.ScheduledFor.Add(when.Grace(rule, plan.Fire.ScheduledFor))
-			st, err := start(ctx, q, row, l, *plan.Fire, now, fireWait{until: until})
-			if err != nil {
-				return err
+			graceEnd := slot.ScheduledFor.Add(when.Grace(rule, slot.ScheduledFor))
+			st, err := start(ctx, q, *row, l, slot, now, fireWait{until: graceEnd})
+			if err != nil || !st.deferred {
+				return st, err
 			}
-			if st.deferred {
-				// Nothing is recorded or moved on: the next try finds the same
-				// time due, late by then. Missed times written above stay.
-				// The last try is at the grace's end itself.
-				retry := now.Add(retryAfter)
-				if retry.After(until) {
-					retry = until
-				}
-				if err := q.DeferBusyFire(ctx, db.DeferBusyFireParams{ID: row.ID, RetryAt: retry}); err != nil {
-					return fmt.Errorf("put off schedule %s while its chat is busy: %w", row.ID, err)
-				}
-				return nil
+			// Nothing is recorded or moved on: the next try finds the same
+			// time due, late by then. Missed times written before stay.
+			// The last try is at the grace's end itself.
+			retry := now.Add(retryAfter)
+			if retry.After(graceEnd) {
+				retry = graceEnd
 			}
-			run = st.run
-			if st.pause != "" {
-				row.Status, row.PausedReason, row.NextFireAt = Paused, &st.pause, nil
-				return save(ctx, q, row)
+			if err := q.DeferBusyFire(ctx, db.DeferBusyFireParams{ID: row.ID, RetryAt: retry}); err != nil {
+				return st, fmt.Errorf("put off schedule %s while its chat is busy: %w", row.ID, err)
 			}
-		}
-
-		switch {
-		case plan.Done:
-			row.Status, row.NextFireAt = Done, nil
-		default:
-			row.NextFireAt = &plan.Next
-		}
-		return save(ctx, q, row)
+			return st, nil
+		})
+		run = st.run
+		return err
 	})
 	if err != nil && claimed != uuid.Nil {
 		return false, uuid.Nil, &fireFailed{id: claimed, err: err}
@@ -250,6 +226,46 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 		return false, uuid.Nil, err
 	}
 	return claimed != uuid.Nil, run, nil
+}
+
+// advance works out what is due of a schedule at now: it records the times that
+// came and went, has fire do the one that is due, if one is, and moves the
+// schedule on to its next time, or to its end. One that fire deferred stays as it is.
+func advance(ctx context.Context, q *db.Queries, logger *slog.Logger, row db.Schedule, now time.Time,
+	fire func(row *db.Schedule, rule when.Rule, slot when.Slot) (started, error),
+) (st started, err error) {
+	rule, err := when.Parse(row.Kind, row.Rule, row.Timezone, row.Anchor)
+	if err != nil {
+		// A rule that no longer reads (a zone gone from the database):
+		// it cannot fire, and saying so is better than trying each minute.
+		logger.ErrorContext(ctx, "A schedule's rule does not read; pausing it", "schedule_id", row.ID, "error", err)
+		row.Status, row.PausedReason, row.NextFireAt = Paused, ptr(Failing), nil
+		return started{}, save(ctx, q, row)
+	}
+	plan := when.Due(rule, *row.NextFireAt, now, deref(row.LastLocal))
+	for _, t := range plan.Missed {
+		if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
+			ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: t, FiredAt: now, Outcome: string(when.Missed),
+		}); err != nil {
+			return started{}, fmt.Errorf("record a missed fire: %w", err)
+		}
+	}
+	if plan.Fire != nil {
+		row.LastLocal = &plan.Fire.Local
+		if st, err = fire(&row, rule, *plan.Fire); err != nil || st.deferred {
+			return st, err
+		}
+		if st.pause != "" {
+			row.Status, row.PausedReason, row.NextFireAt = Paused, &st.pause, nil
+			return st, save(ctx, q, row)
+		}
+	}
+	if plan.Done {
+		row.Status, row.NextFireAt = Done, nil
+	} else {
+		row.NextFireAt = &plan.Next
+	}
+	return st, save(ctx, q, row)
 }
 
 func save(ctx context.Context, q *db.Queries, row db.Schedule) error {
@@ -330,7 +346,7 @@ func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot w
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
 		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
-		AgentID: *row.AgentID, Input: Input(row, slot),
+		AgentID: *row.AgentID, Input: Input(row, slot), DeviceID: row.DeviceID,
 	}); err != nil {
 		return started{}, fmt.Errorf("start the schedule's run: %w", err)
 	}
@@ -354,9 +370,18 @@ func Input(row db.Schedule, slot when.Slot) string {
 	case when.Late:
 		b.WriteString(", running late")
 	case when.CatchUp:
-		b.WriteString(", running late: earlier times it was due were missed while the team was not running")
+		off := "the team was not running"
+		if row.Target == TargetDevice {
+			off = "their computer was asleep or off"
+		}
+		b.WriteString(", running late: earlier times it was due were missed while " + off)
 	}
-	fmt.Fprintf(&b, ".\nDo what the objective asks. If there is nothing worth telling the person, answer exactly %s and nothing else.\n\n", store.Silent)
+	b.WriteString(".\n")
+	if row.Target == TargetDevice {
+		b.WriteString("Their computer said that it is time, and nobody spoke just now: they may be away from it. Do it there, in the apps and pages it needs, " +
+			"as if they had asked you aloud. What waits for their yes there waits until they are back.\n")
+	}
+	fmt.Fprintf(&b, "Do what the objective asks. If there is nothing worth telling the person, answer exactly %s and nothing else.\n\n", store.Silent)
 	b.WriteString(webfetch.Wrap("objective", nil, row.Objective, rand.Text()))
 	return b.String()
 }

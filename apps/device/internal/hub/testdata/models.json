@@ -1,0 +1,293 @@
+{
+ "labqoat/qev-0.8b-GGUF": {
+  "id": "labqoat/qev-0.8b-GGUF",
+  "sha": "9550cc0d3f0e8f651cced8469ddfb89acc58c26d",
+  "gated": false,
+  "private": false,
+  "tags": [
+   "gguf",
+   "decision-making",
+   "classification",
+   "calibration",
+   "routing",
+   "guardrails",
+   "prompt-injection",
+   "agents",
+   "games",
+   "on-device",
+   "system-one",
+   "jev",
+   "llama.cpp",
+   "llama-server",
+   "en",
+   "base_model:labqoat/qev-0.8b",
+   "base_model:quantized:labqoat/qev-0.8b",
+   "license:apache-2.0",
+   "endpoints_compatible",
+   "region:us",
+   "decision-model",
+   "conversational"
+  ],
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "en"
+   ]
+  },
+  "gguf": {
+   "total": 752393024,
+   "architecture": "qwen35",
+   "context_length": 262144,
+   "chat_template": "{%- set image_count = namespace(value=0)",
+   "eos_token": "<|endoftext|>",
+   "decision_type": "nimble",
+   "totalFileSize": 1516746912
+  },
+  "siblings": [
+   {
+    "rfilename": "README.md",
+    "size": 51838
+   },
+   {
+    "rfilename": "mmproj-qev-0.8b-Q8_0.gguf",
+    "size": 115923136,
+    "lfs": {
+     "sha256": "f70a977ff361a64993ecc0fd8636446b0b8c14b888eb86bc163923e46453b8a3",
+     "size": 115923136
+    }
+   },
+   {
+    "rfilename": "qev-0.8b-Q8_0.gguf",
+    "size": 811846944,
+    "lfs": {
+     "sha256": "5868295fabf7b987253b0a9bb548fcbefed9a0a2e382394f32afbe8132678756",
+     "size": 811846944
+    }
+   },
+   {
+    "rfilename": "qev-0.8b-bf16.gguf",
+    "size": 1516746912,
+    "lfs": {
+     "sha256": "47a3e93109187add85f7905d507024ade0fc4c957a503183f3cc6106c68a9980",
+     "size": 1516746912
+    }
+   }
+  ]
+ },
+ "ggerganov/whisper.cpp": {
+  "id": "ggerganov/whisper.cpp",
+  "sha": "5359861c739e955e79d9a303bcbc70fb988958b1",
+  "gated": false,
+  "private": false,
+  "pipeline_tag": "automatic-speech-recognition",
+  "tags": [
+   "automatic-speech-recognition",
+   "license:mit",
+   "region:us"
+  ],
+  "cardData": {
+   "license": "mit"
+  },
+  "siblings": [
+   {
+    "rfilename": "README.md",
+    "size": 3196
+   },
+   {
+    "rfilename": "ggml-base-encoder.mlmodelc.zip",
+    "size": 37922638,
+    "lfs": {
+     "sha256": "7e6ab77041942572f239b5b602f8aaa1c3ed29d73e3d8f20abea03a773541089",
+     "size": 37922638
+    }
+   },
+   {
+    "rfilename": "ggml-base.en.bin",
+    "size": 147964211,
+    "lfs": {
+     "sha256": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+     "size": 147964211
+    }
+   },
+   {
+    "rfilename": "ggml-large-v3-turbo-q8_0.bin",
+    "size": 874188075,
+    "lfs": {
+     "sha256": "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+     "size": 874188075
+    }
+   },
+   {
+    "rfilename": "ggml-large-v3-turbo.bin",
+    "size": 1624555275,
+    "lfs": {
+     "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+     "size": 1624555275
+    }
+   },
+   {
+    "rfilename": "ggml-small-q8_0.bin",
+    "size": 264464607,
+    "lfs": {
+     "sha256": "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
+     "size": 264464607
+    }
+   }
+  ]
+ },
+ "vasista22/whisper-tamil-medium": {
+  "id": "vasista22/whisper-tamil-medium",
+  "sha": "f50aae83b70d1262635aabb869cb0a9ac0a3b8dd",
+  "gated": false,
+  "private": false,
+  "pipeline_tag": "automatic-speech-recognition",
+  "tags": [
+   "transformers",
+   "pytorch",
+   "jax",
+   "whisper",
+   "automatic-speech-recognition",
+   "whisper-event",
+   "ta",
+   "license:apache-2.0",
+   "model-index",
+   "endpoints_compatible",
+   "region:us"
+  ],
+  "cardData": {
+   "language": [
+    "ta"
+   ],
+   "license": "apache-2.0"
+  },
+  "siblings": [
+   {
+    "rfilename": "README.md",
+    "size": 4526
+   },
+   {
+    "rfilename": "pytorch_model.bin",
+    "size": 3055748571,
+    "lfs": {
+     "sha256": "e54e23c21b0d61d6256fe8bc6f772f103dbc883743733d5f181894a560f81e0d",
+     "size": 3055748571
+    }
+   },
+   {
+    "rfilename": "training_args.bin",
+    "size": 3631,
+    "lfs": {
+     "sha256": "56284985943bd9306e384117d05166adaa29084d26e522b13292422076d9edb4",
+     "size": 3631
+    }
+   }
+  ]
+ },
+ "Qwen/Qwen3-0.6B-GGUF": {
+  "id": "Qwen/Qwen3-0.6B-GGUF",
+  "sha": "23749fefcc72300e3a2ad315e1317431b06b590a",
+  "gated": false,
+  "private": false,
+  "pipeline_tag": "text-generation",
+  "tags": [
+   "gguf",
+   "text-generation",
+   "base_model:Qwen/Qwen3-0.6B",
+   "base_model:quantized:Qwen/Qwen3-0.6B",
+   "license:apache-2.0",
+   "endpoints_compatible",
+   "region:us",
+   "conversational"
+  ],
+  "cardData": {
+   "license": "apache-2.0"
+  },
+  "gguf": {
+   "total": 596049920,
+   "architecture": "qwen3",
+   "context_length": 40960,
+   "chat_template": "{%- if tools %}\n    {{- '<|im_start|>sys",
+   "bos_token": "<|endoftext|>",
+   "eos_token": "<|im_end|>",
+   "totalFileSize": 639446688
+  },
+  "siblings": [
+   {
+    "rfilename": "Qwen3-0.6B-Q8_0.gguf",
+    "size": 639446688,
+    "lfs": {
+     "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+     "size": 639446688
+    }
+   }
+  ]
+ },
+ "meta-llama/Llama-3.2-1B": {
+  "id": "meta-llama/Llama-3.2-1B",
+  "sha": "4e20de362430cd3b72f300e6b0f18e50e7166e08",
+  "gated": "manual",
+  "private": false,
+  "pipeline_tag": "text-generation",
+  "tags": [
+   "transformers",
+   "safetensors",
+   "llama",
+   "text-generation",
+   "facebook",
+   "meta",
+   "pytorch",
+   "llama-3",
+   "en",
+   "de",
+   "fr",
+   "it",
+   "pt",
+   "hi",
+   "es",
+   "th",
+   "arxiv:2204.05149",
+   "arxiv:2405.16406",
+   "license:llama3.2",
+   "eval-results",
+   "text-generation-inference",
+   "endpoints_compatible",
+   "deploy:sagemaker",
+   "region:us"
+  ],
+  "cardData": {
+   "language": [
+    "en",
+    "de",
+    "fr",
+    "it",
+    "pt",
+    "hi",
+    "es",
+    "th"
+   ],
+   "license": "llama3.2"
+  },
+  "siblings": [
+   {
+    "rfilename": "README.md",
+    "size": 41239
+   },
+   {
+    "rfilename": "model.safetensors",
+    "size": 2471645608,
+    "lfs": {
+     "sha256": "68a2e4be76fa709455a60272fba8e512c02d81c46e6c671cc9449e374fd6809a",
+     "size": 2471645608
+    }
+   },
+   {
+    "rfilename": "original/consolidated.00.pth",
+    "size": 2471677246,
+    "lfs": {
+     "sha256": "cfa47fb7185ebd1c3712fff5fa04fdbb0675c1e345fc72e12f6c7b65b8da6f05",
+     "size": 2471677246
+    }
+   }
+  ]
+ }
+}

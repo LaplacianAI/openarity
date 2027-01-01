@@ -20,7 +20,9 @@ type trigger struct {
 	maker    *uuid.UUID
 	agent    *uuid.UUID
 	target   string
-	status   string
+	// device is the one it runs on, for TargetDevice.
+	device *uuid.UUID
+	status string
 	// noun is what it is, as a person reads it: "schedule" or "watcher".
 	noun string
 }
@@ -28,14 +30,14 @@ type trigger struct {
 func scheduleOf(row *db.Schedule) trigger {
 	return trigger{
 		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
-		status: row.Status, noun: "schedule",
+		device: row.DeviceID, status: row.Status, noun: "schedule",
 	}
 }
 
 func watcherOf(row *db.Watcher) trigger {
 	return trigger{
 		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
-		status: row.Status, noun: "watcher",
+		device: row.DeviceID, status: row.Status, noun: "watcher",
 	}
 }
 
@@ -119,6 +121,9 @@ func mayResume(ctx context.Context, q *db.Queries, t trigger) error {
 	} else if !may {
 		return refuse(Conflict, "%s may no longer post where a group reads it (channel:write); %s", who, left)
 	}
+	if err := deviceLinked(ctx, q, t); err != nil {
+		return err
+	}
 	return hasAgent(t)
 }
 
@@ -148,7 +153,7 @@ func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 // group reads its answers: not one whose answers would still reach the person
 // who made it, in their own direct messages or their own thread.
 func handsOn(t trigger, group bool) bool {
-	return t.target != TargetDirect && (t.target != TargetChat || group)
+	return t.target != TargetDirect && t.target != TargetDevice && (t.target != TargetChat || group)
 }
 
 // takeOver refuses unless who may take a trigger over, and holds them: its
@@ -370,7 +375,7 @@ func busyInChat(ctx context.Context, q *db.Queries, t trigger, own uuid.UUID, ch
 // already there (a Telegram or WhatsApp group's), as on Slack each post
 // starts a thread of its own and the top level has no conversation. false is
 // its own, on the dashboard or a Slack channel's top level. The targets that
-// join a chat are trigger_chat's too (migration 20261231094500): change the
+// join a chat are trigger_chat's too (migration 20270101090200): change the
 // two together.
 //
 // The open is the gate's one wait: ON CONFLICT waits for a message's
@@ -385,7 +390,7 @@ func chatOrOpen(ctx context.Context, q *db.Queries, t trigger, own db.Session) (
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return db.Session{}, false, fmt.Errorf("find the chat the %s answers in: %w", t.noun, err)
 	}
-	if (t.target != TargetChat && t.target != TargetDirect) || own.ChannelID == nil || own.ProviderRef == nil {
+	if (t.target != TargetChat && t.target != TargetDirect && t.target != TargetDevice) || own.ChannelID == nil || own.ProviderRef == nil {
 		return db.Session{}, false, nil
 	}
 	chat, err = q.OpenChat(ctx, db.OpenChatParams{

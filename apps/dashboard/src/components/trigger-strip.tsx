@@ -119,6 +119,7 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
     may.drive &&
     Boolean(x.agent_id) &&
     x.status === "active" &&
+    x.target.kind !== "device" &&
     !(kind === "watcher" && "source" in x && x.source === "webhook");
 
   return (

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -62,17 +63,54 @@ func (w *Worker) put(ctx context.Context, v screen.View, field screen.Item, s st
 }
 
 // write puts text in a field in place of what is there. In a document the
-// person's own words stay, and it goes after them.
+// person's own words stay, and it goes after them, unless that is a short box
+// of a form, as the few lines about oneself in a profile are.
 func (w *Worker) write(ctx context.Context, v screen.View, field screen.Item, s string) error {
 	if words.Same(text(field), s) {
 		return nil
 	}
 	keep := ""
-	if field.Kind == screen.Document {
+	if field.Kind == screen.Document && (!inForm(v, field) || !w.told(field)) {
 		keep = w.theirs(field)
 		s = onlyNew(keep, s)
 	}
 	return w.fill(ctx, v, field, keep, s, keep)
+}
+
+// formMost is how many letters a box of a form holds that is written anew: as many as an agent is
+// shown of it, so that it knows all that goes.
+const formMost = 400
+
+// aboutOneself is the name of a box for the few lines a profile has, which are written anew. Of any
+// other box nobody can tell that what it holds is not their draft.
+var aboutOneself = regexp.MustCompile(`(?i)^(?:(?:your |short )?(?:bio|biography)|about(?: (?:me|you|yourself))?|(?:profile )?(?:headline|tagline|summary)|profile description) ?:?$`)
+
+// told is whether what a field holds is what its agent was last shown there, so that it knows what
+// goes. What was typed for the request it knows too.
+func (w *Worker) told(field screen.Item) bool {
+	if w.theirs(field) == "" {
+		return true
+	}
+	return w.list.Told(field)
+}
+
+// inForm is whether a box about oneself is one of several to fill in, and holds little.
+func inForm(v screen.View, field screen.Item) bool {
+	at := v.Place(field)
+	if at < 0 || !aboutOneself.MatchString(named(field.Label())) || utf8.RuneCountInString(text(field)) > formMost {
+		return false
+	}
+	form := false
+	for i, t := range v {
+		if i == at || !t.Kind.TakesText() || mayLookUp(t) || v.Part(i) != v.Part(at) {
+			continue
+		}
+		if addressed(v, i) { // it is a letter
+			return false
+		}
+		form = true
+	}
+	return form
 }
 
 // add puts text at the end of what a field holds.
@@ -87,7 +125,7 @@ func (w *Worker) add(ctx context.Context, v screen.View, field screen.Item, s st
 // is the person's own.
 func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, keep, s, theirs string) error {
 	if w.givesAway(field, s) {
-		if _, err := w.yes(ctx, w.lookingUp(ctx, v, field, s), nil); err != nil {
+		if err := w.once(ctx, w.lookingUp(ctx, v, field, s)); err != nil {
 			return err
 		}
 		w.asked = append(w.asked, s)
@@ -96,7 +134,12 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, kee
 			return err
 		}
 	}
-	got, err := w.act(ctx, v, wait{most: showsIn}, func() error {
+	until := wait{most: showsIn}
+	if mayLookUp(field) { // what is found comes a moment after the words
+		was := besides(v, field)
+		until.enough = func(now screen.View) bool { return !slices.Equal(besides(now, field), was) }
+	}
+	got, err := w.act(ctx, v, until, func() error {
 		return w.on.Write(ctx, w.app, field, utf8.RuneCountInString(keep), s)
 	})
 	if err != nil {
@@ -108,12 +151,32 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, kee
 	w.typed = slices.DeleteFunc(w.typed, func(t typed) bool { return w.place(v, t) == v.Place(field) })
 	w.typed = append(w.typed, typed{app: w.app, field: field, all: keep + s, theirs: theirs})
 	w.typed = w.typed[max(0, len(w.typed)-typedMost):]
-	did := "Typed "
-	if keep != "" {
-		did = "Added "
+	did := "Typed " + screen.Quote(s, wordsMost)
+	if w.names {
+		did += " in " + quote(field.Label())
 	}
-	w.did(did + screen.Quote(s, wordsMost) + got.unseen())
+	switch old := text(field); {
+	case keep != "" && w.names:
+		did = "Added " + screen.Quote(s, wordsMost) + " in " + quote(field.Label())
+	case keep != "":
+		did = "Added " + screen.Quote(s, wordsMost)
+	case field.Kind == screen.Document && strings.TrimSpace(old) != "": // or nobody could put it back
+		did += " in place of " + screen.Quote(old, formMost)
+	}
+	w.did(did + got.unseen())
 	return got.then
+}
+
+// besides is what a window shows beside a field.
+func besides(v screen.View, field screen.Item) []string {
+	var out []string
+	at := v.Place(field)
+	for i, t := range v {
+		if i != at && t.Label() != "" && !t.Kind.TakesText() {
+			out = append(out, t.Label())
+		}
+	}
+	return out
 }
 
 // givesAway is whether words looked up here go to a site that is not to have

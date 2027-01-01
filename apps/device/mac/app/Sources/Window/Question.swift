@@ -9,9 +9,14 @@ struct Question: View {
 
 	var body: some View {
 		Card(model: model) {
-			VStack(alignment: .leading, spacing: 4) {
-				if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
-				Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
+			let picture = Pictured(ask.spot)
+			if picture?.whole == true { picture }
+			HStack(spacing: 11) {
+				if picture?.whole == false { picture }
+				VStack(alignment: .leading, spacing: 4) {
+					if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
+					Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
+				}
 			}
 			if let body = ask.body, !body.isEmpty { Along(parts: body).id(ask.id) } // each from its top
 			if let small = ask.small { Text(small).font(.small12).foregroundStyle(Look.glow).fixedSize(horizontal: false, vertical: true) }
@@ -19,9 +24,11 @@ struct Question: View {
 				Button(ask.yes) { model.answers(ask, yes: true) }.buttonStyle(BubbleButton(yes: true))
 				Button(ask.no) { model.answers(ask, yes: false) }.buttonStyle(BubbleButton())
 				Spacer(minLength: 0)
-				TypeButton(model: model)
+				EndButton(model: model)
 			}
-			if !model.typing { Text("Or type yes, no, or what to change.").font(.small12).foregroundStyle(Look.faint) }
+			if !model.typing {
+				Text(model.core.shows.voice?.on == true ? "Say yes or no, or what to change." : "Or type yes, no, or what to change.").font(.small12).foregroundStyle(Look.faint)
+			}
 		}
 		.onChange(of: ask.id, initial: true) { asked(model, ask) }
 	}

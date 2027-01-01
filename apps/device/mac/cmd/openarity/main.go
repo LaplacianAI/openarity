@@ -18,7 +18,10 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/local"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 const usage = `openarity talks to your team's agents from this Mac.
@@ -34,6 +37,15 @@ const usage = `openarity talks to your team's agents from this Mac.
 `
 
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == guards {
+		os.Exit(local.Guard(os.Args[2:], os.Stdin))
+	}
+	if len(os.Args) == 2 && os.Args[1] == "sees" { // the window asks whether one that starts now may take pictures
+		if !(mac{}).MaySee() {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t := terminal{out: os.Stdout, system: mac{}}
@@ -66,6 +78,10 @@ type system interface {
 	shell.System
 	// Hands work its other apps, until done.
 	Hands() (on act.Computer, done func())
+	// Microphone is what it hears by, or none.
+	Microphone() speech.Microphone
+	// Voice is what it reads something out by, or none.
+	Voice() (providers.Voices, speech.Speaker)
 }
 
 type mac struct{}
@@ -80,6 +96,11 @@ func (mac) Name(ctx context.Context) string {
 	}
 	name, _ := os.Hostname()
 	return strings.TrimSuffix(name, ".local")
+}
+
+func (mac) Locale(ctx context.Context) string {
+	out, _ := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleLocale").Output()
+	return strings.TrimSpace(string(out))
 }
 
 func (mac) Browse(ctx context.Context, address string) error {

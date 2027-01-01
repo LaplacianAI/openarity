@@ -36,15 +36,30 @@ type Program struct {
 	Back   func()
 	Go     func(address string)
 	Page   func() act.Page
+
+	// Look paints the window as it is now, in a picture of its size; nil is a system that
+	// takes none. Mouse is what comes of the mouse there.
+	Look  func() act.Picture
+	Mouse func(m act.Mouse)
+	// Over is a window that lies on top of it, also one of its own: that gets each click.
+	Over uint64
+	// Above is what a field of it has open over it, as a window of its own, if anything.
+	Above func() act.Picture
 }
 
 // Computer is a computer with some programs, the first of them in front.
 type Computer struct {
 	mu       sync.Mutex
+	Blind    bool // its hands take no pictures
 	programs []*Program
 	front    *Program
 	did      []string
 	read     map[string]int
+	seen     map[string]int
+	touched  time.Time
+	along    time.Duration // how long a drag along a way takes
+	paints   time.Duration // how long a picture takes
+	unleft   bool
 }
 
 var _ act.Computer = (*Computer)(nil)
@@ -54,7 +69,7 @@ func New(programs ...*Program) *Computer {
 	for i, p := range programs {
 		p.PID = i + 1
 	}
-	return &Computer{programs: programs, front: programs[0], read: map[string]int{}}
+	return &Computer{programs: programs, front: programs[0], read: map[string]int{}, seen: map[string]int{}}
 }
 
 // Switch puts a program in front, as the person does.
@@ -83,6 +98,110 @@ func (c *Computer) Reads(name string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.read[name]
+}
+
+// Sees is how often a picture was taken of a program's window.
+func (c *Computer) Sees(name string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seen[name]
+}
+
+// Touch is that the person moves the mouse, or presses a key.
+func (c *Computer) Touch() { c.Change(func() { c.touched = time.Now() }) }
+
+// Slow has whatever is dragged along a way take so long.
+func (c *Computer) Slow(along time.Duration) { c.Change(func() { c.along = along }) }
+
+// Paints has a picture take so long.
+func (c *Computer) Paints(within time.Duration) { c.Change(func() { c.paints = within }) }
+
+// Leave is whether the system lets this app take pictures. It does unless it was told not to.
+func (c *Computer) Leave(yes bool) { c.Change(func() { c.unleft = !yes }) }
+
+func (c *Computer) Bare(ctx context.Context, app act.App) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	v, err := p.view()
+	return act.Bare(v), err
+}
+
+func (c *Computer) See(ctx context.Context, app act.App, of func(act.Picture) bool) (act.Picture, error) {
+	c.mu.Lock()
+	paints := c.paints
+	c.mu.Unlock()
+	if paints > 0 { // all else goes on meanwhile
+		wait := time.NewTimer(paints)
+		defer wait.Stop()
+		select {
+		case <-ctx.Done():
+			return act.Picture{}, ctx.Err()
+		case <-wait.C:
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	switch {
+	case err != nil:
+		return act.Picture{}, err
+	case p.Look == nil:
+		return act.Picture{}, act.ErrNoPicture
+	case c.unleft:
+		return act.Picture{}, act.ErrNoLeave
+	}
+	c.seen[app.Name]++
+	if p.Above != nil { // that lies on top
+		if above := p.Above(); of == nil || of(above) {
+			return above, nil
+		}
+	}
+	return p.Look(), nil
+}
+
+func (c *Computer) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
+	what := fmt.Sprintf("%s %.0f,%.0f", m.Do, m.X, m.Y)
+	if m.Do == steps.Drag {
+		what += fmt.Sprintf(" to %.0f,%.0f", m.ToX, m.ToY)
+		if len(m.Lines) > 0 {
+			what += fmt.Sprintf(" along %d", len(m.Lines))
+		}
+	}
+	if m.Do == steps.Scroll {
+		what += fmt.Sprintf(" up %v", m.Up)
+	}
+	c.mu.Lock()
+	p, err := c.program(ctx, app)
+	covered, along := err == nil && p.Over != 0 && p.Over != m.Window, c.along
+	c.mu.Unlock()
+	if covered {
+		return act.Held("another window lies on top of that place")
+	}
+	if len(m.Lines) > 0 && along > 0 { // as long as a hand takes for it
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(along):
+		}
+	}
+	return c.work(ctx, app, what, func(p *Program) {
+		if p.Mouse != nil {
+			p.Mouse(m)
+		}
+	})
+}
+
+func (c *Computer) Rests(ctx context.Context) (time.Duration, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.touched.IsZero() {
+		return time.Hour, ctx.Err()
+	}
+	return time.Since(c.touched), ctx.Err()
 }
 
 // work notes something done to a program and lets it come about in its time.
@@ -264,6 +383,14 @@ func (c *Computer) Scroll(ctx context.Context, app act.App, up bool) error {
 	})
 }
 
+// Scrolls is whether a program does something as it is scrolled.
+func (c *Computer) Scrolls(ctx context.Context, app act.App) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	return err == nil && p.Scroll != nil, err
+}
+
 func (c *Computer) Back(ctx context.Context, app act.App) error {
 	return c.work(ctx, app, "back", func(p *Program) {
 		if p.Back != nil {
@@ -318,3 +445,6 @@ func (c *Computer) toFront(ctx context.Context, what string, is func(*Program) b
 	}
 	return errors.New("there is no such app")
 }
+
+// Pictures is whether it takes some.
+func (c *Computer) Pictures() bool { return !c.Blind }

@@ -50,6 +50,9 @@ var publicRoutes = []string{"GET /auth/config", "GET /oauth/mcp/callback", "POST
 var deviceRoutes = []string{
 	"GET /device", "DELETE /device", "POST /device/say", "POST /device/approvals/{approvalID}",
 	"POST /device/looks/{look}", "POST /device/stop", "GET /device/events",
+	"GET /device/schedules",
+	"POST /device/schedules/{schedule}/due", "PUT /device/schedules/{schedule}/paused",
+	"GET /device/watchers", "POST /device/watchers/{watcher}/found", "PUT /device/watchers/{watcher}/paused",
 }
 
 // uiRoutes serve the dashboard: HTML and its assets, not API operations.

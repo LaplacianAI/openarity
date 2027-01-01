@@ -247,11 +247,14 @@ func TestALineIsForWhatTheyHadRead(t *testing.T) {
 //
 //nolint:paralleltest // the key store is the process's
 func TestWordsForTheAppItself(t *testing.T) {
-	s := newTeam(t)
-	s.link(t)
+	newTeam(t)
 	f, out := faceOf(t)
 	apps := make(chan shell.Shows, 100)
 	on := shell.New(shell.Options{System: atMac{dana{t}, nil}, Hands: pretend.New(notes()), Show: func(now shell.Shows) { apps <- now; f.show(now) }})
+	over := make(chan struct{})
+	go func() { defer close(over); _ = on.Run(t.Context()) }()
+	t.Cleanup(func() { <-over })
+	<-apps // it is linked to nobody
 	f.mu.Lock()
 	f.was.Kept = "And Kim"
 	f.mu.Unlock()

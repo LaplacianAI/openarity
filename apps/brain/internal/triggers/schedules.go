@@ -36,6 +36,9 @@ const (
 	// is from before each named one and its team had none to give it. It waits
 	// for a person to choose one rather than have one chosen for it.
 	NoAgent = "no_agent"
+	// DeviceGone is a schedule on a device that was signed out, which nothing
+	// begins any more (devices_pause_schedules).
+	DeviceGone = "device_gone"
 )
 
 const (
@@ -169,9 +172,14 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 			TeamID: who.Team, ProviderRef: "trigger:" + id.String(), Kind: string(gateway.SessionDirect), UserID: &who.User, ScheduleID: &id,
 		}
 		target, label := TargetOwn, ""
+		var device *uuid.UUID
 		if at != nil {
 			session.ChannelID, session.ProviderRef, session.Kind, session.UserID = at.channel, at.ref, at.kind, at.user
-			target, label = at.target, at.label
+			target, label, device = at.target, at.label, at.device
+			// Held now: it may have been signed out since it was found.
+			if err := deviceLinked(ctx, q, trigger{noun: "schedule", target: target, device: device}); err != nil {
+				return err
+			}
 		} else {
 			ch, err := q.DashboardChannel(ctx, who.Team)
 			if err != nil {
@@ -183,7 +191,7 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 			ID: id, TeamID: who.Team, CreatedBy: who.User, AgentID: in.AgentID,
 			Name: name, Objective: objective, Kind: string(rule.Kind), Rule: rule.Stored(),
 			Anchor: rule.Anchor, Timezone: zone, Status: Active, NextFireAt: &first,
-			Target: target, TargetLabel: label,
+			Target: target, TargetLabel: label, DeviceID: device,
 		}
 		if origin.viaTool() {
 			row.Status, row.NextFireAt = Proposed, nil
@@ -468,6 +476,9 @@ func (s *Service) Confirm(ctx context.Context, who Who, origin Origin, ref Ref) 
 		if err := hasAgent(scheduleOf(row)); err != nil {
 			return err
 		}
+		if err := deviceLinked(ctx, q, scheduleOf(row)); err != nil {
+			return err
+		}
 		if origin.viaTool() {
 			if err := laterMessage(ctx, q, proposalOf(row), origin); err != nil {
 				return err
@@ -630,6 +641,9 @@ func (s *Service) RunNow(ctx context.Context, who Who, ref Ref) (uuid.UUID, erro
 		}
 		if row.Status == Proposed {
 			return refuse(Conflict, "confirm this schedule before running it")
+		}
+		if row.Target == TargetDevice {
+			return refuse(Conflict, "this schedule runs on %s, which begins it at its time; to have it done now, ask for it there", row.TargetLabel)
 		}
 		slot := when.Slot{ScheduledFor: now, Outcome: when.Started, Local: now.In(zoneOr(row.Timezone)).Format(when.LocalLayout)}
 		st, err := start(ctx, q, *row, l, slot, now, fireWait{asked: true})

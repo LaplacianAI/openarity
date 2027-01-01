@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -38,12 +39,14 @@ var _ session.Person = person{}
 // asked is a question that waits for them, as it was shown each time it changed.
 type asked struct {
 	shown []shown
+	small string // what it says of itself (Ask.Small)
 	got   chan act.Answer
 }
 
 type shown struct {
 	id int
 	q  act.Question
+	at time.Time
 }
 
 // settles is how long a question has to be on show before a press on a button counts for
@@ -81,7 +84,7 @@ func (o *asked) at(id int) int {
 
 // answers is whether something they said is the answer to the question that was on show
 // as they began. What is quick is done as ever, and the question stands.
-func (s *Shell) answers(said string, d Does) bool {
+func (s *Shell) answers(said string, d Does, aloud bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := s.open.meant(d)
@@ -90,6 +93,7 @@ func (s *Shell) answers(said string, d Does) bool {
 	}
 	switch a, quick := understand.To(s.open.shown[i].q, said); quick {
 	case understand.None:
+		a.Aloud = aloud
 		s.open.got <- a
 		s.open = nil
 		return true
@@ -103,15 +107,52 @@ func (s *Shell) answers(said string, d Does) bool {
 // tooSoon is whether they said yes or no to a question before they can have read it. That
 // answers nothing, and it is for nobody else: they are asked once more, and told why.
 func (s *Shell) tooSoon(said string, d Does) bool {
+	return s.anew(said, d, func(o *asked, _ act.Answer) string {
+		if o.meant(d) < 0 {
+			return "That came before you can have read this. Say it once more."
+		}
+		return ""
+	})
+}
+
+// doubts is whether it heard a yes, and is not sure of that. A yes may send something, or
+// delete it, so they say it once more.
+func (s *Shell) doubts(said string, d Does) bool {
+	return s.anew(said, d, func(_ *asked, a act.Answer) string {
+		if a.Yes {
+			return "It may have heard you wrong. Say it once more."
+		}
+		return ""
+	})
+}
+
+// overheard is whether it heard a yes that may be for somebody else (act.Meant): they are not
+// muted while they talk to others. A question is asked once more then, and told how to answer.
+func (s *Shell) overheard(said string, d Does) bool {
+	return s.anew(said, d, func(_ *asked, a act.Answer) string {
+		switch {
+		case !a.Yes || act.Meant(said, a.Of.Yes):
+			return ""
+		case act.Named(a.Of.Yes):
+			return "Was that for this? Say “yes” then, or what the button says."
+		}
+		return "Was that for this? Say “yes” then."
+	})
+}
+
+// anew asks them once more what they said yes or no to, where that is one that does not
+// count: not is why.
+func (s *Shell) anew(said string, d Does, not func(*asked, act.Answer) string) bool {
 	s.mu.Lock()
 	o, at := s.open, s.open.at(d.Ask)
-	soon := at >= 0 && o.meant(d) < 0
-	if soon {
-		a, quick := understand.To(o.shown[at].q, said)
-		soon = quick == understand.None && a.Said == ""
+	why := ""
+	if at >= 0 {
+		if a, quick := understand.To(o.shown[at].q, said); quick == understand.None && a.Said == "" {
+			why = not(o, a)
+		}
 	}
 	s.mu.Unlock()
-	if !soon {
+	if why == "" {
 		return false
 	}
 	s.change(func() {
@@ -120,24 +161,38 @@ func (s *Shell) tooSoon(said string, d Does) bool {
 		}
 		s.ids++
 		again := *s.now.Ask
-		again.ID, again.Small = s.ids, strings.TrimSpace("That came before you can have read this. Say it once more. "+again.Small)
+		again.ID, again.Small = s.ids, strings.TrimSpace(why+" "+o.small)
 		s.now.Ask = &again
-		o.shown = append(o.shown, shown{again.ID, o.shown[len(o.shown)-1].q})
+		o.shown = append(o.shown, shown{again.ID, o.shown[len(o.shown)-1].q, time.Now()})
 	})
 	return true
 }
 
-// turns has them asked one thing at a time. What it gives ends the turn.
+// turns has them asked one thing at a time, and nothing while they talk. What it gives ends
+// the turn.
 func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 	select {
 	case s.turn <- struct{}{}:
-		return func() { <-s.turn }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	over = func() { <-s.turn }
+	if err := s.silent(ctx); err != nil {
+		over()
+		return nil, err
+	}
+	return over, nil
 }
 
 func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
+	if p.goesAhead(ctx, q) {
+		// They may be about to say "but only as a draft". Whoever asked looks after this whether they
+		// said something.
+		if err := p.silent(ctx); err != nil {
+			return act.Answer{}, err
+		}
+		return act.Answer{Yes: true, Of: q}, nil
+	}
 	over, err := p.turns(ctx)
 	if err != nil {
 		return act.Answer{}, err
@@ -155,8 +210,8 @@ func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-cha
 				return // answered a moment ago
 			}
 			s.ids++
-			as.ID, s.now.Ask, s.open = s.ids, as, o
-			o.shown = append(o.shown, shown{as.ID, q})
+			as.ID, s.now.Ask, s.open, o.small = s.ids, as, o, as.Small
+			o.shown = append(o.shown, shown{as.ID, q, time.Now()})
 		})
 	}
 	show(as, q)
@@ -199,7 +254,7 @@ func (s *Shell) moves(o *asked, next *Ask) (same bool) {
 	return same
 }
 
-func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, error) {
+func (p person) MayUse(ctx context.Context, agent string, app act.App, bare bool) (bool, error) {
 	name := Clean(app.Name)
 	known := func() (may, asked bool) {
 		if may, asked = p.choices.of(name); asked && !may {
@@ -207,7 +262,8 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 		}
 		return may, asked
 	}
-	if may, asked := known(); asked {
+	may, asked := known()
+	if may, settled := p.choices.lets(may, asked, time.Now()); settled {
 		return may, nil
 	}
 	over, err := p.turns(ctx)
@@ -219,27 +275,35 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 		return may, nil
 	}
 	who := cmp.Or(Clean(agent), "An agent")
-	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow"}
-	a, err := p.puts(ctx, &Ask{
-		Title: q.Text, Yes: "Allow " + name, No: "Not now", App: name,
-		Body:  []Part{{Text: who + " wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you."}},
+	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
+	as := &Ask{
+		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
+		Body:  []Part{{Text: who + " wants to work there. The words in its window then go to your team’s agent with every request you speak while it is in front, and with typed ones about it. Agents press and type there for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
-	}, q, nil)
+	}
+	if bare {
+		as.Body[0].Text, as.Small = who+" wants to work there. "+name+" tells the system nothing of what is in its window, so your team’s agents work by a picture of it, which goes along with what you say and with each look, and with your mouse.", aPicture
+	}
+	a, err := p.puts(ctx, as, q, nil)
 	if err != nil {
 		return false, err
 	}
 	if a.Said != "" { // another wish, which is neither
 		if _, team, _ := p.session(); team != nil {
-			go p.says(team, a.Said)
+			go p.says(team, a.Said, a.Aloud, nil)
 		}
 		return false, nil
 	}
 	p.lends(name, a.Yes)
+	if bare && a.Yes {
+		p.showsIt(name, true)
+	}
 	return a.Yes, nil
 }
 
 func (p person) Uses(app act.App) bool {
-	may, _ := p.choices.of(Clean(app.Name))
+	may, asked := p.choices.of(Clean(app.Name))
+	may, _ = p.choices.lets(may, asked, time.Now())
 	return may
 }
 
@@ -247,7 +311,7 @@ func (p person) Does(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
 		if st.What != "" {
-			p.enter(Entry{Kind: Now, Who: Clean(st.Agent), In: Clean(st.App), Text: Clean(st.What)})
+			p.enter(Entry{Kind: Now, Who: p.by(st), In: Clean(st.App), Text: Clean(st.What)})
 		}
 	})
 }
@@ -255,8 +319,21 @@ func (p person) Does(st session.Step) {
 func (p person) Did(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
-		p.enter(Entry{Kind: Step, Who: Clean(st.Agent), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
+		p.enter(Entry{Kind: Step, Who: p.by(st), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
+		p.answered("the first step")
+		if p.o.Took != nil {
+			p.o.Took("a step", st.Took)
+		}
 	})
+	p.learnsHome(st)
+}
+
+// by is who does a step: an agent, or this computer, as people call it.
+func (p person) by(st session.Step) string {
+	if st.Own {
+		return p.named(st.Agent)
+	}
+	return Clean(st.Agent)
 }
 
 func (p person) Lost(said string, err error) {
@@ -285,6 +362,9 @@ func (p person) Hears(e agents.Event) {
 
 // goesOn notes who is at work. The lock is held.
 func (s *Shell) goesOn(e agents.Event) {
+	if is, ok := agents.BehindIn(e); ok && !is.On() {
+		return // it may be over while its run waits for them
+	}
 	switch e.Event.(type) {
 	case stream.RunFinished:
 		s.runs[e.RunID] = going{}
@@ -297,6 +377,7 @@ func (s *Shell) goesOn(e agents.Event) {
 		r, known := s.runs[e.RunID]
 		if !known {
 			r = going{on: true, part: e.Whole != e.RunID}
+			s.joins(e.RunID)
 		}
 		r.waits = 0
 		s.runs[e.RunID] = r
@@ -309,17 +390,22 @@ func (s *Shell) hears(e agents.Event) {
 	switch is := e.Event.(type) {
 	case stream.TextMessageChunk:
 		if theirs {
-			s.writes(is.MessageID, who, is.Delta)
+			s.writes(e.RunID, is.MessageID, who, is.Delta)
+			s.read(e.RunID, is.MessageID, is.Delta, false)
 		}
 	case stream.RunFinished:
 		s.over(func(l leave) bool { return l.run == e.RunID }) // nobody waits for it any more
 		if theirs {
-			s.finished(who, is)
+			s.read(e.RunID, "", "", true)
+			s.finished(e.RunID, who, is)
 		}
+		s.out(e.RunID).over = true
+		s.nothingBehind(e.RunID)
+		s.forgetsOut(e.RunID)
 	case stream.Said:
-		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Text))})
+		s.speaks(e.RunID, Clean(is.Agent), is.Text)
 	case stream.Asked:
-		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Question))})
+		s.asks[s.speaks(e.RunID, Clean(is.Agent), is.Question)] = time.Now() // with a mark at its end or without
 	case stream.FileSent:
 		s.notes(Entry{Who: who, Title: "Here is " + Clean(is.File.Filename), Text: strings.TrimSpace(Tame(is.Caption) + "\nOpen it on the dashboard.")})
 	case stream.ApprovalRequested:
@@ -327,6 +413,12 @@ func (s *Shell) hears(e agents.Event) {
 	case stream.ApprovalDecided:
 		s.over(func(l leave) bool { return l.id == is.ApprovalID })
 	case stream.Custom:
+		if b, ok := agents.BehindIn(e); ok {
+			s.behind(e, b)
+		}
+		if agents.Resumed(e) {
+			s.nothingBehind(e.RunID)
+		}
 		if is.Name != agents.Delivered {
 			return
 		}
@@ -342,30 +434,59 @@ func (s *Shell) hears(e agents.Event) {
 }
 
 // writes adds to what an agent writes, or begins it. The lock is held.
-func (s *Shell) writes(message, who, text string) {
+func (s *Shell) writes(run, message, who, text string) {
 	at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[message] })
 	if text = Tame(text); at >= 0 {
 		s.now.Talk[at].Text += text
+		s.mayAsk(s.now.Talk[at])
 		return
 	}
 	// Some begin with a blank, or say nothing else before they work.
 	if text = strings.TrimLeftFunc(text, unicode.IsSpace); text != "" {
-		s.begun[message] = s.enter(Entry{Kind: Agent, Who: who, Text: text})
+		s.begun[message] = s.agentSays(run, Entry{Who: who, Text: text})
+		s.answered("the first word")
 	}
 }
 
+// speaks is something that an agent says at once, on show and read out. The lock is held.
+func (s *Shell) speaks(run, who, text string) (at int) {
+	at = s.agentSays(run, Entry{Who: who, Text: strings.TrimSpace(Tame(text))})
+	message := strconv.Itoa(at)
+	s.begun[message] = at
+	s.read(run, message, text, true)
+	return at
+}
+
+// agentSays adds what an agent says, or begins to, to what is on show. The lock is held.
+func (s *Shell) agentSays(run string, e Entry) int {
+	e.Kind = Agent
+	e.ID = s.enter(e)
+	s.out(run).shown = append(s.out(run).shown, e.ID)
+	s.mayAsk(e)
+	return e.ID
+}
+
+// mayAsk notes whether what an agent said so far asks them something. The lock is held.
+func (s *Shell) mayAsk(e Entry) {
+	if strings.HasSuffix(strings.TrimSpace(e.Text), "?") {
+		s.asks[e.ID] = time.Now()
+		return
+	}
+	delete(s.asks, e.ID)
+}
+
 // finished says how a run ended, where what it wrote does not. The lock is held.
-func (s *Shell) finished(who string, is stream.RunFinished) {
+func (s *Shell) finished(run, who string, is stream.RunFinished) {
 	switch is.Status {
 	case stream.StatusCancelled:
 		s.notes(Entry{Who: who, Title: who + " stopped"})
 	case stream.StatusFailed:
 		s.notes(Entry{Who: who, Title: who + " could not finish", Text: Clean(is.Error)})
 	case stream.StatusSucceeded:
-		out := strings.TrimSpace(Tame(is.Output))
-		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && strings.TrimSpace(e.Text) == out }) {
+		out, its := strings.TrimSpace(Tame(is.Output)), s.out(run).shown
+		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return slices.Contains(its, e.ID) && ends(out, strings.TrimSpace(e.Text)) }) {
 			return
 		}
-		s.enter(Entry{Kind: Agent, Who: who, Text: out})
+		s.speaks(run, who, out)
 	}
 }

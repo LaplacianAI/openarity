@@ -23,6 +23,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -157,10 +159,14 @@ func (d dana) Browse(ctx context.Context, address string) error {
 	return nil
 }
 
-func (dana) Platform() string              { return "macos" }
-func (dana) Allowed() bool                 { return false }
-func (dana) Allow(context.Context) error   { return nil }
-func (dana) Hands() (act.Computer, func()) { return nil, func() {} }
+func (dana) Platform() string                          { return "macos" }
+func (dana) Locale(context.Context) string             { return "en_IN" }
+func (dana) Allowed() bool                             { return false }
+func (dana) Allow(context.Context) error               { return nil }
+func (dana) AllowPictures(context.Context) error       { return nil }
+func (dana) Hands() (act.Computer, func())             { return nil, func() {} }
+func (dana) Microphone() speech.Microphone             { return nil }
+func (dana) Voice() (providers.Voices, speech.Speaker) { return nil, nil }
 
 // types runs a command, and gives what it wrote. They type an answer each time
 // they are asked; with none to give there is nobody to ask, as in a script.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -25,12 +26,14 @@ func TestWhatAnEventAsksOfAComputer(t *testing.T) {
 	}{
 		"a step":              {device(`{"device_id":"d","do":"press 4"}`), Asked{DeviceID: "d", Do: "press 4"}, true},
 		"a look":              {device(`{"device_id":"d","look":"l","call":"c"}`), Asked{DeviceID: "d", Look: "l"}, true},
+		"a look back":         {device(`{"device_id":"d","look":"l","at":["22:08:21.4"]}`), Asked{DeviceID: "d", Look: "l", At: []string{"22:08:21.4"}}, true},
+		"at a while":          {device(`{"device_id":"d","look":"l","from":"22:08:20","to":"22:08:22"}`), Asked{DeviceID: "d", Look: "l", From: "22:08:20", To: "22:08:22"}, true},
 		"neither":             {device(`{"device_id":"d"}`), Asked{DeviceID: "d"}, false},
 		"nonsense":            {device(`["press 4"]`), Asked{}, false},
 		"another of its kind": {stream.Custom{Name: "wrap_up", Value: json.RawMessage(`{"do":"press 4"}`)}, Asked{}, false},
 		"words":               {stream.TextMessageChunk{Delta: `{"do":"press 4"}`}, Asked{}, false},
 	} {
-		if got, asks := AskedIn(Event{Envelope: stream.Envelope{Event: c.event}}); got != c.want || asks != c.asks {
+		if got, asks := AskedIn(Event{Envelope: stream.Envelope{Event: c.event}}); !reflect.DeepEqual(got, c.want) || asks != c.asks {
 			t.Errorf("%s: %+v %v, want %+v %v", name, got, asks, c.want, c.asks)
 		}
 	}
@@ -50,12 +53,13 @@ func TestALookIsAnswered(t *testing.T) {
 		asked  int
 		status int // of the error, 0 for none
 	}{
-		"at once":           {Answer{Run: "r", Done: []string{"Pressed “Reply”"}, Screen: &empty}, []http.HandlerFunc{says(204, "")}, "map[done:[Pressed “Reply”] run_id:r screen:]", 1, 0},
-		"with no window":    {Answer{Run: "r", Problem: "They said no."}, []http.HandlerFunc{says(204, "")}, "map[problem:They said no. run_id:r]", 1, 0},
-		"still at it":       {Answer{Run: "r", Still: Asking}, []http.HandlerFunc{says(204, "")}, "map[run_id:r still:asking]", 1, 0},
-		"after a while":     {Answer{Run: "r"}, []http.HandlerFunc{says(503, "starting"), says(502, ""), says(204, "")}, "map[run_id:r]", 3, 0},
-		"to nobody":         {Answer{Run: "r"}, []http.HandlerFunc{says(404, "no run waits for that look")}, "map[run_id:r]", 1, 404},
-		"with nobody there": {Answer{Run: "r"}, []http.HandlerFunc{says(503, "down")}, "map[run_id:r]", answerTries, 503},
+		"at once":            {Answer{Run: "r", Done: []string{"Pressed “Reply”"}, Screen: &empty}, []http.HandlerFunc{says(204, "")}, "map[done:[Pressed “Reply”] run_id:r screen:]", 1, 0},
+		"with no window":     {Answer{Run: "r", Problem: "They said no."}, []http.HandlerFunc{says(204, "")}, "map[problem:They said no. run_id:r]", 1, 0},
+		"with one of before": {Answer{Run: "r", Moments: []Moment{{At: "22:08:21.4", Picture: []byte("p")}}}, []http.HandlerFunc{says(204, "")}, "map[moments:[map[at:22:08:21.4 picture:cA==]] run_id:r]", 1, 0},
+		"still at it":        {Answer{Run: "r", Still: Asking}, []http.HandlerFunc{says(204, "")}, "map[run_id:r still:asking]", 1, 0},
+		"after a while":      {Answer{Run: "r"}, []http.HandlerFunc{says(503, "starting"), says(502, ""), says(204, "")}, "map[run_id:r]", 3, 0},
+		"to nobody":          {Answer{Run: "r"}, []http.HandlerFunc{says(404, "no run waits for that look")}, "map[run_id:r]", 1, 404},
+		"with nobody there":  {Answer{Run: "r"}, []http.HandlerFunc{says(503, "down")}, "map[run_id:r]", answerTries, 503},
 	} {
 		b := newBrain(t, c.is...)
 		err := b.client().Answer(t.Context(), "a/1", c.answer)
@@ -86,6 +90,12 @@ func TestARunIsAskedToStop(t *testing.T) {
 		}
 		if seen := b.seen(); len(seen) != 1 || seen[0].what != "POST /device/stop" || fmt.Sprint(seen[0].body) != "map[run_id:r]" {
 			t.Errorf("asked with %+v", seen)
+		}
+		if err := b.client().StopBehind(t.Context(), "r", 2); (err != nil) != fails {
+			t.Errorf("%d: of one thing behind it: %v", status, err)
+		}
+		if seen := b.seen(); len(seen) != 2 || seen[1].what != "POST /device/stop" || fmt.Sprint(seen[1].body) != "map[behind:2 run_id:r]" {
+			t.Errorf("of one thing behind it: asked with %+v", seen)
 		}
 	}
 }

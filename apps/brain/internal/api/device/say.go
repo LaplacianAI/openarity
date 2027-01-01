@@ -22,6 +22,9 @@ import (
 // asked.
 const maxSaid = 100 << 10
 
+// maxSay is the most of a request to say something: a form's, and a picture.
+const maxSay = 1<<20 + maxPicture/3*4
+
 // keyPattern is the key an app says something under.
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -75,7 +78,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Notice: req.Notice, Computer: req.Computer.shown(),
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Notice: req.Notice, OnlyAtWork: req.OnlyAtWork, Computer: req.Computer.shown(),
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -124,7 +127,7 @@ func (h *handler) said(ctx context.Context, s speaker, external string) (db.Mess
 // asked, and a key.
 func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 	var req sayRequest
-	if !api.DecodeJSON(w, r, &req) {
+	if !api.DecodeJSONWithin(w, r, &req, maxSay) {
 		return req, false
 	}
 	problem := ""
@@ -139,8 +142,12 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = "key must be 1 to 64 letters, digits, - or _"
 	case req.Computer != nil && badScreen(&req.Computer.Screen):
 		problem = screenRule
+	case req.Computer != nil && badPicture(req.Computer.Picture, &req.Computer.Screen):
+		problem = pictureRule
 	case req.Notice && req.BotID == nil:
 		problem = "a notice is for one bot: bot_id must say which"
+	case req.OnlyAtWork && !req.Notice:
+		problem = "only_at_work is of a notice alone: what a person says is answered"
 	default:
 		return req, true
 	}

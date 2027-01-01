@@ -25,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -34,6 +35,15 @@ var errDown = errors.New("connection reset by peer")
 // fake is everything the routes ask, for one linked device and its person.
 type fake struct {
 	mu sync.Mutex
+
+	times    []triggers.DeviceSchedule
+	timesErr error
+	due      []triggers.DeviceCall
+	begun    triggers.Begun
+	dueErr   error
+	switched []string
+	watches  []triggers.DeviceWatcher
+	finds    []triggers.DeviceFind
 
 	key       string // what the device's app holds
 	row       db.DeviceByKeyRow
@@ -84,6 +94,7 @@ type fake struct {
 	decide     func(approvals.Answer) (db.Approval, error)
 	runs       map[uuid.UUID]error // what cancelling each of their runs says
 	cancelled  []uuid.UUID
+	behind     []db.StopBehindParams
 	channels   []db.ListDeviceChannelsRow
 	channelErr error
 
@@ -295,6 +306,15 @@ func (f *fake) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, error)
 	return db.Run{ID: id}, f.runs[id]
 }
 
+// StopBehind has one piece behind each run, by the number 1.
+func (f *fake) StopBehind(_ context.Context, arg db.StopBehindParams) (int32, error) {
+	f.behind = append(f.behind, arg)
+	if err := f.runs[arg.RunID]; err != nil || arg.N == 1 {
+		return arg.N, err
+	}
+	return 0, pgx.ErrNoRows
+}
+
 // DeliverOne stores a message once for its key, as the inbox does, and says
 // what the test wants became of it.
 func (f *fake) DeliverOne(_ context.Context, ch gateway.Channel, m gateway.Delivery) (gateway.Delivered, error) {
@@ -365,7 +385,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 // serve is the routes on a server of their own, read as an app reads them.
 func (f *fake) serve(t *testing.T) *httptest.Server {
 	t.Helper()
-	h := newHandler(quiet(), f, f, f, func(s uuid.UUID) stream.Log { return logOf{f, s} })
+	h := newHandler(quiet(), f, f, f, func(s uuid.UUID) stream.Log { return logOf{f, s} }, f)
 	h.answering, h.quiet, h.check = 5*time.Millisecond, 5*time.Millisecond, f.check
 	mux := http.NewServeMux()
 	h.routes().Register(mux, nil) // public: no guard is asked
@@ -662,12 +682,17 @@ func TestADeviceStopsOnlyARunOfItsPersonsChat(t *testing.T) {
 		want      int
 		cancelled int
 	}{
-		"one at work":        {`{"run_id":"` + working.String() + `"}`, 202, 1},
-		"one that is over":   {`{"run_id":"` + over.String() + `"}`, 409, 1},
-		"one that will not":  {`{"run_id":"` + broken.String() + `"}`, 500, 1},
-		"someone else's":     {`{"run_id":"` + uuid.NewString() + `"}`, 404, 0},
-		"none":               {`{}`, 404, 0},
-		"an id that is none": {`{"run_id":"soon"}`, 400, 0},
+		"one thing behind it":  {`{"run_id":"` + working.String() + `","behind":1}`, 202, 0},
+		"one that is no more":  {`{"run_id":"` + working.String() + `","behind":2}`, 409, 0},
+		"one behind another's": {`{"run_id":"` + uuid.NewString() + `","behind":1}`, 404, 0},
+		"a store that is down": {`{"run_id":"` + broken.String() + `","behind":1}`, 500, 0},
+		"no number":            {`{"run_id":"` + working.String() + `","behind":"all"}`, 400, 0},
+		"one at work":          {`{"run_id":"` + working.String() + `"}`, 202, 1},
+		"one that is over":     {`{"run_id":"` + over.String() + `"}`, 409, 1},
+		"one that will not":    {`{"run_id":"` + broken.String() + `"}`, 500, 1},
+		"someone else's":       {`{"run_id":"` + uuid.NewString() + `"}`, 404, 0},
+		"none":                 {`{}`, 404, 0},
+		"an id that is none":   {`{"run_id":"soon"}`, 400, 0},
 	} {
 		f := newFake()
 		f.runs = map[uuid.UUID]error{working: nil, over: pgx.ErrNoRows, broken: errDown}

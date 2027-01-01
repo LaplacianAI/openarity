@@ -17,7 +17,10 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
-var errUnder = errors.New("something else lies on top of it")
+var (
+	errUnder = errors.New("something else lies on top of it")
+	errTurns = errors.New("the wheel may change what stands in the middle of that window, so it was not turned")
+)
 
 // Press does by its name what a click on an item does.
 func (h *Hands) Press(ctx context.Context, app act.App, it screen.Item) error {
@@ -131,28 +134,57 @@ func orClick(app act.App, it screen.Item, el C.AXUIElementRef, err error, times 
 	return nil
 }
 
-// Scroll moves by a page the largest part of the window that scrolls.
-func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
+// Scrolls is as act.Computer says.
+func (h *Hands) Scrolls(ctx context.Context, app act.App) (bool, error) {
 	r, err := h.window(ctx, app)
-	if err != nil {
-		return err
+	if errors.Is(err, errStuck) { // nobody can tell what comes up as it goes down
+		return false, nil
 	}
-	at, most := 0, 0.0
+	if err != nil {
+		return false, err
+	}
+	at, _ := r.scrolls(r.view())
+	return at > 0, nil
+}
+
+// scrolls is the largest area in a window that says that it scrolls, or its web page, as a browser
+// may not say it of that, or 0 for the window itself. area is that it was the first.
+func (r *reading) scrolls(v screen.View) (at int, area bool) {
+	most := 0.0
 	for i, it := range r.items() {
 		if size := float64(it.w * it.h); C.GoString(it.role) == "AXScrollArea" && size > most {
 			at, most = i, size
 		}
 	}
-	it := r.view()[at]
+	if at > 0 {
+		return at, true
+	}
+	return max(0, v.First(screen.Page)), false
+}
+
+// Scroll moves by a page the largest part of the window that scrolls. Where not all of a window was read, the
+// wheel is turned only over what is asked of there and then: it may be a slider.
+func (h *Hands) Scroll(ctx context.Context, app act.App, up bool) error {
+	r, err := h.window(ctx, app)
+	if err != nil && (!errors.Is(err, errStuck) || r.of.n == 0) {
+		return err
+	}
+	v := r.view()
+	at, area := r.scrolls(v)
+	it := v[at]
 	return work(ctx, it, func(el C.AXUIElementRef) error {
-		if at > 0 && C.ax_page_by(el, flag(up)) == C.kAXErrorSuccess {
+		if area && C.ax_page_by(el, flag(up)) == C.kAXErrorSuccess {
 			return nil
 		}
 		by := it.H * 0.85
 		if !up {
 			by = -by
 		}
-		C.ax_wheel(C.int(app.PID), C.double(it.X+it.W/2), C.double(it.Y+it.H/2), C.int(by))
+		x, y := C.double(it.X+it.W/2), C.double(it.Y+it.H/2)
+		if r.of.cut != 0 && C.ax_turns(C.int(app.PID), x, y) != 0 {
+			return errTurns
+		}
+		C.ax_wheel(C.int(app.PID), x, y, C.int(by))
 		return nil
 	})
 }

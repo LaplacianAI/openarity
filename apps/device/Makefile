@@ -14,7 +14,7 @@ GOLANGCI_VERSION    := v2.15.0
 GOVULNCHECK_VERSION := latest
 
 # Every system the shared part is for, whether or not it has a folder yet.
-SYSTEMS := darwin/arm64 windows/amd64 linux/amd64 android/arm64
+SYSTEMS := darwin/arm64 windows/amd64 linux/amd64 android/arm64 ios/arm64
 
 .DEFAULT_GOAL := help
 
@@ -69,7 +69,8 @@ mac:
 ## mac-screen: the hands on another program's window, with real keys and clicks
 #
 # It shows windows and moves the pointer, so not beside someone's work. What
-# starts it, as the terminal, has to be allowed to use Accessibility.
+# starts it, as the terminal, has to be allowed to use Accessibility and to
+# record the screen.
 mac-screen:
 	DEVICE_TEST_SCREEN=1 $(GO) test -race -count=1 ./mac/hands
 

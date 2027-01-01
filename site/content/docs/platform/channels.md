@@ -301,11 +301,14 @@ agents have the words, each with its run. `answers` there is that they answer wh
 that run asked, so it has them. Any others it still has to read, and
 `message_consumed` says when it did.
 
-An app may say two more things with the words. `with` is the bot whose question on
+An app may say more with the words. `with` is the bot whose question on
 the computer they were said to: "make it Saturday" calls nobody, and two agents may
 be at work there. `notice` is that nobody says them: the app tells the bot in
 `bot_id` something it cannot know, such as that its last step was not done. The
 agent reads it, or begins with it, and it answers, stops and gives up nothing.
+`only_at_work`, beside `notice`, is that it is worth something to a run at work
+alone, such as that something is new on the screen: none begins for it. Without
+`notice` it is a 400.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.
@@ -371,11 +374,16 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
   computer says that it is still at work (`"still": "working"`). Where the
   person is asked something there first (`"still": "asking"`) it waits 5 minutes.
   With no answer it is told so, and says it.
-- **The window is deleted as the run ends.** Until then it is in one table, and
-  is given to the model for each request, but for one that writes a summary. What
-  the agent writes about it stays, as anything it writes does. So do the steps,
-  with the text they typed, and what was done: whoever may read the conversation
-  sees them.
+- **The window is deleted soon after the run ends.** The last look at each of
+  the last three windows, and the last with a picture of it, stays for ten minutes:
+  the next thing they say is often about one of these. After that a job
+  deletes them, every five minutes. Signing a computer out deletes its windows
+  at once, and an agent that may not use the computer any more is shown none
+  of them. All of it is in one table. The model is given the window in front,
+  and the last two others, with each request but one that writes a summary.
+  What the agent writes about it stays, as anything it writes does. So do the
+  steps, with the text they typed, and what was done: whoever may read the
+  conversation sees them.
 - **One computer for a run:** the one its first words were said on. Said something
   on another one, the agent is told that it cannot see that screen. An agent that
   is handed the work has the same computer. A delegate, a schedule and a watcher
@@ -383,6 +391,43 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
 - **Every agent of the channel** may be let work it. It then goes by the plain
   loop, whatever its `pattern` is: an answer that is written twice would be done
   twice.
+
+### A fast model for quick steps
+
+An agent takes a few seconds to begin a step, as it reads its tools and what it
+remembers first. A channel of the app may name a small, fast model that is asked
+before it:
+
+```sh
+oa channels update platform "Openarity app" --fast-model claude-haiku-5-5
+```
+
+or **Fast model** in the channel's **Settings**. Both need `channel:write`, and
+`--fast-model ""` or **Use none** takes it away. The name is the one that your
+model gateway has for it. It is asked one small question before it is saved, and
+a name that it does not answer to is refused.
+
+- **What it does:** presses, opens, types, scrolls, and uses menus, shortcuts and
+  web addresses, where the window shows how.
+  It reads what was said, the text of the window and the last few messages, so
+  those go to this model as well. It has no tools and no memory, and does not
+  know the agent's own instructions.
+- **While somebody still talks:** an app sends the first words at a pause, ending
+  in `…`, and the model begins on them. It may scroll, search in a search field,
+  and go to what they named in full, and nothing else. Then it looks, and where
+  no more comes with that the agent has the work.
+- **What it hands on:** whatever is more than that, asks for an answer in words, or
+  was not meant for the computer. The agent goes on in the same conversation and
+  knows each step that was done.
+- **When it is slow:** with no first step within 3 seconds, an answer that takes
+  more than 12, or an error, the agent does it, as without one.
+- **When it is not asked:** where no window came with the words, where a file did,
+  after 5 answers in one run or half of the agent's steps, in a run that is taken
+  up again, and for an agent that plans before it acts.
+
+The computer asks its person the same as before, whichever of the two wrote a
+step. The run's record names the model beside the tokens that it used, and they
+count for the run.
 
 ### Signing a computer out
 
@@ -897,7 +942,8 @@ another: its `reply` names the other agent in `hand_to`, and writes
 `@Ledger` in its words. Ledger takes it up in the same conversation, as its
 own bot, having caught up on what was said, and its answer follows. Scout is
 not kept waiting: a hand-over is not a delegation, and Scout carries on or
-ends.
+ends. Scout can ask for the work back: Ledger then names Scout in its own
+`hand_to`, and Scout starts again with what Ledger found.
 
 ```text
 priya  @scout find the unpaid Globex invoices from November
@@ -918,9 +964,10 @@ whatever the agent's delegation setting is, which still decides whom it may
 delegate to. On the dashboard, an agent that has `graph` in a team with more
 than ten others is told to look there, and none are named. One whose bot has
 not been heard from in the chat is marked so, and checked when it is handed
-to: it is refused if its bot is not there. Which to do is the agent's own
-choice: hand over when another agent should own the work and answer you
-itself, delegate when it needs the result for its own answer.
+to: it is refused if its bot is not there. Agents are told to hand work over
+here rather than delegate it, so that you can follow it and step in, and to
+delegate only what is private or a small check they need before going on.
+Which to do is still the agent's own choice.
 
 No agent is named where nothing could be handed over (a direct chat on Slack,
 Telegram or WhatsApp, hand-overs off, a chain that was stopped, is at its limit
@@ -1043,8 +1090,8 @@ the list. No list of people is given in a
 direct chat, on a custom webhook or on the dashboard.
 
 **Chains.** What is handed on from one person's message is a chain. It takes
-5 hand-overs, a tag back included; the next is a mention, and the chat is
-told once "Stopped after 5 hand-overs, so Ledger was not asked. Reply here to
+10 hand-overs, a tag back included; the next is a mention, and the chat is
+told once "Stopped after 10 hand-overs, so Ledger was not asked. Reply here to
 carry on.". The chain shares its first run's token budget: a run handed over
 starts with what is left, and a hand-over with nothing left is refused. Only
 the agent answering the chat hands over; a delegate's tag is a mention.
@@ -1083,7 +1130,7 @@ limit counts the hand-overs that were taken up.
 
 **The setting.** A team turns hand-overs off, or changes how many a chain
 takes (1 to 20), with `oa teams settings set <team> --handovers off` or
-`--max-handovers 8`, or under **Hand-overs** in the dashboard's General
+`--max-handovers 6`, or under **Hand-overs** in the dashboard's General
 settings. Off, every tag is a mention. A chain keeps the limit it
 began with.
 

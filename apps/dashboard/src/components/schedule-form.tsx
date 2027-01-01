@@ -18,6 +18,7 @@ import {
 } from "@/components/schedule-fields";
 import { Input } from "@/components/ui/input";
 import { MAX_OBJECTIVE, type ScheduleDraft, type WatcherDraft } from "@/lib/schedule-draft";
+import { looksOnDevice } from "@/lib/schedules";
 
 /** One part: its name and what it decides on the left from 1024px, the fields on the right. */
 export function FormSection({
@@ -186,6 +187,7 @@ export function WatcherForm({
 }) {
   const id = useId();
   const looks = draft.source !== "webhook";
+  const there = looksOnDevice(draft);
   const [startedWithNone] = useState(draft.agent === null);
   return (
     <div>
@@ -263,7 +265,12 @@ export function WatcherForm({
           <Length
             id={`${id}-every`}
             label="How often it looks"
-            hint="Left empty, the team's shortest interval."
+            hint={
+              there
+                ? "On that device, every 10 seconds at most. It costs some of its battery."
+                : "Left empty, the team's shortest interval."
+            }
+            seconds={there}
             value={draft.every}
             unit={draft.everyUnit}
             onChange={(every, everyUnit) => set({ every, everyUnit })}
@@ -272,7 +279,12 @@ export function WatcherForm({
         <Length
           id={`${id}-cooldown`}
           label="Cooldown"
-          hint="How long after a run a change waits before it runs again: 0 for none, up to 7 days. An hour unless given."
+          hint={
+            there
+              ? "How long after a run it is left alone: a minute at least, up to 7 days."
+              : "How long after a run a change waits before it runs again: 0 for none, up to 7 days. An hour unless given."
+          }
+          seconds={there}
           value={draft.cooldown}
           unit={draft.cooldownUnit}
           onChange={(cooldown, cooldownUnit) => set({ cooldown, cooldownUnit })}
@@ -307,10 +319,16 @@ export function WatcherForm({
   );
 }
 
+const SECONDS: { value: WatcherDraft["everyUnit"]; label: string } = {
+  value: "s",
+  label: "seconds",
+};
+
 function Length({
   id,
   label,
   hint,
+  seconds,
   value,
   unit,
   onChange,
@@ -318,6 +336,7 @@ function Length({
   id: string;
   label: string;
   hint: string;
+  seconds: boolean;
   value: string;
   unit: WatcherDraft["everyUnit"];
   onChange: (value: string, unit: WatcherDraft["everyUnit"]) => void;
@@ -342,7 +361,7 @@ function Length({
             id={`${id}-unit`}
             aria-label={`${label}: unit`}
             value={unit}
-            options={UNITS}
+            options={seconds || unit === "s" ? [SECONDS, ...UNITS] : UNITS}
             onChange={(u) => onChange(value, u)}
           />
         </div>

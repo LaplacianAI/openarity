@@ -129,7 +129,7 @@ final class Panel: NSPanel {
 	override var canBecomeMain: Bool { false }
 
 	/// How far the pointer may go in a click.
-	static let slack: CGFloat = 4
+	static let leeway: CGFloat = 4
 
 	override func sendEvent(_ e: NSEvent) {
 		let at = e.locationInWindow
@@ -140,7 +140,7 @@ final class Panel: NSPanel {
 		case .leftMouseDragged:
 			guard let held else { break }
 			if !drags {
-				guard hypot(at.x - held.x, at.y - held.y) > Self.slack else { break }
+				guard hypot(at.x - held.x, at.y - held.y) > Self.leeway else { break }
 				drags = true
 				letsGo(e)
 			}

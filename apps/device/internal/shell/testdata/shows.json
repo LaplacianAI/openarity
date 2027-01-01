@@ -8,6 +8,222 @@
   "browser": true,
   "page": "https://openarity.example.com/ui/link",
   "why": "it said no",
+  "voice": {
+    "on": true,
+    "comes": true,
+    "talks": true,
+    "words": "Reply to"
+  },
+  "coming": {
+    "many": 2,
+    "got": 412,
+    "of": 1076,
+    "waits": true,
+    "why": "no room",
+    "without": "You can type."
+  },
+  "models": {
+    "hears": {
+      "by": "gateway",
+      "model": "whisper-1",
+      "ms": 640,
+      "why": "Your gateway does not answer",
+      "who": [
+        {
+          "id": "here",
+          "name": "Whisper small",
+          "says": "264 MB",
+          "here": true
+        },
+        {
+          "id": "here",
+          "name": "Whisper large v3 turbo",
+          "says": "437 of 874 MB",
+          "here": true,
+          "of": "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin",
+          "gets": true,
+          "comes": true,
+          "failed": true,
+          "page": "https://huggingface.co/ggerganov/whisper.cpp",
+          "licence": "mit"
+        },
+        {
+          "id": "sarvam",
+          "name": "Sarvam AI",
+          "says": "22 Indian languages",
+          "models": [
+            "saaras:v4"
+          ],
+          "others": [
+            "bulbul:v4"
+          ],
+          "voices": [
+            {
+              "id": "a",
+              "name": "b",
+              "of": "c"
+            }
+          ],
+          "voiced": true,
+          "key": true,
+          "last": "3f2a"
+        },
+        {
+          "id": "gateway",
+          "name": "Your gateway",
+          "says": "LiteLLM",
+          "wants": "Address",
+          "where": "https://gateway.example.com",
+          "at": true
+        }
+      ]
+    },
+    "decides": {
+      "by": "rules",
+      "model": "small",
+      "ms": 210,
+      "why": "it is locked",
+      "who": [
+        {
+          "id": "rules",
+          "name": "Rules only",
+          "says": "No model",
+          "here": true,
+          "of": "a/b.bin",
+          "gets": true,
+          "comes": true,
+          "failed": true,
+          "page": "https://huggingface.co/a",
+          "licence": "mit",
+          "models": [
+            "small"
+          ],
+          "others": [
+            "large"
+          ],
+          "voices": [
+            {
+              "id": "a",
+              "name": "b",
+              "of": "c"
+            }
+          ],
+          "voiced": true,
+          "key": true,
+          "last": "9c1e",
+          "wants": "Account ID",
+          "where": "a1",
+          "at": true
+        }
+      ]
+    },
+    "says": {
+      "by": "elevenlabs",
+      "model": "eleven_v4 x7",
+      "ms": 420,
+      "why": "there is no credit left",
+      "who": [
+        {
+          "id": "here",
+          "name": "Voices of macOS",
+          "says": "Rishi for English",
+          "here": true
+        },
+        {
+          "id": "elevenlabs",
+          "name": "ElevenLabs",
+          "says": "Multilingual v2",
+          "of": "a/b.bin",
+          "gets": true,
+          "comes": true,
+          "failed": true,
+          "page": "https://huggingface.co/a",
+          "licence": "mit",
+          "models": [
+            "eleven_v4"
+          ],
+          "others": [
+            "scribe_v2"
+          ],
+          "voices": [
+            {
+              "id": "x7",
+              "name": "Sam’s own",
+              "of": "eleven_v4"
+            }
+          ],
+          "voiced": true,
+          "key": true,
+          "last": "77ab",
+          "wants": "Account",
+          "where": "a1",
+          "at": true
+        }
+      ]
+    },
+    "reads": true,
+    "speaks": [
+      "en-IN",
+      "ta-IN"
+    ],
+    "languages": [
+      {
+        "code": "en-IN",
+        "name": "English (India)"
+      },
+      {
+        "code": "ta-IN",
+        "name": "Tamil"
+      }
+    ],
+    "names": true,
+    "known": [
+      {
+        "name": "Meenakshi",
+        "fixed": "2026-12-30",
+        "times": 12
+      },
+      {
+        "name": "Aruvi"
+      }
+    ],
+    "unknown": "“Yes” is an answer or a number.",
+    "spells": true,
+    "try": {
+      "for": "hears",
+      "by": "sarvam",
+      "model": "saaras:v4",
+      "went": "late",
+      "title": "Open Slack",
+      "text": "Heard in 1.4 s.",
+      "do": "mic"
+    },
+    "shelf": true,
+    "look": {
+      "for": "hears",
+      "text": "a/b",
+      "went": "well",
+      "why": "It has PyTorch files.",
+      "unknown": true,
+      "names": [
+        "a/b"
+      ],
+      "with": "whisper",
+      "of": "a/b/ggml-model.bin",
+      "does": "hearing, in Tamil",
+      "size": "1.5 GB",
+      "licence": "cc-by-nc-4.0",
+      "home": true,
+      "page": "https://huggingface.co/a/b",
+      "files": [
+        {
+          "id": "a/b/ggml-model.bin",
+          "name": "ggml-model.bin",
+          "size": "1.5 GB"
+        }
+      ]
+    }
+  },
   "lost": true,
   "allowed": true,
   "may": true,
@@ -16,13 +232,22 @@
     {
       "id": 3,
       "kind": "said",
-      "text": "Reply to Priya"
+      "text": "Reply to Priya",
+      "aloud": true,
+      "mends": [
+        {
+          "at": 9,
+          "name": "Priya",
+          "heard": "Prea"
+        }
+      ]
     },
     {
       "id": 4,
       "kind": "agent",
       "who": "Max",
-      "text": "On it."
+      "text": "On it.",
+      "aloud": true
     },
     {
       "id": 5,
@@ -48,6 +273,20 @@
       "of": "Slack"
     }
   ],
+  "behind": [
+    {
+      "id": "r8 1",
+      "who": "Max",
+      "text": "Gmail search messages",
+      "since": 1798532400000
+    }
+  ],
+  "right": {
+    "of": "3",
+    "names": [
+      "Priya Nair"
+    ]
+  },
   "ask": {
     "id": 8,
     "title": "“Friday works.” Send it to Priya?",
@@ -70,14 +309,46 @@
       "y": 2,
       "w": 90,
       "h": 28
-    }
+    },
+    "spot": "YSBwaWN0dXJl"
   },
   "kept": "Hello",
   "apps": [
     {
       "name": "Mail",
       "may": true,
-      "since": "2026-12-24"
+      "since": "2026-12-24",
+      "sees": true,
+      "seen": true
     }
-  ]
+  ],
+  "homes": [
+    {
+      "id": "2",
+      "is": "Acme, in Chrome",
+      "said": [
+        "open my tasks",
+        "what is due today"
+      ]
+    }
+  ],
+  "asks": {
+    "way": "full",
+    "until": 1798536000000
+  },
+  "hour": {
+    "minutes": 60,
+    "moments": true
+  },
+  "aim": {
+    "id": 9,
+    "x": 412,
+    "y": 300,
+    "toX": 690,
+    "toY": 360
+  },
+  "waits": {
+    "who": "Max",
+    "app": "Blender"
+  }
 }

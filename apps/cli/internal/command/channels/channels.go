@@ -232,7 +232,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newUpdateCmd(opts *cli.Options) *cobra.Command {
-	var name, replyURL, replyMode, answersIn, triggerWord, agent string
+	var name, replyURL, replyMode, answersIn, triggerWord, agent, fastModel string
 	var noReplyURL, notify, noNotify bool
 
 	cmd := &cobra.Command{
@@ -263,7 +263,11 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			"--trigger-word \"\" takes it away.\n\n" +
 			"--agent gives the channel another agent to answer it, by name or id:\n" +
 			"its bot's, or a custom channel's default. Not the dashboard channel,\n" +
-			"where each conversation is started with its own.",
+			"where each conversation is started with its own.\n\n" +
+			"--fast-model names the model that does the quick steps on people's\n" +
+			"computers, before the agent is asked, as the model gateway names it.\n" +
+			"It is asked one small question first, and one that does not answer is\n" +
+			"not saved. The team's app (device) only; --fast-model \"\" takes it away.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			setURL := cmd.Flags().Changed("reply-url")
@@ -278,14 +282,15 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			setWord := cmd.Flags().Changed("trigger-word")
 			setAgent := cmd.Flags().Changed("agent")
 			setName := cmd.Flags().Changed("name")
+			setFast := cmd.Flags().Changed("fast-model")
 			if setName && strings.TrimSpace(name) == "" {
 				return fmt.Errorf("--name cannot be empty — give the channel's new name")
 			}
 			if setAgent && strings.TrimSpace(agent) == "" {
 				return fmt.Errorf("--agent cannot be empty — name the agent that answers the channel (see oa agents list)")
 			}
-			if !setName && !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord && !setAgent {
-				return fmt.Errorf("pass --name, --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in, --trigger-word or --agent")
+			if !setName && !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord && !setAgent && !setFast {
+				return fmt.Errorf("pass --name, --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in, --trigger-word, --agent or --fast-model")
 			}
 			mode := client.UpdateChannelRequestReplyMode(replyMode)
 			if setMode && !mode.Valid() {
@@ -323,6 +328,10 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if setWord {
 				w := strings.TrimSpace(triggerWord)
 				body.TriggerWord = &w
+			}
+			if setFast {
+				m := strings.TrimSpace(fastModel)
+				body.FastModel = &m
 			}
 
 			api, err := opts.API(cmd.Context())
@@ -378,6 +387,13 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 					if body.TriggerWord != nil {
 						what = append(what, opts.Styles.Muted.Render(triggerWords(ch.TriggerWord)))
 					}
+					if body.FastModel != nil {
+						fast := opts.Styles.Muted.Render("no fast model")
+						if ch.FastModel != "" {
+							fast = opts.Styles.Muted.Render("fast model ") + cli.Safe(ch.FastModel)
+						}
+						what = append(what, fast)
+					}
 					if body.AgentID != nil {
 						// Who answers now, by the agent's own name, read back
 						// only for this table: its id when that fails.
@@ -395,6 +411,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&name, "name", "", "a new name for the channel, unique in the team")
+	cmd.Flags().StringVar(&fastModel, "fast-model", "", "the model that does the quick steps on people's computers; \"\" for none")
 	cmd.Flags().StringVar(&replyURL, "reply-url", "", "where the team's replies are posted")
 	cmd.Flags().BoolVar(&noReplyURL, "no-reply-url", false, "stop sending replies")
 	cmd.Flags().BoolVar(&notify, "notify-strangers", false, "tell a sender nobody has let in that they are waiting, and that they are in")

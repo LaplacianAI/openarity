@@ -33,11 +33,18 @@ public final class Menu: NSObject, NSMenuDelegate {
 			self?.model.core.does(now.allowed ? Does(.may, yes: $0) : Does(.allow))
 		})
 		var out = [state, .separator()]
+		if let voice = now.voice {
+			let mute = entry(voice.on ? "Mute" : "Unmute", voice.on ? "mic.slash" : "mic", #selector(mutes), enabled: now.linked != nil && !voice.comes)
+			if now.allowed { mute.badge = NSMenuItemBadge(string: "right ⌥") }
+			out.append(mute)
+		}
 		out.append(entry("Stop everything", "square", #selector(stops), "\u{1B}", [], enabled: now.busy))
 		out.append(may)
+		out.append(asks(now.asks))
 		out.append(.separator())
-		out.append(entry("Type to them", "keyboard", #selector(types), " ", .option, enabled: now.linked != nil))
+		out.append(entry(now.voice == nil ? "Type to them" : "Type instead", "keyboard", #selector(types), " ", .option, enabled: now.linked != nil))
 		if now.linked == nil { out.append(entry("Link this Mac…", "link", #selector(starts))) } else { out.append(entry("The chat on the dashboard", "arrow.up.forward.square", #selector(dashboard))) }
+		if let hour = now.hour, hour.minutes > 0 { out.append(entry("Forget \(Hour.says(hour.minutes).lowercased()) of my screen", "clock.badge.xmark", #selector(forgets))) }
 		out.append(entry("Settings…", "gearshape", #selector(settings), ",", .command))
 		out.append(entry("Quit Openarity", "xmark", #selector(quits), "q", .command))
 		return out
@@ -52,6 +59,23 @@ public final class Menu: NSObject, NSMenuDelegate {
 		return e
 	}
 
+	/// How much they are asked. Full access is switched on in the settings alone, where it says what
+	/// that means, and off here.
+	private func asks(_ now: Asks) -> NSMenuItem {
+		let all = NSMenuItem(title: now.way == .full ? "Full access" + (now.ends.map { " until \($0)" } ?? "") : now.way == .auto ? "Auto" : "Ask first", action: nil, keyEquivalent: "")
+		all.image = NSImage(systemSymbolName: now.way == .full ? "exclamationmark.shield" : "hand.raised", accessibilityDescription: nil)
+		let sub = NSMenu()
+		sub.autoenablesItems = false
+		for (title, does, on) in [("Ask first", #selector(asksFirst), now.way == .ask), ("Auto", #selector(asksAuto), now.way == .auto), ("Full access…", #selector(full), now.way == .full)] {
+			let e = NSMenuItem(title: title, action: does, keyEquivalent: "")
+			e.target = self
+			e.state = on ? .on : .off
+			sub.addItem(e)
+		}
+		all.submenu = sub
+		return all
+	}
+
 	private func view(_ v: some View) -> NSMenuItem {
 		let e = NSMenuItem()
 		let host = NSHostingView(rootView: v.frame(width: 290, alignment: .leading))
@@ -62,9 +86,17 @@ public final class Menu: NSObject, NSMenuDelegate {
 
 	@objc private func stops() { model.core.does(Does(.stop)) }
 	@objc private func types() { model.type() }
+	@objc private func mutes() { model.mutes() }
 	@objc private func starts() { model.opensStart() }
 	@objc private func settings() { model.opensSettings() }
+	@objc private func full() {
+		model.page = .apps
+		model.opensSettings()
+	}
 	@objc private func quits() { quit() }
+	@objc private func asksFirst() { model.core.does(Does(.asks, text: "ask")) }
+	@objc private func asksAuto() { model.core.does(Does(.asks, text: "auto")) }
+	@objc private func forgets() { model.core.does(Does(.forgets)) }
 	@objc private func dashboard() {
 		if let server = model.core.shows.linked?.server, let url = URL(string: server + "/ui") { NSWorkspace.shared.open(url) }
 	}
@@ -79,6 +111,7 @@ struct MenuState: View {
 		VStack(alignment: .leading, spacing: 1) {
 			Text(title).font(.system(size: 13, weight: .semibold))
 			if !small.isEmpty { Text(small).font(.small12).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+			if let coming = now.coming { Text(coming.says).font(.small12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 3) }
 		}
 		.padding(.horizontal, 14)
 		.padding(.vertical, 5)
@@ -89,6 +122,7 @@ struct MenuState: View {
 		if now.linked == nil { return "Not linked yet" }
 		if now.lost { return "Your team can’t be reached" }
 		if now.busy { return "An agent is at work" }
+		if now.voice?.on == true { return "It hears you" }
 		return now.may && now.allowed ? "Ready" : "Agents can’t use this Mac"
 	}
 

@@ -119,7 +119,7 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		MemoryAlwaysBytes:             kept(p.MemoryAlwaysBytes, f.row, func(s db.TeamSetting) int32 { return s.MemoryAlwaysBytes }, 2048),
 		MemoryMaxPerOwner:             kept(p.MemoryMaxPerOwner, f.row, func(s db.TeamSetting) int32 { return s.MemoryMaxPerOwner }, 200),
 		Handovers:                     keptBoolOr(p.Handovers, f.row, func(s db.TeamSetting) bool { return s.Handovers }, true),
-		MaxHandovers:                  kept(p.MaxHandovers, f.row, func(s db.TeamSetting) int32 { return s.MaxHandovers }, 5),
+		MaxHandovers:                  kept(p.MaxHandovers, f.row, func(s db.TeamSetting) int32 { return s.MaxHandovers }, db.DefaultMaxHandovers),
 		UpdatedAt:                     time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC),
 
 		SandboxIdleMinutes:       p.SandboxIdleMinutes,
@@ -1648,8 +1648,8 @@ func TestTheMemorySettings(t *testing.T) {
 func TestTheHandoverSettings(t *testing.T) {
 	e := newEnv()
 	got := decodeImprove(t, e.save(t, `{`+improveBase+`}`))
-	if !got.Handovers || got.MaxHandovers != 5 {
-		t.Fatalf("a first save's hand-over settings = %v, %d; want on, 5", got.Handovers, got.MaxHandovers)
+	if !got.Handovers || got.MaxHandovers != db.DefaultMaxHandovers {
+		t.Fatalf("a first save's hand-over settings = %v, %d; want on, %d", got.Handovers, got.MaxHandovers, db.DefaultMaxHandovers)
 	}
 	got = decodeImprove(t, e.save(t, `{`+improveBase+`,"handovers":false,"max_handovers":8}`))
 	if got.Handovers || got.MaxHandovers != 8 {

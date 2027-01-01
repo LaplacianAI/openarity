@@ -884,6 +884,25 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   which wants one finished answer.
   Rejected: a required reason on every `delegate`, refused when the agent is
   in the chat, which takes the choice from the agent.
+- **An agent is told to hand work over before it delegates** (`hand_to` in
+  `reply.go`, `rootDelegateDescription`, `takersPrefer`, `HubPrompt`). The tools
+  first said to delegate "when you need what it finds for your own answer",
+  which an agent that leads others always does, and nothing said that work can
+  come back: on staging, one asked in a thread to work with its team delegated
+  all of it in private. Now they say that work is handed over also when it is
+  needed back, asked back in the post, and the turn ended once it was handed
+  over; one refused is delegated or done. Delegating is for `keptPrivate`, one
+  wording in all four. Replayed on the model that team runs, with stand-in
+  tools and shortened instructions (2026-12-31), that message was handed over in
+  0 of 9 trials with the old words and 8 of 8 with these; a private ask and a
+  webhook's run, which has no list, delegated in 3 of 3 each, and so did one
+  whose hand-over was refused. So change these words only with such a replay.
+  The built-in orchestrator hands to no agent and is told of none (`refusal`,
+  `takersOf`): it is none of the team's, so nobody could hand it back what it
+  needs, and it delegates, also when a person asks it to hand over: they can
+  mention the agent themselves. The people in its chat it is told of, and calls
+  on, as any agent does. A chain takes 10 hand-overs, not 5: handing parts to
+  three others and being handed each back is six.
 - **People and other bots in a chat are called on as agents are.** The same
   list names them, and `hand_to` takes them: a real @mention, which starts
   nothing, so it is no step in a chain and needs no hand-overs
@@ -2257,6 +2276,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   sweep cannot work without. Third copy of that fact and the same mechanism as
   the other two — a composite foreign key onto `sessions (id, team_id)` means
   it cannot drift.
+- **A row that holds another against its delete names its team itself.** A
+  grant holds its server and skill (`RESTRICT`), and a bot its agent
+  (`NO ACTION`), and a team's delete takes them all. Postgres runs a delete's
+  cascades in the order of their triggers' names, which end in an OID compared
+  as text, so 100022 comes before 99988 and a restored dump has an order of
+  its own: it is not the order the tables were created in. Rows reached
+  through the agent or the channel alone went a step too late in some orders,
+  and the purge was refused every time it tried. So `agent_mcp_servers`,
+  `agent_skills` and `bots` have `team_id REFERENCES teams ON DELETE CASCADE`
+  beside their composite keys, and go in the first step.
+  `TestNoKeyInATeamWaitsOnTheOrderOfItsCascades` reads the catalogue, so a new
+  table with the same fault fails there.
 - **Two tombstone tables, not one with a `kind` column.** They carry different
   columns today and would carry different constraints tomorrow, and a shared
   table forces the stricter of two sets of rules onto both. The *loop* is
@@ -3248,11 +3279,38 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - *Whose question it was goes with their words* (`with`). Two agents may be at
     work at one computer, and "make it Saturday" calls neither.
   - *What a window says is in one place,* `looks`, and a trigger on `runs`
-    deletes it as the run ends, whoever ends it. A transcript and an event hold
+    deletes it as the run ends, whoever ends it, but for the last three windows:
+    what a person says next is often about one of them ("now draw it there"). A
+    job deletes those once the run is over for ten minutes, and signing the
+    computer out at once. A window goes by the line with its app and its title
+    (`window_of`), as the app may write a note before that. A transcript and an event hold
     a reference (`screen:`). The newest is filled in for each request, between
     two lines with a name that nobody who wrote on it knows, and an older one
     reads "an earlier look": an agent would press by its numbers. A compaction's
     summary is kept, so its request has none (`agent.IsSummaryCall`).
+  - *A picture of it is a second reference* (`picture:`) to the same row, where an
+    app tells no names or the agent asks for one (`look` with `picture`). It goes
+    the same way: the newest, and the last of each of two windows before it, as
+    a later look without one says nothing of how it looked. It is bytes in the
+    row and no object: it is deleted with the row, and an object's delete may
+    come late. A model's provider may not take pictures. Then the request goes without
+    (`resolving`), and the agent is told to say so and to guess nothing.
+  - *Pictures of before are asked for by their time* (`look` with `at`, or `from`
+    and `to`). A device that watches its own screen tells times at which something
+    came or went (22:08:21.4), and has the pictures. The brain hands a time back as
+    it was told and reads nothing into it, so it needs to know neither the
+    device's system nor its time zone. No video goes anywhere: these are single
+    JPEGs, six at most, in the look's row and with a reference each (`moment:`).
+    They are in a request until the next look, and deleted as the run ends. To
+    look back is no step: after a second time in a row the agent is told to act.
+  - *A schedule on a device is begun by that device* (`triggers/device.go`). Only it
+    knows whether it is asleep, or its person is in the middle of something, so it
+    keeps the time and says that it came. What the times are is worked out here:
+    it is told the next one, and needs no calendar, whatever system it has. A time
+    begins one run, however often it is said, and the minute tick leaves such a
+    schedule alone until its time is a day old. Then it is missed. Turned down:
+    the brain begins it and the device waits for it, as one that slept would find
+    a run that gave up long ago.
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:
     written once more they would be done twice.

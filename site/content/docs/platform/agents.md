@@ -84,7 +84,9 @@ has a `delegate` tool; one set to `none` has not. It hands a task to another
 agent as a child run, built from that agent's own definition, so delegation
 never widens what an agent can reach. Delegation stops three levels down: a
 run that deep is given no `delegate`. The team's [hub](hub.md) may delegate to
-any agent it finds in the graph.
+any agent it finds in the graph. In a chat where the other agent can answer
+too, agents are told to [hand the work over](channels.md#handing-work-to-another-agent)
+instead, unless it is private.
 
 A child starts from nothing, on its own agent's `token_budget`, with its own
 context and its own compaction; the parent spends only what it takes to read

@@ -14,7 +14,7 @@ import type {
   Watcher,
   WatcherSource,
 } from "@/api/types";
-import { canResume } from "@/lib/schedules";
+import { canResume, looksOnDevice } from "@/lib/schedules";
 import { instantToWall, knownZone, wallToInstant } from "@/lib/when";
 
 /** What a form with no agent is told, beside the field and in the bar. */
@@ -32,8 +32,8 @@ const MIN_EVERY = 60;
 const MAX_EVERY = 31 * 86_400;
 const MAX_COOLDOWN = 7 * 86_400;
 
-export type Unit = "m" | "h" | "d" | "w";
-const UNIT_SECONDS: Record<Unit, number> = { m: 60, h: 3_600, d: 86_400, w: 604_800 };
+export type Unit = "s" | "m" | "h" | "d" | "w";
+const UNIT_SECONDS: Record<Unit, number> = { s: 1, m: 60, h: 3_600, d: 86_400, w: 604_800 };
 
 export type WhenMode = "once" | "repeat" | "cron";
 
@@ -82,6 +82,9 @@ export type Length = { seconds: number } | { error: string };
 type Range = { max: number; most: string } & ({ min: 0 } | { min: number; least: string });
 
 const EVERY: Range = { min: MIN_EVERY, least: "a minute", max: MAX_EVERY, most: "31 days" };
+/** A person's own device looks: its battery is what that costs, and no server's time. */
+const DEVICE_EVERY: Range = { ...EVERY, min: 10, least: "10 seconds" };
+const DEVICE_COOLDOWN: Range = { min: 60, least: "a minute", max: MAX_COOLDOWN, most: "7 days" };
 const COOLDOWN: Range = { min: 0, max: MAX_COOLDOWN, most: "7 days" };
 
 /** Seconds for "every N unit", or why not. */
@@ -277,13 +280,19 @@ function urlOf(v: string): string | null {
 
 function lengths(d: WatcherDraft): { every_seconds?: number; cooldown_seconds?: number } | string {
   const out: { every_seconds?: number; cooldown_seconds?: number } = {};
+  const there = looksOnDevice(d);
   if (d.source !== "webhook" && d.every.trim()) {
-    const l = lengthOf(d.every, d.everyUnit, "how often it looks", EVERY);
+    const l = lengthOf(d.every, d.everyUnit, "how often it looks", there ? DEVICE_EVERY : EVERY);
     if ("error" in l) return l.error;
     out.every_seconds = l.seconds;
   }
   if (d.cooldown.trim()) {
-    const l = lengthOf(d.cooldown, d.cooldownUnit, "the cooldown", COOLDOWN);
+    const l = lengthOf(
+      d.cooldown,
+      d.cooldownUnit,
+      "the cooldown",
+      there ? DEVICE_COOLDOWN : COOLDOWN,
+    );
     if ("error" in l) return l.error;
     out.cooldown_seconds = l.seconds;
   }
@@ -316,7 +325,7 @@ export function watcherDraftOf(w: Watcher): WatcherDraft {
   d.url = w.url ?? "";
   d.selector = w.selector ?? "";
   const split = (sec: number): [string, Unit] => {
-    const unit = (["w", "d", "h", "m"] as Unit[]).find((u) => sec % UNIT_SECONDS[u] === 0) ?? "m";
+    const unit = (["w", "d", "h", "m"] as Unit[]).find((u) => sec % UNIT_SECONDS[u] === 0) ?? "s";
     return [String(sec / UNIT_SECONDS[unit]), unit];
   };
   if (w.every_seconds) [d.every, d.everyUnit] = split(w.every_seconds);

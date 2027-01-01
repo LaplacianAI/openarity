@@ -141,6 +141,9 @@ type Store interface {
 	WatcherIDByName(ctx context.Context, arg db.WatcherIDByNameParams) (uuid.UUID, error)
 	WatcherIDsByYesCode(ctx context.Context, arg db.WatcherIDsByYesCodeParams) ([]uuid.UUID, error)
 	WatcherByHook(ctx context.Context, hookID *string) (db.Watcher, error)
+	GetLinkedDevice(ctx context.Context, arg db.GetLinkedDeviceParams) (db.GetLinkedDeviceRow, error)
+	ListDeviceSchedules(ctx context.Context, device uuid.UUID) ([]db.ListDeviceSchedulesRow, error)
+	ListDeviceWatchers(ctx context.Context, device uuid.UUID) ([]db.ListDeviceWatchersRow, error)
 	RunCalledOtherThan(ctx context.Context, arg db.RunCalledOtherThanParams) (bool, error)
 }
 
