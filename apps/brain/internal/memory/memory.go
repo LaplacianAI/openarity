@@ -293,6 +293,7 @@ func (s *Service) Add(ctx context.Context, team uuid.UUID, o Owner, d Draft, by 
 }
 
 // CheckOwner refuses an owner the team does not have, as adding to it would.
+// It is meant for team, agent and conversation owners.
 func (s *Service) CheckOwner(ctx context.Context, team uuid.UUID, o Owner) error {
 	return s.store.InTx(ctx, func(q *db.Queries) error {
 		return ownerIn(ctx, q, team, o)
