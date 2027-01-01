@@ -92,6 +92,62 @@ func (m *maybe[T]) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, &m.Value)
 }
 
+// waitingView is a fact found in one of the caller's private chats, which
+// waits for their yes.
+type waitingView struct {
+	ID uuid.UUID `json:"id"`
+	// Scope is whose memory it would be: user, team or agent.
+	Scope   string     `json:"scope"`
+	AgentID *uuid.UUID `json:"agent_id"`
+	// Agent is that agent's name, for scope agent alone.
+	Agent      *string `json:"agent"`
+	Text       string  `json:"text"`
+	ValidUntil *string `json:"valid_until"`
+	// Replaces is the memory it would take the place of; left out for none.
+	Replaces  *replacing `json:"replaces,omitempty"`
+	SessionID *uuid.UUID `json:"session_id"`
+	// Seen is how often it came up, and LastSaidAt when last.
+	Seen       int32     `json:"seen"`
+	LastSaidAt time.Time `json:"last_said_at"`
+}
+
+type replacing struct {
+	ID   uuid.UUID `json:"id"`
+	Text string    `json:"text"`
+}
+
+// keepRequest is a yes, in the caller's own words when text is sent.
+type keepRequest struct {
+	Text *string `json:"text"`
+}
+
+// The ways a yes ends.
+const (
+	keptNow    = "remembered"
+	keptShared = "shared"
+	keptKnown  = "known"
+)
+
+// keptView is what became of a fact the caller kept: a memory, a proposal
+// waiting for an approver, or one that was there already.
+type keptView struct {
+	Status     string     `json:"status"`
+	MemoryID   *uuid.UUID `json:"memory_id"`
+	ProposalID *uuid.UUID `json:"proposal_id"`
+}
+
+// learning is whether the caller's private chats can be read for what agents
+// should remember, as the team is set and their role is, and whether they let
+// them be.
+type learning struct {
+	Team bool `json:"team"`
+	Mine bool `json:"mine"`
+}
+
+type learningRequest struct {
+	Mine *bool `json:"mine"`
+}
+
 // forgotten is how many of a person's memories were deleted.
 type forgotten struct {
 	Deleted int64 `json:"deleted"`

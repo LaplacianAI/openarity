@@ -21,6 +21,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory/requests"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
@@ -116,6 +118,11 @@ var routes = []struct{ method, path string }{
 	{"DELETE", "/teams/{id}/me/memories"},
 	{"PATCH", "/teams/{id}/me/memories/{memoryID}"},
 	{"DELETE", "/teams/{id}/me/memories/{memoryID}"},
+	{"GET", "/teams/{id}/me/memories/waiting"},
+	{"POST", "/teams/{id}/me/memories/waiting/{requestID}/keep"},
+	{"POST", "/teams/{id}/me/memories/waiting/{requestID}/decline"},
+	{"GET", "/teams/{id}/me/memories/learning"},
+	{"PUT", "/teams/{id}/me/memories/learning"},
 }
 
 // serve answers a request as user, the guard passing every route through as
@@ -145,7 +152,7 @@ func (w *world) serve(t *testing.T, user uuid.UUID, method, path string, body an
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	az := &fakeAuthz{holds: w.holds}
-	New(logger, w.store, az, memory.New(w.store)).Register(mux, api.NewGuard(rs, az, liveTeams{}, logger))
+	New(logger, w.store, az, memory.New(w.store), requests.NewAnswers(w.store), proposals.NewDecider(w.store, nil, nil)).Register(mux, api.NewGuard(rs, az, liveTeams{}, logger))
 	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{
 		ID: user, Issuer: "dev", Subject: "someone",
 		Teams: []auth.Membership{{TeamID: w.team, Name: "ops", Role: "member"}},

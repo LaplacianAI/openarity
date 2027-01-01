@@ -576,6 +576,9 @@ func TestEveryUnfinishedClauseNamesWaiting(t *testing.T) {
 		// A run waiting for a person holds no slot of the run queue, so it
 		// does not push its team's next run back.
 		"QueuePlace": "a waiting run holds no slot of the run queue",
+		// A run waiting for a person may wait days, and nothing is said in its
+		// conversation meanwhile; what is said once they answer is read next.
+		"ListDueReadings": "a conversation waiting for a person is a quiet one",
 	}
 	seen := map[string]bool{}
 

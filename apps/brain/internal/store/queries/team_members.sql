@@ -36,6 +36,12 @@ SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2;
 -- lands before their removal or not at all.
 SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE;
 
+-- HoldTeamMember holds a membership alone until the transaction ends: a
+-- person's facts all deleted at once wait out any being settled, which shares
+-- it, rather than meet it row by row.
+-- name: HoldTeamMember :exec
+SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR UPDATE;
+
 -- KeyShareTeam holds a team against a lock of its own: a write that may meet
 -- a role change takes it first, as a role change takes the team first.
 -- name: KeyShareTeam :exec
@@ -56,8 +62,13 @@ WHERE tm.team_id = $1 AND tm.user_id = $2;
 -- name: CountTeamAdmins :one
 SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'admin';
 
+-- A guest's private chats are not read for what to remember, so one who is a
+-- guest no more has them read from now on.
 -- name: SetTeamMemberRole :exec
-UPDATE team_members SET role = $3, updated_at = now() WHERE team_id = $1 AND user_id = $2;
+UPDATE team_members
+SET role = sqlc.arg(role), updated_at = now(),
+    memory_learn_since = CASE WHEN role = sqlc.arg(role) THEN memory_learn_since ELSE now() END
+WHERE team_id = sqlc.arg(team_id) AND user_id = sqlc.arg(user_id);
 
 -- SetChannelUserName renames a channel user; a user who logs in keeps the
 -- name their identity provider gives.

@@ -198,6 +198,9 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 	if req.MemoryUser != nil {
 		p.MemoryUser = pgtype.Bool{Bool: *req.MemoryUser, Valid: true}
 	}
+	if req.MemoryLearn != nil {
+		p.MemoryLearn = pgtype.Bool{Bool: *req.MemoryLearn, Valid: true}
+	}
 	// Held to their ranges by checkMemory, so each fits what keeps it.
 	p.MemoryMaxChars, p.MemoryAlwaysBytes, p.MemoryMaxPerOwner = narrow(req.MemoryMaxChars), req.MemoryAlwaysBytes, req.MemoryMaxPerOwner
 	if req.Handovers != nil {
@@ -468,6 +471,8 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 		MemoryMaxChars:    row.MemoryMaxChars,
 		MemoryAlwaysBytes: row.MemoryAlwaysBytes,
 		MemoryMaxPerOwner: row.MemoryMaxPerOwner,
+		MemoryLearn:       row.MemoryLearn,
+		MemoryLearnSince:  row.MemoryLearnSince,
 
 		Handovers:    row.Handovers,
 		MaxHandovers: row.MaxHandovers,

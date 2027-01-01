@@ -946,6 +946,42 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   for any of it where the team keeps no people's memory, as it would be refused.
   Told nothing of what is private, a model kept "away for a knee operation" in 5
   of 5 tries; told, it kept the dates alone in 5 of 5.
+- **Finished conversations are read, and nothing found is used until a person
+  says yes.** Agents asked to keep almost nothing: 7 memories in three weeks.
+  Read over 53 past conversations, a reader found 16 facts worth keeping, half
+  of them with no correction behind them, so every conversation is read and not
+  only one with a correction (`memory/learn`). The reader has no tools, so all
+  that words in a chat can make it do is suggest. What it finds is a memory
+  request like a run's, sorted by the same job with one more answer, to hold:
+  the usual mistake is one request taken for a rule ("always wants a sample
+  first"), so a guess is held whatever the model says of it, and suggested when
+  it is said again on another day. From a private chat a fact waits for its
+  person, the team's too, and is in no list, and shown to no model sorting
+  another's, until they share it; from a group chat it goes to Improvements.
+- **What is read is decided by when it was said.** Off until an admin turns it
+  on, as it reads private chats, and nothing said before is read, nor while any
+  switch over it was off: the team's memory, people's own memory for a private
+  chat, and the person's own. Each keeps the time it last went on, and so does a
+  membership, from when it began or its role changed, as a guest's private chats
+  are not read. The reading moves on and its facts are added in one transaction,
+  so a crash between the two neither loses a fact nor keeps one twice; a stretch
+  that fails for a day is passed over, and only what was tried. Quiet is three
+  hours with no person writing and no run going, not with no agent writing, or a
+  chat a schedule posts in each hour would never be read. The durable workflows'
+  record of both holds what was found, so it is deleted after a week (`retained`
+  in `cmd/brain`).
+- **A found fact is never `queued`.** It waits for the memory job as `unsorted`,
+  and the table refuses it any other way: a brain from before, as after a
+  rollback, sorts whatever is queued as a run's, and would keep a private chat's
+  fact with nobody asked. One that updates a fact already waiting is a
+  suggestion of its own and takes its place, so a yes is to the words someone
+  read. What nobody kept goes with the conversation it was said in.
+- **Reading learns nothing private, even when asked to.** An agent asked to
+  remember that someone is diabetic does (`remember`); the reader leaves it out,
+  as the second look is given the fact alone and cannot see who asked for it. A
+  list of what is private that differs between them lets through what one of
+  them leaves out, so all three name the same: health, family, beliefs, pay, and
+  why someone is away.
 - **What is learned of someone belongs to them in one chat.** A memory of scope
   `about` is owned by a `chat_people` row, which is in one chat, so what was said
   in a private channel cannot be read in another by a query that forgot to ask:

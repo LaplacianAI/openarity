@@ -41,6 +41,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory/requests"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
@@ -84,6 +85,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 	// theirs, and their yes or no to what an agent asks.
 	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore)
 	decide := decider{store: d.dbStore, resumer: d.starter}
+	changes := proposals.NewDecider(d.dbStore, d.attachments, runtime.Loops())
 	// A schedule's place is looked up on its platform with the channel's own
 	// credentials, through the same reach as replies.
 	times := triggers.NewService(d.dbStore, d.starter, logger).
@@ -105,8 +107,8 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		runs.New(logger, runStore{d.dbStore}, d.authorizer, d.starter),
 		approvals.New(logger, d.dbStore, d.authorizer, decide),
 		schedules.New(logger, d.dbStore, d.authorizer, times, cfg.WebhookPublicURL),
-		improvements.New(logger, d.dbStore, d.authorizer, proposals.NewDecider(d.dbStore, d.attachments, runtime.Loops())),
-		memories.New(logger, d.dbStore, d.authorizer, memory.New(d.dbStore)),
+		improvements.New(logger, d.dbStore, d.authorizer, changes),
+		memories.New(logger, d.dbStore, d.authorizer, memory.New(d.dbStore), requests.NewAnswers(d.dbStore), changes),
 		teamgraph.New(logger, d.graphs),
 		teamsummary.New(logger, d.dbStore, d.authorizer),
 		teamsettings.New(logger, d.dbStore, d.secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, d.dbStore, d.secretStore)),

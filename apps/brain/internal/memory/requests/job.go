@@ -67,6 +67,9 @@ const (
 	// settledAfterDays is how long a refused or duplicate request is kept,
 	// for whoever asks why; nothing else points at one.
 	settledAfterDays = 30
+
+	// heldForDays is how long a guess is held for somebody to repeat it.
+	heldForDays = 60
 )
 
 // The statuses a request finishes with.
@@ -75,6 +78,17 @@ const (
 	statusProposed  = "proposed"
 	statusDuplicate = "duplicate"
 	statusRefused   = "refused"
+
+	// The two a request waits to be sorted in: a run's, and a found fact's,
+	// which a brain that knows nothing of those leaves alone.
+	statusQueued   = "queued"
+	statusUnsorted = "unsorted"
+
+	// A found fact's alone: only a guess yet, waiting for its person's yes, or
+	// turned down by them.
+	statusHeld     = "held"
+	statusWaiting  = "waiting"
+	statusDeclined = "declined"
 )
 
 // Store is what sorting reads and writes.
@@ -88,6 +102,8 @@ type Store interface {
 	ListSessionHistory(ctx context.Context, arg db.ListSessionHistoryParams) ([]db.ListSessionHistoryRow, error)
 	ListUnstartedMemoryRequests(ctx context.Context, arg db.ListUnstartedMemoryRequestsParams) ([]db.ListUnstartedMemoryRequestsRow, error)
 	DeleteSettledMemoryRequests(ctx context.Context, afterDays int32) (int64, error)
+	DeleteLapsedFacts(ctx context.Context, afterDays int32) (int64, error)
+	foundReads
 	aboutReads
 }
 
@@ -128,6 +144,10 @@ type Outcome struct {
 	// SaidBy is who said what is kept of someone in a chat, who is not always
 	// the one who asked.
 	SaidBy *uuid.UUID `json:"said_by,omitempty"`
+	// Hold is a found fact to keep back until it comes up again, and Match
+	// the one found before that it says the same as, or updates.
+	Hold  bool       `json:"hold,omitempty"`
+	Match *uuid.UUID `json:"match,omitempty"`
 }
 
 func refused(reason string) Outcome { return Outcome{Refused: reason} }
@@ -266,11 +286,14 @@ func (j *Job) giveUp(ctx context.Context, r db.ListUnstartedMemoryRequestsRow) e
 	return err
 }
 
-// purgeSettled deletes, on the hour, the requests refused or found a
-// duplicate a month ago.
+// purgeSettled deletes, on the hour, the guesses nobody repeated in two
+// months, what was found in conversations deleted since, and the requests refused or found a duplicate a month ago.
 func (j *Job) purgeSettled(ctx context.Context, now time.Time) error {
 	if now.UTC().Minute() != 0 {
 		return nil
+	}
+	if _, err := j.sorter.store.DeleteLapsedFacts(ctx, heldForDays); err != nil {
+		return fmt.Errorf("deleting facts that lapsed: %w", err)
 	}
 	if _, err := j.sorter.store.DeleteSettledMemoryRequests(ctx, settledAfterDays); err != nil {
 		return fmt.Errorf("deleting settled memory requests: %w", err)
@@ -278,7 +301,7 @@ func (j *Job) purgeSettled(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// busy is the requests whose workflow DBOS has in hand, as busyIn reads
+// busy is the requests whose workflow DBOS has in hand, as InHand reads
 // them.
 func busy(c dbos.Client, since time.Time) (map[uuid.UUID]bool, error) {
 	ws, err := dbos.ListWorkflows(c, dbos.WithFilterName(Workflow),
@@ -287,19 +310,20 @@ func busy(c dbos.Client, since time.Time) (map[uuid.UUID]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return busyIn(ws, since), nil
+	return InHand(ws, since, requestOf), nil
 }
 
-// busyIn is the requests of the workflows still in hand: queued or delayed,
-// or running and touched since a time (created, updated or dequeued). A
-// running one untouched since is taken as lost.
-func busyIn(ws []dbos.WorkflowStatus, since time.Time) map[uuid.UUID]bool {
+// InHand is what the workflows still in hand are for, as named reads it from
+// their ids: those queued or delayed, or running and touched since a time
+// (created, updated or dequeued). A running one untouched since is taken as
+// lost.
+func InHand(ws []dbos.WorkflowStatus, since time.Time, named func(workflow string) (uuid.UUID, bool)) map[uuid.UUID]bool {
 	out := make(map[uuid.UUID]bool, len(ws))
 	for _, w := range ws {
 		if lost(w, since) {
 			continue
 		}
-		if id, ok := requestOf(w.ID); ok {
+		if id, ok := named(w.ID); ok {
 			out[id] = true
 		}
 	}

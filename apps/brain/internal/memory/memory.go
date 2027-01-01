@@ -95,6 +95,9 @@ const (
 	SourcePerson = "person"
 	// SourceRun is one a run asked for, kept as asked or approved by a person.
 	SourceRun = "run"
+	// SourceFound is one found by reading a conversation its person had, and
+	// kept once they said yes.
+	SourceFound = "extractor"
 )
 
 // Origin is who a write is from: the person who made it, and the run it
@@ -483,12 +486,21 @@ func (s *Service) Delete(ctx context.Context, team, id, user uuid.UUID) error {
 	return nil
 }
 
-// Forget deletes every memory a person has in the team, and their requests
-// for one, and says how many memories.
+// Forget deletes every memory a person has in the team, their requests for
+// one and what was found in their private chats and not shared, and says how
+// many memories.
 func (s *Service) Forget(ctx context.Context, team, user uuid.UUID) (int64, error) {
 	n, err := s.storeQueries(ctx, func(q *db.Queries) (int64, error) {
-		// The requests first, as a request being finished holds its row
+		// The membership before them, as a request being finished shares it: a
+		// fact found again settles two rows of theirs, in no order of this
+		// delete's. Then the requests, as one being finished holds its row
 		// before a memory's.
+		if err := q.KeyShareTeam(ctx, team); err != nil {
+			return 0, err
+		}
+		if err := q.HoldTeamMember(ctx, db.HoldTeamMemberParams{TeamID: team, UserID: user}); err != nil {
+			return 0, err
+		}
 		if err := q.ForgetUserMemoryRequests(ctx, db.ForgetUserMemoryRequestsParams{TeamID: team, UserID: &user}); err != nil {
 			return 0, err
 		}

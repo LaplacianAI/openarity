@@ -1236,6 +1236,27 @@ func (e ImproverPassTrigger) Valid() bool {
 	}
 }
 
+// Defines values for KeptMemoryStatus.
+const (
+	Known      KeptMemoryStatus = "known"
+	Remembered KeptMemoryStatus = "remembered"
+	Shared     KeptMemoryStatus = "shared"
+)
+
+// Valid indicates whether the value is a known member of the KeptMemoryStatus enum.
+func (e KeptMemoryStatus) Valid() bool {
+	switch e {
+	case Known:
+		return true
+	case Remembered:
+		return true
+	case Shared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListedChannelReplyMode.
 const (
 	ListedChannelReplyModeEvents ListedChannelReplyMode = "events"
@@ -2124,6 +2145,27 @@ func (e UpdateScheduleRequestStatus) Valid() bool {
 	case UpdateScheduleRequestStatusActive:
 		return true
 	case UpdateScheduleRequestStatusPaused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WaitingMemoryScope.
+const (
+	WaitingMemoryScopeAgent WaitingMemoryScope = "agent"
+	WaitingMemoryScopeTeam  WaitingMemoryScope = "team"
+	WaitingMemoryScopeUser  WaitingMemoryScope = "user"
+)
+
+// Valid indicates whether the value is a known member of the WaitingMemoryScope enum.
+func (e WaitingMemoryScope) Valid() bool {
+	switch e {
+	case WaitingMemoryScopeAgent:
+		return true
+	case WaitingMemoryScopeTeam:
+		return true
+	case WaitingMemoryScopeUser:
 		return true
 	default:
 		return false
@@ -4601,6 +4643,38 @@ type ImproverPassPage struct {
 	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 }
 
+// KeepMemoryRequest defines model for KeepMemoryRequest.
+type KeepMemoryRequest struct {
+	// Text The fact in the caller's own words; left out, as it was suggested.
+	Text *string `json:"text,omitempty" yaml:"text,omitempty"`
+}
+
+// KeptMemory defines model for KeptMemory.
+type KeptMemory struct {
+	MemoryID   *openapi_types.UUID `json:"memory_id,omitempty" yaml:"memory_id,omitempty"`
+	ProposalID *openapi_types.UUID `json:"proposal_id,omitempty" yaml:"proposal_id,omitempty"`
+
+	// Status remembered: agents know it from their next run. shared: it waits in Improvements for someone who may approve it. known: it was remembered, or proposed, already.
+	Status KeptMemoryStatus `json:"status" yaml:"status"`
+}
+
+// KeptMemoryStatus remembered: agents know it from their next run. shared: it waits in Improvements for someone who may approve it. known: it was remembered, or proposed, already.
+type KeptMemoryStatus string
+
+// Learning defines model for Learning.
+type Learning struct {
+	// Mine Whether the caller's are among them, when the team's is on.
+	Mine bool `json:"mine" yaml:"mine"`
+
+	// Team Whether the caller's private chats can be read at all: the team has `memory`, `memory_user` and `memory_learn` on, and the caller may keep memories, as a guest may not. Group chats need only the first and the last.
+	Team bool `json:"team" yaml:"team"`
+}
+
+// LearningRequest defines model for LearningRequest.
+type LearningRequest struct {
+	Mine bool `json:"mine" yaml:"mine"`
+}
+
 // LinkDeviceRequest defines model for LinkDeviceRequest.
 type LinkDeviceRequest struct {
 	// Challenge The SHA-256 of a secret the app keeps, in base64url with no padding
@@ -5519,6 +5593,12 @@ type ProposalPage struct {
 
 	// NextCursor Absent on the last page
 	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
+// ReplacedMemory The memory a suggestion would take the place of.
+type ReplacedMemory struct {
+	ID   openapi_types.UUID `json:"id" yaml:"id"`
+	Text string             `json:"text" yaml:"text"`
 }
 
 // Reply A run's reply to its channel, as the outbox holds it. It is sent in
@@ -6935,6 +7015,12 @@ type TeamSettings struct {
 	// MemoryAlwaysBytes The most bytes of one owner's memories marked always, which go in every prompt. A memory that would pass it is refused. 2048 until set.
 	MemoryAlwaysBytes *int32 `json:"memory_always_bytes,omitempty" yaml:"memory_always_bytes,omitempty"`
 
+	// MemoryLearn Whether finished conversations are read for facts the team's agents should remember: each once nobody has written in it for three hours, private chats among them unless their person turned that off. Nothing found is used until a person says yes. Off until set.
+	MemoryLearn *bool `json:"memory_learn,omitempty" yaml:"memory_learn,omitempty"`
+
+	// MemoryLearnSince From when what is said may be read: when it was last turned on, or `memory` was. A private chat is also not read from before `memory_user` was last turned on, or its person joined, changed role or turned their own switch back on.
+	MemoryLearnSince *time.Time `json:"memory_learn_since,omitempty" yaml:"memory_learn_since,omitempty"`
+
 	// MemoryMaxChars The most characters a memory holds. 500 until set.
 	MemoryMaxChars *int32 `json:"memory_max_chars,omitempty" yaml:"memory_max_chars,omitempty"`
 
@@ -7043,6 +7129,9 @@ type TeamSettingsRequest struct {
 
 	// MemoryAlwaysBytes Left out, the stored value stays.
 	MemoryAlwaysBytes *int32 `json:"memory_always_bytes,omitempty" yaml:"memory_always_bytes,omitempty"`
+
+	// MemoryLearn Left out, the stored value stays. Turned on, only what is said from then on is read.
+	MemoryLearn *bool `json:"memory_learn,omitempty" yaml:"memory_learn,omitempty"`
 
 	// MemoryMaxChars Left out, the stored value stays.
 	MemoryMaxChars *int32 `json:"memory_max_chars,omitempty" yaml:"memory_max_chars,omitempty"`
@@ -7290,6 +7379,42 @@ type WaitingChange struct {
 	Since time.Time `json:"since" yaml:"since"`
 }
 
+// WaitingMemory A fact found in one of the caller's private chats, waiting for their yes.
+type WaitingMemory struct {
+	// Agent That agent's name, for scope agent.
+	Agent      *string             `json:"agent,omitempty" yaml:"agent,omitempty"`
+	AgentID    *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	ID         openapi_types.UUID  `json:"id" yaml:"id"`
+	LastSaidAt time.Time           `json:"last_said_at" yaml:"last_said_at"`
+
+	// Replaces The memory a suggestion would take the place of.
+	Replaces *ReplacedMemory `json:"replaces,omitempty" yaml:"replaces,omitempty"`
+
+	// Scope Whose memory it would be.
+	Scope WaitingMemoryScope `json:"scope" yaml:"scope"`
+
+	// Seen How often it came up.
+	Seen int32 `json:"seen" yaml:"seen"`
+
+	// SessionID The chat it was first found in; null once that is deleted.
+	SessionID *openapi_types.UUID `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	Text      string              `json:"text" yaml:"text"`
+
+	// ValidUntil The last day it holds.
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
+}
+
+// WaitingMemoryScope Whose memory it would be.
+type WaitingMemoryScope string
+
+// WaitingMemoryPage defines model for WaitingMemoryPage.
+type WaitingMemoryPage struct {
+	Items []WaitingMemory `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
 // Watcher defines model for Watcher.
 type Watcher struct {
 	// AgentID The agent it runs; absent when it has none, as a schedule's.
@@ -7499,6 +7624,9 @@ type ServerID = openapi_types.UUID
 
 // SkillID defines model for SkillID.
 type SkillID = openapi_types.UUID
+
+// SuggestionID defines model for SuggestionID.
+type SuggestionID = openapi_types.UUID
 
 // TeamID defines model for TeamID.
 type TeamID = openapi_types.UUID
@@ -7804,6 +7932,18 @@ type ListMyMemoriesParams struct {
 
 // ListMyMemoriesParamsScope defines parameters for ListMyMemories.
 type ListMyMemoriesParamsScope string
+
+// ListWaitingMemoriesParams defines parameters for ListWaitingMemories.
+type ListWaitingMemoriesParams struct {
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+}
 
 // ListTeamMembersParams defines parameters for ListTeamMembers.
 type ListTeamMembersParams struct {
@@ -8238,6 +8378,12 @@ type SetMCPServerTrustHintsJSONRequestBody SetMCPServerTrustHintsJSONBody
 
 // AddMyMemoryJSONRequestBody defines body for AddMyMemory for application/json ContentType.
 type AddMyMemoryJSONRequestBody = MyMemoryRequest
+
+// SetMyLearningJSONRequestBody defines body for SetMyLearning for application/json ContentType.
+type SetMyLearningJSONRequestBody = LearningRequest
+
+// KeepWaitingMemoryJSONRequestBody defines body for KeepWaitingMemory for application/json ContentType.
+type KeepWaitingMemoryJSONRequestBody = KeepMemoryRequest
 
 // EditMyMemoryJSONRequestBody defines body for EditMyMemory for application/json ContentType.
 type EditMyMemoryJSONRequestBody = EditMemoryRequest
@@ -10483,8 +10629,9 @@ type ClientInterface interface {
 
 	// ForgetMyMemories Forget everything the team's agents remember about you
 	//
-	// Deletes every one of the caller's own memories in the team. Nothing is
-	// kept. What is known of them in chats is not one of these: it is
+	// Deletes every one of the caller's own memories in the team, and what was
+	// found in their private chats and not shared: what waits for them, what
+	// was held back and what they turned down. Nothing is kept. What is known of them in chats is not one of these: it is
 	// deleted a line at a time.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
@@ -10520,6 +10667,81 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
 	AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMyLearning Whether agents learn from your private chats
+	//
+	// Any member, for themselves.
+	//
+	// Corresponds with GET /teams/{id}/me/memories/learning (the `GetMyLearning` operationId).
+	GetMyLearning(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMyLearningWithBody Turn learning from your private chats on or off
+	//
+	// Any member, for themselves. Off, none of the caller's private chats is
+	// read, whatever the team's switch says; what waits for them already
+	// stays. Turned back on, what they said meanwhile is never read.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+	SetMyLearningWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMyLearning Turn learning from your private chats on or off
+	//
+	// Any member, for themselves. Off, none of the caller's private chats is
+	// read, whatever the team's switch says; what waits for them already
+	// stays. Turned back on, what they said meanwhile is never read.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+	SetMyLearning(ctx context.Context, id TeamID, body SetMyLearningJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListWaitingMemories List what was found in your private chats and waits for you
+	//
+	// Any member. Facts found by reading the caller's finished private chats,
+	// in a team with `memory_learn` on, that no agent uses until the caller
+	// says yes. Only the caller's own: nobody else sees them, an admin
+	// included. One may be about the caller (`user`), or for the `team` or an
+	// `agent`, which is shared only if they keep it.
+	//
+	// Corresponds with GET /teams/{id}/me/memories/waiting (the `ListWaitingMemories` operationId).
+	ListWaitingMemories(ctx context.Context, id TeamID, params *ListWaitingMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeclineWaitingMemory Turn a suggestion down
+	//
+	// Any member, for their own. It is not suggested again. It is kept to
+	// know that, until the caller forgets their memories or the chat it was
+	// said in is deleted.
+	//
+	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/decline (the `DeclineWaitingMemory` operationId).
+	DeclineWaitingMemory(ctx context.Context, id TeamID, requestID SuggestionID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// KeepWaitingMemoryWithBody Keep a suggestion, or share it with the team
+	//
+	// Requires `memory:write`, which a guest does not hold. One about the
+	// caller becomes their own memory. One for the team or an agent is
+	// proposed in Improvements, and approved at once when the caller may
+	// approve it (`improvement:approve`, and `agent:write` for an agent's).
+	// `text` keeps it in the caller's words.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+	KeepWaitingMemoryWithBody(ctx context.Context, id TeamID, requestID SuggestionID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// KeepWaitingMemory Keep a suggestion, or share it with the team
+	//
+	// Requires `memory:write`, which a guest does not hold. One about the
+	// caller becomes their own memory. One for the team or an agent is
+	// proposed in Improvements, and approved at once when the caller may
+	// approve it (`improvement:approve`, and `agent:write` for an agent's).
+	// `text` keeps it in the caller's words.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+	KeepWaitingMemory(ctx context.Context, id TeamID, requestID SuggestionID, body KeepWaitingMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteMyMemory Delete a memory about yourself
 	//
@@ -15339,8 +15561,9 @@ func (c *Client) SetMCPServerTrustHints(ctx context.Context, id TeamID, serverID
 
 // ForgetMyMemories Forget everything the team's agents remember about you
 //
-// Deletes every one of the caller's own memories in the team. Nothing is
-// kept. What is known of them in chats is not one of these: it is
+// Deletes every one of the caller's own memories in the team, and what was
+// found in their private chats and not shared: what waits for them, what
+// was held back and what they turned down. Nothing is kept. What is known of them in chats is not one of these: it is
 // deleted a line at a time.
 //
 // Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
@@ -15407,6 +15630,151 @@ func (c *Client) AddMyMemoryWithBody(ctx context.Context, id TeamID, contentType
 // Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
 func (c *Client) AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAddMyMemoryRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetMyLearning Whether agents learn from your private chats
+//
+// Any member, for themselves.
+//
+// Corresponds with GET /teams/{id}/me/memories/learning (the `GetMyLearning` operationId).
+func (c *Client) GetMyLearning(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMyLearningRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMyLearningWithBody Turn learning from your private chats on or off
+//
+// Any member, for themselves. Off, none of the caller's private chats is
+// read, whatever the team's switch says; what waits for them already
+// stays. Turned back on, what they said meanwhile is never read.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+func (c *Client) SetMyLearningWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMyLearningRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMyLearning Turn learning from your private chats on or off
+//
+// Any member, for themselves. Off, none of the caller's private chats is
+// read, whatever the team's switch says; what waits for them already
+// stays. Turned back on, what they said meanwhile is never read.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+func (c *Client) SetMyLearning(ctx context.Context, id TeamID, body SetMyLearningJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMyLearningRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListWaitingMemories List what was found in your private chats and waits for you
+//
+// Any member. Facts found by reading the caller's finished private chats,
+// in a team with `memory_learn` on, that no agent uses until the caller
+// says yes. Only the caller's own: nobody else sees them, an admin
+// included. One may be about the caller (`user`), or for the `team` or an
+// `agent`, which is shared only if they keep it.
+//
+// Corresponds with GET /teams/{id}/me/memories/waiting (the `ListWaitingMemories` operationId).
+func (c *Client) ListWaitingMemories(ctx context.Context, id TeamID, params *ListWaitingMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListWaitingMemoriesRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeclineWaitingMemory Turn a suggestion down
+//
+// Any member, for their own. It is not suggested again. It is kept to
+// know that, until the caller forgets their memories or the chat it was
+// said in is deleted.
+//
+// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/decline (the `DeclineWaitingMemory` operationId).
+func (c *Client) DeclineWaitingMemory(ctx context.Context, id TeamID, requestID SuggestionID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeclineWaitingMemoryRequest(c.Server, id, requestID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// KeepWaitingMemoryWithBody Keep a suggestion, or share it with the team
+//
+// Requires `memory:write`, which a guest does not hold. One about the
+// caller becomes their own memory. One for the team or an agent is
+// proposed in Improvements, and approved at once when the caller may
+// approve it (`improvement:approve`, and `agent:write` for an agent's).
+// `text` keeps it in the caller's words.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+func (c *Client) KeepWaitingMemoryWithBody(ctx context.Context, id TeamID, requestID SuggestionID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewKeepWaitingMemoryRequestWithBody(c.Server, id, requestID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// KeepWaitingMemory Keep a suggestion, or share it with the team
+//
+// Requires `memory:write`, which a guest does not hold. One about the
+// caller becomes their own memory. One for the team or an agent is
+// proposed in Improvements, and approved at once when the caller may
+// approve it (`improvement:approve`, and `agent:write` for an agent's).
+// `text` keeps it in the caller's words.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+func (c *Client) KeepWaitingMemory(ctx context.Context, id TeamID, requestID SuggestionID, body KeepWaitingMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewKeepWaitingMemoryRequest(c.Server, id, requestID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -22473,6 +22841,255 @@ func NewAddMyMemoryRequestWithBody(server string, id TeamID, contentType string,
 	return req, nil
 }
 
+// NewGetMyLearningRequest constructs an http.Request for the GetMyLearning method
+func NewGetMyLearningRequest(server string, id TeamID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/learning", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetMyLearningRequest calls the generic SetMyLearning builder with application/json body
+func NewSetMyLearningRequest(server string, id TeamID, body SetMyLearningJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetMyLearningRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewSetMyLearningRequestWithBody constructs an http.Request for the SetMyLearning method, with any body, and a specified content type
+func NewSetMyLearningRequestWithBody(server string, id TeamID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/learning", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListWaitingMemoriesRequest constructs an http.Request for the ListWaitingMemories method
+func NewListWaitingMemoriesRequest(server string, id TeamID, params *ListWaitingMemoriesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/waiting", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeclineWaitingMemoryRequest constructs an http.Request for the DeclineWaitingMemory method
+func NewDeclineWaitingMemoryRequest(server string, id TeamID, requestID SuggestionID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "requestID", requestID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/waiting/%s/decline", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewKeepWaitingMemoryRequest calls the generic KeepWaitingMemory builder with application/json body
+func NewKeepWaitingMemoryRequest(server string, id TeamID, requestID SuggestionID, body KeepWaitingMemoryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewKeepWaitingMemoryRequestWithBody(server, id, requestID, "application/json", bodyReader)
+}
+
+// NewKeepWaitingMemoryRequestWithBody constructs an http.Request for the KeepWaitingMemory method, with any body, and a specified content type
+func NewKeepWaitingMemoryRequestWithBody(server string, id TeamID, requestID SuggestionID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "requestID", requestID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/waiting/%s/keep", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteMyMemoryRequest constructs an http.Request for the DeleteMyMemory method
 func NewDeleteMyMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID) (*http.Request, error) {
 	var err error
@@ -29063,8 +29680,9 @@ type ClientWithResponsesInterface interface {
 
 	// ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
 	//
-	// Deletes every one of the caller's own memories in the team. Nothing is
-	// kept. What is known of them in chats is not one of these: it is
+	// Deletes every one of the caller's own memories in the team, and what was
+	// found in their private chats and not shared: what waits for them, what
+	// was held back and what they turned down. Nothing is kept. What is known of them in chats is not one of these: it is
 	// deleted a line at a time.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -29104,6 +29722,87 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
 	AddMyMemoryWithResponse(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*AddMyMemoryResponse, error)
+
+	// GetMyLearningWithResponse Whether agents learn from your private chats
+	//
+	// Any member, for themselves.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/me/memories/learning (the `GetMyLearning` operationId).
+	GetMyLearningWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*GetMyLearningResponse, error)
+
+	// SetMyLearningWithBodyWithResponse Turn learning from your private chats on or off
+	//
+	// Any member, for themselves. Off, none of the caller's private chats is
+	// read, whatever the team's switch says; what waits for them already
+	// stays. Turned back on, what they said meanwhile is never read.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+	SetMyLearningWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMyLearningResponse, error)
+
+	// SetMyLearningWithResponse Turn learning from your private chats on or off
+	//
+	// Any member, for themselves. Off, none of the caller's private chats is
+	// read, whatever the team's switch says; what waits for them already
+	// stays. Turned back on, what they said meanwhile is never read.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+	SetMyLearningWithResponse(ctx context.Context, id TeamID, body SetMyLearningJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMyLearningResponse, error)
+
+	// ListWaitingMemoriesWithResponse List what was found in your private chats and waits for you
+	//
+	// Any member. Facts found by reading the caller's finished private chats,
+	// in a team with `memory_learn` on, that no agent uses until the caller
+	// says yes. Only the caller's own: nobody else sees them, an admin
+	// included. One may be about the caller (`user`), or for the `team` or an
+	// `agent`, which is shared only if they keep it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/me/memories/waiting (the `ListWaitingMemories` operationId).
+	ListWaitingMemoriesWithResponse(ctx context.Context, id TeamID, params *ListWaitingMemoriesParams, reqEditors ...RequestEditorFn) (*ListWaitingMemoriesResponse, error)
+
+	// DeclineWaitingMemoryWithResponse Turn a suggestion down
+	//
+	// Any member, for their own. It is not suggested again. It is kept to
+	// know that, until the caller forgets their memories or the chat it was
+	// said in is deleted.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/decline (the `DeclineWaitingMemory` operationId).
+	DeclineWaitingMemoryWithResponse(ctx context.Context, id TeamID, requestID SuggestionID, reqEditors ...RequestEditorFn) (*DeclineWaitingMemoryResponse, error)
+
+	// KeepWaitingMemoryWithBodyWithResponse Keep a suggestion, or share it with the team
+	//
+	// Requires `memory:write`, which a guest does not hold. One about the
+	// caller becomes their own memory. One for the team or an agent is
+	// proposed in Improvements, and approved at once when the caller may
+	// approve it (`improvement:approve`, and `agent:write` for an agent's).
+	// `text` keeps it in the caller's words.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+	KeepWaitingMemoryWithBodyWithResponse(ctx context.Context, id TeamID, requestID SuggestionID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*KeepWaitingMemoryResponse, error)
+
+	// KeepWaitingMemoryWithResponse Keep a suggestion, or share it with the team
+	//
+	// Requires `memory:write`, which a guest does not hold. One about the
+	// caller becomes their own memory. One for the team or an agent is
+	// proposed in Improvements, and approved at once when the caller may
+	// approve it (`improvement:approve`, and `agent:write` for an agent's).
+	// `text` keeps it in the caller's words.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+	KeepWaitingMemoryWithResponse(ctx context.Context, id TeamID, requestID SuggestionID, body KeepWaitingMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*KeepWaitingMemoryResponse, error)
 
 	// DeleteMyMemoryWithResponse Delete a memory about yourself
 	//
@@ -34766,6 +35465,239 @@ func (r AddMyMemoryResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AddMyMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetMyLearningResponse401Headers the declared response headers of an HTTP 401 response for GetMyLearning
+type GetMyLearningResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetMyLearningResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Learning
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetMyLearningResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMyLearningResponse) GetJSON200() *Learning {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMyLearningResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMyLearningResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMyLearningResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMyLearningResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetMyLearningResponse401Headers the declared response headers of an HTTP 401 response for SetMyLearning
+type SetMyLearningResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetMyLearningResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Learning
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetMyLearningResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetMyLearningResponse) GetJSON200() *Learning {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetMyLearningResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetMyLearningResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetMyLearningResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetMyLearningResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListWaitingMemoriesResponse401Headers the declared response headers of an HTTP 401 response for ListWaitingMemories
+type ListWaitingMemoriesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListWaitingMemoriesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WaitingMemoryPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListWaitingMemoriesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListWaitingMemoriesResponse) GetJSON200() *WaitingMemoryPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListWaitingMemoriesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListWaitingMemoriesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListWaitingMemoriesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListWaitingMemoriesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// DeclineWaitingMemoryResponse401Headers the declared response headers of an HTTP 401 response for DeclineWaitingMemory
+type DeclineWaitingMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type DeclineWaitingMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DeclineWaitingMemoryResponse401Headers
+}
+
+// GetBody returns the raw response body bytes
+func (r DeclineWaitingMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeclineWaitingMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeclineWaitingMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeclineWaitingMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// KeepWaitingMemoryResponse401Headers the declared response headers of an HTTP 401 response for KeepWaitingMemory
+type KeepWaitingMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type KeepWaitingMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *KeptMemory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *KeepWaitingMemoryResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r KeepWaitingMemoryResponse) GetJSON200() *KeptMemory {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r KeepWaitingMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r KeepWaitingMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r KeepWaitingMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r KeepWaitingMemoryResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -41438,8 +42370,9 @@ func (c *ClientWithResponses) SetMCPServerTrustHintsWithResponse(ctx context.Con
 
 // ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
 //
-// Deletes every one of the caller's own memories in the team. Nothing is
-// kept. What is known of them in chats is not one of these: it is
+// Deletes every one of the caller's own memories in the team, and what was
+// found in their private chats and not shared: what waits for them, what
+// was held back and what they turned down. Nothing is kept. What is known of them in chats is not one of these: it is
 // deleted a line at a time.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -41502,6 +42435,129 @@ func (c *ClientWithResponses) AddMyMemoryWithResponse(ctx context.Context, id Te
 		return nil, err
 	}
 	return ParseAddMyMemoryResponse(rsp)
+}
+
+// GetMyLearningWithResponse Whether agents learn from your private chats
+//
+// Any member, for themselves.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/me/memories/learning (the `GetMyLearning` operationId).
+func (c *ClientWithResponses) GetMyLearningWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*GetMyLearningResponse, error) {
+	rsp, err := c.GetMyLearning(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMyLearningResponse(rsp)
+}
+
+// SetMyLearningWithBodyWithResponse Turn learning from your private chats on or off
+//
+// Any member, for themselves. Off, none of the caller's private chats is
+// read, whatever the team's switch says; what waits for them already
+// stays. Turned back on, what they said meanwhile is never read.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+func (c *ClientWithResponses) SetMyLearningWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMyLearningResponse, error) {
+	rsp, err := c.SetMyLearningWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMyLearningResponse(rsp)
+}
+
+// SetMyLearningWithResponse Turn learning from your private chats on or off
+//
+// Any member, for themselves. Off, none of the caller's private chats is
+// read, whatever the team's switch says; what waits for them already
+// stays. Turned back on, what they said meanwhile is never read.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/me/memories/learning (the `SetMyLearning` operationId).
+func (c *ClientWithResponses) SetMyLearningWithResponse(ctx context.Context, id TeamID, body SetMyLearningJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMyLearningResponse, error) {
+	rsp, err := c.SetMyLearning(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMyLearningResponse(rsp)
+}
+
+// ListWaitingMemoriesWithResponse List what was found in your private chats and waits for you
+//
+// Any member. Facts found by reading the caller's finished private chats,
+// in a team with `memory_learn` on, that no agent uses until the caller
+// says yes. Only the caller's own: nobody else sees them, an admin
+// included. One may be about the caller (`user`), or for the `team` or an
+// `agent`, which is shared only if they keep it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/me/memories/waiting (the `ListWaitingMemories` operationId).
+func (c *ClientWithResponses) ListWaitingMemoriesWithResponse(ctx context.Context, id TeamID, params *ListWaitingMemoriesParams, reqEditors ...RequestEditorFn) (*ListWaitingMemoriesResponse, error) {
+	rsp, err := c.ListWaitingMemories(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWaitingMemoriesResponse(rsp)
+}
+
+// DeclineWaitingMemoryWithResponse Turn a suggestion down
+//
+// Any member, for their own. It is not suggested again. It is kept to
+// know that, until the caller forgets their memories or the chat it was
+// said in is deleted.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/decline (the `DeclineWaitingMemory` operationId).
+func (c *ClientWithResponses) DeclineWaitingMemoryWithResponse(ctx context.Context, id TeamID, requestID SuggestionID, reqEditors ...RequestEditorFn) (*DeclineWaitingMemoryResponse, error) {
+	rsp, err := c.DeclineWaitingMemory(ctx, id, requestID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeclineWaitingMemoryResponse(rsp)
+}
+
+// KeepWaitingMemoryWithBodyWithResponse Keep a suggestion, or share it with the team
+//
+// Requires `memory:write`, which a guest does not hold. One about the
+// caller becomes their own memory. One for the team or an agent is
+// proposed in Improvements, and approved at once when the caller may
+// approve it (`improvement:approve`, and `agent:write` for an agent's).
+// `text` keeps it in the caller's words.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+func (c *ClientWithResponses) KeepWaitingMemoryWithBodyWithResponse(ctx context.Context, id TeamID, requestID SuggestionID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*KeepWaitingMemoryResponse, error) {
+	rsp, err := c.KeepWaitingMemoryWithBody(ctx, id, requestID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseKeepWaitingMemoryResponse(rsp)
+}
+
+// KeepWaitingMemoryWithResponse Keep a suggestion, or share it with the team
+//
+// Requires `memory:write`, which a guest does not hold. One about the
+// caller becomes their own memory. One for the team or an agent is
+// proposed in Improvements, and approved at once when the caller may
+// approve it (`improvement:approve`, and `agent:write` for an agent's).
+// `text` keeps it in the caller's words.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/me/memories/waiting/{requestID}/keep (the `KeepWaitingMemory` operationId).
+func (c *ClientWithResponses) KeepWaitingMemoryWithResponse(ctx context.Context, id TeamID, requestID SuggestionID, body KeepWaitingMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*KeepWaitingMemoryResponse, error) {
+	rsp, err := c.KeepWaitingMemory(ctx, id, requestID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseKeepWaitingMemoryResponse(rsp)
 }
 
 // DeleteMyMemoryWithResponse Delete a memory about yourself
@@ -47011,6 +48067,191 @@ func ParseAddMyMemoryResponse(rsp *http.Response) (*AddMyMemoryResponse, error) 
 	switch {
 	case rsp.StatusCode == 401:
 		var headers AddMyMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetMyLearningResponse parses an HTTP response from a GetMyLearningWithResponse call
+func ParseGetMyLearningResponse(rsp *http.Response) (*GetMyLearningResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMyLearningResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Learning
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetMyLearningResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetMyLearningResponse parses an HTTP response from a SetMyLearningWithResponse call
+func ParseSetMyLearningResponse(rsp *http.Response) (*SetMyLearningResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetMyLearningResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Learning
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetMyLearningResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListWaitingMemoriesResponse parses an HTTP response from a ListWaitingMemoriesWithResponse call
+func ParseListWaitingMemoriesResponse(rsp *http.Response) (*ListWaitingMemoriesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListWaitingMemoriesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WaitingMemoryPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListWaitingMemoriesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseDeclineWaitingMemoryResponse parses an HTTP response from a DeclineWaitingMemoryWithResponse call
+func ParseDeclineWaitingMemoryResponse(rsp *http.Response) (*DeclineWaitingMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeclineWaitingMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DeclineWaitingMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseKeepWaitingMemoryResponse parses an HTTP response from a KeepWaitingMemoryWithResponse call
+func ParseKeepWaitingMemoryResponse(rsp *http.Response) (*KeepWaitingMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &KeepWaitingMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest KeptMemory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers KeepWaitingMemoryResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

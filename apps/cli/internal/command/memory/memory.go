@@ -38,7 +38,7 @@ const (
 func New(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "memory",
-		Short: "What a team's agents remember, written by hand",
+		Short: "What a team's agents remember, and what waits for your yes",
 		Long: "A memory is one short fact. With no owner flag it is the team's;\n" +
 			"--agent makes it one agent's, --conversation a group conversation's,\n" +
 			"and --mine yours, which nobody else reads. --about is what is known of\n" +
@@ -56,6 +56,10 @@ func New(opts *cli.Options) *cobra.Command {
 		newRestoreCmd(opts),
 		newHistoryCmd(opts),
 		newForgetCmd(opts),
+		newWaitingCmd(opts),
+		newKeepCmd(opts),
+		newDeclineCmd(opts),
+		newLearningCmd(opts),
 	)
 	return cmd
 }
@@ -628,7 +632,8 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 		Short: "Delete every memory of yours in a team, for good",
 		Long: "What agents know of you in the team's chats is not among them:\n" +
 			"`oa memory list <team> --about-me` lists it, and `oa memory rm --mine`\n" +
-			"deletes a line of it.",
+			"deletes a line of it. What was found in your private chats, and not shared,\n" +
+			"goes with them.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !mine {

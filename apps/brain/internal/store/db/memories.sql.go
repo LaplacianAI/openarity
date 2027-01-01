@@ -154,7 +154,9 @@ func (q *Queries) ForgetUserMemories(ctx context.Context, arg ForgetUserMemories
 }
 
 const forgetUserMemoryRequests = `-- name: ForgetUserMemoryRequests :exec
-DELETE FROM memory_requests WHERE team_id = $1 AND scope = 'user' AND user_id = $2
+DELETE FROM memory_requests
+WHERE team_id = $1 AND user_id = $2
+  AND (scope = 'user' OR (source = 'extractor' AND status NOT IN ('kept', 'proposed')))
 `
 
 type ForgetUserMemoryRequestsParams struct {
@@ -165,7 +167,8 @@ type ForgetUserMemoryRequestsParams struct {
 // A person's requests for a memory of their own, which hold what they
 // said. Deleted before their memories (ForgetUserMemories), in the order a
 // request being finished holds its row and then a memory's: the two in one
-// statement would take them in no set order.
+// statement would take them in no set order. And what was found in their
+// private chats, whosever memory it would be, unless they shared it.
 func (q *Queries) ForgetUserMemoryRequests(ctx context.Context, arg ForgetUserMemoryRequestsParams) error {
 	_, err := q.db.Exec(ctx, forgetUserMemoryRequests, arg.TeamID, arg.UserID)
 	return err

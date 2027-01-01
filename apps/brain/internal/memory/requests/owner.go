@@ -68,7 +68,7 @@ func waitingOn(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.O
 // team's, or UTC's, which memories are read by, whichever is later. A last
 // day before it has passed.
 func heldDay(now time.Time, zoneName string) string {
-	day := now.In(zone(zoneName)).Format(time.DateOnly)
+	day := now.In(Zone(zoneName)).Format(time.DateOnly)
 	if utc := now.UTC().Format(time.DateOnly); utc > day {
 		day = utc
 	}

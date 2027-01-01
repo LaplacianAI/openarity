@@ -461,7 +461,7 @@ func TestPeopleAreRememberedUnaskedOnlyWhereItIsTheirs(t *testing.T) {
 		if !strings.Contains(live.Description, "someone corrects such a fact") {
 			t.Errorf("with people's memory %t, a correction is not asked for:\n%s", theirs, live.Description)
 		}
-		for _, words := range []string{"about themselves", "Leave out what is private"} {
+		for _, words := range []string{"about themselves", "Leave out what is private", "unless they ask you to remember it"} {
 			if strings.Contains(live.Description, words) != theirs {
 				t.Errorf("with people's memory %t, the description says %q: %t", theirs, words, !theirs)
 			}

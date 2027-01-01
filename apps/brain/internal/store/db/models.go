@@ -628,6 +628,12 @@ type MemoryRequest struct {
 	FinishedAt   *time.Time
 	PersonID     *uuid.UUID
 	PersonUserID *uuid.UUID
+	Source       string
+	SaidAt       *time.Time
+	Guessed      bool
+	ValidUntil   pgtype.Date
+	SameAs       *uuid.UUID
+	Changes      *uuid.UUID
 }
 
 type Message struct {
@@ -999,6 +1005,14 @@ type SessionBot struct {
 	LastSeen  time.Time
 }
 
+type SessionReading struct {
+	SessionID uuid.UUID
+	TeamID    uuid.UUID
+	ReadTo    int64
+	Tries     int32
+	UpdatedAt time.Time
+}
+
 type Skill struct {
 	ID            uuid.UUID
 	TeamID        uuid.UUID
@@ -1036,11 +1050,13 @@ type Team struct {
 }
 
 type TeamMember struct {
-	TeamID    uuid.UUID
-	UserID    uuid.UUID
-	Role      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	TeamID           uuid.UUID
+	UserID           uuid.UUID
+	Role             string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	MemoryLearn      bool
+	MemoryLearnSince time.Time
 }
 
 type TeamSetting struct {
@@ -1106,6 +1122,9 @@ type TeamSetting struct {
 	SandboxOwnImage               *string
 	Handovers                     bool
 	MaxHandovers                  int32
+	MemoryLearn                   bool
+	MemoryLearnSince              *time.Time
+	MemoryUserSince               *time.Time
 }
 
 type TriggerMove struct {

@@ -14,7 +14,7 @@ import (
 const addTeamMember = `-- name: AddTeamMember :one
 INSERT INTO team_members (team_id, user_id, role)
 VALUES ($1, $2, $3)
-RETURNING team_id, user_id, role, created_at, updated_at
+RETURNING team_id, user_id, role, created_at, updated_at, memory_learn, memory_learn_since
 `
 
 type AddTeamMemberParams struct {
@@ -32,6 +32,8 @@ func (q *Queries) AddTeamMember(ctx context.Context, arg AddTeamMemberParams) (T
 		&i.Role,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemoryLearn,
+		&i.MemoryLearnSince,
 	)
 	return i, err
 }
@@ -121,6 +123,23 @@ func (q *Queries) FindTeamMemberUser(ctx context.Context, arg FindTeamMemberUser
 	var i FindTeamMemberUserRow
 	err := row.Scan(&i.Role, &i.ChannelUser)
 	return i, err
+}
+
+const holdTeamMember = `-- name: HoldTeamMember :exec
+SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR UPDATE
+`
+
+type HoldTeamMemberParams struct {
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+// HoldTeamMember holds a membership alone until the transaction ends: a
+// person's facts all deleted at once wait out any being settled, which shares
+// it, rather than meet it row by row.
+func (q *Queries) HoldTeamMember(ctx context.Context, arg HoldTeamMemberParams) error {
+	_, err := q.db.Exec(ctx, holdTeamMember, arg.TeamID, arg.UserID)
+	return err
 }
 
 const keyShareTeam = `-- name: KeyShareTeam :exec
@@ -276,17 +295,22 @@ func (q *Queries) SetChannelUserName(ctx context.Context, arg SetChannelUserName
 }
 
 const setTeamMemberRole = `-- name: SetTeamMemberRole :exec
-UPDATE team_members SET role = $3, updated_at = now() WHERE team_id = $1 AND user_id = $2
+UPDATE team_members
+SET role = $1, updated_at = now(),
+    memory_learn_since = CASE WHEN role = $1 THEN memory_learn_since ELSE now() END
+WHERE team_id = $2 AND user_id = $3
 `
 
 type SetTeamMemberRoleParams struct {
+	Role   string
 	TeamID uuid.UUID
 	UserID uuid.UUID
-	Role   string
 }
 
+// A guest's private chats are not read for what to remember, so one who is a
+// guest no more has them read from now on.
 func (q *Queries) SetTeamMemberRole(ctx context.Context, arg SetTeamMemberRoleParams) error {
-	_, err := q.db.Exec(ctx, setTeamMemberRole, arg.TeamID, arg.UserID, arg.Role)
+	_, err := q.db.Exec(ctx, setTeamMemberRole, arg.Role, arg.TeamID, arg.UserID)
 	return err
 }
 
