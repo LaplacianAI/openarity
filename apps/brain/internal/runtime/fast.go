@@ -269,10 +269,24 @@ func looked(msgs []agent.Message) bool {
 }
 
 // began is what the run began with: their words, before anything else of its message.
+// Only a short order is the fast model's to try.
 func (l *fastLane) began(said string) {
+	l.over = l.over || !shortOrder(said)
 	if isHalf(said) {
 		l.half = said
 	}
+}
+
+// shortWords is how many words a short order has at most.
+const shortWords = 8
+
+var fastOrder = regexp.MustCompile(`(?i)^\W*(?:(?:ok|okay|hey|so|now|and|then|please|just|can you|could you|will you)\b\W*)*(?:open|go|switch|show|scroll|search|find|play|pause|next|back)\b`)
+
+// shortOrder is whether they ask to go to one thing, which needs nobody to plan it. In
+// a day of real runs 15 of the fast model's 16 tries at a beginning came to nothing,
+// each after two seconds in which the agent could have begun.
+func shortOrder(said string) bool {
+	return len(strings.Fields(said)) <= shortWords && fastOrder.MatchString(said)
 }
 
 // says is how often they said something so far, and the first words of what they still say, or none once

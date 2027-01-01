@@ -400,7 +400,9 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
 
 An agent takes a few seconds to begin a step, as it reads its tools and what it
 remembers first. A channel of the app may name a small, fast model that is asked
-before it:
+before it when a job begins with a short order: eight words at most that ask to
+go to one thing, such as "open my notes" or "scroll down". All else goes straight
+to the agent.
 
 ```sh
 oa channels update platform "Openarity app" --fast-model claude-haiku-5-5

@@ -3385,9 +3385,10 @@ type Channel struct {
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
 	// FastModel The model that does the quick steps on people's computers, as
-	// the model gateway names it: it is asked before the agent, with
-	// the window and what they said alone, and hands on what it is not
-	// sure of. Null is none, and the agent does all of it.
+	// the model gateway names it: it is asked before the agent when a
+	// job begins with a short order ("open my notes"), with the window
+	// and what they said alone, and hands on what it is not sure of.
+	// Null is none, and the agent does all of it.
 	//
 	//
 	// Examples: claude-haiku-5-5
@@ -3836,9 +3837,10 @@ type CreatedChannel struct {
 	Connected bool `json:"connected" yaml:"connected"`
 
 	// FastModel The model that does the quick steps on people's computers, as
-	// the model gateway names it: it is asked before the agent, with
-	// the window and what they said alone, and hands on what it is not
-	// sure of. Null is none, and the agent does all of it.
+	// the model gateway names it: it is asked before the agent when a
+	// job begins with a short order ("open my notes"), with the window
+	// and what they said alone, and hands on what it is not sure of.
+	// Null is none, and the agent does all of it.
 	//
 	//
 	// Examples: claude-haiku-5-5
@@ -4789,9 +4791,10 @@ type ListedChannel struct {
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
 	// FastModel The model that does the quick steps on people's computers, as
-	// the model gateway names it: it is asked before the agent, with
-	// the window and what they said alone, and hands on what it is not
-	// sure of. Null is none, and the agent does all of it.
+	// the model gateway names it: it is asked before the agent when a
+	// job begins with a short order ("open my notes"), with the window
+	// and what they said alone, and hands on what it is not sure of.
+	// Null is none, and the agent does all of it.
 	//
 	//
 	// Examples: claude-haiku-5-5

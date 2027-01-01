@@ -527,6 +527,7 @@ func TestARunHasItsFastModelBegin(t *testing.T) {
 	model := streaming{newScripted()}
 	f := newExecFixture(t, model.scripted)
 	device, mark := f.worksAComputer(t, model, before)
+	f.mustExec(t, `UPDATE runs SET input = 'Open the chat with Priya' WHERE id = $1`, f.run)
 	f.mustExec(t, `UPDATE channels SET fast_model = $2 WHERE id = (SELECT s.channel_id FROM sessions s JOIN runs r ON r.session_id = s.id WHERE r.id = $1)`, f.run, fastName)
 	model.turns = []turn{
 		answer("press \"Priya\"\nlook", 70, 7),
@@ -601,5 +602,24 @@ func TestWhichRunsHaveAFastModel(t *testing.T) {
 		if l := (&Executor{}).fastFor(uuid.New(), c.built, c.msgs); (l != nil) != c.want || l != nil && (l.model != fastName || l.mark != "k7>") {
 			t.Errorf("%s: %+v, want one %v", name, l, c.want)
 		}
+	}
+}
+
+// The fast model is for what needs no plan. For all else the wait for it was for nothing.
+func TestAFastModelBeginsOnShortOrdersAlone(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"Open the notes": true, "Okay, can you open Priya's chat?": true, "go to the second tab": true, "Scroll down.": true, "Open the cal…": true, "please show my downloads": true,
+		"": false, "Yes.": false, "What is on my screen?": false, "Opening hours of the shop?": false, "Tell Dana that I am late": false, "Paint this image in the next tab": false,
+		"Open the sheet, add up the second column and mail the sum to Lee": false,
+	} {
+		l := &fastLane{}
+		if l.began(said); l.over == want || (l.half != "") != strings.HasSuffix(said, "…") {
+			t.Errorf("%q: the fast model begins %v, want %v", said, !l.over, want)
+		}
+	}
+	l := &fastLane{over: true}
+	if l.began("Open the notes"); !l.over {
+		t.Error("a lane that was over is open again")
 	}
 }
