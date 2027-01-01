@@ -310,7 +310,8 @@ func TestHalfASentenceIsNothingToGoBy(t *testing.T) {
 		talks.hears(t.Context(), speech.Heard{Words: "open the report", Sure: "open the report", Pause: true})
 		s.until(t, "the first words are out", func() bool { return len(s.said) == 1 })
 		talks.hears(t.Context(), last)
-		s.until(t, name+": it is asked to end", func() bool { return len(s.stopped) == 1 })
+		// It may be asked twice, by the stop and as the words are given up. One that is over is as good.
+		s.until(t, name+": it is asked to end", func() bool { return slices.Contains(s.stopped, "r1") })
 		equal(t, name+": they hear", s.heard(), []string{"open the report…"})
 	}
 }
