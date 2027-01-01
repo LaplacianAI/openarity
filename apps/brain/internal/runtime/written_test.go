@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,5 +215,74 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 	}
 	if c.rounds != roundsEnd+1 {
 		t.Errorf("after %d rounds it counts %d", roundsEnd+1, c.rounds)
+	}
+}
+
+// A run that waits comes to an end: where nothing comes, and where a clock on the screen changes it all the
+// time. Two of them waited 24 and 25 times in a row, for a minute and more, until their person stopped them.
+func TestARunThatWaitsComesToAnEnd(t *testing.T) {
+	t.Parallel()
+	type turn struct{ args, done, problem string }
+	none := turn{`{"steps":[]}`, "Waited for something new, and " + nothingCame + ". Do a step, or tell the person what you see", ""}
+	news := turn{args: `{"steps":[]}`}
+	step, spoke, seen := turn{`{"steps":["press 1"]}`, "Pressed “A”", ""}, turn{`{"steps":[]}`, "", "They said something"}, turn{args: `{"steps":[],"picture":true}`}
+	wrote := turn{`{"steps":[]}`, "Pressed “A”", ""} // the step stood in its words
+	back := turn{args: `{"steps":[],"at":["22:08:21.4"]}`}
+	// seven is as long as it may wait while something changes, before and after a turn.
+	seven := func(between turn) []turn {
+		some := slices.Repeat([]turn{news}, waitsMost-1)
+		return slices.Concat(some, []turn{between}, some)
+	}
+	for name, c := range map[string]struct {
+		turns []turn
+		ends  int  // at which of them it is asked to end, 0 for none
+		told  int  // how many of them are answered by it
+		over  bool // whether it was asked to end before, for another reason
+	}{
+		"nothing comes":         {[]turn{none, none, none, none, none}, 3, 2, false},
+		"a clock on the screen": {[]turn{news, news, news, news, news, news, news, news, news}, 8, 1, false},
+		"now and then":          {[]turn{none, none, news, none, none, news, none, none, news}, 8, 1, false},
+		"it comes in time":      {[]turn{none, none, news, step}, 0, 0, false},
+		"a step between":        {seven(step), 0, 0, false},
+		"a step in its words":   {seven(wrote), 0, 0, false},
+		"they spoke between":    {seven(spoke), 0, 0, false},
+		"it saw a picture":      {seven(seen), 0, 0, false},
+		"it looked back":        {seven(back), 0, 0, false},
+		"a reply after a step":  {[]turn{step, news, news, news, news, news, news, news}, 0, 0, false},
+		"it was to end already": {[]turn{none, none, none, none}, 3, 2, true},
+	} {
+		says := &sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }}
+		c2 := aComputer(says)
+		c2.every = time.Millisecond
+		ends, told, asks := 0, 0, 0
+		for i, turn := range c.turns {
+			c2.end = func(text string) bool {
+				if asks++; ends == 0 {
+					ends = i + 1
+				}
+				if text != waitEnds {
+					t.Errorf("%s: it is asked to end with %q", name, text)
+				}
+				return asks == 1 && !c.over
+			}
+			row := db.TakeLooksRow{ID: uuid.New(), Shows: true, Problem: turn.problem}
+			if turn.done != "" {
+				row.Done = []string{turn.done}
+			}
+			says.unread = []db.TakeLooksRow{row}
+			got, err := c2.tool(func(context.Context, devicePayload) error { return nil }).Result(t.Context(), json.RawMessage(turn.args))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(got.Output, waitEnds) {
+				told++
+			}
+			if !strings.Contains(got.Output, windowFollows) {
+				t.Errorf("%s: it is told %q, and the window comes after that", name, got.Output)
+			}
+		}
+		if ends != c.ends || told != c.told {
+			t.Errorf("%s: it ends at %d and is told %d times, want %d and %d", name, ends, told, c.ends, c.told)
+		}
 	}
 }

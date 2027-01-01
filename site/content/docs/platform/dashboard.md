@@ -297,7 +297,8 @@ token budget, held between an at least and an at most the team chooses
 section says in a sentence what the two lines do, refuses an at least above
 the at most before saving, and offers the defaults back. A run's transcript shows each
 compaction, with the summary that replaced the older turns, and a
-**Wrapping up** line when it was asked to finish before a limit. A run that
+**Wrapping up** line, with the reason, when it was asked to finish: near a limit, or as it got no
+further. A run that
 stopped at its budget shows what it had under **What it had when it stopped**.
 
 **Graph** draws the hub, the agents and whom they hand work to, and the servers,

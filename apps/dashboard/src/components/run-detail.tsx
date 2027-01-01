@@ -824,7 +824,7 @@ function TraceView({
             return (
               <Note key={key} kind="wrap_up" warn>
                 <span className="font-medium text-foreground">Wrapping up</span>:{" "}
-                {item.reason === "time" ? "time nearly up" : "token budget nearly spent"}
+                {wrapUpWords(item.reason)}
               </Note>
             );
           case "skipped":
@@ -1000,6 +1000,22 @@ function CompactedNote({ compaction: c }: { compaction: Compaction }) {
       ) : null}
     </Note>
   );
+}
+
+/** Why a run was asked to finish, as a person reads it. */
+export function wrapUpWords(reason: string): string {
+  switch (reason) {
+    case "budget":
+      return "token budget nearly spent";
+    case "time":
+      return "time nearly up";
+    case "steps":
+      return "steps nearly used up";
+    case "stuck":
+      return "it got no further";
+    default:
+      return "asked to finish";
+  }
 }
 
 /** What a skipped step was, as a person reads it: the run kept going without it. */

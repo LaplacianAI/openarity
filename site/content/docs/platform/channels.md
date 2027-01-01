@@ -378,6 +378,10 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
   computer says that it is still at work (`"still": "working"`). Where the
   person is asked something there first (`"still": "asking"`) it waits 5 minutes.
   With no answer it is told so, and says it.
+- **No agent waits on and on for something new in the window**, such as a reply
+  to what it sent. After 3 looks in a row to which nothing new came, or 8 while
+  something on the screen keeps changing, it says what is done and what is
+  still to come, and may offer to [watch](schedules.md) for it.
 - **The window is deleted soon after the run ends.** The last look at each of
   the last three windows, and the last with a picture of it, stays for ten minutes:
   the next thing they say is often about one of these. After that a job
