@@ -389,7 +389,7 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 	// are a copy by now: the picture was set in them.
 	if shown != nil {
 		in := &msgs[shown.msg]
-		in.Content = slices.Insert(in.Content, shown.part+1, textPart(fmt.Sprintf(pointingRules, markOf(session))))
+		in.Content = slices.Insert(in.Content, shown.part+1, textPart(pointingRules))
 	}
 	req.Messages = msgs
 	return req, sent, nil

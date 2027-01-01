@@ -548,7 +548,7 @@ func TestARunHasItsFastModelBegin(t *testing.T) {
 	if !strings.Contains(first, before) || !strings.Contains(textOf(model.calls[1].Messages), after) {
 		t.Errorf("the fast model was not shown the window: %s", first)
 	}
-	if !strings.Contains(last, mark+` press "Priya"`) || !strings.Contains(last, "Pressed “Priya”") || !strings.Contains(last, after) {
+	if !strings.Contains(last, "It wrote:\npress \"Priya\"") || strings.Contains(last, mark) || !strings.Contains(last, "Pressed “Priya”") || !strings.Contains(last, after) {
 		t.Errorf("the agent does not know what was done: %s", last)
 	}
 	var steps []string

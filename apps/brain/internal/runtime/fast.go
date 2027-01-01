@@ -157,7 +157,7 @@ type fastFirst struct{ agent.ModelClient }
 // Complete is the agent's: nobody waits at a computer for a run that does not
 // stream.
 func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
-	req.Messages = shownTo(req)
+	req.Messages = shownTo(ctx, req)
 	return f.ModelClient.Complete(ctx, req)
 }
 
@@ -165,7 +165,7 @@ func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Respo
 func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
 	l, _ := ctx.Value(fastKey{}).(*fastLane)
 	if l == nil || l.over || agent.IsSummaryCall(ctx) {
-		req.Messages = shownTo(req)
+		req.Messages = shownTo(ctx, req)
 		return f.ModelClient.Stream(ctx, req)
 	}
 	if s := l.takes(ctx, f.ModelClient, req); s != nil {
@@ -175,13 +175,17 @@ func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	req.Messages = shownTo(req)
+	req.Messages = shownTo(ctx, req)
 	return f.ModelClient.Stream(ctx, req)
 }
 
 // shownTo is what the agent reads of a request's messages.
-func shownTo(req agent.Request) []agent.Message {
-	return withoutIdleLooks(req.Model.Name, fastTold(req.Messages))
+func shownTo(ctx context.Context, req agent.Request) []agent.Message {
+	mark := ""
+	if session, ok := sessionOf(ctx); ok {
+		mark = markOf(session)
+	}
+	return withoutIdleLooks(req.Model.Name, stepsInLooks(mark, req.Model.Name, fastTold(mark, req.Messages)))
 }
 
 // fastBy starts the ID of each look of a fast model, and the name that its turns
@@ -190,13 +194,14 @@ const fastBy = "fast_"
 
 // fastTold is msgs with what fast models did told in words, for the agent. As turns
 // of its own they lack the reasoning that some providers refuse a request without.
-func fastTold(msgs []agent.Message) []agent.Message {
+// Their steps come without the mark, which is not how the agent gives its own.
+func fastTold(mark string, msgs []agent.Message) []agent.Message {
 	out := slices.Clone(msgs)
 	for i, m := range out {
 		switch {
 		case m.Role == agent.RoleAssistant && m.Reasoning != nil && strings.HasPrefix(m.Reasoning.Model, fastBy):
 			text := "A faster model went before you here. This is no word of theirs."
-			if wrote := m.Text(); wrote != "" {
+			if wrote := unmarked(mark, m.Text()); wrote != "" {
 				text += " It wrote:\n" + wrote
 			}
 			if len(m.ToolCalls) > 0 {
@@ -340,7 +345,14 @@ func (l *fastLane) asks(msgs []agent.Message) []agent.Content {
 	return out
 }
 
-func (l *fastLane) plain(text string) string { return strings.ReplaceAll(text, l.mark+" ", "") }
+func (l *fastLane) plain(text string) string { return unmarked(l.mark, text) }
+
+func unmarked(mark, text string) string {
+	if mark == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, mark+" ", "")
+}
 
 // earlier is the last of what was said before, a line each.
 func (l *fastLane) earlier(msgs []agent.Message) string {
@@ -359,8 +371,8 @@ func (l *fastLane) earlier(msgs []agent.Message) string {
 	return strings.Join(said, "")
 }
 
-// fastStream is the fast model's answer, as the agent would have written it: each
-// step with its mark, once its line is whole, and a look as a call.
+// fastStream is the fast model's answer, as the recorder reads steps from one: each
+// with its mark, once its line is whole, and a look as a call.
 type fastStream struct {
 	lane  *fastLane
 	ctx   context.Context

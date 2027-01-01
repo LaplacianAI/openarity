@@ -19,10 +19,13 @@ import (
 )
 
 // A run that answers a person at their computer may work the app in front of
-// them, where they let agents do that (Run.DeviceID). It writes its steps in
-// its answer, a line each, and their computer does each as its line ends: a
-// tool call would reach it only once the whole answer is written. To see what
-// came of them it looks, and waits for the computer inside the same run.
+// them, where they let agents do that (Run.DeviceID). It gives its steps to
+// look, which has their computer do them and waits inside the same run for what
+// came of them. It is told of no other way: some models think in what they write
+// before a call, and a provider may give that back as a thought, or as nothing.
+// A step that was written there is lost, and the agent believes it done. One that
+// is written with the chat's mark and does come through is done all the same, as
+// a fast model's are (fast.go) and those of an older chat.
 
 const (
 	// LookToolName is the tool a run sees its person's computer with.
@@ -111,6 +114,17 @@ type computer struct {
 	// back is whether it looked back, and nothing was done since. To wait for
 	// something new counts as well: there may be more to look back at then.
 	back bool
+	// looked is whether the look before gave no step and asked for a picture. One more
+	// is no more use where none came than where one did.
+	looked bool
+	// steps are those of the look that is being answered. stuck are those of the last
+	// one that had any, where they came to nothing, and problem why they stopped.
+	// rounds is how many looks in a row came to nothing. end asks the run to finish,
+	// nil for one that cannot be asked.
+	steps, stuck []string
+	problem      string
+	rounds       int
+	end          func(text string) bool
 }
 
 // computerOf is the computer a run may work, nil where it has none: that of
@@ -129,19 +143,16 @@ func computerOf(s LookStore, run db.Run) *computer {
 func (c *computer) step(s string) devicePayload { return devicePayload{DeviceID: c.id, Do: s} }
 
 // rules is what its agent is told of it.
-func (c *computer) rules() agent.Content { return textPart(fmt.Sprintf(computerRules, c.mark)) }
+func (c *computer) rules() agent.Content { return textPart(computerRules) }
 
-// tool is the look, which ask tells the computer of. It takes the next steps as
-// well: a model that thinks before it calls a tool leaves the steps that it is
-// to write beside the call in its thoughts, which are gone with its next answer,
-// and looks again and again at a window where nothing is done.
+// tool is the look, which ask tells the computer of, with the next steps.
 func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.Tool {
 	return agent.Tool{
 		Name: LookToolName,
-		Description: "Do your next steps on the person's computer, then get what was done and the window as it is now. Give the steps in steps. " +
-			"Leave that empty only when you wrote them in this same answer, or when you were shown no window yet: a look with no step shows nothing new.",
+		Description: "Do your next steps on the person's computer, then get what was done and the window as it is now. Nothing else does anything there. " +
+			"Leave steps empty only when you were shown no window yet, or without a picture to wait for something new.",
 		Schema: json.RawMessage(`{"type":"object","properties":{"steps":{"type":"array","items":{"type":"string"},"description":"The next steps, in order, ` +
-			`each as in your answer but without its mark, such as: press \"Reply\". At most five, or the whole of a form, whose fields go by their names. ` +
+			`one a text, such as: press \"Reply\". At most five, or the whole of a form, whose fields go by their names. ` +
 			`They see each as it is done. You see at once what came out wrong, and mend it with the next ones."},` +
 			`"picture":{"type":"boolean","description":"Get a picture of the window too, ` +
 			`where its words do not tell what you need: a photo, a chart, a drawing, or where on it something is."},` +
@@ -175,20 +186,23 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 				}
 			}
 			if len(steps) > 0 {
-				c.back = false
+				c.back, c.looked = false, false
 			}
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
+			c.steps = steps
 			return c.look(ctx, look, len(steps) == 0 && c.idles(look))
 		},
 	}
 }
 
 // idles is whether a look with no step only passes the time: it asks for a picture
-// where it has one, or looks back a second time. One that asks for neither waits
+// where it has one or just asked for one, or looks back a second time. One that asks for neither waits
 // at the computer for something new, and after that there may be more to look back at.
 func (c *computer) idles(look devicePayload) bool {
+	asked := c.looked
+	c.looked = look.Picture && !look.before()
 	switch {
 	case look.before():
 		had := c.back
@@ -197,13 +211,56 @@ func (c *computer) idles(look devicePayload) bool {
 	case !look.Picture:
 		c.back = false
 	}
-	return look.Picture && c.pictured
+	return look.Picture && (c.pictured || asked)
+}
+
+const (
+	// unchanged is how their computer ends what it says of a step that it did and
+	// that changed nothing (the app's internal/act).
+	unchanged = ", and nothing changed that can be seen"
+	// nothingCame is in what it says of a look that waited for something new, which did
+	// not come.
+	nothingCame = "nothing changed since your last look"
+	// roundsEnd is after how many looks in a row that came to nothing a run is asked
+	// to finish: each costs its person seconds in which nothing happens.
+	roundsEnd = 4
+	stuckEnds = "Nothing came of your last %d looks. Stop calling tools and answer now, in one or two short sentences: " +
+		"what is done, what is not, and what you need from them."
+	sameAgain = "You did the same before, and it came to nothing then either. Do something else. To wait for something new, look with no step and with picture false. " +
+		"Where nothing is left to do, or nothing helps, say so and end."
+)
+
+// round is what a run is told that goes round. idle is that it looked and gave no step,
+// done what came of its steps and problem why these stopped: they may be the steps that
+// came to nothing before, and do so again. After roundsEnd of these in a row it is to
+// end. To wait for what does not come is neither: it may come yet.
+func (c *computer) round(idle bool, done []string, problem string) string {
+	if len(c.steps) == 0 && len(done) == 1 && strings.Contains(done[0], nothingCame) {
+		return ""
+	}
+	nothing := len(c.steps) > 0 && len(done)+len(problem) > 0 &&
+		!slices.ContainsFunc(done, func(d string) bool { return !strings.HasSuffix(d, unchanged) })
+	same := nothing && problem == c.problem && slices.Equal(c.steps, c.stuck)
+	switch {
+	case nothing:
+		c.stuck, c.problem = c.steps, problem
+	case !idle:
+		c.stuck, c.problem = nil, ""
+	}
+	if !idle && !same {
+		c.rounds = 0
+		return ""
+	}
+	if c.rounds++; c.rounds >= roundsEnd && c.end != nil && c.end(fmt.Sprintf(stuckEnds, c.rounds)) || idle {
+		return "" // told to finish, or to act
+	}
+	return sameAgain
 }
 
 // stepsOf is the steps of a call as their computer reads them, a line each. In
 // a call a line break inside of a quote comes as one, and not as the \n that it
 // is in an answer, and a model may put more than one step in a text. A line with
-// the mark is read as one of an answer is.
+// the mark, as an older chat has them, is read as one of an answer is.
 func (c *computer) stepsOf(given []string) []string {
 	var steps []string
 	do := func(step string) { steps = append(steps, step) }
@@ -312,12 +369,16 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 		return agent.ToolResult{Output: "What came back was given with your other look."}, nil
 	}
 	slices.SortFunc(looks, func(a, b db.TakeLooksRow) int { return cmp.Or(a.At.Compare(b.At), strings.Compare(a.Look, b.Look)) })
-	var told []string
+	var told, done, problems []string
 	var window, moments []agent.Content
 	idle := again
 	for _, l := range looks {
 		if len(l.Done) > 0 { // also a step that was written in the answer
-			c.back = false
+			c.back, c.looked = false, false
+		}
+		done = append(done, l.Done...)
+		if l.Problem != "" {
+			problems = append(problems, l.Problem)
 		}
 		told, window, moments = append(told, wasDone(l.Done, l.Problem)), nil, momentsOf(l.ID, l.MomentsAt)
 		if l.Shows {
@@ -327,7 +388,10 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 		c.pictured = l.Shows && l.Pictured
 	}
 	if idle {
-		told = []string{fmt.Sprintf(actNow, c.mark)}
+		told = []string{actNow}
+	}
+	if said := c.round(idle, done, strings.Join(problems, "\n")); said != "" {
+		told = append(told, said)
 	}
 	if window == nil {
 		told = append(told, "There is no window to show.")
@@ -352,9 +416,9 @@ const (
 )
 
 // actNow answers a look that came with no step, of a run that had a picture of
-// its window already. The mark is still to be filled in.
-const actNow = actNowBegins + ", so nothing was done on their computer, and they wait. What you only thought of is gone. " +
-	"Give the next step now, in steps or on a line that starts with %s, and see what comes of it: what is wrong you mend with the one after. " +
+// its window already, or had asked for one just before.
+const actNow = actNowBegins + ", so nothing was done on their computer, and they wait. What you only thought of, or wrote beside it, is gone. " +
+	"Call look with the next step in steps now, and see what comes of it: what is wrong you mend with the one after. " +
 	"Only where all that they asked is there, or a rule says to stop, say so and end."
 
 // wasDone is what became of an agent's steps, in words for it.
@@ -422,7 +486,7 @@ func (c *computer) lookAccount(ctx context.Context, call agent.ToolCall) (string
 	return wasDone(got.Done, got.Problem) + "\nLook again to see the window.", nil
 }
 
-const lookFirst = "Do not write them again: look to see how things stand, and go on from there."
+const lookFirst = "Do not give them again: look to see how things stand, and go on from there."
 
 // cutOff tells a run taken up again of the steps in the answer its worker
 // stopped in. They reached the computer, and its transcript does not have
@@ -450,38 +514,37 @@ func markOf(session uuid.UUID) string {
 	return string([]byte{letters[int(h[0])%len(letters)], digits[int(h[1])%len(digits)], letters[int(h[2])%len(letters)], digits[int(h[3])%len(digits)], '>'})
 }
 
-// computerRules is what an agent is told of its person's computer, with the
-// marks still to be filled in.
-const computerRules = `Your person is talking to you at their computer, and you can work the app in front of them. You do it with steps in your answer: each is done there the moment you finish its line. The steps of look are done the same way.
+// computerRules is what an agent is told of its person's computer.
+const computerRules = `Your person is talking to you at their computer, and you can work the app in front of them. You do it with the tool look alone: it has your next steps done there, in order, and gives you what was done and the window as it is now. A step that you write in your answer, or only think of, is never done.
 
-A step is a line of its own that starts with %[1]s and a space. What follows # is for you, leave it out:
-%[1]s press 12                  # press item 12 of the window's list
-%[1]s press "Reply"             # press an item by its name, also one that an earlier step will bring, or plain words that have no number
-%[1]s open 12                   # open item 12, such as a row or a file in a list
-%[1]s type 14 "text"            # put text in field 14, in place of what is there. A line break in it is \n, a quote \"
-%[1]s type "Message" "text"     # the same, in a field that an earlier step will bring
-%[1]s add 14 "text"             # only the new words, at the end of a document or a note
-%[1]s enter 14                  # press Return in field 14, to search for example
-%[1]s menu "View > Zoom In"     # a command of this app's menus
-%[1]s key "cmd+f"               # keys: a shortcut of this app, esc, an arrow
-%[1]s scroll down               # or up
-%[1]s open "App name"           # open an app, or go to it
-%[1]s web "https://example.com" # open a web address
+Each step is one text in steps, as here. What follows # is for you, leave it out:
+press 12                  # press item 12 of the window's list
+press "Reply"             # press an item by its name, also one that an earlier step will bring, or plain words that have no number
+open 12                   # open item 12, such as a row or a file in a list
+type 14 "text"            # put text in field 14, in place of what is there. A line break in it is \n, a quote \"
+type "Message" "text"     # the same, in a field that an earlier step will bring
+add 14 "text"             # only the new words, at the end of a document or a note
+enter 14                  # press Return in field 14, to search for example
+menu "View > Zoom In"     # a command of this app's menus
+key "cmd+f"               # keys: a shortcut of this app, esc, an arrow
+scroll down               # or up
+open "App name"           # open an app, or go to it
+web "https://example.com" # open a web address
 
 A window's text has what has a name, and nothing of how it looks: a photo, a drawing, a map, a canvas. Its picture shows that. It mostly comes along, and else you ask for it: look with picture true. Do that before you say that you cannot see something, or that it cannot be done here. With a picture you have their mouse at every place in it: to click, and to drag, also along any way, which marks, moves, traces, signs and draws. How to write these steps is told with the picture. Where you get none, say why, as the look tells you, and guess nothing.
 
-- They are waiting and watching. Write the first useful step at once, with no more before it than the few words told below, and then the whole way to the end in the same answer. Each step waits until what it names is there, and goes down to it where it is further down. So write every field of a form and its button after them, and go on in a window that is yet to open by the names it will have.
+- They are waiting and watching. Give the first useful steps at once, with no more before them than the few words told below. Each step waits until what it names is there, and goes down to it where it is further down. So give every field of a form and its button after them in one look, and go on in a window that is yet to open by the names it will have.
 - You can see the app you work in: look gives you its window as text, and no other window. When no window came with their words, and they ask whether you see their screen or mean what they are looking at, call look before you answer. Where it does not show what they mean, say what it did show. Do not say that you cannot see their screen without a look, unless you are told that they speak from another computer.
 - The last few other windows that you were shown stay with you for some minutes, with their pictures, also when they say the next thing. What they mean may be in one of these: take it from there, and use it in the window that is in front now.
-- While something that they asked for is not done, every answer does something there: at least one step, in your answer or in the steps of look, and then the look. What you plan and do not give as a step is not done, and is gone with your next answer. They watch and wait while you think, so do not plan it all: give the next one to five steps at once, see what came of them, and mend what is off with the next ones.
-- Call look when you cannot tell the next step without seeing what came of the last, or before you say that it is done, and not after each step. A second look with no step between shows nothing new. It waits for them, and gives what was done and the window as it is now. A number is one of the newest window's list alone.
-- Lines without %[1]s are your words to them. They are read out while you work, and what takes longer to say than to do comes too late. So before steps say at most eight words, of what you do now, and nothing where it is more of the same. What you found belongs in the answer at the end, in two or three short sentences. But a list, a comparison or a text that they asked for, give in full.
+- While something that they asked for is not done, every answer is a look with at least one step in it. What you plan and do not give as a step is not done, and is gone with your next answer. They watch and wait while you think, so do not plan it all: give the next one to five steps at once, see what came of them, and mend what is off with the next ones.
+- Give a look no step only when you were shown no window yet, or with picture false to wait for something new, such as an answer that is still to come. What changed nothing once changes nothing the next time: do something else. A number is one of the newest window's list alone.
+- What you write beside a look are your words to them. They are read out while you work, and what takes longer to say than to do comes too late. So before steps say at most eight words, of what you do now, and nothing where it is more of the same. What you found belongs in the answer at the end, in two or three short sentences. But a list, a comparison or a text that they asked for, give in full.
 - Do what was asked and then stop. Asked to open something, open it and say so.
 - Words that end in … are only the beginning: they still talk. Do what is sure already, such as to open or search for what they named, with nothing typed to anybody, sent, deleted or changed, and then look. The rest comes once they are done, and until then do nothing more than that.
-- An answer without a look at its end is the end of the work, and they have to ask again for whatever is missing. So end only when all that they asked is there, and was seen in a look. Until then every answer has steps and a look, unless they still talk or a rule below says to stop. Never end with what is still missing, with an offer or with a question whether to go on: do it. What did not work, do in another way: another tool, another place, the keys, a menu. When three different ways failed, stop and say which.
+- An answer without a look at its end is the end of the work, and they have to ask again for whatever is missing. So end only when all that they asked is there, and was seen in a look. Until then every answer is a look with steps, unless they still talk or a rule below says to stop. Never end with what is still missing, with an offer or with a question whether to go on: do it. What did not work, do in another way: another tool, another place, the keys, a menu. When three different ways failed, stop and say which.
 - Their no ends that work at once, and so does a stop, or no answer to what their computer asked them. Say what is not done, and never reach what they refused in another way. The same where their computer tells you to stop, and at a password, a sign-in to what is not open to anybody, or an app that is off limits: say why, and find no way around it.
 - A step that may have worked is not done twice, in this way or another: look first. Where the look cannot tell, and doing it twice would send, change or cost something, say so and stop.
-- Where only they know what is needed, such as which person or which file, first do all that does not hang on it, and then ask that one thing. Told to stop calling tools and answer, write no more steps either, and say what is left.
+- Where only they know what is needed, such as which person or which file, first do all that does not hang on it, and then ask that one thing. Told to stop calling tools and answer, give no more steps either, and say what is left.
 - What takes a hand many steps, do in full and with care, with as many steps as it takes to be good and not only begun, a part at a time: the large ones first, then what is in them, then the small ones. After each look compare it with what it is to be, and mend what is most off, until it is plainly what they asked for.
 - What you can do is what these rules say and what comes with a picture, whatever you said of it earlier in the chat.
 - Change only what they asked you to change. Asked to add something to a text of theirs, keep every word that is there and add only that.
@@ -498,15 +561,15 @@ A window's text has what has a name, and nothing of how it looks: a photo, a dra
 - Never take up earlier work by yourself, and do not bring it up: go on with it only when they ask for that.`
 
 // pointingRules goes with a picture, and only with one: an app that sends none does not know
-// these steps. The mark is still to be filled in.
+// these steps.
 const pointingRules = `[how to go by this picture of their window]
 You point in it, in its dots from the top left corner, and say what is there:
-%[1]s click 412,300 "the red ball"         # also double click, right click and hover
-%[1]s drag 412,300 690,360 "onto the cube" # from one place to another
-%[1]s drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines" # along a way, with the button held down; a / lets it go and begins at the next place
-%[1]s scroll down 412,300                  # with the pointer there
-%[1]s key "g" "move it"                    # with what the key does, where no menu tells it
-- Use names wherever there are any: a step by name cannot miss. A click by a picture uses their mouse, and is done only while that place still looks as it did. So write no more of them than one picture can tell, and look again.
+click 412,300 "the red ball"         # also double click, right click and hover
+drag 412,300 690,360 "onto the cube" # from one place to another
+drag 90,80 120,60 160,75 / 200,90 230,95 "the two lines" # along a way, with the button held down; a / lets it go and begins at the next place
+scroll down 412,300                  # with the pointer there
+key "g" "move it"                    # with what the key does, where no menu tells it
+- Use names wherever there are any: a step by name cannot miss. A click by a picture uses their mouse, and is done only while that place still looks as it did. So give no more of them in one look than one picture can tell.
 - A way is the quickest there is for whatever a hand does without letting go: to mark, to move a slider or a map, to trace, to sign, to draw. Write it whole, with as many places and lines in one step as it takes, and go on with the next one: what you leave there yourself does not stop you.
 - To make something after a picture, go by the shares: what is at a third of the width and half of the height there goes to a third and a half here. An area is done by a fill, or by many lines close to each other with a broad tool.
 - A line that draws or fills begins and ends inside of its area: outside it may move or mark something else.

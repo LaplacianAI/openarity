@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -114,7 +113,8 @@ func (b *brain) holding(t *testing.T, text string) []string {
 	return found
 }
 
-var markIs = regexp.MustCompile(`starts with ([a-z][0-9][a-z][0-9])(?:>|\\u003e) and a space`)
+// toldOfIt is what an agent reads that has a computer to work.
+const toldOfIt = "with the tool look alone"
 
 // The whole of it, through the binary as it ships. An agent is shown the window
 // with the words, works it, waits for the computer, and answers from the window
@@ -128,12 +128,11 @@ func TestAnAgentWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 	llm := newScriptedLLM(t)
 	llm.script = func(request string, results int) (content, tool, args string) {
 		last.Store(request)
-		g := markIs.FindStringSubmatch(request)
 		switch {
-		case g == nil:
+		case !strings.Contains(request, toldOfIt):
 			return "I cannot see your screen.", "", ""
 		case results == 0 && strings.Contains(request, before):
-			return "On it.\n" + g[1] + "> press 1\n" + g[1] + "> press \"Send\"", "look", `{}`
+			return "On it.\n", "look", `{"steps":["press 1","press \"Send\""]}`
 		case strings.Contains(request, after) && !strings.Contains(request, before):
 			return "Dana has your reply.", "", ""
 		}

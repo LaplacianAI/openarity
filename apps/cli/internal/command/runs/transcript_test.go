@@ -1131,6 +1131,8 @@ func TestAWrapUpSaysWhichLimit(t *testing.T) {
 	for reason, want := range map[string]string{
 		"budget": "⚠ wrapping up · token budget nearly spent\n",
 		"time":   "⚠ wrapping up · time nearly up\n",
+		"steps":  "⚠ wrapping up · steps nearly used up\n",
+		"stuck":  "⚠ wrapping up · it got no further\n",
 	} {
 		stream := frameOf("1", "wrap_up", `{"reason":"`+reason+`","left":40000}`) +
 			frameOf("", "end", `{"status":"succeeded"}`)

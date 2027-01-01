@@ -427,7 +427,7 @@ func TestARequestHasTheNewestPictureAlone(t *testing.T) {
 		ctx    context.Context
 		want   []string
 	}{
-		"both kept": {func(*resolveFixture) {}, t.Context(), []string{older, "image/jpeg two", fmt.Sprintf(pointingRules, markOf(session))}},
+		"both kept": {func(*resolveFixture) {}, t.Context(), []string{older, "image/jpeg two", pointingRules}},
 		"the newest gone": {func(f *resolveFixture) {
 			delete(f.store.pictures, db.PictureOfLookParams{ID: second, SessionID: session})
 		}, t.Context(), []string{older, "[a picture of their window, which is not kept any more]"}},
@@ -560,7 +560,7 @@ func TestTheRulesOfAComputerNameNoApp(t *testing.T) {
 // how to is told with a picture alone. So the rules that it always has say that there is one to ask for.
 func TestTheRulesTellOfAPictureWithoutOne(t *testing.T) {
 	t.Parallel()
-	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Never end with what is still missing", "seen in a look", "three different ways", "do in full and with care", "every answer does something there", "before steps say at most eight words", "a text that they asked for, give in full", "whatever you said of it earlier"} {
+	for _, says := range []string{"look with picture true. Do that before you say that you cannot see something", "to click, and to drag, also along any way", "Never end with what is still missing", "seen in a look", "three different ways", "do in full and with care", "every answer is a look with at least one step in it", "A step that you write in your answer, or only think of, is never done", "before steps say at most eight words", "a text that they asked for, give in full", "whatever you said of it earlier"} {
 		if !strings.Contains(computerRules, says) {
 			t.Errorf("an agent is not told %q", says)
 		}
@@ -606,7 +606,7 @@ func TestARequestHasTheOtherWindowsToo(t *testing.T) {
 	if !slices.Equal(pictures, []string{"picture 1", "picture 2", "picture 3"}) {
 		t.Errorf("it is sent %q, want that in front and the last two others", pictures)
 	}
-	if strings.Count(text, "Its picture follows.") != 2 || strings.Count(text, fmt.Sprintf(pointingRules, markOf(session))) != 1 || strings.Contains(text, "App: 0.") {
+	if strings.Count(text, "Its picture follows.") != 2 || strings.Count(text, pointingRules) != 1 || strings.Contains(text, "App: 0.") {
 		t.Errorf("it is told\n%s", text)
 	}
 
@@ -713,10 +713,10 @@ func TestALookWithNoStepIsToldToAct(t *testing.T) {
 		c := aComputer(&sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }, unread: []db.TakeLooksRow{k.row}})
 		c.pictured, c.every = k.pictured, time.Millisecond
 		got, err := c.tool(func(context.Context, devicePayload) error { return nil }).Result(t.Context(), json.RawMessage(k.args))
-		if err != nil || strings.Contains(got.Output, "You gave no step") != k.acts || strings.Contains(got.Output, "%!") || len(got.Attach) == 0 {
+		if err != nil || strings.Contains(got.Output, "You gave no step") != k.acts || len(got.Attach) == 0 {
 			t.Errorf("%s: %q with %d windows (%v), want it told to act: %v", name, got.Output, len(got.Attach), err, k.acts)
 		}
-		if k.acts && !strings.Contains(got.Output, "starts with "+c.mark) {
+		if k.acts && !strings.Contains(got.Output, "the next step in steps") {
 			t.Errorf("%s: it is not told how: %q", name, got.Output)
 		}
 		if c.pictured != k.row.Pictured {
@@ -730,7 +730,7 @@ func TestTheRulesOfGoingOnEndAtANo(t *testing.T) {
 	t.Parallel()
 	for _, says := range []string{
 		"unless they still talk or a rule below says to stop", "Their no ends that work at once", "never reach what they refused in another way",
-		"their computer tells you to stop", "find no way around it", "is not done twice, in this way or another: look first", "ask that one thing", "write no more steps either, and say what is left",
+		"their computer tells you to stop", "find no way around it", "is not done twice, in this way or another: look first", "ask that one thing", "give no more steps either, and say what is left",
 	} {
 		if !strings.Contains(computerRules, says) {
 			t.Errorf("an agent is not told %q", says)
