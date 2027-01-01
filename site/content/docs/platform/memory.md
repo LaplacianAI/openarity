@@ -184,14 +184,15 @@ oa teams settings set acme --memory-learn on
   words there are read, a guest's too, but nothing is suggested about one person.
 - **A guess waits.** Asking once for a short version does not make it a rule: it is
   suggested only if it comes up again on another day, and forgotten after 60 days.
-- **Never learned:** health, family, beliefs, pay, why someone is away, and
-  anything that looks like a key or a password. That is the model's judgement but
-  for the last, so read what you keep. You can still ask an agent to remember
+- **Never learned:** health, family, beliefs, pay, a home address, why someone is
+  away, and anything that looks like a key or a password. That is the model's
+  judgement but for the last, so read what you keep. You can still ask an agent to remember
   something private yourself.
 
 Not read: chats with a schedule, a watcher or the builder, custom webhooks, private
-chats of guests, and whatever was said before this was turned on. To keep your own
-private chats out of it, whatever the team does:
+chats of guests, what an app tells an agent by itself and the answer to it, and
+whatever was said before this was turned on. To keep your own private chats out of
+it, whatever the team does:
 
 ```sh
 oa memory learning acme off         # on again, what you said meanwhile is never read
