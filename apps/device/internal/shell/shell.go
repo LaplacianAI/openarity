@@ -121,6 +121,9 @@ type Shell struct {
 	alone   aloneAs       // what is known of both
 	turned  chan struct{} // closed as now.Left changes, and another one then
 
+	later  []later      // what nobody answered, the oldest first
+	inLine atomic.Int32 // how many wait for their turn to ask them something
+
 	withdrawn chan struct{} // closed as they quit, and another one then, under mu
 	leaving   int           // how many quits are not done yet, under mu
 
@@ -361,7 +364,13 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		}
 		s.lets()
 	})
+	bots := map[string]string{}
+	for _, b := range self.Bots {
+		bots[b.Agent] = b.ID
+	}
+	on.Bots(bots)
 	go s.looksAtApps(ctx, 0)
+	go s.asksLater(ctx, on)
 	times, looking := watch.New(c, atTime{s}), watch.NewLooks(c, s.looksAt())
 	s.change(func() { s.times, s.looking, s.setter, s.alone = times, looking, c, nothingAlone() })
 	go func() { _ = times.Run(ctx) }() // signed out, these end as the rest does
@@ -410,6 +419,7 @@ func (s *Shell) forgets(why string) error {
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
 		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Left: s.now.Left, Talk: []Entry{}}
+		s.later = nil
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)
@@ -654,6 +664,7 @@ func (s *Shell) again() {
 func (s *Shell) stops(ctx context.Context) {
 	s.quiet()
 	s.takesBack()
+	s.forgetsLater(anyOf)
 	s.mu.Lock()
 	s.said = time.Time{} // there is nothing to turn round any more, or to answer
 	clear(s.asks)

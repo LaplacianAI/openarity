@@ -1449,15 +1449,86 @@ func TestTheNewestCountsUntilARunIsOver(t *testing.T) {
 		b.mu.Lock()
 		b.begins(t.Context(), "other", message{"m0", "the news, at nine"})
 		b.mu.Unlock()
+		if err := s.Quit(t.Context(), "other"); err != nil {
+			t.Fatal(err)
+		}
 		if err := s.tells(t.Context(), "Press it", false); err != nil {
 			t.Fatal(err)
 		}
 		quit()
 		heard()
-		if o := s.order; len(s.jobs)+len(o.by)+len(o.took)+len(o.as) != 0 {
-			t.Errorf("%d jobs are kept, and of runs %v, %v and %v", len(s.jobs), o.by, o.took, o.as)
+		if o := s.order; len(s.jobs)+len(o.cut)+len(o.by)+len(o.took)+len(o.as) != 0 {
+			t.Errorf("%d jobs are kept, and of runs %v, %v, %v and %v", len(s.jobs), o.cut, o.by, o.took, o.as)
 		}
 	})
+}
+
+// A quit ends what is at work, and the brain may not hear of it in time. That does nothing more here then, however often
+// it asks, and nobody is told of it: they quit. What begins after that by itself is done, and so is what goes by
+// something they said since.
+func TestOnlyWhatWasAtWorkAsTheyQuitIsHeld(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		begins  time.Duration // when the run does. They quit at 2 s
+		first   time.Duration // when it does its first step
+		here    bool          // whether it did one here before they quit
+		says    bool          // whether they say something to it after that
+		pressed []string
+	}{
+		"at work here":               {begins: time.Second, here: true, first: 4 * time.Second, pressed: []string{"one"}},
+		"at work in the chat":        {begins: time.Second, first: 4 * time.Second},
+		"and they spoke to it since": {begins: time.Second, here: true, says: true, first: 5 * time.Second, pressed: []string{"one", "three"}},
+		"begun since":                {begins: 3 * time.Second, first: 4 * time.Second, pressed: []string{"two", "three"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sam, on, at := &person{}, pretend.New(board("Board", "one", "two", "three")), time.Now()
+				b := newBrain(func(r *run) {
+					if c.here {
+						r.does(`press "one"`)
+					}
+					time.Sleep(c.first - time.Since(at))
+					r.reads()
+					r.does(`press "two"`)
+					_, _ = r.sees() // it hears there that it was ended, and goes on from there
+					r.does(`press "three"`)
+					_, _ = r.sees()
+				})
+				b.to = func(agents.Words) []agents.Taken {
+					return []agents.Taken{{Agent: "Max", RunID: "old", Steered: true}}
+				}
+				b.deaf = true
+				s := New(b, mac, on, sam, nil, &minds{})
+				s.Allow(true)
+				ctx, quit := context.WithCancel(t.Context())
+				heard := later(0, func() { _ = s.Listen(ctx) })
+				begun := later(c.begins, func() {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					b.begins(t.Context(), "old", message{"m0", "the news, at nine"})
+				})
+				time.Sleep(2 * time.Second)
+				var runs []string
+				if c.begins < 2*time.Second {
+					runs = []string{"old"}
+				}
+				if err := s.Quit(t.Context(), runs...); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
+				if c.says {
+					_ = s.tells(t.Context(), "press three", false)
+				}
+				begun()
+				time.Sleep(10 * time.Second)
+				quit()
+				heard()
+				equal(t, "pressed", pressed(on), c.pressed)
+				equal(t, "they are told", sam.untold, nil)
+			})
+		})
+	}
 }
 
 // What was on its way as they stopped everything is given up with it. That it got lost is

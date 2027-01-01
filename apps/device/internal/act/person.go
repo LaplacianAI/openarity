@@ -2,6 +2,7 @@ package act
 
 import (
 	"context"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 )
@@ -69,6 +70,8 @@ type Question struct {
 	Grave, Opens bool
 	// Unasked is that they said nothing for any of this work: it began at a time.
 	Unasked bool
+	// Asked is when it was asked first, where nobody answered it then.
+	Asked time.Time
 
 	about string // all that a yes to it is given to
 	out   bool   // whether it sends words, or hands them out

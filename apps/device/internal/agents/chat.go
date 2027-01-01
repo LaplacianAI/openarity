@@ -52,6 +52,9 @@ type Words struct {
 	// Notice is that no person says them: this computer tells BotID something. They
 	// answer nothing that it asked, and give up nothing that it waits for.
 	Notice bool `json:"notice,omitempty"`
+	// Unasked is that a Notice has work go on that no words of theirs led to. They said yes to one step of it, and
+	// were asked for no more than that.
+	Unasked bool `json:"unasked,omitempty"`
 	// OnlyAtWork is that it is for a run at work alone: nobody begins one for it.
 	OnlyAtWork bool      `json:"only_at_work,omitempty"`
 	Computer   *Computer `json:"computer,omitempty"`

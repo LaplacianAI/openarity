@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ const (
 // forThem is each of these in words for the person.
 var forThem = strings.NewReplacer(
 	saidNo, "You said no.", saidElse, "You said something else instead.", saidOther, "You spoke to someone else instead.",
-	theySpoke, "You said something before that was done.", noLeave, "Agents may not use this computer.", noAnswer, "You did not answer.",
+	theySpoke, "You said something before that was done.", noLeave, "Agents may not use this computer.", noAnswer, "You did not answer.", awaits, "It waits for your yes.",
 	asleep, "This computer was asleep or offline.", cutOff, "It was interrupted.", halted, "You stopped it.",
 	heardOtherwise, "It was heard wrong.",
 )
@@ -533,7 +534,7 @@ func (j *job) forNobody() bool {
 // use it any more: with a word to it the work would go on, out of nowhere.
 func (j *job) over(ctx context.Context) {
 	switch bot := j.s.botOf(j); {
-	case j.failed == "", j.heard != "":
+	case j.failed == "", j.heard != "", j.failed == awaits:
 	case bot == "", j.from.ours, j.forNobody(), j.failed == asleep, !j.s.allowed():
 		j.s.who.NotDone(j.agent, j.failed)
 	default:
@@ -569,11 +570,22 @@ type asker struct {
 
 func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (out act.Answer, err error) {
 	q.Unasked = a.j.forNobody()
+	s, bot := a.j.s, a.j.s.botOf(a.j)
+	switch {
+	case s.goesBy(bot, q):
+		return act.Answer{Yes: true, Of: q}, nil
+	case s.waitsFor(bot, q) && !s.who.There():
+		return out, act.Held(awaits)
+	}
 	err = a.j.asking(ctx, func(ctx context.Context) error {
 		out, err = a.Person.Ask(ctx, q, changed)
 		return err
 	})
 	a.j.since = time.Now()
+	if errors.Is(err, act.Held(noAnswer)) {
+		q.Asked = a.j.since
+		return out, a.j.keeps(&q, func(ctx context.Context) (act.Answer, error) { return a.Person.Ask(ctx, q, nil) })
+	}
 	if err != nil || !out.Yes {
 		return out, err
 	}
@@ -637,6 +649,12 @@ func (a asker) may(ctx context.Context, app act.App, bare bool, ask func(context
 		return err
 	})
 	a.j.since = time.Now()
+	if errors.Is(err, act.Held(noAnswer)) {
+		return false, a.j.keeps(nil, func(ctx context.Context) (act.Answer, error) {
+			yes, err := ask(ctx, a.j.agent, app, bare)
+			return act.Answer{Yes: yes}, err
+		})
+	}
 	return may && err == nil, err
 }
 
@@ -648,7 +666,11 @@ func (a asker) Waits(app act.App, yes bool) { a.Person.Waits(a.j.agent, app, yes
 func (j *job) asking(ctx context.Context, ask func(ctx context.Context) error) error {
 	ctx, retract := context.WithCancelCause(ctx)
 	defer retract(nil)
-	until, slept := j.s.wall().Add(answerMost), j.s.sleeps()
+	most := answerMost
+	if !j.s.who.There() {
+		most = awayMost
+	}
+	until, slept := j.s.wall().Add(most), j.s.sleeps()
 	over := func() error {
 		switch {
 		case slept() > lateMost:

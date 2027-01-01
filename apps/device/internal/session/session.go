@@ -69,6 +69,10 @@ type Person interface {
 	// not hear of it, as its run is over. It may have promised otherwise. why is in
 	// the words an agent is told.
 	NotDone(agent, why string)
+	// There is whether somebody is at the computer, as far as it can tell.
+	There() bool
+	// Keeps is that nobody answered a question, and whether it is kept for them.
+	Keeps(k Kept) bool
 }
 
 // Step is something an agent does at this computer.
@@ -125,7 +129,11 @@ type Session struct {
 	finds  bool              // whether a stream finds out where the chat is
 	early  map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 	order  *order            // what came after what
-	why    string            // what an agent is told of the last words that got lost
+	// Of each bot: what of it waits for their yes, and the yes that it goes by. bots are by the names of agents.
+	keeps map[string]*act.Question
+	given map[string]given
+	bots  map[string]string
+	why   string // what an agent is told of the last words that got lost
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -139,6 +147,7 @@ func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, m
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
 		aloft: map[string]*words{}, halves: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(),
+		keeps: map[string]*act.Question{}, given: map[string]given{},
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
@@ -177,6 +186,7 @@ type words struct {
 	heard   string    // the same as it was heard, where a name in it is written otherwise (HeardAs)
 	said    time.Time // when they said it aloud, or none where they typed it
 	ours    bool
+	unasked bool   // of ours: whether it has work go on that no words of theirs led to
 	bot     string // whom this computer tells, or whose question they said it to
 	instead bool   // whether it stands for what was heard otherwise (Meant)
 	wrong   string // and what that was
@@ -446,7 +456,7 @@ func (s *Session) lifts(w *words, j *job) bool {
 
 // sends has what was lifted reach its agents, and follows what comes of it.
 func (s *Session) sends(ctx context.Context, w *words) error {
-	out := agents.Words{Key: w.key, Text: w.text}
+	out := agents.Words{Key: w.key, Text: w.text, Unasked: w.unasked}
 	if out.Notice = w.ours; w.ours {
 		out.BotID = w.bot
 	} else {
@@ -668,13 +678,13 @@ func (s *Session) Listen(ctx context.Context) error {
 // Stop ends all that agents do here, at once, and asks each of them to end. So it does
 // with these runs, which are at work in the chat and may have nothing to do here.
 func (s *Session) Stop(ctx context.Context, runs ...string) error {
-	return s.stopsAll(ctx, s.ends(s.order.stops), runs)
+	return s.stopsAll(ctx, s.ends(func([]string) { s.order.stops() }), runs)
 }
 
 // Quit ends the same as Stop, as the app is quit. That is no stop of theirs: what begins later by itself, at its
-// time or for something that was found, is not held for it.
+// time or for something that was found, is not held for it. Only these runs are, as the brain may not hear of it in time.
 func (s *Session) Quit(ctx context.Context, runs ...string) error {
-	return s.stopsAll(ctx, s.ends(s.order.quits), runs)
+	return s.stopsAll(ctx, s.ends(func(here []string) { s.order.quits(slices.Concat(here, runs)) }), runs)
 }
 
 // stopsAll asks for each run to end.
@@ -693,7 +703,7 @@ func (s *Session) StopBehind(ctx context.Context, run string, n int32) error {
 }
 
 // ends ends all that goes on here, and gives the runs that still go on elsewhere.
-func (s *Session) ends(mark func()) (runs []string) {
+func (s *Session) ends(mark func(runs []string)) (runs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for run, j := range s.jobs {
@@ -701,7 +711,9 @@ func (s *Session) ends(mark func()) (runs []string) {
 			runs = append(runs, run)
 		}
 	}
-	mark()
+	mark(runs)
+	clear(s.keeps) // what waits for their yes is over as well
+	clear(s.given)
 	s.turn.Broadcast()
 	return runs
 }
@@ -730,7 +742,7 @@ func (s *Session) follow(ctx context.Context, w *words, open func(after int64) a
 	for e, err := range open(s.where(ctx)) {
 		if err != nil {
 			if out := new(agents.SignedOutError); errors.As(err, &out) {
-				s.ends(s.order.stops) // the brain ended its runs already
+				s.ends(func([]string) { s.order.stops() }) // the brain ended its runs already
 			}
 			did.fails(err)
 			break
@@ -963,7 +975,9 @@ func (s *Session) settles(ctx context.Context, did *doing) {
 	for run, j := range s.jobs {
 		if !j.ended && s.order.holds(run) {
 			s.stops(ctx, j, did)
-			did.goes(func() error { s.who.NotDone(j.agent, halted); return nil })
+			if s.order.stopped(run) {
+				did.goes(func() error { s.who.NotDone(j.agent, halted); return nil })
+			}
 		}
 	}
 }
@@ -1140,7 +1154,7 @@ func (s *Session) missed(run string) string {
 func (s *Session) botOf(j *job) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return j.bot
+	return cmp.Or(j.bot, s.bots[j.agent])
 }
 
 // sleeps gives how long this computer slept since.

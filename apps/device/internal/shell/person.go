@@ -178,11 +178,15 @@ func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 	if err != nil {
 		return nil, err
 	}
+	s.inLine.Add(1)
 	select {
 	case s.turn <- struct{}{}:
+		s.inLine.Add(-1)
 	case <-quit:
+		s.inLine.Add(-1)
 		return nil, errQuit
 	case <-ctx.Done():
+		s.inLine.Add(-1)
 		return nil, ctx.Err()
 	}
 	over = func() { <-s.turn }
@@ -211,7 +215,9 @@ func (p person) Ask(ctx context.Context, q act.Question, changed <-chan act.Ques
 		return act.Answer{}, err
 	}
 	defer over()
-	return p.puts(ctx, asks(q), q, changed)
+	as := asks(q)
+	as.Small = strings.TrimSpace(as.Small + " " + askedAt(q.Asked, time.Now()))
+	return p.puts(ctx, as, q, changed)
 }
 
 // puts shows a question until they answer it, or nobody wants that any more.
