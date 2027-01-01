@@ -615,6 +615,42 @@ func TestThePromptReadsOnlyWhatTheRunMayHave(t *testing.T) {
 	}
 }
 
+func TestWhatMoreARunMaySearchIsByWhoseItIs(t *testing.T) {
+	w := newWorld(t)
+	read := func(p db.ListSearchScopesParams) string {
+		t.Helper()
+		p.TeamID = w.team
+		scopes, err := w.store.ListSearchScopes(t.Context(), p)
+		if err != nil {
+			t.Fatalf("ListSearchScopes: %v", err)
+		}
+		return strings.Join(scopes, " ")
+	}
+	today := Today(w.clock)
+	everyone := db.ListSearchScopesParams{Today: today, AgentID: &w.agent, UserID: &w.person, SessionID: &w.group}
+
+	w.add(t, w.teamOwner(), Draft{Text: "Always.", Always: true})
+	w.add(t, Owner{Scope: User, UserID: w.other}, Draft{Text: "Another person's."})
+	dropped := w.add(t, Owner{Scope: Agent, AgentID: w.agent}, Draft{Text: "Dropped."})
+	w.exec(t, `UPDATE memories SET status = 'dropped' WHERE id = $1`, dropped.ID)
+	if got := read(everyone); got != "" {
+		t.Errorf("with only always, dropped and another person's, more = %q, want none", got)
+	}
+
+	ends := w.clock
+	w.add(t, w.teamOwner(), Draft{Text: "Ends today.", ValidUntil: &ends})
+	w.add(t, Owner{Scope: Agent, AgentID: w.agent}, Draft{Text: "One."})
+	w.add(t, Owner{Scope: Agent, AgentID: w.agent}, Draft{Text: "Two."})
+	w.add(t, Owner{Scope: User, UserID: w.person}, Draft{Text: "Person."})
+	w.add(t, Owner{Scope: Conversation, SessionID: w.group}, Draft{Text: "Group."})
+	if got := read(everyone); got != "agent conversation team user" {
+		t.Errorf("more = %q, want each scope once", got)
+	}
+	if got := read(db.ListSearchScopesParams{Today: Today(w.clock.AddDate(0, 0, 1))}); got != "" {
+		t.Errorf("for nobody, the day after the team's ended, more = %q, want none", got)
+	}
+}
+
 func TestUseIsRecordedAtMostOnceADay(t *testing.T) {
 	w := newWorld(t)
 	m := w.add(t, w.teamOwner(), Draft{Text: "Prod runs on GCP.", Always: true})

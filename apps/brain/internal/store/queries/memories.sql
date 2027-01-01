@@ -124,6 +124,19 @@ WHERE team_id = sqlc.arg(team_id) AND status = 'active' AND always
     OR (scope = 'user'         AND user_id    = sqlc.narg(user_id)))
 ORDER BY scope, created_at, id;
 
+-- name: ListSearchScopes :many
+-- The scopes in which a run has memories to search for beyond those its
+-- prompt carries: whether there are any, not how many, so the prompt that
+-- says so changes only with the first and the last.
+SELECT DISTINCT scope FROM memories
+WHERE team_id = sqlc.arg(team_id) AND status = 'active' AND NOT always
+  AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
+  AND (scope = 'team'
+    OR (scope = 'agent'        AND agent_id   = sqlc.narg(agent_id))
+    OR (scope = 'conversation' AND session_id = sqlc.narg(session_id))
+    OR (scope = 'user'         AND user_id    = sqlc.narg(user_id)))
+ORDER BY scope;
+
 -- name: ListOwnSearchMemories :many
 -- What a run may search of one person's or one conversation's memory, with
 -- the vector the model in use made: not an always memory, which its prompt

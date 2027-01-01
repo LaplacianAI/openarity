@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,8 +21,9 @@ import (
 // agent, then the person's or the conversation's, a block of its own and not
 // marked, since it differs from one conversation to the next. The system
 // prompt is built for every turn and never kept in the transcript, so a
-// memory deleted is in no later turn. The builder has none; a delegate has
-// its agent's and the team's.
+// memory deleted is in no later turn. Where the run can search for memories,
+// each block ends by saying so when there are more. The builder has none; a
+// delegate has its agent's and the team's.
 func (b *Builder) remember(ctx context.Context, run db.Run, owners memoryOwners, built *Built) error {
 	if !owners.on {
 		return nil
@@ -34,23 +36,32 @@ func (b *Builder) remember(ctx context.Context, run db.Run, owners memoryOwners,
 		return fmt.Errorf("reading the run's memories: %w", err)
 	}
 	blocks := memory.BlocksOf(rows)
+	var moreShared, moreOwn string
+	if b.graph.searchesMemories() {
+		scopes, err := b.store.ListSearchScopes(ctx, db.ListSearchScopesParams{
+			TeamID: run.TeamID, Today: memory.Today(time.Now()),
+			AgentID: owners.agent, SessionID: owners.session, UserID: owners.person,
+		})
+		if err != nil {
+			return fmt.Errorf("reading what more the run remembers: %w", err)
+		}
+		moreShared, moreOwn = memory.More(scopes)
+	}
 	// One block, not one each: a request may mark four breakpoints, and the
 	// instructions, skills and discovery already take three.
-	var kept []string
-	for _, text := range []string{blocks.Agent, blocks.Team} {
-		if text != "" {
-			kept = append(kept, text)
-		}
+	if shared := paragraphs(blocks.Agent, blocks.Team, moreShared); shared != "" {
+		built.Spec.System = append(built.Spec.System, agent.Content{Type: agent.ContentText, Text: shared, Cacheable: true})
 	}
-	if len(kept) > 0 {
-		built.Spec.System = append(built.Spec.System,
-			agent.Content{Type: agent.ContentText, Text: strings.Join(kept, "\n\n"), Cacheable: true})
-	}
-	if own := blocks.Own(); own != "" {
+	if own := paragraphs(blocks.Own(), moreOwn); own != "" {
 		built.Spec.System = append(built.Spec.System, agent.Content{Type: agent.ContentText, Text: own})
 	}
 	built.memories = blocks.IDs
 	return nil
+}
+
+// paragraphs is the texts that say something, a blank line between them.
+func paragraphs(texts ...string) string {
+	return strings.Join(slices.DeleteFunc(texts, func(t string) bool { return t == "" }), "\n\n")
 }
 
 // memorySession is a top-level run's conversation, as memory reads it: whose

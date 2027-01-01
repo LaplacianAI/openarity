@@ -929,6 +929,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   phone's, and is no name. An account that is no longer in use stays gone
   though Slack may still list it, and one Slack will not name is left for a
   day, so it never holds up the rest.
+- **A run is told it remembers more than it is shown, and never how much.** Its
+  always memories are in the prompt; the rest are found with `graph`, which
+  only that tool's own description said. Asked to chase an invoice, a run looked in the mailbox and then
+  asked who to write to, with the answer in its memory: it searched its memories
+  in 2 of 12 tries on two models, and in 12 of 12 once each block ended with a
+  line saying there is more. The line says only that, as a count would change
+  with each memory kept, and the prompt with it. It is left out where the run has
+  no way to search. `remember` says when to use it, and how long a memory may
+  be, for the same reason: told only what it is for, a model kept "the port is
+  5433" but not "I have never written code, go easy", and it had part of every
+  long request refused for a length it was never told.
 - **What is learned of someone belongs to them in one chat.** A memory of scope
   `about` is owned by a `chat_people` row, which is in one chat, so what was said
   in a private channel cannot be read in another by a query that forgot to ask:

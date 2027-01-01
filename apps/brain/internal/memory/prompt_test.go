@@ -46,3 +46,21 @@ func TestNoMemoriesIsNoBlocks(t *testing.T) {
 		t.Errorf("blocks of nothing = %+v", b)
 	}
 }
+
+func TestMoreIsSaidOnceForWhatIsSharedAndOnceForWhatIsOnesOwn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scopes      []string
+		shared, own string
+	}{
+		"none":             {},
+		"the agent's":      {scopes: []string{"agent"}, shared: moreShared},
+		"agent and team":   {scopes: []string{"agent", "team"}, shared: moreShared},
+		"team and person":  {scopes: []string{"team", "user"}, shared: moreShared, own: morePerson},
+		"a conversation's": {scopes: []string{"conversation"}, own: moreConversation},
+		"someone in chat":  {scopes: []string{"about"}},
+	} {
+		if shared, own := More(tc.scopes); shared != tc.shared || own != tc.own {
+			t.Errorf("%s: More = %q, %q; want %q, %q", name, shared, own, tc.shared, tc.own)
+		}
+	}
+}
