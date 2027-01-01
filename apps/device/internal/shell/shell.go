@@ -102,6 +102,8 @@ type Options struct {
 	Wanted func(ctx context.Context, wants, place string, came, went []string) bool
 	// Took is told how long the parts of an answer take, or is none (session.Session.Times).
 	Took func(what string, took time.Duration)
+	// Quiet is that it begins as if they had quit it, and looks for what they wait for alone.
+	Quiet bool
 	// Show is given all that is on show each time some of it changed, one at a time and
 	// in order. It must not wait for the shell.
 	Show func(Shows)
@@ -117,6 +119,7 @@ type Shell struct {
 	times    *watch.Times  // what begins here at a time
 	looking  *watch.Looks  // for what they wait for
 	alone    aloneAs       // what is known of both
+	turned   chan struct{} // closed as now.Left changes, and another one then
 	setter   *agents.Client
 	toLink   chan string  // the server they want this computer linked to
 	toUnlink chan bool    // that it is to be signed out, and whether that holds where the server cannot be told
@@ -178,7 +181,7 @@ func New(o Options) *Shell {
 	}
 	s := &Shell{
 		early: true, // else one that is linked is taken for one that is not, and they are asked to link it
-		alone: nothingAlone(), o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
+		alone: nothingAlone(), turned: make(chan struct{}), o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, asks: map[int]time.Time{}, runs: map[string]going{}, outs: map[string]*readOut{},
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
@@ -186,6 +189,9 @@ func New(o Options) *Shell {
 	}
 	s.now.May, s.now.Apps, s.now.Homes, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), s.homesNow(), o.Allowed(), []Entry{}
 	s.now.Hour, s.now.Asks = s.hourNow(), s.asksNow()
+	if o.Quiet {
+		s.now.Left = LeftQuiet
+	}
 	if o.Microphone != nil && o.Ear != nil {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
 	}
@@ -205,7 +211,13 @@ func (s *Shell) change(f func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f()
+	s.outlasts()
 	now := s.now
+	if now.Alone != nil {
+		is := *now.Alone
+		is.After, is.Stays = !s.choices.endsWithApp(), s.stays()
+		now.Alone = &is
+	}
 	now.Talk = slices.Clone(now.Talk) // the rest is made anew each time
 	if !s.early {
 		s.o.Show(now)
@@ -386,7 +398,7 @@ func (s *Shell) forgets(why string) error {
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Homes: s.now.Homes, Hour: s.now.Hour, Asks: s.asksNow(), Left: s.now.Left, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 		clear(s.asks)
@@ -490,6 +502,13 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 			change = c.Begins
 		}
 		go s.sets(ctx, change, d.By, d.Yes)
+	case DoAfter:
+		s.kept(s.choices.setEndsWithApp(!d.Yes))
+		s.change(func() {})
+	case DoLeave:
+		go s.theyQuit(ctx)
+	case DoBack:
+		s.change(s.isBack)
 	case DoTold:
 		go s.putsAway()
 	case DoForgets:

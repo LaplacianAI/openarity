@@ -44,9 +44,12 @@ aren't using the Mac, and asks first when you are. Sending, deleting and paying 
 
 They can wait for something too: “tell me when the export is done”, or “each time an invoice lands in Downloads”.
 Your Mac looks at that window or folder (one in your home folder) every minute, also behind other windows, and
-touches nothing. What comes while Openarity isn't open isn't noticed. A small
+touches nothing. What comes while Openarity isn't running isn't noticed. A small
 model on your Mac decides whether it's what you wait for, and only then does your agent start. While the Mac
 is locked it can't see windows, so it looks again when you're back.
+
+This goes on after you quit, with no window and no microphone, and Openarity opens again when something
+happens. To end it too, choose “Quit and stop watching”.
 
 ## Your privacy
 

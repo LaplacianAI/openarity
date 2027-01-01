@@ -45,7 +45,7 @@ public final class Core {
 		}
 		let p = Process(), stdin = Pipe(), stdout = Pipe()
 		p.executableURL = program
-		p.arguments = arguments
+		p.arguments = arguments + (shows.left == .quiet ? ["quiet"] : []) // it goes on as the last one did
 		p.standardInput = stdin
 		p.standardOutput = stdout
 		p.standardError = Self.log()

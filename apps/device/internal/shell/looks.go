@@ -112,6 +112,7 @@ func (l looksAt) Matters(ctx context.Context, w agents.Watcher, came, went []str
 // Found tells them that a watcher found something, and who sees to it, or why nobody does.
 func (l looksAt) Found(w agents.Watcher, what string, b agents.Begun, why error) {
 	name := "“" + Clean(w.Name) + "”"
+	l.change(l.isBack)
 	switch {
 	case why != nil:
 		l.note(Entry{Title: name + " found something, but nothing began", Text: sentence(Clean(why.Error())) + "."})

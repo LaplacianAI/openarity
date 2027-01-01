@@ -100,6 +100,7 @@ func orAgent(name string) string {
 // Began tells them that something began, or why it did not.
 func (t atTime) Began(is agents.Scheduled, b agents.Begun, why error) {
 	name := "“" + Clean(is.Name) + "”"
+	t.change(t.isBack)
 	switch {
 	case why != nil:
 		t.note(Entry{Title: name + " did not begin", Text: sentence(Clean(why.Error())) + "."})

@@ -31,7 +31,7 @@ import Testing
 		#expect(now.right == Right(of: "3", names: ["Priya Nair"]))
 		#expect(now.aim == Aim(id: 9, x: 412, y: 300, toX: 690, toY: 360) && now.waits == Waits(who: "Max", app: "Blender"))
 		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24", sees: true, seen: true)])
-		#expect(now.alone == Alone(watches: [Setting(id: "w1", name: "Export", text: "Mail, every minute, last look 10:41")], times: [Setting(id: "s1", name: "Report", text: "next today at 17:00, with Max")]))
+		#expect(now.alone == Alone(watches: [Setting(id: "w1", name: "Export", text: "Mail, every minute, last look 10:41")], times: [Setting(id: "s1", name: "Report", text: "next today at 17:00, with Max")], after: true, stays: true) && now.left == .quiet)
 		#expect(now.hour == Hour(minutes: 60, moments: true) && now.asks == Asks(way: .full, until: 1_798_536_000_000))
 		#expect(now.homes == [Home(id: "2", is: "Acme, in Chrome", said: ["open my tasks", "what is due today"])])
 		#expect(now.models == Models(
@@ -63,7 +63,7 @@ import Testing
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {
 		let does = [
 			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900), Does(.answer, yes: false, later: true, ask: 8, ms: 900),
-			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.home, text: "Notes", by: "2"), Does(.home, by: "2"), Does(.asks, text: "auto"), Does(.asks, text: "full", yes: true), Does(.keeps, text: "60"), Does(.forgets), Does(.moments, yes: true), Does(.watches, yes: true, by: "w1"), Does(.begins, yes: true, by: "s1"), Does(.pictures),
+			Does(.again), Does(.stop), Does(.stop, text: "r8 1"), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.home, text: "Notes", by: "2"), Does(.home, by: "2"), Does(.asks, text: "auto"), Does(.asks, text: "full", yes: true), Does(.keeps, text: "60"), Does(.forgets), Does(.moments, yes: true), Does(.watches, yes: true, by: "w1"), Does(.begins, yes: true, by: "s1"), Does(.after, yes: true), Does(.leave), Does(.back), Does(.pictures),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
@@ -151,6 +151,48 @@ import Testing
 		b.core.does(Does(.may, yes: true)) // at which it says that nobody is
 		await b.until("it runs anew") { b.file("runs") == "x\nx\n" }
 		b.core.stop()
+	}
+
+	/// They quit. Nothing is on show while it goes on, also where the program beneath died meanwhile, until
+	/// something is to be seen, or there is nothing to go on for.
+	@Test func itGoesOnWithNothingOnShow() async throws {
+		let b = try Beneath(#"says() { echo '{"allowed":true,"may":true,"talk":[],"apps":[],"alone":{"watches":[],"times":[],"after":true,"stays":true}'"$1"'}'; }; echo "$*" >> runs; "# +
+			#"[ "$2" = quiet ] && says ',"left":"quiet"' || says; while read line; do case $line in *leave*) says ',"left":"quiet"';; *back*) says;; *stop*) exit 1;; *may*) says ',"left":"over"';; esac; done"#)
+		var shown: [Bool] = [], ended = 0
+		let q = Quitting(model: Model(core: b.core), shows: { shown.append($0) }, ends: { ended += 1 })
+		b.core.start()
+		await b.until("it stands") { b.core.shows.alone?.stays == true }
+		#expect(!q.back()) // it is open
+		q.quit()
+		await b.until("nothing is on show") { shown == [false] }
+		b.core.does(Does(.stop)) // at which the program beneath dies
+		await b.until("another goes on as that did") { b.file("runs") == "run\nrun quiet\n" && b.core.begun }
+		#expect(shown == [false] && ended == 0)
+		#expect(q.back())
+		await b.until("they opened it") { shown == [false, true] }
+		q.quit()
+		await b.until("they quit it again") { shown == [false, true, false] }
+		b.core.does(Does(.may))
+		await b.until("there is nothing to go on for") { ended == 1 }
+		b.core.stop()
+	}
+
+	/// With nothing to go on for, or nobody beneath who answers, it ends.
+	@Test func quittingEndsIt() async throws {
+		Quitting.patience = .milliseconds(200)
+		defer { Quitting.patience = .seconds(5) }
+		for stays in [false, true] {
+			let b = try Beneath(#"echo '{"allowed":true,"may":true,"talk":[],"apps":[],"alone":{"watches":[],"times":[],"after":true,"stays":\#(stays)}}'; cat > told"#)
+			var ended = 0
+			let q = Quitting(model: Model(core: b.core), shows: { _ in }, ends: { ended += 1 })
+			b.core.start()
+			await b.until("it stands") { b.core.shows.alone != nil }
+			q.quit()
+			#expect(ended == (stays ? 0 : 1))
+			await b.until("it ends") { ended == 1 }
+			#expect(b.file("told").contains("leave") == stays)
+			b.core.stop()
+		}
 	}
 
 	@Test func oneThatKeepsDyingIsLeftAlone() async throws {
@@ -512,6 +554,15 @@ import Testing
 		#expect(items { $0.voice = Voice(on: false) }.contains("Unmute"))
 		let unmute = { (comes: Bool) in Menu(model: self.model { $0.voice = Voice(on: false, comes: comes) }) {}.items().first { $0.title == "Unmute" } }
 		#expect(unmute(false)?.isEnabled == true && unmute(true)?.isEnabled == false) // nothing hears them before it is there
+	}
+
+	/// Where something goes on after they quit, the menu says so, and has a way to end all of it.
+	@Test func theMenuSaysWhatQuittingLeaves() {
+		let items = { (stays: Bool) in
+			Menu(model: self.model { $0.alone = Alone(watches: [], times: [], stays: stays) }) {}.items().map(\.title).filter { $0.hasPrefix("Quit") }
+		}
+		#expect(items(false) == ["Quit Openarity"])
+		#expect(items(true) == ["Quit, keep watching", "Quit and stop watching"])
 	}
 
 	/// How wide the bubble is once it is drawn as it should be, which takes a while on a busy Mac.

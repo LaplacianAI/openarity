@@ -12,6 +12,7 @@ public final class Bubble {
 	private var home = CGPoint.zero
 	private var right = true, upper = true
 	private var fits = false
+	private var hidden = false
 	private var watching: [NSObjectProtocol] = []
 
 	private static let place = "BubblePlace"
@@ -33,7 +34,10 @@ public final class Bubble {
 		follow()
 	}
 
-	public func show() { panel.orderFrontRegardless() }
+	public func show(_ yes: Bool = true) {
+		hidden = !yes
+		if yes { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+	}
 
 	/// Whether they type decides who has the keyboard.
 	private func follow() {
@@ -46,7 +50,8 @@ public final class Bubble {
 	}
 
 	private func keyboard() {
-		panel.types = model.typing
+		panel.types = model.typing && !hidden
+		if hidden { return }
 		if model.typing {
 			panel.makeKeyAndOrderFront(nil)
 		} else if panel.isKeyWindow {

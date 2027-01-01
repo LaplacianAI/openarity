@@ -212,6 +212,7 @@ func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-cha
 			if s.open != nil && s.open != o || len(o.shown) > 0 && s.open == nil {
 				return // answered a moment ago
 			}
+			s.isBack() // or nobody would see it
 			s.ids++
 			as.ID, s.now.Ask, s.open, o.small = s.ids, as, o, as.Small
 			o.shown = append(o.shown, shown{as.ID, q, time.Now()})

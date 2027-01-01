@@ -34,6 +34,12 @@ type wish struct {
 // hear is that it is to hear them, or to be muted. It does not wait. A try has the microphone,
 // so it is over with either.
 func (s *Shell) hear(yes bool) {
+	s.mu.Lock()
+	left := s.now.Left != ""
+	s.mu.Unlock()
+	if yes && left {
+		return // nobody is there
+	}
 	s.muted.Store(!yes) // first, or the end of a try has it hear them again
 	s.ends()
 	select {

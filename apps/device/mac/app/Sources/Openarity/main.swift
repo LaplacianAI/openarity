@@ -9,6 +9,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 	private lazy var model = Model(core: core)
 	private var parts: [Any] = []
 	private var windows: [String: NSWindow] = [:]
+	private var quitting: Quitting?
 
 	/// The program beneath lies in the app, or beside this one where it was only built.
 	private static var beneath: URL {
@@ -21,9 +22,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		model.opensStart = { [weak self] in self?.start() }
 		model.opensSettings = { [weak self] in self?.settings() }
 		let bubble = Bubble(model: model)
-		parts = [bubble, Ring(model: model), Spot(model: model), Menu(model: model) { NSApp.terminate(nil) }, Keys(model: model), Leaving(model: model)]
+		let menu = Menu(model: model, ends: { NSApp.terminate(nil) }, quit: { [weak self] in self?.quits() })
+		parts = [bubble, Ring(model: model), Spot(model: model), menu, Keys(model: model), Leaving(model: model)]
 		core.start()
 		bubble.show()
+		quitting = Quitting(model: model, shows: { [weak self] yes in
+			if !yes { self?.windows.values.forEach { $0.close() } }
+			bubble.show(yes)
+			menu.show(yes)
+		}, ends: { NSApp.terminate(nil) })
 		Task { // the first time, what is to be done once is shown
 			while !core.begun, !core.broken { try? await Task.sleep(for: .milliseconds(50)) }
 			guard core.begun else { return }
@@ -31,7 +38,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		}
 	}
 
+	/// They quit it. macOS ends it by itself as they log out, which nothing outlasts.
+	@objc func quits() { quitting?.quit() }
+
 	func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+		if quitting?.back() == true { return false }
 		core.shows.linked == nil || !core.shows.allowed ? start() : settings()
 		return false
 	}
@@ -74,7 +85,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 	private static func edit() -> NSMenu {
 		let bar = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
 		app.submenu = NSMenu()
-		app.submenu?.addItem(withTitle: "Quit Openarity", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+		app.submenu?.addItem(withTitle: "Quit Openarity", action: #selector(quits), keyEquivalent: "q")
 		edit.submenu = NSMenu(title: "Edit")
 		for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
 			edit.submenu?.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key)

@@ -52,6 +52,8 @@ type Shows struct {
 	Hour *Hour `json:"hour,omitempty"`
 	// Alone is what is watched here and begins at a time; none until that is known.
 	Alone *Alone `json:"alone,omitempty"`
+	// Left is that they quit the app, and what comes of that; none while it is open.
+	Left Left `json:"left,omitempty"`
 
 	// Aim is where their mouse does something just now, and Waits that they have it.
 	Aim   *Aim   `json:"aim,omitempty"`
@@ -393,6 +395,9 @@ const (
 	DoMoments = "moments" // agents are told what came and went between two looks, or are not
 	DoWatches = "watches" // what is watched by the id By goes on, or is off
 	DoBegins  = "begins"  // and so with what begins at a time
+	DoAfter   = "after"   // both go on after they quit the app, or do not
+	DoLeave   = "leave"   // they quit the app, and what they wait for may go on (Shows.Left)
+	DoBack    = "back"    // they opened it again
 	DoHear    = "hear"    // it hears them, or is muted
 	// DoPictures shows them where the system lets this app take pictures.
 	DoPictures = "pictures"
