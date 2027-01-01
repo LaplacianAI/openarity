@@ -23,13 +23,14 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var homes: [Home] = []
 	public var hour: Hour?
 	public var alone: Alone?
+	public var left: Left?
 	public var asks = Asks(way: .ask)
 	public var aim: Aim?
 	public var waits: Waits?
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, right, apps, homes, hour, alone, asks, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, right, apps, homes, hour, alone, left, asks, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,6 +54,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		homes = try c.decodeIfPresent([Home].self, forKey: .homes) ?? []
 		hour = try c.decodeIfPresent(Hour.self, forKey: .hour)
 		alone = try c.decodeIfPresent(Alone.self, forKey: .alone)
+		left = try c.decodeIfPresent(Left.self, forKey: .left)
 		asks = try c.decodeIfPresent(Asks.self, forKey: .asks) ?? Asks(way: .ask)
 		aim = try c.decodeIfPresent(Aim.self, forKey: .aim)
 		waits = try c.decodeIfPresent(Waits.self, forKey: .waits)
@@ -564,12 +566,20 @@ public struct Hour: Decodable, Equatable, Sendable {
 public struct Alone: Decodable, Equatable, Sendable {
 	public var watches: [Setting]
 	public var times: [Setting]
+	/// Whether they want that to go on once they quit, and whether some of it would just now.
+	public var after: Bool
+	public var stays: Bool
 
-	public init(watches: [Setting], times: [Setting]) {
+	public init(watches: [Setting], times: [Setting], after: Bool = true, stays: Bool = false) {
 		self.watches = watches
 		self.times = times
+		self.after = after
+		self.stays = stays
 	}
 }
+
+/// Left is that they quit: what they wait for goes on with nothing on show, or there is nothing to go on for.
+public enum Left: String, Decodable, Sendable { case quiet, over }
 
 /// Setting is one thing that was set, how it stands, and whether it is on.
 public struct Setting: Decodable, Equatable, Identifiable, Sendable {
@@ -588,7 +598,7 @@ public struct Setting: Decodable, Equatable, Identifiable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, moments, watches, begins, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, moments, watches, begins, after, leave, back, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
 
 	public var `do`: Deed
 	public var text: String?

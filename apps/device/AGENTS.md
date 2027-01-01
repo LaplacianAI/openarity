@@ -122,6 +122,7 @@ apps/device/
       times.go     what begins at a time: at once where nobody is at the computer, and else they are asked
       looks.go     the eyes of what they wait for: only where agents may look, and why one cannot look is told once
       alone.go     the list of both, as the settings show it, and its switches
+      left.go      they quit, and that alone goes on: nothing heard, seen or kept, no agent at work. What is to be seen has the app back
       hour.go      how much of the screen is kept, and which of it they speak of
       ways.go      how much they are asked: first, only where they did not say so themselves, or not at all
       choices.go   what they chose, in a file of this app's folder
@@ -151,6 +152,7 @@ apps/device/
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
+      Quitting.swift  they quit: nothing on show while something goes on, and then it ends, or is back
       Drawn           every screen as a picture, with no window: for a look at it, and for the icon
     scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp, whisper.cpp and audio.cpp: build/Openarity.app
   Makefile       build and code quality targets

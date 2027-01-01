@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -38,14 +39,17 @@ func (t atTime) Ready(ctx context.Context, is agents.Scheduled) (watch.Answer, e
 			switch {
 			case ctx.Err() != nil:
 				return watch.Skip, ctx.Err()
+			case errors.Is(err, errQuit): // left open, so it begins once they pause
+				late = true
 			case err != nil: // they paused, or left
 				continue
 			case a.Yes:
 				return watch.Begin, nil
 			case !a.Later:
 				return watch.Skip, nil
+			default:
+				late = true
 			}
-			late = true
 		}
 		select {
 		case <-ctx.Done():
@@ -100,6 +104,7 @@ func orAgent(name string) string {
 // Began tells them that something began, or why it did not.
 func (t atTime) Began(is agents.Scheduled, b agents.Begun, why error) {
 	name := "“" + Clean(is.Name) + "”"
+	t.change(t.isBack)
 	switch {
 	case why != nil:
 		t.note(Entry{Title: name + " did not begin", Text: sentence(Clean(why.Error())) + "."})

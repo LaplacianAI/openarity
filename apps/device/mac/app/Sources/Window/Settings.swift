@@ -243,6 +243,11 @@ struct ByItself: View {
 				list("At a time", alone.times, .begins, icon: "clock", none: "Nothing yet. Say “each Friday at five, send me the week’s numbers”.")
 			}
 			.opacity(now.may && now.allowed ? 1 : 0.55)
+			Rows(title: "After you quit") {
+				Row(icon: "moon", title: "Keep watching after I quit", text: "The window and the microphone go. Openarity opens again, muted, when something happens. It doesn’t start by itself after you restart your Mac.") {
+					Switch(on: alone.after, label: "Keep watching after I quit") { model.core.does(Does(.after, yes: $0)) }
+				}
+			}
 			Text(now.may && now.allowed ? "Looking changes nothing on your Mac. Passwords, private windows and apps you refused are never looked at. Ask your agent to change or delete one." : "Agents may not use this Mac, so nothing is looked at and nothing begins.")
 				.font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
 		} else {

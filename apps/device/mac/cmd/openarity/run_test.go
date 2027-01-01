@@ -25,7 +25,7 @@ func TestItRunsBeneathItsWindow(t *testing.T) {
 	shows, out := io.Pipe()
 	over := make(chan error, 1)
 	own := pretend.New(&pretend.Program{App: act.App{PID: os.Getppid(), Name: "Openarity"}})
-	go func() { over <- runs(t.Context(), atMac{dana{t}, own}, in, out) }()
+	go func() { over <- runs(t.Context(), atMac{dana{t}, own}, in, out, false) }()
 	var now shell.Shows
 	if err := json.NewDecoder(shows).Decode(&now); err != nil || now.Linked != nil || !now.Allowed || !now.May {
 		t.Errorf("it begins with %+v (%v)", now, err)
@@ -38,7 +38,7 @@ func TestItRunsBeneathItsWindow(t *testing.T) {
 
 func TestItSaysSoWhereItHasNoHands(t *testing.T) {
 	t.Parallel()
-	if err := runs(t.Context(), atMac{dana{t}, nil}, nil, io.Discard); err == nil {
+	if err := runs(t.Context(), atMac{dana{t}, nil}, nil, io.Discard, false); err == nil {
 		t.Error("it runs with no hands")
 	}
 }
@@ -51,6 +51,7 @@ func TestTheAppHasAllOfThisMac(t *testing.T) {
 	o := helped(of(atMac{dana{t}, hands}, hands), nil, "/nowhere/openarity")
 	without := []string{
 		"Show",                       // comes as it runs (shell.Serve)
+		"Quiet",                      // it was not quit
 		"Microphone", "Ear", "Tells", // no microphone
 		"Voice", "Speaker", "Voices", // nor a voice
 		"Models", "Others", "Shelf", // no engine lies beside this program

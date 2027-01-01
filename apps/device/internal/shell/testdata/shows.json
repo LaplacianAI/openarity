@@ -357,8 +357,11 @@
         "text": "next today at 17:00, with Max",
         "on": true
       }
-    ]
+    ],
+    "after": true,
+    "stays": true
   },
+  "left": "quiet",
   "aim": {
     "id": 9,
     "x": 412,

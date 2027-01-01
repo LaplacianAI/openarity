@@ -45,6 +45,8 @@ type choices struct {
 	Keeps *int `json:"keeps,omitempty"`
 	// Moments is that agents are told what came and went between two looks.
 	Moments bool `json:"moments,omitempty"`
+	// EndsWithApp is that nothing is looked for here any more once they quit the app.
+	EndsWithApp bool `json:"endsWithApp,omitempty"`
 	// momentsOn is when they switched that on, if this app was open then.
 	momentsOn time.Time
 }

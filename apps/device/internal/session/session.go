@@ -48,6 +48,8 @@ type Person interface {
 	// Did is what it has done. One step brings both, or the first alone where nothing
 	// came of it.
 	Does(s Step)
+	// Comes is that a run they may have asked nobody for is here, before it is looked whether it may do anything.
+	Comes()
 	Did(s Step)
 	// Uses is whether they let agents work in an app already, and so are not
 	// asked.
@@ -666,8 +668,18 @@ func (s *Session) Listen(ctx context.Context) error {
 // Stop ends all that agents do here, at once, and asks each of them to end. So it does
 // with these runs, which are at work in the chat and may have nothing to do here.
 func (s *Session) Stop(ctx context.Context, runs ...string) error {
+	return s.stopsAll(ctx, s.ends(s.order.stops), runs)
+}
+
+// Quit ends the same as Stop, as the app is quit. That is no stop of theirs: what begins later by itself, at its
+// time or for something that was found, is not held for it.
+func (s *Session) Quit(ctx context.Context, runs ...string) error {
+	return s.stopsAll(ctx, s.ends(s.order.quits), runs)
+}
+
+// stopsAll asks for each run to end.
+func (s *Session) stopsAll(ctx context.Context, here, runs []string) error {
 	var all []error
-	here := s.ends()
 	for _, run := range append(here, slices.DeleteFunc(runs, func(run string) bool { return slices.Contains(here, run) })...) {
 		all = append(all, s.brain.Stop(ctx, run))
 	}
@@ -681,7 +693,7 @@ func (s *Session) StopBehind(ctx context.Context, run string, n int32) error {
 }
 
 // ends ends all that goes on here, and gives the runs that still go on elsewhere.
-func (s *Session) ends() (runs []string) {
+func (s *Session) ends(mark func()) (runs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for run, j := range s.jobs {
@@ -689,7 +701,7 @@ func (s *Session) ends() (runs []string) {
 			runs = append(runs, run)
 		}
 	}
-	s.order.stops()
+	mark()
 	s.turn.Broadcast()
 	return runs
 }
@@ -718,7 +730,7 @@ func (s *Session) follow(ctx context.Context, w *words, open func(after int64) a
 	for e, err := range open(s.where(ctx)) {
 		if err != nil {
 			if out := new(agents.SignedOutError); errors.As(err, &out) {
-				s.ends() // the brain ended its runs already
+				s.ends(s.order.stops) // the brain ended its runs already
 			}
 			did.fails(err)
 			break
@@ -969,7 +981,7 @@ func (s *Session) decided(is stream.ApprovalDecided, e agents.Event) {
 // goes by it before anything else is done.
 func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *doing) {
 	delete(s.aloft, w.key)
-	stopped := w.number < s.order.stop // everything, before it reached anyone
+	stopped := s.order.ended(w.number) // everything, before it reached anyone
 	s.order.said[to.MessageID] = w.number
 	mine, whose, unclear := map[string]agents.Taken{}, map[string]bool{}, false
 	for _, t := range to.To {
@@ -1045,7 +1057,7 @@ func (s *Session) lost(ctx context.Context, w *words, did *doing) {
 	}
 	delete(s.aloft, w.key)
 	s.settles(ctx, did)
-	if w.lost = true; w.ours || w.number < s.order.stop { // or they gave it up themselves
+	if w.lost = true; w.ours || s.order.ended(w.number) { // or they gave it up themselves
 		return
 	}
 	why := "They said " + screen.Quote(w.theirs, lineMost/2) + " meanwhile, which did not reach you."

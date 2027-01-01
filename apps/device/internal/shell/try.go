@@ -178,6 +178,9 @@ func (s *Shell) hearsOnce(ctx context.Context, by *providers.Set, t Try) {
 	if ctx.Err() != nil {
 		return // it was over before the microphone was free
 	}
+	if s.away() {
+		return // they quit
+	}
 	on, off := context.WithCancel(ctx)
 	defer off()
 	sound, err := s.o.Microphone.Listen(on) // they may be asked, and take their time

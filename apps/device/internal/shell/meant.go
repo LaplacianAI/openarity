@@ -47,6 +47,9 @@ func (s *Shell) weighs(ctx context.Context, d Does) {
 
 // next has what they said aloud go out, and what comes after it is said after it.
 func (s *Shell) next(ctx context.Context, d Does) {
+	if s.away() {
+		return // they quit while it was weighed
+	}
 	on, team, _ := s.session()
 	if on == nil {
 		s.does(ctx, d, true)
