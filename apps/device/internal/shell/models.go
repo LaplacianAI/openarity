@@ -49,7 +49,15 @@ func (s *Shell) helps(ctx context.Context) {
 				if s.o.Who != nil {
 					another = s.o.Who.Changed()
 				}
-				s.has(ctx, m, i)
+				on, done, err := s.helpsOn(ctx, m.Job)
+				if err != nil {
+					return
+				}
+				s.has(on, m, i)
+				left := on.Err() != nil
+				if done(); left {
+					continue
+				}
 				select {
 				case <-ctx.Done():
 				case <-time.After(comesAgain):

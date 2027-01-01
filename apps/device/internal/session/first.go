@@ -78,13 +78,13 @@ var ErrStopped error = act.Held("they stopped it")
 // has to hear of it. None is while an agent works here, whose app that may be.
 func (s *Session) OpensApp(ctx context.Context, name, said string) error {
 	s.mu.Lock()
-	stop := s.order.stop
+	stop, quit := s.order.stop, s.order.quit
 	s.mu.Unlock()
 	still := func(ctx context.Context) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch {
-		case s.order.stop != stop:
+		case s.order.stop != stop || s.order.quit != quit:
 			return ErrStopped
 		case !s.leave || len(s.jobs) > 0:
 			return act.Held(noLeave)
@@ -134,7 +134,7 @@ func (s *Session) openedAlone(w *words) string {
 // has begun here meanwhile.
 func (s *Session) atWork(ctx context.Context, w *words) bool {
 	s.mu.Lock()
-	busy := len(s.jobs) > 0 || w.number < s.order.stop
+	busy := len(s.jobs) > 0 || s.order.ended(w.number)
 	s.mu.Unlock()
 	if busy || w.said.IsZero() { // whoever typed it is done with that
 		return busy

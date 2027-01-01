@@ -9,6 +9,7 @@ type order struct {
 	with int // of the newest that is with somebody
 	any  int // of the newest that is with nobody knows whom: it may be with each
 	stop int // the time that began as they stopped everything last
+	quit int // the time that began as they quit the app last
 	lost int // the time that began as it was known last that something they said reached nobody
 
 	said     map[string]int // of each thing they said here, by its message
@@ -29,6 +30,15 @@ func (o *order) stops() {
 	o.now++
 	o.stop = o.now
 }
+
+// quits is that they quit the app. What they said before that is over with it, and no run is held.
+func (o *order) quits() {
+	o.now++
+	o.quit = o.now
+}
+
+// ended is whether what was said at a time is over, by a stop or as they quit.
+func (o *order) ended(number int) bool { return number < max(o.stop, o.quit) }
 
 // loses is that it is known that something they said got lost.
 func (o *order) loses() {

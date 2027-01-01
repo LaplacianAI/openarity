@@ -21,6 +21,9 @@
 {"do":"moments","yes":true}
 {"do":"watches","yes":true,"by":"w1"}
 {"do":"begins","yes":true,"by":"s1"}
+{"do":"after","yes":true}
+{"do":"leave"}
+{"do":"back"}
 {"do":"pictures"}
 {"do":"hear","yes":true}
 {"do":"hear"}

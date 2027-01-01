@@ -54,13 +54,13 @@ func main() {
 	}
 	run := func(do func()) { do() }
 	command := strings.TrimSpace(strings.Join(os.Args[1:], " "))
-	if command == "work" || command == "run" {
+	if command == "work" || command == "run" || command == quietly {
 		run = withHands
 	}
 	var err error
 	if run(func() {
-		if command == "run" {
-			err = runs(ctx, t.system, os.Stdin, os.Stdout)
+		if command == "run" || command == quietly {
+			err = runs(ctx, t.system, os.Stdin, os.Stdout, command == quietly)
 			return
 		}
 		err = t.run(ctx, os.Args[1:])

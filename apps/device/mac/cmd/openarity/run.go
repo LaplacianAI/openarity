@@ -17,10 +17,13 @@ import (
 
 var errNoHands = errors.New("agents can work a Mac only, as yet")
 
+// quietly is how its window starts it where they quit the app and it goes on with what they wait for.
+const quietly = "run quiet"
+
 // runs is the app beneath its window, which started it and is at the other ends
 // of in and out. What they are at is the app in front that is not that window's. It ends
 // as the window does.
-func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
+func runs(ctx context.Context, on system, in io.Reader, out io.Writer, quiet bool) error {
 	hands, done := on.Hands()
 	defer done()
 	if hands == nil {
@@ -29,7 +32,7 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 	self, _ := os.Executable()
 	voices, speaker := on.Voice()
 	o := of(on, hands)
-	o.Speaker = speaker
+	o.Speaker, o.Quiet = speaker, quiet
 	return shell.Serve(ctx, helped(o, voices, self), in, out)
 }
 

@@ -34,6 +34,12 @@ type wish struct {
 // hear is that it is to hear them, or to be muted. It does not wait. A try has the microphone,
 // so it is over with either.
 func (s *Shell) hear(yes bool) {
+	s.mu.Lock()
+	left := s.now.Left != ""
+	s.mu.Unlock()
+	if yes && left {
+		return // nobody is there
+	}
 	s.muted.Store(!yes) // first, or the end of a try has it hear them again
 	s.ends()
 	select {
@@ -99,6 +105,11 @@ func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (next wish) {
 	}
 	on, mute := context.WithCancel(ctx) // the microphone alone: what they said before that is heard to its end
 	s.mu.Lock()
+	if s.now.Left != "" { // they quit since they asked to be heard
+		s.mu.Unlock()
+		mute()
+		return wish{}
+	}
 	s.mute = mute
 	s.mu.Unlock()
 	opened, ended := make(chan error, 1), make(chan struct{})
@@ -175,6 +186,7 @@ type talk struct {
 	taken  int               // and how often all was taken back by then (Shell.taken)
 	app    string            // the app that they had opened by their first words, if they did
 	opened chan bool         // and whether it was
+	quit   <-chan struct{}   // closed if they quit since they began to talk
 }
 
 // heardIn is how long they may have talked before it is known that they do (speech.Hearing.Voices).
@@ -254,6 +266,7 @@ func (t *talk) begins() {
 	s := t.s
 	*t = talk{s: s, itself: s.itself()}
 	s.mu.Lock()
+	t.quit = s.withdrawn
 	if s.open != nil {
 		last := s.open.shown[len(s.open.shown)-1]
 		t.d.Ask, t.d.MS = last.id, max(0, time.Since(last.at)-heardIn).Milliseconds()
@@ -309,7 +322,10 @@ func (s *Shell) surely(ctx context.Context, said string) (is, known bool) {
 // pauses has an agent begin on what they said so far, where that is enough to begin on. mends
 // are the names in it that were heard otherwise.
 func (t *talk) pauses(said string, mends []understand.Mend) {
-	s := t.s // as the next talk may have begun by the time that this went out
+	s := t.s                      // as the next talk may have begun by the time that this went out
+	if gone(t.quit) || s.away() { // it was heard as they quit
+		return
+	}
 	on, team, _ := s.session()
 	if t.on != nil || t.d.Ask != 0 || on == nil || !understand.Begins(said) {
 		return
@@ -349,7 +365,7 @@ func (t *talk) goesOn(h speech.Heard) {
 func (t *talk) starts(said string, mends []understand.Mend) {
 	s := t.s
 	on, team, _ := s.session()
-	if on == nil {
+	if on == nil || gone(t.quit) || s.away() {
 		return
 	}
 	var sends func(context.Context) error
@@ -394,6 +410,13 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		s.hush()
 	}
 	s.holds(false)
+	if gone(t.quit) || s.away() { // nothing of it goes out any more
+		if t.on != nil {
+			t.on.Over()
+			t.rest <- false
+		}
+		return
+	}
 	quick := understand.Quickly(rest)
 	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute && !s.took(t.taken)
 	if t.on != nil {

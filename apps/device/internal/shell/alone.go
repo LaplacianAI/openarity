@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 type Alone struct {
 	Watches []Set `json:"watches"`
 	Times   []Set `json:"times"`
+	// After is that they want that to go on once they quit the app, and Stays that some of it would just now.
+	After bool `json:"after"`
+	Stays bool `json:"stays"`
 }
 
 // Set is one thing that was set: how it stands in Text, and whether it is On.
@@ -36,6 +40,16 @@ type aloneAs struct {
 	times    []agents.Scheduled
 	seen     map[string]time.Time // when each was looked at last
 	cannot   map[string]string    // and why it could not be, just now
+
+	knowsWatchers, knowsTimes bool // whether these were read yet
+}
+
+func (a aloneAs) known() bool { return a.knowsWatchers && a.knowsTimes }
+
+// any is whether any of it is on.
+func (a aloneAs) any() bool {
+	return slices.ContainsFunc(a.watchers, func(w agents.Watcher) bool { return !w.Paused }) ||
+		slices.ContainsFunc(a.times, func(t agents.Scheduled) bool { return !t.Paused })
 }
 
 func nothingAlone() aloneAs {
@@ -45,7 +59,7 @@ func nothingAlone() aloneAs {
 // Knows has them see what is looked for here (watch.Eyes).
 func (l looksAt) Knows(all []agents.Watcher) {
 	l.change(func() {
-		l.alone.watchers = all
+		l.alone.watchers, l.alone.knowsWatchers = all, true
 		l.standsAlone()
 	})
 }
@@ -53,7 +67,7 @@ func (l looksAt) Knows(all []agents.Watcher) {
 // Knows has them see what is to begin here (watch.Person).
 func (t atTime) Knows(all []agents.Scheduled) {
 	t.change(func() {
-		t.alone.times = all
+		t.alone.times, t.alone.knowsTimes = all, true
 		t.standsAlone()
 	})
 }

@@ -78,6 +78,7 @@ func (l looksAt) window(ctx context.Context, w agents.Watcher) ([]string, error)
 }
 
 // May is that agents may use this computer still, and the app whose window it was. That one may be closed by now.
+// It changes nothing: the server may take none of it. The app is back once a run is here (person.Comes).
 func (l looksAt) May(w agents.Watcher) bool {
 	return l.lent() && (w.Source != "window" || person{Shell: l.Shell}.Uses(l.apps[w.ID]))
 }
@@ -112,6 +113,7 @@ func (l looksAt) Matters(ctx context.Context, w agents.Watcher, came, went []str
 // Found tells them that a watcher found something, and who sees to it, or why nobody does.
 func (l looksAt) Found(w agents.Watcher, what string, b agents.Begun, why error) {
 	name := "“" + Clean(w.Name) + "”"
+	l.change(l.isBack)
 	switch {
 	case why != nil:
 		l.note(Entry{Title: name + " found something, but nothing began", Text: sentence(Clean(why.Error())) + "."})

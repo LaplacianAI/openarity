@@ -8,11 +8,15 @@ public final class Menu: NSObject, NSMenuDelegate {
 	private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 	private let model: Model
 	private let quit: () -> Void
+	private let ends: () -> Void
 
-	public init(model: Model, quit: @escaping () -> Void) {
+	/// ends is to quit, and to have nothing go on either.
+	public init(model: Model, ends: @escaping () -> Void, quit: @escaping () -> Void) {
 		self.model = model
 		self.quit = quit
+		self.ends = ends
 		super.init()
+		show() // macOS keeps whether it was
 		item.button?.image = Mark.image(18)
 		item.button?.setAccessibilityLabel("Openarity")
 		let menu = NSMenu()
@@ -20,6 +24,8 @@ public final class Menu: NSObject, NSMenuDelegate {
 		menu.autoenablesItems = false
 		item.menu = menu
 	}
+
+	public func show(_ yes: Bool = true) { item.isVisible = yes }
 
 	public func menuNeedsUpdate(_ menu: NSMenu) {
 		menu.removeAllItems()
@@ -46,9 +52,14 @@ public final class Menu: NSObject, NSMenuDelegate {
 		if now.linked == nil { out.append(entry("Link this Mac…", "link", #selector(starts))) } else { out.append(entry("The chat on the dashboard", "arrow.up.forward.square", #selector(dashboard))) }
 		if let hour = now.hour, hour.minutes > 0 { out.append(entry("Forget \(Hour.says(hour.minutes).lowercased()) of my screen", "clock.badge.xmark", #selector(forgets))) }
 		out.append(entry("Settings…", "gearshape", #selector(settings), ",", .command))
-		out.append(entry("Quit Openarity", "xmark", #selector(quits), "q", .command))
+		let stays = now.alone?.stays == true
+		out.append(entry(Self.quits(now), stays ? "eye" : "xmark", #selector(quits), "q", .command))
+		if stays { out.append(entry("Quit and stop watching", "xmark", #selector(stopsAll))) }
 		return out
 	}
+
+	/// What ⌘Q does, in every menu that has it.
+	public static func quits(_ now: Shows) -> String { now.alone?.stays == true ? "Quit, keep watching" : "Quit Openarity" }
 
 	private func entry(_ title: String, _ icon: String, _ does: Selector, _ key: String = "", _ held: NSEvent.ModifierFlags = [], enabled: Bool = true) -> NSMenuItem {
 		let e = NSMenuItem(title: title, action: does, keyEquivalent: key)
@@ -94,6 +105,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 		model.opensSettings()
 	}
 	@objc private func quits() { quit() }
+	@objc private func stopsAll() { ends() }
 	@objc private func asksFirst() { model.core.does(Does(.asks, text: "ask")) }
 	@objc private func asksAuto() { model.core.does(Does(.asks, text: "auto")) }
 	@objc private func forgets() { model.core.does(Does(.forgets)) }

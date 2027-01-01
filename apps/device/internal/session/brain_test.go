@@ -601,6 +601,8 @@ func (p *person) Ask(ctx context.Context, q act.Question, _ <-chan act.Question)
 	return answer(ctx, q), ctx.Err()
 }
 
+func (p *person) Comes() {}
+
 func (p *person) Does(s Step) {
 	p.mu.Lock()
 	p.steps = append(p.steps, s)

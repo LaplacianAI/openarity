@@ -24,16 +24,25 @@ public final class Keys {
 			MainActor.assumeIsolated { Keys.types() }
 			return noErr
 		}, 1, &kind, nil, nil)
-		// Another app may have the same. macOS says nothing of that, and tells both.
-		RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x4F41_5254, id: 1), GetApplicationEventTarget(), 0, &hot)
 		follow()
+	}
+
+	/// ⌥ space is another app's once they quit this one.
+	private func opens(_ yes: Bool) {
+		if yes, hot == nil { // Another app may have the same. macOS says nothing of that, and tells both.
+			RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x4F41_5254, id: 1), GetApplicationEventTarget(), 0, &hot)
+		} else if !yes, let key = hot {
+			UnregisterEventHotKey(key)
+			hot = nil
+		}
 	}
 
 	private func follow() {
 		withObservationTracking {
 			watch(model.core.shows.busy)
 			let now = model.core.shows // macOS tells of keys in other apps only once it lets this one use them
-			listen(now.voice != nil && now.linked != nil && now.allowed)
+			listen(now.voice != nil && now.linked != nil && now.allowed && now.left == nil)
+			opens(now.left == nil)
 		} onChange: { [weak self] in
 			Task { @MainActor in self?.follow() }
 		}
