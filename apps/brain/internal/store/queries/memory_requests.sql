@@ -45,7 +45,8 @@ ORDER BY created_at, id
 LIMIT sqlc.arg(page_size);
 
 -- Requests refused or found a duplicate a while ago: nothing points at them,
--- and their text is what someone said. Any row held is skipped: the purge
+-- and their text is what someone said. A found fact's repeat stays while what
+-- it repeats is held, waits or is proposed, as it is counted. Any row held is skipped: the purge
 -- never waits on a person forgetting their requests at the same moment, so
 -- the two cannot deadlock. A row skipped goes next hour.
 -- name: DeleteSettledMemoryRequests :execrows
@@ -53,6 +54,8 @@ DELETE FROM memory_requests
 WHERE id IN (
     SELECT id FROM memory_requests
     WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => sqlc.arg(after_days)::int)
+      AND NOT EXISTS (SELECT 1 FROM memory_requests f
+                      WHERE f.id = memory_requests.same_as AND f.status IN ('held', 'waiting', 'proposed'))
     FOR UPDATE SKIP LOCKED
 );
 

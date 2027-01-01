@@ -68,6 +68,7 @@ type world struct {
 	agent   uuid.UUID
 	session uuid.UUID
 	run     uuid.UUID
+	group   uuid.UUID
 	model   *fakeModel
 	sorter  *Sorter
 }

@@ -67,6 +67,9 @@ const (
 	// settledAfterDays is how long a refused or duplicate request is kept,
 	// for whoever asks why; nothing else points at one.
 	settledAfterDays = 30
+
+	// heldForDays is how long a guess is held for somebody to repeat it.
+	heldForDays = 60
 )
 
 // The statuses a request finishes with.
@@ -75,6 +78,12 @@ const (
 	statusProposed  = "proposed"
 	statusDuplicate = "duplicate"
 	statusRefused   = "refused"
+
+	// A found fact's alone: only a guess yet, waiting for its person's yes, or
+	// turned down by them.
+	statusHeld     = "held"
+	statusWaiting  = "waiting"
+	statusDeclined = "declined"
 )
 
 // Store is what sorting reads and writes.
@@ -88,6 +97,8 @@ type Store interface {
 	ListSessionHistory(ctx context.Context, arg db.ListSessionHistoryParams) ([]db.ListSessionHistoryRow, error)
 	ListUnstartedMemoryRequests(ctx context.Context, arg db.ListUnstartedMemoryRequestsParams) ([]db.ListUnstartedMemoryRequestsRow, error)
 	DeleteSettledMemoryRequests(ctx context.Context, afterDays int32) (int64, error)
+	DeleteOldHeldFacts(ctx context.Context, afterDays int32) (int64, error)
+	foundReads
 	aboutReads
 }
 
@@ -128,6 +139,10 @@ type Outcome struct {
 	// SaidBy is who said what is kept of someone in a chat, who is not always
 	// the one who asked.
 	SaidBy *uuid.UUID `json:"said_by,omitempty"`
+	// Hold is a found fact to keep back until it comes up again, and Match
+	// the one found before that it says the same as, or updates.
+	Hold  bool       `json:"hold,omitempty"`
+	Match *uuid.UUID `json:"match,omitempty"`
 }
 
 func refused(reason string) Outcome { return Outcome{Refused: reason} }
@@ -266,11 +281,14 @@ func (j *Job) giveUp(ctx context.Context, r db.ListUnstartedMemoryRequestsRow) e
 	return err
 }
 
-// purgeSettled deletes, on the hour, the requests refused or found a
-// duplicate a month ago.
+// purgeSettled deletes, on the hour, the guesses nobody repeated in two
+// months, and the requests refused or found a duplicate a month ago.
 func (j *Job) purgeSettled(ctx context.Context, now time.Time) error {
 	if now.UTC().Minute() != 0 {
 		return nil
+	}
+	if _, err := j.sorter.store.DeleteOldHeldFacts(ctx, heldForDays); err != nil {
+		return fmt.Errorf("deleting facts held too long: %w", err)
 	}
 	if _, err := j.sorter.store.DeleteSettledMemoryRequests(ctx, settledAfterDays); err != nil {
 		return fmt.Errorf("deleting settled memory requests: %w", err)

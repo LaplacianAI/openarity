@@ -36,6 +36,12 @@ SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2;
 -- lands before their removal or not at all.
 SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE;
 
+-- HoldTeamMember holds a membership alone until the transaction ends: a
+-- person's facts all deleted at once wait out any being settled, which shares
+-- it, rather than meet it row by row.
+-- name: HoldTeamMember :exec
+SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR UPDATE;
+
 -- KeyShareTeam holds a team against a lock of its own: a write that may meet
 -- a role change takes it first, as a role change takes the team first.
 -- name: KeyShareTeam :exec

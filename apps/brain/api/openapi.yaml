@@ -5159,8 +5159,9 @@ paths:
       tags: [memories]
       summary: Forget everything the team's agents remember about you
       description: |
-        Deletes every one of the caller's own memories in the team. Nothing is
-        kept. What is known of them in chats is not one of these: it is
+        Deletes every one of the caller's own memories in the team, and what was
+        found in their private chats and not shared: what waits for them, what
+        was held back and what they turned down. Nothing is kept. What is known of them in chats is not one of these: it is
         deleted a line at a time.
       responses:
         "200":
@@ -5169,6 +5170,165 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ForgottenMemories"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /teams/{id}/me/memories/waiting:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: listWaitingMemories
+      tags: [memories]
+      summary: List what was found in your private chats and waits for you
+      description: |
+        Any member. Facts found by reading the caller's finished private chats,
+        in a team with `memory_learn` on, that no agent uses until the caller
+        says yes. Only the caller's own: nobody else sees them, an admin
+        included. One may be about the caller (`user`), or for the `team` or an
+        `agent`, which is shared only if they keep it.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of suggestions, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitingMemoryPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /teams/{id}/me/memories/waiting/{requestID}/keep:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/SuggestionID"
+    post:
+      operationId: keepWaitingMemory
+      tags: [memories]
+      summary: Keep a suggestion, or share it with the team
+      description: |
+        Requires `memory:write`, which a guest does not hold. One about the
+        caller becomes their own memory. One for the team or an agent is
+        proposed in Improvements, and approved at once when the caller may
+        approve it (`improvement:approve`, and `agent:write` for an agent's).
+        `text` keeps it in the caller's words.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeepMemoryRequest"
+      responses:
+        "200":
+          description: What became of it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeptMemory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Answered already, or never the caller's.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["that suggestion is gone: it was answered already, or was never yours"]
+        "409":
+          description: |
+            Refused as things stand: the caller's memory is full, memory is off
+            for the team, or the day it held until has passed.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["this user already has 200 memories, the team's most; drop one first"]
+  /teams/{id}/me/memories/waiting/{requestID}/decline:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/SuggestionID"
+    post:
+      operationId: declineWaitingMemory
+      tags: [memories]
+      summary: Turn a suggestion down
+      description: |
+        Any member, for their own. It is not suggested again. It is kept to
+        know that, until the caller forgets their memories.
+      responses:
+        "204":
+          description: Declined
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Answered already, or never the caller's.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["that suggestion is gone: it was answered already, or was never yours"]
+  /teams/{id}/me/memories/learning:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: getMyLearning
+      tags: [memories]
+      summary: Whether agents learn from your private chats
+      description: Any member, for themselves.
+      responses:
+        "200":
+          description: The team's switch and the caller's
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Learning"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setMyLearning
+      tags: [memories]
+      summary: Turn learning from your private chats on or off
+      description: |
+        Any member, for themselves. Off, none of the caller's private chats is
+        read, whatever the team's switch says; what waits for them already
+        stays. Turned back on, what they said meanwhile is never read.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearningRequest"
+      responses:
+        "200":
+          description: The team's switch and the caller's
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Learning"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -7239,6 +7399,13 @@ components:
         them.
 
   parameters:
+    SuggestionID:
+      name: requestID
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     Limit:
       name: limit
       in: query
@@ -11665,6 +11832,18 @@ components:
           minimum: 10
           maximum: 1000
           description: The most memories one owner keeps (the team, one agent, one conversation, one person). 200 until set.
+        memory_learn:
+          type: boolean
+          description: >-
+            Whether finished conversations are read for facts the team's agents
+            should remember: each once nobody has written in it for three
+            hours, private chats among them unless their person turned that
+            off. Nothing found is used until a person says yes. Off until set.
+        memory_learn_since:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was last turned on. Nothing said before is read.
         handovers:
           type: boolean
           description: >-
@@ -12070,6 +12249,9 @@ components:
           minimum: 10
           maximum: 1000
           description: Left out, the stored value stays.
+        memory_learn:
+          type: boolean
+          description: Left out, the stored value stays. Turned on, only what is said from then on is read.
         handovers:
           type: boolean
           description: Left out, the stored value stays.
@@ -13372,6 +13554,116 @@ components:
         next_cursor:
           type: string
           description: Absent on the last page.
+
+    WaitingMemory:
+      type: object
+      description: A fact found in one of the caller's private chats, waiting for their yes.
+      required: [id, scope, text, seen, last_said_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope:
+          type: string
+          enum: [user, team, agent]
+          description: Whose memory it would be.
+        agent_id:
+          type: string
+          format: uuid
+          nullable: true
+        agent:
+          type: string
+          nullable: true
+          description: That agent's name, for scope agent.
+        text:
+          type: string
+        valid_until:
+          type: string
+          format: date
+          nullable: true
+          description: The last day it holds.
+        replaces:
+          $ref: "#/components/schemas/ReplacedMemory"
+        session_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The chat it was first found in; null once that is deleted.
+        seen:
+          type: integer
+          format: int32
+          description: How often it came up.
+        last_said_at:
+          type: string
+          format: date-time
+
+    ReplacedMemory:
+      type: object
+      description: The memory a suggestion would take the place of.
+      required: [id, text]
+      properties:
+        id:
+          type: string
+          format: uuid
+        text:
+          type: string
+
+    WaitingMemoryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WaitingMemory"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+
+    KeepMemoryRequest:
+      type: object
+      properties:
+        text:
+          type: string
+          description: The fact in the caller's own words; left out, as it was suggested.
+
+    KeptMemory:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [remembered, shared, known]
+          description: >-
+            remembered: agents know it from their next run. shared: it waits in
+            Improvements for someone who may approve it. known: it was
+            remembered, or proposed, already.
+        memory_id:
+          type: string
+          format: uuid
+          nullable: true
+        proposal_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    Learning:
+      type: object
+      required: [team, mine]
+      properties:
+        team:
+          type: boolean
+          description: Whether the team's agents learn from finished private chats at all.
+        mine:
+          type: boolean
+          description: Whether the caller's are among them, when the team's is on.
+
+    LearningRequest:
+      type: object
+      required: [mine]
+      properties:
+        mine:
+          type: boolean
 
     AddMemoryRequest:
       type: object

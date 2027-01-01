@@ -32,7 +32,7 @@ var settingFlags = slices.Concat([]string{
 	"compaction-messages", "compaction-tokens-min", "compaction-tokens-max", "hub", "no-hub",
 }, sandboxFlags, []string{
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
-	"memory", "memory-user", "memory-max-chars", "memory-always-bytes", "memory-max-per-owner",
+	"memory", "memory-user", "memory-max-chars", "memory-always-bytes", "memory-max-per-owner", "memory-learn",
 	"handovers", "max-handovers",
 })
 
@@ -133,6 +133,7 @@ type settingsFlags struct {
 	memoryMaxChars    int32
 	memoryAlwaysBytes int32
 	memoryMaxPerOwner int32
+	memoryLearn       string
 	handovers         string
 	maxHandovers      int32
 
@@ -339,6 +340,8 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().StringVar(&f.memory, "memory", "",
 		"on or off: off keeps every memory but puts none in a prompt and refuses changes")
 	cmd.Flags().StringVar(&f.memoryUser, "memory-user", "", "on or off: the same, for people's own memory alone")
+	cmd.Flags().StringVar(&f.memoryLearn, "memory-learn", "",
+		"on or off: on reads each conversation once it has gone quiet, private chats too unless their person turned that off, for what agents should remember; a person says yes to each")
 	cmd.Flags().Int32Var(&f.memoryMaxChars, "memory-max-chars", 0, "the most characters a memory holds, 100 to 2000")
 	cmd.Flags().Int32Var(&f.memoryAlwaysBytes, "memory-always-bytes", 0,
 		"the most bytes of one owner's always memories, which go in every prompt, 512 to 8192")
@@ -475,6 +478,8 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 		return fmt.Errorf("--memory takes on or off, not %q", f.memory)
 	case changed("memory-user") && f.memoryUser != "on" && f.memoryUser != "off":
 		return fmt.Errorf("--memory-user takes on or off, not %q", f.memoryUser)
+	case changed("memory-learn") && f.memoryLearn != "on" && f.memoryLearn != "off":
+		return fmt.Errorf("--memory-learn takes on or off, not %q", f.memoryLearn)
 	case changed("memory-max-chars") && (f.memoryMaxChars < 100 || f.memoryMaxChars > 2000):
 		return fmt.Errorf("--memory-max-chars is 100 to 2000, not %d", f.memoryMaxChars)
 	case changed("memory-always-bytes") && (f.memoryAlwaysBytes < 512 || f.memoryAlwaysBytes > 8192):
@@ -853,6 +858,10 @@ func (f *settingsFlags) applyMemory(changed func(string) bool, req *client.TeamS
 		on := f.memoryUser == "on"
 		req.MemoryUser = &on
 	}
+	if changed("memory-learn") {
+		on := f.memoryLearn == "on"
+		req.MemoryLearn = &on
+	}
 	for _, v := range []struct {
 		flag string
 		from *int32
@@ -896,6 +905,9 @@ func printMemory(table *printer.Table, opts *cli.Options, s *client.TeamSettings
 	}
 	table.Row(label("memory"), value("on · "+people+" · "+n(s.MemoryMaxChars)+" characters a memory · "+
 		n(s.MemoryAlwaysBytes)+" bytes always · "+n(s.MemoryMaxPerOwner)+" an owner"))
+	if s.MemoryLearn != nil && *s.MemoryLearn {
+		table.Row(label("learning"), value("on · reads conversations once they go quiet"))
+	}
 }
 
 // applyReplay sends the replay settings given; each left out keeps what is

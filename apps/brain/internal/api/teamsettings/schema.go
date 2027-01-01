@@ -105,6 +105,10 @@ type settings struct {
 	MemoryMaxChars    int16 `json:"memory_max_chars"`
 	MemoryAlwaysBytes int32 `json:"memory_always_bytes"`
 	MemoryMaxPerOwner int32 `json:"memory_max_per_owner"`
+	// MemoryLearn is whether finished conversations are read for what agents
+	// should remember, and since when.
+	MemoryLearn      bool       `json:"memory_learn"`
+	MemoryLearnSince *time.Time `json:"memory_learn_since"`
 	// Whether the team's agents may hand work to each other in a
 	// conversation, and how many hand-overs one chain takes.
 	Handovers           bool       `json:"handovers"`
@@ -209,6 +213,7 @@ type settingsRequest struct {
 	MemoryMaxChars    *int32 `json:"memory_max_chars"`
 	MemoryAlwaysBytes *int32 `json:"memory_always_bytes"`
 	MemoryMaxPerOwner *int32 `json:"memory_max_per_owner"`
+	MemoryLearn       *bool  `json:"memory_learn"`
 	// Hand-overs' switch and the most per chain; each left out keeps what
 	// is stored.
 	Handovers          *bool  `json:"handovers"`

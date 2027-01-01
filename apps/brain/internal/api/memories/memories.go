@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory/requests"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -41,6 +42,20 @@ type Reads interface {
 	ListMemories(ctx context.Context, arg db.ListMemoriesParams) ([]db.Memory, error)
 	ListAboutMemories(ctx context.Context, arg db.ListAboutMemoriesParams) ([]db.ListAboutMemoriesRow, error)
 	MemoryHistory(ctx context.Context, arg db.MemoryHistoryParams) ([]db.Memory, error)
+	ListWaitingFacts(ctx context.Context, arg db.ListWaitingFactsParams) ([]db.ListWaitingFactsRow, error)
+	GetLearning(ctx context.Context, arg db.GetLearningParams) (db.GetLearningRow, error)
+	SetMyLearning(ctx context.Context, arg db.SetMyLearningParams) (int64, error)
+}
+
+// Answers keeps or declines what was found in the caller's private chats.
+type Answers interface {
+	Keep(ctx context.Context, team, user, id uuid.UUID, text *string) (requests.Answered, error)
+	Decline(ctx context.Context, team, user, id uuid.UUID) error
+}
+
+// Decider approves a memory proposal, for one who may and shares their own.
+type Decider interface {
+	Decide(ctx context.Context, teamID, id, by uuid.UUID, action string) (db.ImprovementProposal, error)
 }
 
 type handler struct {
@@ -48,12 +63,14 @@ type handler struct {
 	reads   Reads
 	authz   api.Authorizer
 	service *memory.Service
+	answers Answers
+	decider Decider
 	now     func() time.Time
 }
 
 // New serves the team's memories and each person's own.
-func New(logger *slog.Logger, reads Reads, a api.Authorizer, service *memory.Service) *api.Router {
-	h := &handler{logger: logger, reads: reads, authz: a, service: service, now: time.Now}
+func New(logger *slog.Logger, reads Reads, a api.Authorizer, service *memory.Service, answers Answers, decider Decider) *api.Router {
+	h := &handler{logger: logger, reads: reads, authz: a, service: service, answers: answers, decider: decider, now: time.Now}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/memories", h.list)
@@ -68,6 +85,11 @@ func New(logger *slog.Logger, reads Reads, a api.Authorizer, service *memory.Ser
 	r.Delete("/{id}/me/memories", h.forget)
 	r.Patch("/{id}/me/memories/{memoryID}", h.editMine)
 	r.Delete("/{id}/me/memories/{memoryID}", h.deleteMine)
+	r.Get("/{id}/me/memories/waiting", h.listWaiting)
+	r.Post("/{id}/me/memories/waiting/{requestID}/keep", h.keep)
+	r.Post("/{id}/me/memories/waiting/{requestID}/decline", h.decline)
+	r.Get("/{id}/me/memories/learning", h.learning)
+	r.Put("/{id}/me/memories/learning", h.setLearning)
 	return r
 }
 

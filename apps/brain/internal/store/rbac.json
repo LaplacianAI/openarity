@@ -979,6 +979,32 @@
       "method": "DELETE",
       "path": "/teams/{id}/me/memories/{memoryID}",
       "scope": "member"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/me/memories/waiting",
+      "scope": "member"
+    },
+    {
+      "method": "POST",
+      "path": "/teams/{id}/me/memories/waiting/{requestID}/keep",
+      "scope": "team",
+      "permission": "memory:write"
+    },
+    {
+      "method": "POST",
+      "path": "/teams/{id}/me/memories/waiting/{requestID}/decline",
+      "scope": "member"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/me/memories/learning",
+      "scope": "member"
+    },
+    {
+      "method": "PUT",
+      "path": "/teams/{id}/me/memories/learning",
+      "scope": "member"
     }
   ]
 }

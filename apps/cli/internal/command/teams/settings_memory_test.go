@@ -11,7 +11,7 @@ import (
 const memorySaved = `{"model":{"name":"gpt-5","max_tokens":4096},"judge_model":null,
   "search":{"provider":"none","url":null,"key_set":false},
   "improvement":false,"compaction_messages":100,
-  "memory":true,"memory_user":false,"memory_max_chars":500,"memory_always_bytes":2048,"memory_max_per_owner":200,
+  "memory":true,"memory_user":false,"memory_max_chars":500,"memory_always_bytes":2048,"memory_max_per_owner":200,"memory_learn":true,
   "updated_at":"2026-12-05T09:00:00Z"}`
 
 func TestSettingsShowDisplaysMemory(t *testing.T) {
@@ -20,7 +20,7 @@ func TestSettingsShowDisplaysMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}
-	for _, want := range []string{"memory", "people's own off", "500 characters a memory", "2048 bytes always", "200 an owner"} {
+	for _, want := range []string{"memory", "people's own off", "500 characters a memory", "2048 bytes always", "200 an owner", "reads conversations"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -38,13 +38,13 @@ func TestTheMemorySettingsAreSentOnlyWhenGiven(t *testing.T) {
 		}
 	}
 	body, _, err = set(t, memorySaved, "--memory", "off", "--memory-user", "on", "--memory-max-chars", "800",
-		"--memory-always-bytes", "4096", "--memory-max-per-owner", "50")
+		"--memory-always-bytes", "4096", "--memory-max-per-owner", "50", "--memory-learn", "on")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]any{
 		"memory": false, "memory_user": true, "memory_max_chars": float64(800),
-		"memory_always_bytes": float64(4096), "memory_max_per_owner": float64(50),
+		"memory_always_bytes": float64(4096), "memory_max_per_owner": float64(50), "memory_learn": true,
 	}
 	for k, v := range want {
 		if body[k] != v {

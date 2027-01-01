@@ -14,7 +14,7 @@ import (
 )
 
 const claimMemoryRequest = `-- name: ClaimMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id, source, said_at, guessed, valid_until, same_as, changes FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
 `
 
 // A queued request held while it is finished, so two workers finish it
@@ -43,6 +43,12 @@ func (q *Queries) ClaimMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryR
 		&i.FinishedAt,
 		&i.PersonID,
 		&i.PersonUserID,
+		&i.Source,
+		&i.SaidAt,
+		&i.Guessed,
+		&i.ValidUntil,
+		&i.SameAs,
+		&i.Changes,
 	)
 	return i, err
 }
@@ -64,12 +70,15 @@ DELETE FROM memory_requests
 WHERE id IN (
     SELECT id FROM memory_requests
     WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => $1::int)
+      AND NOT EXISTS (SELECT 1 FROM memory_requests f
+                      WHERE f.id = memory_requests.same_as AND f.status IN ('held', 'waiting', 'proposed'))
     FOR UPDATE SKIP LOCKED
 )
 `
 
 // Requests refused or found a duplicate a while ago: nothing points at them,
-// and their text is what someone said. Any row held is skipped: the purge
+// and their text is what someone said. A found fact's repeat stays while what
+// it repeats is held, waits or is proposed, as it is counted. Any row held is skipped: the purge
 // never waits on a person forgetting their requests at the same moment, so
 // the two cannot deadlock. A row skipped goes next hour.
 func (q *Queries) DeleteSettledMemoryRequests(ctx context.Context, afterDays int32) (int64, error) {
@@ -139,7 +148,7 @@ func (q *Queries) GetAboutPerson(ctx context.Context, arg GetAboutPersonParams) 
 }
 
 const getMemoryRequest = `-- name: GetMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id FROM memory_requests WHERE id = $1
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id, source, said_at, guessed, valid_until, same_as, changes FROM memory_requests WHERE id = $1
 `
 
 func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryRequest, error) {
@@ -166,6 +175,12 @@ func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryReq
 		&i.FinishedAt,
 		&i.PersonID,
 		&i.PersonUserID,
+		&i.Source,
+		&i.SaidAt,
+		&i.Guessed,
+		&i.ValidUntil,
+		&i.SameAs,
+		&i.Changes,
 	)
 	return i, err
 }

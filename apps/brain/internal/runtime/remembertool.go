@@ -109,7 +109,7 @@ func (t *rememberTool) tool() agent.Tool {
 			"every agent's. In a group chat, about says instead whom the fact is about, for this chat alone: someone " +
 			"in it other than your team's agents, by name, and what they do, as when one says who approves payouts or " +
 			"what they work on; it is then beside their name in the list of who is here. Only what someone said, " +
-			"never a guess, an opinion of them, or anything private. " +
+			"never a guess, an opinion of them, what they cannot do or are new to, or anything private. " +
 			"It is sorted in the background and may still be refused; a person's own memory, and one with about, is " +
 			"then kept without approval, and every other once a person approves it. " +
 			"Set always for a fact every prompt needs, and correction when something you were told is wrong (the " +
@@ -137,8 +137,8 @@ func (t *rememberTool) unasked() string {
 	}
 	return "Use it unasked, in the same turn, when someone corrects such a fact or, in their own chat, tells you " +
 		"something lasting about themselves that changes how to work with them: what they know or are new to, how " +
-		"they like to be answered, when they are away. Leave out what is private, such as their health, family or " +
-		"pay, and why they are away, unless they ask you to remember it. "
+		"they like to be answered, when they are away. Leave out what is private, such as their health, family, " +
+		"beliefs or pay, and why they are away, unless they ask you to remember it. "
 }
 
 type rememberArgs struct {

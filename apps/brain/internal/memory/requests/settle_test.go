@@ -601,14 +601,41 @@ func TestARemovalAndAFinishDoNotDeadlock(t *testing.T) {
 }
 
 // Forgetting everything while a request replaces one of the person's own
-// memories: both take the request before the memory, so neither deadlocks.
-// The finish is held up on the owner's lock, after its request and before
-// the memory; forgetting then waits on the request, holding no memory.
+// memories, or finds again a fact held before, which settles two requests:
+// both take the person's membership first, so neither deadlocks. The finish is
+// held up on the owner's lock, after its request and before what it changes;
+// forgetting then waits on the membership, holding nothing.
 func TestForgettingAndAFinishDoNotDeadlock(t *testing.T) {
-	w := newWorld(t)
-	w.remember(t, memory.Owner{Scope: memory.User, UserID: w.user}, "Priya works in UTC.")
-	id := w.ask(t, "user", "I work in IST now.", false)
-	w.answers(t, keep(relationReplaces, "Priya works in IST.", "m1"))
+	for name, asked := range map[string]func(*testing.T, *world) uuid.UUID{
+		"one of their memories": func(t *testing.T, w *world) uuid.UUID {
+			w.remember(t, memory.Owner{Scope: memory.User, UserID: w.user}, "Priya works in UTC.")
+			w.answers(t, keep(relationReplaces, "Priya works in IST.", "m1"))
+			return w.ask(t, "user", "I work in IST now.", false)
+		},
+		"a fact found again":            foundAgain("user"),
+		"one for the team, found again": foundAgain("team"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			forgetsDuring(t, w, asked(t, w))
+		})
+	}
+}
+
+// foundAgain is a fact of a private chat that settles the one held before it.
+func foundAgain(scope string) func(*testing.T, *world) uuid.UUID {
+	return func(t *testing.T, w *world) uuid.UUID {
+		t.Helper()
+		w.learns(t)
+		first := w.find(t, saidFact{scope: scope, text: "Short clips.", guessed: true, said: "2026-12-01"})
+		w.answers(t, hold("Short clips."), keep(relationDuplicate, "Short clips.", "h1"))
+		w.sort(t, first)
+		return w.find(t, saidFact{scope: scope, text: "Clips, short.", guessed: true, said: "2026-12-03"})
+	}
+}
+
+func forgetsDuring(t *testing.T, w *world, id uuid.UUID) {
+	t.Helper()
 	o, err := w.sorter.Sort(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
@@ -621,6 +648,9 @@ func TestForgettingAndAFinishDoNotDeadlock(t *testing.T) {
 	if err := db.New(tx).LockMemoryOwner(t.Context(), db.LockMemoryOwnerParams{TeamID: w.team, Scope: "user", UserID: &w.user}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.New(tx).LockMemoryOwner(t.Context(), db.LockMemoryOwnerParams{TeamID: w.team, Scope: "team"}); err != nil {
+		t.Fatal(err)
+	}
 	finished := make(chan error, 1)
 	go func() { finished <- w.sorter.Finish(context.WithoutCancel(t.Context()), id, o) }()
 	w.waitForLockWaiters(t, 1)
@@ -630,7 +660,7 @@ func TestForgettingAndAFinishDoNotDeadlock(t *testing.T) {
 		_, err := memory.New(w.store).Forget(context.WithoutCancel(t.Context()), w.team, w.user)
 		forgot <- err
 	}()
-	w.waitForRowWaiters(t, "memory_requests", 1, "forgetting waits on the request")
+	w.waitForRowWaiters(t, "team_members", 1, "forgetting waits on the membership")
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -642,6 +672,9 @@ func TestForgettingAndAFinishDoNotDeadlock(t *testing.T) {
 	}
 	if n := w.count(t, `SELECT count(*) FROM memories WHERE user_id = $1`, w.user); n != 0 {
 		t.Errorf("%d memories left after forgetting everything", n)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, w.user); n != 0 {
+		t.Errorf("%d requests left after forgetting everything", n)
 	}
 }
 

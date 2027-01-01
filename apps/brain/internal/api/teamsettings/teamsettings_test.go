@@ -118,6 +118,7 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		MemoryMaxChars:                kept(p.MemoryMaxChars, f.row, func(s db.TeamSetting) int16 { return s.MemoryMaxChars }, 500),
 		MemoryAlwaysBytes:             kept(p.MemoryAlwaysBytes, f.row, func(s db.TeamSetting) int32 { return s.MemoryAlwaysBytes }, 2048),
 		MemoryMaxPerOwner:             kept(p.MemoryMaxPerOwner, f.row, func(s db.TeamSetting) int32 { return s.MemoryMaxPerOwner }, 200),
+		MemoryLearn:                   keptBool(p.MemoryLearn, f.row, func(s db.TeamSetting) bool { return s.MemoryLearn }),
 		Handovers:                     keptBoolOr(p.Handovers, f.row, func(s db.TeamSetting) bool { return s.Handovers }, true),
 		MaxHandovers:                  kept(p.MaxHandovers, f.row, func(s db.TeamSetting) int32 { return s.MaxHandovers }, db.DefaultMaxHandovers),
 		UpdatedAt:                     time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC),
@@ -1313,6 +1314,7 @@ type improveWire struct {
 	MemoryMaxChars    int16 `json:"memory_max_chars"`
 	MemoryAlwaysBytes int32 `json:"memory_always_bytes"`
 	MemoryMaxPerOwner int32 `json:"memory_max_per_owner"`
+	MemoryLearn       bool  `json:"memory_learn"`
 	Handovers         bool  `json:"handovers"`
 	MaxHandovers      int32 `json:"max_handovers"`
 }
@@ -1603,6 +1605,21 @@ func TestTheReplaySettings(t *testing.T) {
 	}
 	if len(e.store.upserts) != saved {
 		t.Error("refused replay settings were saved")
+	}
+}
+
+// Learning from conversations is off until it is turned on, as it reads
+// private chats, and a save that leaves it out keeps it.
+func TestLearningIsOffUntilTurnedOn(t *testing.T) {
+	e := newEnv()
+	if got := decodeImprove(t, e.save(t, `{`+improveBase+`}`)); got.MemoryLearn {
+		t.Error("a first save turned learning on")
+	}
+	if got := decodeImprove(t, e.save(t, `{`+improveBase+`,"memory_learn":true}`)); !got.MemoryLearn {
+		t.Error("turned on, it is off")
+	}
+	if got := decodeImprove(t, e.save(t, `{`+improveBase+`}`)); !got.MemoryLearn {
+		t.Error("left out, it was turned off")
 	}
 }
 

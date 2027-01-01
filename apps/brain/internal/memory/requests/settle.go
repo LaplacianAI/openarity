@@ -80,14 +80,19 @@ func (s *Sorter) finishOnce(ctx context.Context, id uuid.UUID, o Outcome) (bool,
 		if err != nil {
 			return fmt.Errorf("holding the memory request: %w", err)
 		}
-		if memory.Scope(req.Scope) == memory.User && req.UserID != nil && (held == nil || *held != *req.UserID) {
+		if namesAsker(req) && (held == nil || *held != *req.UserID) {
 			return errAskerMoved
 		}
 		r, err := s.settle(ctx, q, req, o)
 		if err != nil {
 			return err
 		}
-		if err := q.FinishMemoryRequest(ctx, r.params(req.ID)); err != nil {
+		if req.Source == SourceFound {
+			err = q.SettleFoundRequest(ctx, r.foundParams(req))
+		} else {
+			err = q.FinishMemoryRequest(ctx, r.params(req.ID))
+		}
+		if err != nil {
 			return err
 		}
 		finished = true
@@ -150,7 +155,7 @@ func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) (*uu
 		}
 		return nil, nil
 	}
-	if memory.Scope(req.Scope) != memory.User || req.UserID == nil {
+	if !namesAsker(req) {
 		return nil, nil
 	}
 	if err := q.KeyShareTeam(ctx, req.TeamID); err != nil {
@@ -170,11 +175,21 @@ func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) (*uu
 	return req.UserID, nil
 }
 
+// namesAsker is a request its person's to forget: for their own memory, or
+// found in their private chat, whosever memory it would be.
+func namesAsker(req db.MemoryRequest) bool {
+	return req.UserID != nil && (memory.Scope(req.Scope) == memory.User || req.Source == SourceFound)
+}
+
 // settled is how a request finished.
 type settled struct {
 	status                        string
 	reason                        string
 	memory, proposal, duplicateOf *uuid.UUID
+	// A found fact's alone: how it reads now and until when, the memory it
+	// would replace, and the one found before that it repeats.
+	draft           memory.Draft
+	changes, sameAs *uuid.UUID
 }
 
 func refusal(reason string) settled { return settled{status: statusRefused, reason: reason} }
@@ -202,7 +217,7 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	if o.Refused != "" {
 		return refusal(o.Refused), nil
 	}
-	set, err := q.GetMemorySortSettings(ctx, sortSettings(req.TeamID))
+	set, err := q.GetMemorySortSettings(ctx, SortSettings(req.TeamID))
 	if err != nil {
 		return settled{}, fmt.Errorf("reading the team's settings: %w", err)
 	}
@@ -228,6 +243,9 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 		return settled{}, err
 	}
 	st := settling{q: q, req: req, owner: owner, set: set, day: heldDay(s.now(), set.Timezone)}
+	if req.Source == SourceFound {
+		return s.settleFound(ctx, st, o)
+	}
 
 	if o.Relation == relationDuplicate {
 		same, err := s.repeats(ctx, st, o)
@@ -474,6 +492,14 @@ func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *
 	return settled{status: statusKept, memory: &m.ID}, nil
 }
 
+// unsaidWhy is why a memory is proposed when the model gave no reason.
+func unsaidWhy(req db.MemoryRequest) string {
+	if req.Source == SourceFound {
+		return "It came up in a conversation."
+	}
+	return "A run asked to remember this."
+}
+
 // memoryExpects is every memory proposal's expectation. The dashboard leaves this
 // sentence out of the card, matching it word for word (MEMORY_EXPECTS in its
 // lib/improvements.ts), so a change here changes it there too.
@@ -493,7 +519,7 @@ func (s *Sorter) propose(ctx context.Context, st settling, why string, d memory.
 	}
 
 	n := proposals.Proposed{
-		TeamID: req.TeamID, Why: orSaid(why, "A run asked to remember this."),
+		TeamID: req.TeamID, Why: orSaid(why, unsaidWhy(req)),
 		Hypothesis: memoryExpects,
 		Outsider:   req.Outsider, MemoryRequestID: &req.ID,
 	}

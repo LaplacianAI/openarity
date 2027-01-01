@@ -24,6 +24,7 @@ INSERT INTO team_settings (
     sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb,
     sandbox_room_image, sandbox_own_image,
     memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner,
+    memory_learn, memory_learn_since,
     handovers, max_handovers
 ) VALUES (
     sqlc.arg(team_id),
@@ -71,6 +72,7 @@ INSERT INTO team_settings (
     COALESCE(sqlc.narg(memory_max_chars)::smallint, 500),
     COALESCE(sqlc.narg(memory_always_bytes)::integer, 2048),
     COALESCE(sqlc.narg(memory_max_per_owner)::integer, 200),
+    COALESCE(sqlc.narg(memory_learn)::bool, false), CASE WHEN sqlc.narg(memory_learn)::bool THEN now() END,
     -- Null keeps what is stored, or the default on a first save: on, ten
     -- per chain (db.DefaultMaxHandovers, which a test holds this to).
     COALESCE(sqlc.narg(handovers)::bool, true),
@@ -132,6 +134,11 @@ ON CONFLICT (team_id) DO UPDATE SET
     memory_max_chars     = COALESCE(sqlc.narg(memory_max_chars)::smallint, team_settings.memory_max_chars),
     memory_always_bytes  = COALESCE(sqlc.narg(memory_always_bytes)::integer, team_settings.memory_always_bytes),
     memory_max_per_owner = COALESCE(sqlc.narg(memory_max_per_owner)::integer, team_settings.memory_max_per_owner),
+    memory_learn         = COALESCE(sqlc.narg(memory_learn)::bool, team_settings.memory_learn),
+    -- Set each time it goes on: what was said before is never read.
+    memory_learn_since   = CASE
+        WHEN sqlc.narg(memory_learn)::bool AND NOT team_settings.memory_learn THEN now()
+        ELSE team_settings.memory_learn_since END,
     handovers            = COALESCE(sqlc.narg(handovers)::bool, team_settings.handovers),
     max_handovers        = COALESCE(sqlc.narg(max_handovers)::integer, team_settings.max_handovers),
     -- Set each time the switch goes on, kept while it stays on: runs from

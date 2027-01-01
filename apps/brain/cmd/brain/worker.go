@@ -14,6 +14,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/improve"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory/learn"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory/requests"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/purge"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/reaper"
@@ -33,7 +34,10 @@ import (
 
 // retained is the work another job hands out, whose record the retention
 // job prunes: a schedule's fires and checks, and each run's queued check.
-var retained = []string{triggers.FireWorkflow, triggers.CheckWorkflow, runtime.QueuedWorkflow}
+//
+// The two that hold what people said are among them, so what they ask to have
+// forgotten is not kept there.
+var retained = []string{triggers.FireWorkflow, triggers.CheckWorkflow, runtime.QueuedWorkflow, requests.Workflow, learn.ReadWorkflow}
 
 // replyKicks sends each kind of a channel run's reply through its own kick.
 var replyKicks = runtime.ReplyKicks{
@@ -121,7 +125,7 @@ func newJobs(
 		return nil, nil, err
 	}
 	judging := newImproveJob(cfg, logger, dbStore)
-	remembering := newMemoryJob(cfg, logger, dbStore)
+	remembering, learning := newMemoryJobs(cfg, logger, dbStore)
 	templates := keeper.TemplatesJob(newTemplates(cfg, logger, dbStore, secretStore))
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
 	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore, logger), webfetch.NewClient(hub.Public), logger)
@@ -144,7 +148,7 @@ func newJobs(
 		return nil, nil, err
 	}
 	jobs := append([]worker.Job{sweep, teamPurge, replies, handovers, people}, running...)
-	jobs = append(append(append(jobs, judging, remembering), improving...), watching, scheduling, retaining, templates, pages, looks)
+	jobs = append(append(append(jobs, judging, remembering, learning), improving...), watching, scheduling, retaining, templates, pages, looks)
 	return jobs, func() { closeGraph(); deps.close() }, nil
 }
 
@@ -240,11 +244,12 @@ func newImproverJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Stor
 	return improve.NewImproverJob(im, dbStore), nil
 }
 
-// newMemoryJob sorts what runs ask to remember, with the team's judge model
-// or its own, through the same endpoint runs use.
-func newMemoryJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store) *requests.Job {
+// newMemoryJobs sort what runs ask to remember, and read conversations gone
+// quiet for what nobody asked to, in teams that turned that on: both with the
+// team's judge model or its own, through the same endpoint runs use.
+func newMemoryJobs(cfg *config.Config, logger *slog.Logger, dbStore *store.Store) (*requests.Job, *learn.Job) {
 	model := requests.NewModel(openaicompat.Factory(), agent.Endpoint{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey})
-	return requests.NewJob(requests.NewSorter(dbStore, model, logger))
+	return requests.NewJob(requests.NewSorter(dbStore, model, logger)), learn.NewJob(learn.NewReader(dbStore, model, logger))
 }
 
 // newImproveJob judges a team's finished runs and digests them, on the same
