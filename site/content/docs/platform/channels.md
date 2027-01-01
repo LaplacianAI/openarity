@@ -400,7 +400,9 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
 
 An agent takes a few seconds to begin a step, as it reads its tools and what it
 remembers first. A channel of the app may name a small, fast model that is asked
-before it:
+before it when a job begins with a short order: eight words at most that ask for
+one quick thing in English, such as "open my notes" or "scroll down". All else
+goes straight to the agent.
 
 ```sh
 oa channels update platform "Openarity app" --fast-model claude-haiku-5-5
@@ -419,7 +421,8 @@ a name that it does not answer to is refused.
 - **While somebody still talks:** an app sends the first words at a pause, ending
   in `…`, and the model begins on them. It may scroll, search in a search field,
   and go to what they named in full, and nothing else. Then it looks, and where
-  no more comes with that the agent has the work.
+  no more comes with that the agent has the work. It is asked of these first
+  words whatever they are, and then of the rest.
 - **What it hands on:** whatever is more than that, asks for an answer in words, or
   was not meant for the computer. The agent goes on in the same conversation and
   knows each step that was done.

@@ -527,6 +527,7 @@ func TestARunHasItsFastModelBegin(t *testing.T) {
 	model := streaming{newScripted()}
 	f := newExecFixture(t, model.scripted)
 	device, mark := f.worksAComputer(t, model, before)
+	f.mustExec(t, `UPDATE runs SET input = 'Open the chat with Priya' WHERE id = $1`, f.run)
 	f.mustExec(t, `UPDATE channels SET fast_model = $2 WHERE id = (SELECT s.channel_id FROM sessions s JOIN runs r ON r.session_id = s.id WHERE r.id = $1)`, f.run, fastName)
 	model.turns = []turn{
 		answer("press \"Priya\"\nlook", 70, 7),
@@ -600,6 +601,52 @@ func TestWhichRunsHaveAFastModel(t *testing.T) {
 	} {
 		if l := (&Executor{}).fastFor(uuid.New(), c.built, c.msgs); (l != nil) != c.want || l != nil && (l.model != fastName || l.mark != "k7>") {
 			t.Errorf("%s: %+v, want one %v", name, l, c.want)
+		}
+	}
+}
+
+// The fast model is for what needs no plan. For all else the wait for it was for nothing.
+func TestAFastModelBeginsOnShortOrdersAlone(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"Open the notes": true, "Okay, can you open Priya's chat?": true, "go to the second tab": true, "Scroll down.": true, "please show my downloads": true,
+		"Um, open my notes": true, "I want to open the calendar": true, "I'd like to go back to the chat": true, "Take me to my files": true, "Would you bring up the map?": true,
+		"Maya, open my notes": true, "@maya open my notes": true, "Go back.": true, "next song": true, "Open": true, "one two open": false,
+		"Open the notes from last week in there": true, "Open the notes from last week in there again": false,
+		"": false, "Yes.": false, "What is on my screen?": false, "Opening hours of the shop?": false, "Tell Dana that I am late": false, "Paint this image in the next tab": false,
+		"Next week remind me to call Bob": false, "Back up my photos": false, "Go ahead and send it": false, "Open-source licences, explain them": false, "Привет open": false,
+		"Open the sheet, add up the second column and mail the sum to Lee": false,
+		// What goes on may still be any of these.
+		"Open the cal…": true, "Can you…": true, "Tell me what the long report in the second tab says about…": true,
+	} {
+		l := &fastLane{}
+		if l.began(said); l.over == want || (l.half != "") != strings.HasSuffix(said, "…") {
+			t.Errorf("%q: the fast model begins %v, want %v", said, !l.over, want)
+		}
+	}
+	l := &fastLane{over: true}
+	if l.began("Open the notes"); !l.over {
+		t.Error("a lane that was over is open again")
+	}
+}
+
+// How half a sentence ends is not known, so the fast model is asked of it however it begins, and again of the rest.
+func TestAFastModelIsAskedOfTheRestOfAnyHalf(t *testing.T) {
+	t.Parallel()
+	for _, half := range []string{"Um, open the drawing tab…", "Get me the drawing tab…", "Can you…"} {
+		p := &pieces{writes: []string{"wait"}, finish: "stop"}
+		client, _ := FastFirst(func(agent.Endpoint) (agent.ModelClient, error) { return p, nil })(agent.Endpoint{})
+		l := lane()
+		l.began(half)
+		ctx := withFast(t.Context(), l)
+		req := agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: []agent.Message{said(half)}}
+		reads(t, client, ctx, req)
+		p.writes = []string{"press 1"}
+		req.Messages = append(req.Messages,
+			agent.Message{Role: agent.RoleTool, ToolCallID: "c", Content: []agent.Content{textPart("Nothing was done")}},
+			agent.Message{Role: agent.RoleUser, Content: []agent.Content{textPart("…and the first one.")}})
+		if text, _ := reads(t, client, ctx, req); text != "k7> press 1\n" || len(p.asked) != 2 {
+			t.Errorf("%q: it says %q, and the fast model was asked %d times", half, text, len(p.asked))
 		}
 	}
 }
