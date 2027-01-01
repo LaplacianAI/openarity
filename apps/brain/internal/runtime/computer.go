@@ -58,6 +58,7 @@ type LookStore interface {
 	LookWithWords(ctx context.Context, runID uuid.UUID) (db.LookWithWordsRow, error)
 	StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, error)
 	FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string, error)
+	HasSteers(ctx context.Context, session string) (bool, error)
 }
 
 // kindDevice is the event of what a run asks of its person's computer.
@@ -125,8 +126,10 @@ type computer struct {
 	problem      string
 	rounds       int
 	end          func(text string) bool
-	// waits is whether that look only waits for something new, inRow how many did in a
-	// row, and empty how many of the last of them nothing came to.
+	// waits is whether that look only waits for something new, which no look of a fast
+	// model does. inRow is how many did since a step or a word of the person's, and empty
+	// how many of the last of them nothing came to. Their words wait at transcript.
+	transcript   string
 	waits        bool
 	inRow, empty int
 }
@@ -138,7 +141,7 @@ func computerOf(s LookStore, run db.Run) *computer {
 		return nil
 	}
 	return &computer{
-		store: s, run: run.ID, id: *run.DeviceID, mark: markOf(run.SessionID),
+		store: s, run: run.ID, id: *run.DeviceID, mark: markOf(run.SessionID), transcript: transcriptOf(run),
 		every: lookEvery, within: lookWithin, asked: askWithin,
 	}
 }
@@ -195,7 +198,7 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
-			c.steps, c.waits = steps, len(steps) == 0 && !look.Picture && !look.before()
+			c.steps, c.waits = steps, len(steps) == 0 && !look.Picture && !look.before() && !strings.HasPrefix(look.Call, fastBy)
 			return c.look(ctx, look, len(steps) == 0 && c.idles(look))
 		},
 	}
@@ -273,24 +276,40 @@ const (
 )
 
 // waited is what a run is told that waits on and on, by looks with no step and no
-// picture: it is to end, and may offer to watch for it. A step, or a word of the
-// person's, begins the count anew. Where it was asked to end before, it is told here.
-func (c *computer) waited(done []string, problem string) string {
-	empty := len(done) == 1 && strings.Contains(done[0], nothingCame)
-	if !c.waits || problem != "" || len(done) > 0 && !empty {
-		c.inRow, c.empty = 0, 0
+// picture: it is to end, and may offer to watch for it. A step begins the count anew,
+// and so does a word of the person's. A look for a picture, or back, does neither: a run
+// that waits may look at one in between. Where it was asked to end before, it is told here.
+func (c *computer) waited(ctx context.Context, done []string, problem string) string {
+	empty := len(done) > 0 && !slices.ContainsFunc(done, func(d string) bool { return !strings.Contains(d, nothingCame) })
+	switch {
+	case len(c.steps) > 0 || problem != "" || len(done) > 0 && !empty:
+		c.anew()
+		return ""
+	case !c.waits:
 		return ""
 	}
-	if c.inRow++; empty {
-		c.empty++
-	} else {
+	c.inRow++
+	c.empty++
+	if !empty {
 		c.empty = 0
 	}
-	if c.empty < emptyMost && c.inRow < waitsMost || c.end != nil && c.end(waitEnds) {
+	if c.empty < emptyMost && c.inRow < waitsMost {
+		return ""
+	}
+	// Their words cut a wait short, and the run has them next. Where nobody can tell
+	// whether they said some, it is not ended on a guess.
+	if words, err := c.store.HasSteers(ctx, c.transcript); words || err != nil {
+		c.anew()
+		return ""
+	}
+	if c.end != nil && c.end(waitEnds) {
 		return ""
 	}
 	return waitEnds
 }
+
+// anew begins the count of waits again.
+func (c *computer) anew() { c.inRow, c.empty = 0, 0 }
 
 // stepsOf is the steps of a call as their computer reads them, a line each. In
 // a call a line break inside of a quote comes as one, and not as the \n that it
@@ -426,7 +445,7 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 		told = []string{actNow}
 	}
 	problem := strings.Join(problems, "\n")
-	for _, said := range []string{c.round(idle, done, problem), c.waited(done, problem)} {
+	for _, said := range []string{c.round(idle, done, problem), c.waited(ctx, done, problem)} {
 		if said != "" {
 			told = append(told, said)
 		}

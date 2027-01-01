@@ -298,7 +298,7 @@ section says in a sentence what the two lines do, refuses an at least above
 the at most before saving, and offers the defaults back. A run's transcript shows each
 compaction, with the summary that replaced the older turns, and a
 **Wrapping up** line, with the reason, when it was asked to finish: near a limit, or as it got no
-further. A run that
+further at a computer or waited there for long. A run that
 stopped at its budget shows what it had under **What it had when it stopped**.
 
 **Graph** draws the hub, the agents and whom they hand work to, and the servers,

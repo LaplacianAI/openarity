@@ -381,7 +381,8 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
 - **No agent waits on and on for something new in the window**, such as a reply
   to what it sent. After 3 looks in a row to which nothing new came, or 8 while
   something on the screen keeps changing, it says what is done and what is
-  still to come, and may offer to [watch](schedules.md) for it.
+  still to come. One that may set a [watcher](schedules.md#a-watcher) can offer
+  to tell them once it is there. A step, or a word of theirs, begins the count anew.
 - **The window is deleted soon after the run ends.** The last look at each of
   the last three windows, and the last with a picture of it, stays for ten minutes:
   the next thing they say is often about one of these. After that a job

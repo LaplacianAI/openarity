@@ -119,7 +119,11 @@ type sayings struct {
 	taken  error
 	asked  []string
 	with   *db.LookWithWordsRow // what came with their words, nil for nothing
+	words  bool                 // whether they said something that the run has not read
+	mute   error                // why that cannot be told
 }
+
+func (a *sayings) HasSteers(context.Context, string) (bool, error) { return a.words, a.mute }
 
 func (a *sayings) LookWithWords(context.Context, uuid.UUID) (db.LookWithWordsRow, error) {
 	if a.with == nil {

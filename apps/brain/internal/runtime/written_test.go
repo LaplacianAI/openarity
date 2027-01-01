@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -222,12 +223,18 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 // time. In four days of real runs two waited 24 and 25 times in a row.
 func TestARunThatWaitsComesToAnEnd(t *testing.T) {
 	t.Parallel()
-	type turn struct{ args, done, problem string }
-	none := turn{`{"steps":[]}`, "Waited for something new, and " + nothingCame + ". Do a step, or tell the person what you see", ""}
-	news := turn{args: `{"steps":[]}`}
-	step, spoke, seen := turn{`{"steps":["press 1"]}`, "Pressed “A”", ""}, turn{`{"steps":[]}`, "", "They said something"}, turn{args: `{"steps":[],"picture":true}`}
-	wrote := turn{`{"steps":[]}`, "Pressed “A”", ""} // the step stood in its words
-	back := turn{args: `{"steps":[],"at":["22:08:21.4"]}`}
+	type turn struct {
+		args string
+		done []string
+		but  string // the problem
+		fast bool   // whether it is a fast model's
+	}
+	const wait = `{"steps":[]}`
+	nothing := "Waited for something new, and " + nothingCame + ". Do a step, or tell the person what you see"
+	none, news := turn{args: wait, done: []string{nothing}}, turn{args: wait}
+	step, stopped := turn{args: `{"steps":["press 1"]}`, done: []string{"Pressed “A”"}}, turn{args: wait, but: "They still talk"}
+	wrote := turn{args: wait, done: []string{"Pressed “A”"}} // the step stood in its words
+	seen, back := turn{args: `{"steps":[],"picture":true}`}, turn{args: `{"steps":[],"at":["22:08:21.4"]}`}
 	// seven is as long as it may wait while something changes, before and after a turn.
 	seven := func(between turn) []turn {
 		some := slices.Repeat([]turn{news}, waitsMost-1)
@@ -238,20 +245,25 @@ func TestARunThatWaitsComesToAnEnd(t *testing.T) {
 		ends  int  // at which of them it is asked to end, 0 for none
 		told  int  // how many of them are answered by it
 		over  bool // whether it was asked to end before, for another reason
+		words bool // whether they said something that it has next
+		mute  error
 	}{
-		"nothing comes":         {[]turn{none, none, none, none, none}, 3, 2, false},
-		"a clock on the screen": {[]turn{news, news, news, news, news, news, news, news, news}, 8, 1, false},
-		"now and then":          {[]turn{none, none, news, none, none, news, none, none, news}, 8, 1, false},
-		"it comes in time":      {[]turn{none, none, news, step}, 0, 0, false},
-		"a step between":        {seven(step), 0, 0, false},
-		"a step in its words":   {seven(wrote), 0, 0, false},
-		"they spoke between":    {seven(spoke), 0, 0, false},
-		"it saw a picture":      {seven(seen), 0, 0, false},
-		"it looked back":        {seven(back), 0, 0, false},
-		"a reply after a step":  {[]turn{step, news, news, news, news, news, news, news}, 0, 0, false},
-		"it was to end already": {[]turn{none, none, none, none}, 3, 2, true},
+		"nothing comes":                 {turns: []turn{none, none, none, none, none}, ends: 3, told: 2},
+		"two looks of it in one answer": {turns: []turn{none, none, {args: wait, done: []string{nothing, nothing}}}, ends: 3},
+		"a clock on the screen":         {turns: slices.Repeat([]turn{news}, waitsMost+1), ends: 8, told: 1},
+		"now and then":                  {turns: []turn{none, none, news, none, none, news, none, none, news}, ends: 8, told: 1},
+		"it comes in time":              {turns: []turn{none, none, news, step}},
+		"a step between":                {turns: seven(step)},
+		"a step in its words":           {turns: seven(wrote)},
+		"they talked between":           {turns: seven(stopped)},
+		"a picture between":             {turns: seven(seen)[:waitsMost+1], ends: 9},
+		"it looked back between":        {turns: seven(back)[:waitsMost+1], ends: 9},
+		"a fast model looks":            {turns: slices.Repeat([]turn{{args: wait, fast: true}}, 2*waitsMost)},
+		"it was to end already":         {turns: []turn{none, none, none, none}, ends: 3, told: 2, over: true},
+		"they said something":           {turns: []turn{none, none, none, none, none, none}, words: true},
+		"nobody knows if they did":      {turns: []turn{none, none, none, none, none, none}, mute: errors.New("gone")},
 	} {
-		says := &sayings{state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }}
+		says := &sayings{words: c.words, mute: c.mute, state: func(time.Duration) (db.LookStateRow, error) { return db.LookStateRow{State: db.LookAnswered}, nil }}
 		c2 := aComputer(says)
 		c2.every = time.Millisecond
 		ends, told, asks := 0, 0, 0
@@ -260,17 +272,17 @@ func TestARunThatWaitsComesToAnEnd(t *testing.T) {
 				if asks++; ends == 0 {
 					ends = i + 1
 				}
-				if text != waitEnds {
+				if text != waitEnds || strings.Contains(text, "%") {
 					t.Errorf("%s: it is asked to end with %q", name, text)
 				}
 				return asks == 1 && !c.over
 			}
-			row := db.TakeLooksRow{ID: uuid.New(), Shows: true, Problem: turn.problem}
-			if turn.done != "" {
-				row.Done = []string{turn.done}
+			says.unread = []db.TakeLooksRow{{ID: uuid.New(), Shows: true, Done: turn.done, Problem: turn.but}}
+			call := "c"
+			if turn.fast {
+				call = fastBy + "1"
 			}
-			says.unread = []db.TakeLooksRow{row}
-			got, err := c2.tool(func(context.Context, devicePayload) error { return nil }).Result(t.Context(), json.RawMessage(turn.args))
+			got, err := c2.tool(func(context.Context, devicePayload) error { return nil }).Result(agent.WithToolCallID(t.Context(), call), json.RawMessage(turn.args))
 			if err != nil {
 				t.Fatal(err)
 			}
