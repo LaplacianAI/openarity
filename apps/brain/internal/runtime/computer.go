@@ -332,7 +332,7 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	if window == nil {
 		told = append(told, "There is no window to show.")
 	} else {
-		told = append(told, "The window as it is now follows.")
+		told = append(told, windowFollows)
 	}
 	switch {
 	case len(moments) > 0:
@@ -343,15 +343,23 @@ func (c *computer) answered(ctx context.Context, before, again bool) (agent.Tool
 	return agent.ToolResult{Output: strings.Join(told, "\n"), Attach: append(window, moments...)}, nil
 }
 
+// What a look is answered by that did nothing, which a later request goes by
+// (acted).
+const (
+	actNowBegins  = "You gave no step"
+	nothingDone   = "Nothing was done on their computer since."
+	windowFollows = "The window as it is now follows."
+)
+
 // actNow answers a look that came with no step, of a run that had a picture of
 // its window already. The mark is still to be filled in.
-const actNow = "You gave no step, so nothing was done on their computer, and they wait. What you only thought of is gone. " +
+const actNow = actNowBegins + ", so nothing was done on their computer, and they wait. What you only thought of is gone. " +
 	"Give the next step now, in steps or on a line that starts with %s, and see what comes of it: what is wrong you mend with the one after. " +
 	"Only where all that they asked is there, or a rule says to stop, say so and end."
 
 // wasDone is what became of an agent's steps, in words for it.
 func wasDone(done []string, problem string) string {
-	out := "Nothing was done on their computer since."
+	out := nothingDone
 	if len(done) > 0 {
 		out = "Done on their computer:\n- " + strings.Join(done, "\n- ")
 	}

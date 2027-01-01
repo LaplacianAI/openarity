@@ -157,7 +157,7 @@ type fastFirst struct{ agent.ModelClient }
 // Complete is the agent's: nobody waits at a computer for a run that does not
 // stream.
 func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
-	req.Messages = fastTold(req.Messages)
+	req.Messages = acted(req.Model.Name, fastTold(req.Messages))
 	return f.ModelClient.Complete(ctx, req)
 }
 
@@ -165,7 +165,7 @@ func (f fastFirst) Complete(ctx context.Context, req agent.Request) (agent.Respo
 func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
 	l, _ := ctx.Value(fastKey{}).(*fastLane)
 	if l == nil || l.over || agent.IsSummaryCall(ctx) {
-		req.Messages = fastTold(req.Messages)
+		req.Messages = acted(req.Model.Name, fastTold(req.Messages))
 		return f.ModelClient.Stream(ctx, req)
 	}
 	if s := l.takes(ctx, f.ModelClient, req); s != nil {
@@ -175,7 +175,7 @@ func (f fastFirst) Stream(ctx context.Context, req agent.Request) (agent.Stream,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	req.Messages = fastTold(req.Messages)
+	req.Messages = acted(req.Model.Name, fastTold(req.Messages))
 	return f.ModelClient.Stream(ctx, req)
 }
 
