@@ -116,6 +116,9 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run, built Built, ea
 		Content: []agent.Content{{Type: agent.ContentText, Text: today(e.now()) + "\n\n" + input}},
 		Pinned:  true,
 	}
+	if kept := built.kept.told(); kept != "" {
+		msg.Content = append(msg.Content, textPart("\n\n"+kept))
+	}
 	if row.MessageID != nil {
 		files, err := e.store.ListAttachmentsByMessage(ctx, *row.MessageID)
 		if err != nil {

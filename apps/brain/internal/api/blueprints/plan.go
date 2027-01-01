@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpservers"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
@@ -26,6 +27,7 @@ type team struct {
 	id       uuid.UUID
 	agents   map[string]db.Agent
 	servers  map[string]db.McpServer
+	kept     access.Kept // the servers only its admins may change
 	skills   map[string]db.Skill
 	files    map[uuid.UUID]map[string][]byte // a skill's files: path to SHA-256
 	grants   map[uuid.UUID]held              // an agent's, by its id
@@ -215,6 +217,12 @@ func (p *planned) planServers(t team, specs []serverSpec, m may) {
 		}
 
 		cur, exists := t.servers[s.Name]
+		if changes := !exists || len(serverDiff(cur, f)) > 0; changes && !m[KindRule] {
+			if why := t.kept.Why(cur.ID, f.Refs()...); why != "" {
+				p.refuse(KindMCPServer, s.Name, why)
+				continue
+			}
+		}
 		if !exists {
 			p.servers = append(p.servers, serverStep{change: p.note(KindMCPServer, s.Name, nil, nil, m), fields: f})
 			continue

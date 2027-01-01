@@ -470,7 +470,7 @@ func (q *Queries) ListAgentsByTeam(ctx context.Context, arg ListAgentsByTeamPara
 }
 
 const listGrantedMCPServers = `-- name: ListGrantedMCPServers :many
-SELECT s.id, s.team_id, s.name, s.url, s.command, s.env, s.auth_secret_ref, s.bare, s.discovered_at, s.created_at, s.updated_at, s.last_discovery_error, s.last_discovery_at, s.auth_kind, s.oauth_client_id, s.oauth_client_secret_ref, s.oauth_scopes, s.vars, s.egress, s.trust_hints, s.apps, g.allow, c.status AS oauth_status
+SELECT s.id, s.team_id, s.name, s.url, s.command, s.env, s.auth_secret_ref, s.bare, s.discovered_at, s.created_at, s.updated_at, s.last_discovery_error, s.last_discovery_at, s.auth_kind, s.oauth_client_id, s.oauth_client_secret_ref, s.oauth_scopes, s.vars, s.egress, s.trust_hints, s.apps, s.used_by, g.allow, c.status AS oauth_status
 FROM agent_mcp_servers g
 JOIN mcp_servers s ON s.id = g.mcp_server_id
 LEFT JOIN mcp_oauth_connections c ON c.server_id = s.id
@@ -517,6 +517,7 @@ func (q *Queries) ListGrantedMCPServers(ctx context.Context, agentID uuid.UUID) 
 			&i.McpServer.Egress,
 			&i.McpServer.TrustHints,
 			&i.McpServer.Apps,
+			&i.McpServer.UsedBy,
 			&i.Allow,
 			&i.OauthStatus,
 		); err != nil {
@@ -531,9 +532,12 @@ func (q *Queries) ListGrantedMCPServers(ctx context.Context, agentID uuid.UUID) 
 }
 
 const listGrantedMCPTools = `-- name: ListGrantedMCPTools :many
-SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource
+SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource,
+       coalesce(a.used_by, s.used_by)::text AS used_by
 FROM agent_mcp_servers g
+JOIN mcp_servers s ON s.id = g.mcp_server_id
 JOIN mcp_tools t ON t.mcp_server_id = g.mcp_server_id
+LEFT JOIN mcp_tool_access a ON a.mcp_server_id = t.mcp_server_id AND a.tool = t.name
 WHERE g.agent_id = $1 AND (g.allow IS NULL OR t.name = ANY (g.allow))
   AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.mcp_server_id, t.name
@@ -547,13 +551,15 @@ type ListGrantedMCPToolsRow struct {
 	InputSchema []byte
 	Annotations []byte
 	UiResource  *string
+	UsedBy      string
 }
 
 // What a run's MCP tools are, as discovery last found them, so a run binds
 // them without connecting a server it may never call. The allow-list holds
 // the name the server gave, as ListGrantedToolIDs reads it.
 // A tool only an app may call (its visibility leaves out 'model') is never
-// offered to a run, as the MCP Apps extension asks of a host.
+// offered to a run, as the MCP Apps extension asks of a host. used_by is who
+// can use it, its own or its server's.
 func (q *Queries) ListGrantedMCPTools(ctx context.Context, agentID uuid.UUID) ([]ListGrantedMCPToolsRow, error) {
 	rows, err := q.db.Query(ctx, listGrantedMCPTools, agentID)
 	if err != nil {
@@ -571,6 +577,7 @@ func (q *Queries) ListGrantedMCPTools(ctx context.Context, agentID uuid.UUID) ([
 			&i.InputSchema,
 			&i.Annotations,
 			&i.UiResource,
+			&i.UsedBy,
 		); err != nil {
 			return nil, err
 		}

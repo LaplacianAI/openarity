@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -54,7 +55,11 @@ func (f *fakeStore) GetTeamSettings(_ context.Context, team uuid.UUID) (db.TeamS
 	if f.settings == nil || f.settings.TeamID != team {
 		return db.TeamSetting{}, pgx.ErrNoRows
 	}
-	return *f.settings, nil
+	s := *f.settings
+	if s.SandboxUsedBy == "" {
+		s.SandboxUsedBy = string(access.Members) // the column's default
+	}
+	return s, nil
 }
 
 func (f *fakeStore) CountOtherAgents(_ context.Context, arg db.CountOtherAgentsParams) (int64, error) {

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -73,6 +75,8 @@ type fakeStore struct {
 	othersErr     error
 	othersAsked   []db.CountOtherAgentsParams
 	mem           *fakeMemories
+	// theirs is what the run's person may use: everything, unless set.
+	theirs theirAccess
 }
 
 func (f *fakeStore) GetAgent(_ context.Context, id uuid.UUID) (db.Agent, error) {
@@ -90,7 +94,11 @@ func (f *fakeStore) ListGrantedMCPServers(context.Context, uuid.UUID) ([]db.List
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grantsRead++
-	return f.grants, f.grantsErr
+	out := slices.Clone(f.grants)
+	for i := range out {
+		out[i].McpServer.UsedBy = cmp.Or(out[i].McpServer.UsedBy, string(access.Members))
+	}
+	return out, f.grantsErr
 }
 
 // ListGrantedMCPTools is what each granted server offers, as a discovery of
@@ -100,7 +108,7 @@ func (f *fakeStore) ListGrantedMCPTools(context.Context, uuid.UUID) ([]db.ListGr
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.catalogue != nil || f.toolsErr != nil {
-		return f.catalogue, f.toolsErr
+		return membersUnlessSet(f.catalogue), f.toolsErr
 	}
 	var out []db.ListGrantedMCPToolsRow
 	for _, g := range f.grants {
@@ -121,7 +129,7 @@ func (f *fakeStore) ListGrantedMCPTools(context.Context, uuid.UUID) ([]db.ListGr
 			})
 		}
 	}
-	return out, nil
+	return membersUnlessSet(out), nil
 }
 
 func (f *fakeStore) ListAttachmentsBySession(_ context.Context, arg db.ListAttachmentsBySessionParams) ([]db.Attachment, error) {

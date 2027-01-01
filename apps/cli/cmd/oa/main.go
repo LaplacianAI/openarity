@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
+	"github.com/LaplacianAI/openarity/apps/cli/internal/command/access"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/agents"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/approvals"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/blueprints"
@@ -62,6 +63,7 @@ func commands(opts *cli.Options) []*cobra.Command {
 		channels.New(opts),
 		agents.New(opts),
 		mcpservers.New(opts),
+		access.New(opts),
 		approvals.New(opts),
 		improvements.New(opts),
 		skills.New(opts),

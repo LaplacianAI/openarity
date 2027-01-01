@@ -561,6 +561,7 @@ type McpServer struct {
 	Egress               []byte
 	TrustHints           bool
 	Apps                 bool
+	UsedBy               string
 }
 
 type McpTool struct {
@@ -575,6 +576,12 @@ type McpTool struct {
 	Annotations  []byte
 	UiResource   *string
 	UiVisibility []string
+}
+
+type McpToolAccess struct {
+	McpServerID uuid.UUID
+	Tool        string
+	UsedBy      string
 }
 
 type Memory struct {
@@ -1126,6 +1133,7 @@ type TeamSetting struct {
 	MemoryLearn                   bool
 	MemoryLearnSince              *time.Time
 	MemoryUserSince               *time.Time
+	SandboxUsedBy                 string
 }
 
 type TriggerMove struct {

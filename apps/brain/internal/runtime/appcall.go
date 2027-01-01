@@ -30,6 +30,8 @@ var (
 	// ErrNotForApps is a tool its server did not offer to its pages, or no
 	// longer offers at all.
 	ErrNotForApps = errors.New("the server does not let its pages call this tool")
+	// ErrAppNotTheirs is a call to a tool the person who made it may not use.
+	ErrAppNotTheirs = errors.New("your role here may not use this tool; an admin can change that")
 	// ErrAppDenied is a call the team's approval rules deny.
 	ErrAppDenied = errors.New("the team's approval rules deny this tool")
 	// ErrAppNeedsOther is a call the team's rules want someone else to
@@ -123,6 +125,7 @@ type AppCall struct {
 type AppCallStore interface {
 	TeamRules
 	TxStore
+	MayUseServerTool(ctx context.Context, arg db.MayUseServerToolParams) (bool, error)
 	GetAppEvent(ctx context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error)
 	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
 	GetMCPToolByName(ctx context.Context, arg db.GetMCPToolByNameParams) (db.McpTool, error)
@@ -264,10 +267,17 @@ func (c *AppCaller) findTool(ctx context.Context, server db.McpServer, name stri
 	return tool, nil
 }
 
-// authorize is the team's rules, then the person's yes, kept when it is for
+// authorize is whether the person may use the tool at all, the team's rules, then the person's yes, kept when it is for
 // the conversation. A tool the rules allow asks once per conversation, or
 // every call where they ask.
 func (c *AppCaller) authorize(ctx context.Context, call AppCall, server db.McpServer, tool db.McpTool) error {
+	may, err := c.store.MayUseServerTool(ctx, db.MayUseServerToolParams{Person: &call.By, ServerID: server.ID, Tool: tool.Name})
+	if err != nil {
+		return fmt.Errorf("reading whether the person may use the tool: %w", err)
+	}
+	if !may {
+		return ErrAppNotTheirs
+	}
 	d, err := c.verdict(ctx, call, server, tool)
 	if err != nil {
 		return err

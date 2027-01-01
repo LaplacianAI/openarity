@@ -177,7 +177,7 @@ func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 	}
 
 	row, ok := h.find(w, r, u, teamID)
-	if !ok {
+	if !ok || h.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 

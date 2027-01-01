@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -19,6 +20,7 @@ type Reads interface {
 	ListTeamSkills(ctx context.Context, teamID uuid.UUID) ([]db.Skill, error)
 	ListTeamSkillFiles(ctx context.Context, teamID uuid.UUID) ([]db.ListTeamSkillFilesRow, error)
 	ListApprovalRules(ctx context.Context, teamID uuid.UUID) ([]db.ApprovalRule, error)
+	access.KeptStore
 }
 
 // load reads everything a plan compares against.
@@ -45,6 +47,10 @@ func load(ctx context.Context, s Reads, teamID uuid.UUID) (team, error) {
 	}
 	for _, srv := range servers {
 		t.servers[srv.Name], nameOf[srv.ID] = srv, srv.Name
+	}
+
+	if t.kept, err = access.KeptOf(ctx, s, teamID); err != nil {
+		return team{}, err
 	}
 
 	skills, err := s.ListTeamSkills(ctx, teamID)

@@ -255,6 +255,7 @@ func TestAScriptMarksTheRunOnlyByWhatItCalls(t *testing.T) {
 	f.mustExec(t, `INSERT INTO agent_mcp_servers (agent_id, mcp_server_id, team_id) VALUES ($1, $2, $3)`, f.agent, id, f.team)
 	var user string
 	f.mustScan(t, `INSERT INTO users (issuer, subject) VALUES ('dev', 'sam') RETURNING id`, nil, &user)
+	f.mustExec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, f.team, user)
 	f.mustExec(t, `UPDATE runs SET user_id = $2 WHERE id = $1`, f.run, user)
 	f.mustExec(t, `UPDATE agents SET schedule = true WHERE id = $1`, f.agent)
 	s := &seeingScheduling{}

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -72,13 +73,15 @@ type flow struct {
 	secrets   Secrets
 	refresher Refresher
 	publicURL string
+	guard     access.Guard
 }
 
 // New is the two halves of a sign-in: the team's routes that begin it and
 // forget a registered client, and the public callback that ends it.
-// publicURL is the dashboard's origin, and with none no sign-in can begin.
-func New(logger *slog.Logger, s Store, d Discoverer, sec Secrets, r Refresher, publicURL string) (start, callback *api.Router) {
-	f := &flow{logger: logger, store: s, disc: d, secrets: sec, refresher: r, publicURL: strings.TrimSuffix(publicURL, "/")}
+// publicURL is the dashboard's origin, and with none no sign-in can begin. g
+// leaves a server kept to admins to them.
+func New(logger *slog.Logger, s Store, d Discoverer, sec Secrets, r Refresher, publicURL string, g access.Guard) (start, callback *api.Router) {
+	f := &flow{logger: logger, store: s, disc: d, secrets: sec, refresher: r, publicURL: strings.TrimSuffix(publicURL, "/"), guard: g}
 
 	start = api.NewRouter("/teams")
 	start.Post("/{id}/mcp-servers/{serverID}/oauth/start", f.start)
@@ -103,7 +106,7 @@ func (f *flow) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, ok := f.server(w, r, teamID)
-	if !ok {
+	if !ok || f.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 	switch {
@@ -278,7 +281,7 @@ func (f *flow) forget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, ok := f.server(w, r, teamID)
-	if !ok {
+	if !ok || f.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 	if row.AuthKind != "oauth" || row.OauthClientID != nil {

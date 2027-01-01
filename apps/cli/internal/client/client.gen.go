@@ -18,6 +18,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AccessLevel.
+const (
+	AccessLevelAdmins   AccessLevel = "admins"
+	AccessLevelEveryone AccessLevel = "everyone"
+	AccessLevelMembers  AccessLevel = "members"
+)
+
+// Valid indicates whether the value is a known member of the AccessLevel enum.
+func (e AccessLevel) Valid() bool {
+	switch e {
+	case AccessLevelAdmins:
+		return true
+	case AccessLevelEveryone:
+		return true
+	case AccessLevelMembers:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AddMemoryRequestScope.
 const (
 	AddMemoryRequestScopeAbout        AddMemoryRequestScope = "about"
@@ -2193,6 +2214,30 @@ func (e WhoamiKind) Valid() bool {
 	}
 }
 
+// Defines values for SetServerToolAccessJSONBodyUsedBy.
+const (
+	SetServerToolAccessJSONBodyUsedByAdmins      SetServerToolAccessJSONBodyUsedBy = "admins"
+	SetServerToolAccessJSONBodyUsedByEveryone    SetServerToolAccessJSONBodyUsedBy = "everyone"
+	SetServerToolAccessJSONBodyUsedByLessThanNil SetServerToolAccessJSONBodyUsedBy = "<nil>"
+	SetServerToolAccessJSONBodyUsedByMembers     SetServerToolAccessJSONBodyUsedBy = "members"
+)
+
+// Valid indicates whether the value is a known member of the SetServerToolAccessJSONBodyUsedBy enum.
+func (e SetServerToolAccessJSONBodyUsedBy) Valid() bool {
+	switch e {
+	case SetServerToolAccessJSONBodyUsedByAdmins:
+		return true
+	case SetServerToolAccessJSONBodyUsedByEveryone:
+		return true
+	case SetServerToolAccessJSONBodyUsedByLessThanNil:
+		return true
+	case SetServerToolAccessJSONBodyUsedByMembers:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListDevicesParamsStatus.
 const (
 	ListDevicesParamsStatusLinked    ListDevicesParamsStatus = "linked"
@@ -2348,6 +2393,11 @@ func (e ListWatchersParamsStatus) Valid() bool {
 		return false
 	}
 }
+
+// AccessLevel Who can have agents use something, each level holding those after it:
+// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+// whoever holds `team:settings`.
+type AccessLevel string
 
 // AddBotRequest defines model for AddBotRequest.
 type AddBotRequest struct {
@@ -5064,6 +5114,11 @@ type MCPServer struct {
 	// Examples: https://mcp.example.com/v1
 	URL *string `json:"url,omitempty" yaml:"url,omitempty"`
 
+	// UsedBy Who can have agents use something, each level holding those after it:
+	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+	// whoever holds `team:settings`.
+	UsedBy *AccessLevel `json:"used_by,omitempty" yaml:"used_by,omitempty"`
+
 	// Vars A command server's plain settings, set as they are in its room. Absent when there are none.
 	//
 	// Examples: {"IMAP_HOST":"imap.gmail.com"}
@@ -6530,6 +6585,22 @@ type SearchSettingsRequest struct {
 	URL *string `json:"url,omitempty" yaml:"url,omitempty"`
 }
 
+// ServerAccess defines model for ServerAccess.
+type ServerAccess struct {
+	// Exceptions The tools with a level of their own.
+	Exceptions []ToolException    `json:"exceptions" yaml:"exceptions"`
+	ID         openapi_types.UUID `json:"id" yaml:"id"`
+	Name       string             `json:"name" yaml:"name"`
+
+	// Tools How many tools it has.
+	Tools int32 `json:"tools" yaml:"tools"`
+
+	// UsedBy Who can have agents use something, each level holding those after it:
+	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+	// whoever holds `team:settings`.
+	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
+}
+
 // Session defines model for Session.
 type Session struct {
 	// Builder A conversation on the dashboard channel that the team's builder
@@ -7179,6 +7250,30 @@ type TeamSummary struct {
 	WaitingSenders int64 `json:"waiting_senders" yaml:"waiting_senders"`
 }
 
+// ToolAccess defines model for ToolAccess.
+type ToolAccess struct {
+	// May The levels the person asked about may use.
+	May []AccessLevel `json:"may" yaml:"may"`
+
+	// Sandbox Who can have agents use something, each level holding those after it:
+	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+	// whoever holds `team:settings`.
+	Sandbox AccessLevel    `json:"sandbox" yaml:"sandbox"`
+	Servers []ServerAccess `json:"servers" yaml:"servers"`
+}
+
+// ToolException defines model for ToolException.
+type ToolException struct {
+	// Found Whether the server still has it. One it dropped keeps its level for when it is back.
+	Found bool   `json:"found" yaml:"found"`
+	Tool  string `json:"tool" yaml:"tool"`
+
+	// UsedBy Who can have agents use something, each level holding those after it:
+	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+	// whoever holds `team:settings`.
+	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
+}
+
 // ToolNote defines model for ToolNote.
 type ToolNote struct {
 	Note   string             `json:"note" yaml:"note"`
@@ -7687,6 +7782,36 @@ type ListTeamsParams struct {
 	// Deleted List only deleted teams. Super admins only; ignored otherwise.
 	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty" yaml:"deleted,omitempty"`
 }
+
+// GetToolAccessParams defines parameters for GetToolAccess.
+type GetToolAccessParams struct {
+	// UserID Whose `may` to answer with, the caller's when left out.
+	UserID *openapi_types.UUID `form:"user_id,omitempty" json:"user_id,omitempty" yaml:"user_id,omitempty"`
+}
+
+// SetSandboxAccessJSONBody defines parameters for SetSandboxAccess.
+type SetSandboxAccessJSONBody struct {
+	// UsedBy Who can have agents use something, each level holding those after it:
+	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+	// whoever holds `team:settings`.
+	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
+}
+
+// SetServerAccessJSONBody defines parameters for SetServerAccess.
+type SetServerAccessJSONBody struct {
+	// UsedBy Who can have agents use something, each level holding those after it:
+	// `everyone`, guests too; `members`, whoever holds `tool:use`; `admins`,
+	// whoever holds `team:settings`.
+	UsedBy AccessLevel `json:"used_by" yaml:"used_by"`
+}
+
+// SetServerToolAccessJSONBody defines parameters for SetServerToolAccess.
+type SetServerToolAccessJSONBody struct {
+	UsedBy *SetServerToolAccessJSONBodyUsedBy `json:"used_by" yaml:"used_by"`
+}
+
+// SetServerToolAccessJSONBodyUsedBy defines parameters for SetServerToolAccess.
+type SetServerToolAccessJSONBodyUsedBy string
 
 // ListAgentsParams defines parameters for ListAgents.
 type ListAgentsParams struct {
@@ -8325,6 +8450,15 @@ type PauseWatcherOnDeviceJSONRequestBody = PauseScheduleRequest
 
 // CreateTeamJSONRequestBody defines body for CreateTeam for application/json ContentType.
 type CreateTeamJSONRequestBody = CreateTeamRequest
+
+// SetSandboxAccessJSONRequestBody defines body for SetSandboxAccess for application/json ContentType.
+type SetSandboxAccessJSONRequestBody SetSandboxAccessJSONBody
+
+// SetServerAccessJSONRequestBody defines body for SetServerAccess for application/json ContentType.
+type SetServerAccessJSONRequestBody SetServerAccessJSONBody
+
+// SetServerToolAccessJSONRequestBody defines body for SetServerToolAccess for application/json ContentType.
+type SetServerToolAccessJSONRequestBody SetServerToolAccessJSONBody
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody = AgentRequest
@@ -9296,6 +9430,92 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /teams/{id} (the `GetTeam` operationId).
 	GetTeam(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetToolAccess Who can use the team's MCP servers and sandbox
+	//
+	// An agent is given only the tools that the person it works for may
+	// use: each MCP server and the sandbox has a level, and a tool may have
+	// one of its own. What a person may not use is never given to the
+	// agent, so there is nothing to approve; the team's approvals ask about
+	// the tools that are left. Web search, the browser and the files of a
+	// conversation are everyone's.
+	//
+	// `may` is the levels that one person may use: the caller, or `user_id`.
+	//
+	// Corresponds with GET /teams/{id}/access (the `GetToolAccess` operationId).
+	GetToolAccess(ctx context.Context, id TeamID, params *GetToolAccessParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetSandboxAccessWithBody Set who can use the sandbox
+	//
+	// Requires `team:settings` in this team. It holds from the next call an
+	// agent makes. A command can send data to any public address, so think
+	// before it is everyone's.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+	SetSandboxAccessWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetSandboxAccess Set who can use the sandbox
+	//
+	// Requires `team:settings` in this team. It holds from the next call an
+	// agent makes. A command can send data to any public address, so think
+	// before it is everyone's.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+	SetSandboxAccess(ctx context.Context, id TeamID, body SetSandboxAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetServerAccessWithBody Set who can use an MCP server
+	//
+	// Requires `team:settings` in this team, not `tool:write`. It holds
+	// from the next call an agent makes. A server kept to `admins`, or with
+	// a tool that is, takes `team:settings` to change, discover, sign in to
+	// or delete too, and so does naming or writing a secret that reaches
+	// it: whoever edits servers could otherwise point it, or its secret, at
+	// a place of their own.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+	SetServerAccessWithBody(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetServerAccess Set who can use an MCP server
+	//
+	// Requires `team:settings` in this team, not `tool:write`. It holds
+	// from the next call an agent makes. A server kept to `admins`, or with
+	// a tool that is, takes `team:settings` to change, discover, sign in to
+	// or delete too, and so does naming or writing a secret that reaches
+	// it: whoever edits servers could otherwise point it, or its secret, at
+	// a place of their own.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+	SetServerAccess(ctx context.Context, id TeamID, serverID ServerID, body SetServerAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetServerToolAccessWithBody Set a tool apart from its server, or back with it
+	//
+	// Requires `team:settings` in this team. The level is kept by the
+	// tool's name: a tool its server drops, and has again later, comes back
+	// with it. `used_by` null puts the tool back with its server.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+	SetServerToolAccessWithBody(ctx context.Context, id TeamID, serverID ServerID, tool string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetServerToolAccess Set a tool apart from its server, or back with it
+	//
+	// Requires `team:settings` in this team. The level is kept by the
+	// tool's name: a tool its server drops, and has again later, comes back
+	// with it. `used_by` null puts the tool back with its server.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+	SetServerToolAccess(ctx context.Context, id TeamID, serverID ServerID, tool string, body SetServerToolAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListAgents List a team's agents
 	//
@@ -13462,6 +13682,162 @@ func (c *Client) DeleteTeam(ctx context.Context, id TeamID, reqEditors ...Reques
 // Corresponds with GET /teams/{id} (the `GetTeam` operationId).
 func (c *Client) GetTeam(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTeamRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetToolAccess Who can use the team's MCP servers and sandbox
+//
+// An agent is given only the tools that the person it works for may
+// use: each MCP server and the sandbox has a level, and a tool may have
+// one of its own. What a person may not use is never given to the
+// agent, so there is nothing to approve; the team's approvals ask about
+// the tools that are left. Web search, the browser and the files of a
+// conversation are everyone's.
+//
+// `may` is the levels that one person may use: the caller, or `user_id`.
+//
+// Corresponds with GET /teams/{id}/access (the `GetToolAccess` operationId).
+func (c *Client) GetToolAccess(ctx context.Context, id TeamID, params *GetToolAccessParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetToolAccessRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetSandboxAccessWithBody Set who can use the sandbox
+//
+// Requires `team:settings` in this team. It holds from the next call an
+// agent makes. A command can send data to any public address, so think
+// before it is everyone's.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+func (c *Client) SetSandboxAccessWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetSandboxAccessRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetSandboxAccess Set who can use the sandbox
+//
+// Requires `team:settings` in this team. It holds from the next call an
+// agent makes. A command can send data to any public address, so think
+// before it is everyone's.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+func (c *Client) SetSandboxAccess(ctx context.Context, id TeamID, body SetSandboxAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetSandboxAccessRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetServerAccessWithBody Set who can use an MCP server
+//
+// Requires `team:settings` in this team, not `tool:write`. It holds
+// from the next call an agent makes. A server kept to `admins`, or with
+// a tool that is, takes `team:settings` to change, discover, sign in to
+// or delete too, and so does naming or writing a secret that reaches
+// it: whoever edits servers could otherwise point it, or its secret, at
+// a place of their own.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+func (c *Client) SetServerAccessWithBody(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetServerAccessRequestWithBody(c.Server, id, serverID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetServerAccess Set who can use an MCP server
+//
+// Requires `team:settings` in this team, not `tool:write`. It holds
+// from the next call an agent makes. A server kept to `admins`, or with
+// a tool that is, takes `team:settings` to change, discover, sign in to
+// or delete too, and so does naming or writing a secret that reaches
+// it: whoever edits servers could otherwise point it, or its secret, at
+// a place of their own.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+func (c *Client) SetServerAccess(ctx context.Context, id TeamID, serverID ServerID, body SetServerAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetServerAccessRequest(c.Server, id, serverID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetServerToolAccessWithBody Set a tool apart from its server, or back with it
+//
+// Requires `team:settings` in this team. The level is kept by the
+// tool's name: a tool its server drops, and has again later, comes back
+// with it. `used_by` null puts the tool back with its server.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+func (c *Client) SetServerToolAccessWithBody(ctx context.Context, id TeamID, serverID ServerID, tool string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetServerToolAccessRequestWithBody(c.Server, id, serverID, tool, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetServerToolAccess Set a tool apart from its server, or back with it
+//
+// Requires `team:settings` in this team. The level is kept by the
+// tool's name: a tool its server drops, and has again later, comes back
+// with it. `used_by` null puts the tool back with its server.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+func (c *Client) SetServerToolAccess(ctx context.Context, id TeamID, serverID ServerID, tool string, body SetServerToolAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetServerToolAccessRequest(c.Server, id, serverID, tool, body)
 	if err != nil {
 		return nil, err
 	}
@@ -19504,6 +19880,229 @@ func NewGetTeamRequest(server string, id TeamID) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetToolAccessRequest constructs an http.Request for the GetToolAccess method
+func NewGetToolAccessRequest(server string, id TeamID, params *GetToolAccessParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/access", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.UserID != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "user_id", *params.UserID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetSandboxAccessRequest calls the generic SetSandboxAccess builder with application/json body
+func NewSetSandboxAccessRequest(server string, id TeamID, body SetSandboxAccessJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetSandboxAccessRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewSetSandboxAccessRequestWithBody constructs an http.Request for the SetSandboxAccess method, with any body, and a specified content type
+func NewSetSandboxAccessRequestWithBody(server string, id TeamID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/access/sandbox", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetServerAccessRequest calls the generic SetServerAccess builder with application/json body
+func NewSetServerAccessRequest(server string, id TeamID, serverID ServerID, body SetServerAccessJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetServerAccessRequestWithBody(server, id, serverID, "application/json", bodyReader)
+}
+
+// NewSetServerAccessRequestWithBody constructs an http.Request for the SetServerAccess method, with any body, and a specified content type
+func NewSetServerAccessRequestWithBody(server string, id TeamID, serverID ServerID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "serverID", serverID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/access/servers/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetServerToolAccessRequest calls the generic SetServerToolAccess builder with application/json body
+func NewSetServerToolAccessRequest(server string, id TeamID, serverID ServerID, tool string, body SetServerToolAccessJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetServerToolAccessRequestWithBody(server, id, serverID, tool, "application/json", bodyReader)
+}
+
+// NewSetServerToolAccessRequestWithBody constructs an http.Request for the SetServerToolAccess method, with any body, and a specified content type
+func NewSetServerToolAccessRequestWithBody(server string, id TeamID, serverID ServerID, tool string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "serverID", serverID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "tool", tool, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/access/servers/%s/tools/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -28282,6 +28881,94 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /teams/{id} (the `GetTeam` operationId).
 	GetTeamWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*GetTeamResponse, error)
 
+	// GetToolAccessWithResponse Who can use the team's MCP servers and sandbox
+	//
+	// An agent is given only the tools that the person it works for may
+	// use: each MCP server and the sandbox has a level, and a tool may have
+	// one of its own. What a person may not use is never given to the
+	// agent, so there is nothing to approve; the team's approvals ask about
+	// the tools that are left. Web search, the browser and the files of a
+	// conversation are everyone's.
+	//
+	// `may` is the levels that one person may use: the caller, or `user_id`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/access (the `GetToolAccess` operationId).
+	GetToolAccessWithResponse(ctx context.Context, id TeamID, params *GetToolAccessParams, reqEditors ...RequestEditorFn) (*GetToolAccessResponse, error)
+
+	// SetSandboxAccessWithBodyWithResponse Set who can use the sandbox
+	//
+	// Requires `team:settings` in this team. It holds from the next call an
+	// agent makes. A command can send data to any public address, so think
+	// before it is everyone's.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+	SetSandboxAccessWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSandboxAccessResponse, error)
+
+	// SetSandboxAccessWithResponse Set who can use the sandbox
+	//
+	// Requires `team:settings` in this team. It holds from the next call an
+	// agent makes. A command can send data to any public address, so think
+	// before it is everyone's.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+	SetSandboxAccessWithResponse(ctx context.Context, id TeamID, body SetSandboxAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSandboxAccessResponse, error)
+
+	// SetServerAccessWithBodyWithResponse Set who can use an MCP server
+	//
+	// Requires `team:settings` in this team, not `tool:write`. It holds
+	// from the next call an agent makes. A server kept to `admins`, or with
+	// a tool that is, takes `team:settings` to change, discover, sign in to
+	// or delete too, and so does naming or writing a secret that reaches
+	// it: whoever edits servers could otherwise point it, or its secret, at
+	// a place of their own.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+	SetServerAccessWithBodyWithResponse(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetServerAccessResponse, error)
+
+	// SetServerAccessWithResponse Set who can use an MCP server
+	//
+	// Requires `team:settings` in this team, not `tool:write`. It holds
+	// from the next call an agent makes. A server kept to `admins`, or with
+	// a tool that is, takes `team:settings` to change, discover, sign in to
+	// or delete too, and so does naming or writing a secret that reaches
+	// it: whoever edits servers could otherwise point it, or its secret, at
+	// a place of their own.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+	SetServerAccessWithResponse(ctx context.Context, id TeamID, serverID ServerID, body SetServerAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetServerAccessResponse, error)
+
+	// SetServerToolAccessWithBodyWithResponse Set a tool apart from its server, or back with it
+	//
+	// Requires `team:settings` in this team. The level is kept by the
+	// tool's name: a tool its server drops, and has again later, comes back
+	// with it. `used_by` null puts the tool back with its server.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+	SetServerToolAccessWithBodyWithResponse(ctx context.Context, id TeamID, serverID ServerID, tool string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetServerToolAccessResponse, error)
+
+	// SetServerToolAccessWithResponse Set a tool apart from its server, or back with it
+	//
+	// Requires `team:settings` in this team. The level is kept by the
+	// tool's name: a tool its server drops, and has again later, comes back
+	// with it. `used_by` null puts the tool back with its server.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+	SetServerToolAccessWithResponse(ctx context.Context, id TeamID, serverID ServerID, tool string, body SetServerToolAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetServerToolAccessResponse, error)
+
 	// ListAgentsWithResponse List a team's agents
 	//
 	// A read, so belonging to the team is enough. Instructions, limits and
@@ -32702,6 +33389,198 @@ func (r GetTeamResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetTeamResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetToolAccessResponse401Headers the declared response headers of an HTTP 401 response for GetToolAccess
+type GetToolAccessResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetToolAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ToolAccess
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetToolAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetToolAccessResponse) GetJSON200() *ToolAccess {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetToolAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetToolAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetToolAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetToolAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetSandboxAccessResponse401Headers the declared response headers of an HTTP 401 response for SetSandboxAccess
+type SetSandboxAccessResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetSandboxAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ToolAccess
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetSandboxAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetSandboxAccessResponse) GetJSON200() *ToolAccess {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetSandboxAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetSandboxAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetSandboxAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetSandboxAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetServerAccessResponse401Headers the declared response headers of an HTTP 401 response for SetServerAccess
+type SetServerAccessResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetServerAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ToolAccess
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetServerAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetServerAccessResponse) GetJSON200() *ToolAccess {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetServerAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetServerAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetServerAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetServerAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetServerToolAccessResponse401Headers the declared response headers of an HTTP 401 response for SetServerToolAccess
+type SetServerToolAccessResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetServerToolAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ToolAccess
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetServerToolAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetServerToolAccessResponse) GetJSON200() *ToolAccess {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetServerToolAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetServerToolAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetServerToolAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetServerToolAccessResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -40519,6 +41398,136 @@ func (c *ClientWithResponses) GetTeamWithResponse(ctx context.Context, id TeamID
 	return ParseGetTeamResponse(rsp)
 }
 
+// GetToolAccessWithResponse Who can use the team's MCP servers and sandbox
+//
+// An agent is given only the tools that the person it works for may
+// use: each MCP server and the sandbox has a level, and a tool may have
+// one of its own. What a person may not use is never given to the
+// agent, so there is nothing to approve; the team's approvals ask about
+// the tools that are left. Web search, the browser and the files of a
+// conversation are everyone's.
+//
+// `may` is the levels that one person may use: the caller, or `user_id`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/access (the `GetToolAccess` operationId).
+func (c *ClientWithResponses) GetToolAccessWithResponse(ctx context.Context, id TeamID, params *GetToolAccessParams, reqEditors ...RequestEditorFn) (*GetToolAccessResponse, error) {
+	rsp, err := c.GetToolAccess(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetToolAccessResponse(rsp)
+}
+
+// SetSandboxAccessWithBodyWithResponse Set who can use the sandbox
+//
+// Requires `team:settings` in this team. It holds from the next call an
+// agent makes. A command can send data to any public address, so think
+// before it is everyone's.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+func (c *ClientWithResponses) SetSandboxAccessWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSandboxAccessResponse, error) {
+	rsp, err := c.SetSandboxAccessWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetSandboxAccessResponse(rsp)
+}
+
+// SetSandboxAccessWithResponse Set who can use the sandbox
+//
+// Requires `team:settings` in this team. It holds from the next call an
+// agent makes. A command can send data to any public address, so think
+// before it is everyone's.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/access/sandbox (the `SetSandboxAccess` operationId).
+func (c *ClientWithResponses) SetSandboxAccessWithResponse(ctx context.Context, id TeamID, body SetSandboxAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSandboxAccessResponse, error) {
+	rsp, err := c.SetSandboxAccess(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetSandboxAccessResponse(rsp)
+}
+
+// SetServerAccessWithBodyWithResponse Set who can use an MCP server
+//
+// Requires `team:settings` in this team, not `tool:write`. It holds
+// from the next call an agent makes. A server kept to `admins`, or with
+// a tool that is, takes `team:settings` to change, discover, sign in to
+// or delete too, and so does naming or writing a secret that reaches
+// it: whoever edits servers could otherwise point it, or its secret, at
+// a place of their own.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+func (c *ClientWithResponses) SetServerAccessWithBodyWithResponse(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetServerAccessResponse, error) {
+	rsp, err := c.SetServerAccessWithBody(ctx, id, serverID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetServerAccessResponse(rsp)
+}
+
+// SetServerAccessWithResponse Set who can use an MCP server
+//
+// Requires `team:settings` in this team, not `tool:write`. It holds
+// from the next call an agent makes. A server kept to `admins`, or with
+// a tool that is, takes `team:settings` to change, discover, sign in to
+// or delete too, and so does naming or writing a secret that reaches
+// it: whoever edits servers could otherwise point it, or its secret, at
+// a place of their own.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID} (the `SetServerAccess` operationId).
+func (c *ClientWithResponses) SetServerAccessWithResponse(ctx context.Context, id TeamID, serverID ServerID, body SetServerAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetServerAccessResponse, error) {
+	rsp, err := c.SetServerAccess(ctx, id, serverID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetServerAccessResponse(rsp)
+}
+
+// SetServerToolAccessWithBodyWithResponse Set a tool apart from its server, or back with it
+//
+// Requires `team:settings` in this team. The level is kept by the
+// tool's name: a tool its server drops, and has again later, comes back
+// with it. `used_by` null puts the tool back with its server.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+func (c *ClientWithResponses) SetServerToolAccessWithBodyWithResponse(ctx context.Context, id TeamID, serverID ServerID, tool string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetServerToolAccessResponse, error) {
+	rsp, err := c.SetServerToolAccessWithBody(ctx, id, serverID, tool, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetServerToolAccessResponse(rsp)
+}
+
+// SetServerToolAccessWithResponse Set a tool apart from its server, or back with it
+//
+// Requires `team:settings` in this team. The level is kept by the
+// tool's name: a tool its server drops, and has again later, comes back
+// with it. `used_by` null puts the tool back with its server.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/access/servers/{serverID}/tools/{tool} (the `SetServerToolAccess` operationId).
+func (c *ClientWithResponses) SetServerToolAccessWithResponse(ctx context.Context, id TeamID, serverID ServerID, tool string, body SetServerToolAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetServerToolAccessResponse, error) {
+	rsp, err := c.SetServerToolAccess(ctx, id, serverID, tool, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetServerToolAccessResponse(rsp)
+}
+
 // ListAgentsWithResponse List a team's agents
 //
 // A read, so belonging to the team is enough. Instructions, limits and
@@ -45865,6 +46874,162 @@ func ParseGetTeamResponse(rsp *http.Response) (*GetTeamResponse, error) {
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetTeamResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetToolAccessResponse parses an HTTP response from a GetToolAccessWithResponse call
+func ParseGetToolAccessResponse(rsp *http.Response) (*GetToolAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetToolAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ToolAccess
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetToolAccessResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetSandboxAccessResponse parses an HTTP response from a SetSandboxAccessWithResponse call
+func ParseSetSandboxAccessResponse(rsp *http.Response) (*SetSandboxAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetSandboxAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ToolAccess
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetSandboxAccessResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetServerAccessResponse parses an HTTP response from a SetServerAccessWithResponse call
+func ParseSetServerAccessResponse(rsp *http.Response) (*SetServerAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetServerAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ToolAccess
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetServerAccessResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetServerToolAccessResponse parses an HTTP response from a SetServerToolAccessWithResponse call
+func ParseSetServerToolAccessResponse(rsp *http.Response) (*SetServerToolAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetServerToolAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ToolAccess
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetServerToolAccessResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

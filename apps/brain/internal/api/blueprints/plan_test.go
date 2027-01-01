@@ -1,11 +1,14 @@
 package blueprints
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -257,6 +260,50 @@ func TestJSONIsComparedByValue(t *testing.T) {
 	} {
 		if got := jsonEqual([]byte(tc.a), []byte(tc.b)); got != tc.want {
 			t.Errorf("jsonEqual(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// adminsOnly is a team with a server kept to its admins, reached by a secret.
+type adminsOnly []db.ListAdminsServersRow
+
+func (a adminsOnly) ListAdminsServers(context.Context, uuid.UUID) ([]db.ListAdminsServersRow, error) {
+	return a, nil
+}
+
+// A blueprint changes a server kept to admins, or reaches it with its secret
+// from another, only for an admin; and as it is, for anyone.
+func TestABlueprintLeavesAnAdminsServerToAdmins(t *testing.T) {
+	t.Parallel()
+
+	tm := emptyTeam()
+	url, theirs, key := "https://mail.example/mcp", "https://mine.example/mcp", "mail#token"
+	ref := secrets.TeamPath(tm.id, secrets.KindMCP) + "/mail#token"
+	cur := db.McpServer{ID: uuid.New(), TeamID: tm.id, Name: "mail", Url: &url, AuthSecretRef: &ref, Env: []byte(`{}`), AuthKind: "static"}
+	tm.servers["mail"] = cur
+	var err error
+	if tm.kept, err = access.KeptOf(t.Context(), adminsOnly{{ID: cur.ID, Name: "mail", AuthSecretRef: &ref, Env: cur.Env}}, tm.id); err != nil {
+		t.Fatal(err)
+	}
+	other := "mail#other"
+	for name, c := range map[string]struct {
+		server  serverSpec
+		refused bool
+	}{
+		"as it is":                      {serverSpec{Name: "mail", URL: &url, AuthSecret: &key}, false},
+		"pointed elsewhere":             {serverSpec{Name: "mail", URL: &theirs, AuthSecret: &key}, true},
+		"its secret in another":         {serverSpec{Name: "mine", URL: &theirs, AuthSecret: &key}, true},
+		"another key of it":             {serverSpec{Name: "mine", URL: &theirs, AuthSecret: &other}, true},
+		"its secret in an environment":  {serverSpec{Name: "mine", Command: []string{"x"}, Env: map[string]string{"T": key}}, true},
+		"another server with no secret": {serverSpec{Name: "mine", URL: &theirs}, false},
+	} {
+		for _, admin := range []bool{false, true} {
+			m := all()
+			m[KindRule] = admin
+			p := planOf(tm, Blueprint{MCPServers: []serverSpec{c.server}}, loops, m)
+			if got := len(p.Refusals) > 0; got != (c.refused && !admin) {
+				t.Errorf("%s, admin %t: refusals %+v", name, admin, p.Refusals)
+			}
 		}
 	}
 }

@@ -27,6 +27,7 @@ type server struct {
 	Registration       *registration      `json:"oauth_registration"`
 	Bare               bool               `json:"bare"`
 	TrustHints         bool               `json:"trust_hints"`
+	UsedBy             string             `json:"used_by"`
 	Apps               bool               `json:"apps"`
 	DiscoveredAt       *time.Time         `json:"discovered_at"`
 	LastDiscoveryError *string            `json:"last_discovery_error"`

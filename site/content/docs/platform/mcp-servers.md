@@ -167,6 +167,41 @@ server an agent is granted is not deleted: revoke the grant first. The secrets
 it referred to stay in the secret store; they are the team's to remove. So does
 the secret of a variable removed from a server's environment.
 
+## Who can use it
+
+An agent is given only the tools that the person it works for may use. Each
+server is for one of three levels, **members** unless an admin says otherwise:
+
+| Level | Who |
+| --- | --- |
+| `everyone` | Guests too |
+| `members` | Members, approvers and admins: whoever holds `tool:use` |
+| `admins` | Admins: whoever holds `team:settings` |
+
+What someone may not use is never given to the agent, so there is nothing to
+approve, and the agent tells them that their role cannot use it.
+[Approvals](channels.md#approving-in-the-chat) then ask about the tools that are
+left. It holds for a delegate and for work handed on, which is still that
+person's, for the schedules they made, and for a button in a server's app. It is
+asked again at each call, so a role or a level that changes holds from the next.
+
+```sh
+oa access platform                                   # who can use what
+oa access platform --person tom                      # what agents may use for one person
+oa access set platform mail --to admins
+oa access set platform github --tool merge_pull_request --to admins
+oa access set platform github --tool merge_pull_request --to server   # as its server again
+```
+
+A tool set apart from its server keeps its level by its name: one that the server
+drops and brings back does not come back open. Setting a level takes
+`team:settings`. A server for admins, or with a tool that is, is theirs to edit,
+discover, sign in to and delete as well, with the secrets that reach it.
+
+In a group, a message to an agent that is busy still joins what it is doing, which
+has the tools of whoever asked for it. Until that changes, keep an agent that holds
+something private out of groups with guests.
+
 ## Not built
 
 - **A deleted team's MCP secrets are left in the secret store.**

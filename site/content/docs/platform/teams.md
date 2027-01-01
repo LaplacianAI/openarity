@@ -13,13 +13,15 @@ A member has one role in a team. Each role can do what the one before it can:
 
 | Role | Adds |
 | ---- | ---- |
-| `member` | Define agents, skills and MCP servers, and start runs |
+| `guest` | Write to the team's agents. An agent working for a guest has the web and the files of the chat, and what the team opened to everyone |
+| `member` | Define agents, skills and MCP servers, have agents use the team's MCP servers and sandbox, and have schedules |
 | `approver` | See a team's channels and their queues, and let senders in or remove them (`sender:approve`) |
 | `admin` | Connect and change channels, change the team's settings, add and remove members, read every conversation including direct ones |
 
 Letting senders in is its own permission, apart from connecting channels, so an
 approver can let people in without being able to rewire a channel or reach its
-signing secret. An approver cannot bind a sender to an admin. See
+signing secret. What agents may use for each role is set server by server: see
+[Who can use it](mcp-servers.md#who-can-use-it). An approver cannot bind a sender to an admin. See
 [Channels](channels.md). Pass the role when adding someone, and see it in the
 top bar and on the **Teams** page of the dashboard:
 
