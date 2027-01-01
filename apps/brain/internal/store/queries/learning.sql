@@ -35,8 +35,10 @@ LIMIT sqlc.arg(page_size);
 
 -- What was said in a conversation after a point and up to another, 0 for its
 -- end, oldest first, and no earlier than since; each cut to a size, as a person may paste a book.
--- Not what an app told an agent: it stands under its person's name, and they never said it. Nor what a
--- run said that such a notice began, which may be what was on their screen.
+-- Not what an app told an agent: it stands under its person's name, and they never said it. Nor what
+-- agents say of it while nobody else asked for that work (came_of), handed on or carried on by the next
+-- run included: it may be what was on their screen. Once a person has said something in it, what comes
+-- after is read, as it is where they asked first.
 -- name: ListStretch :many
 SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at, c.agent_id, c.agent::text AS agent,
        c.who::text AS who, left(c.text, sqlc.arg(longest)::int)::text AS text, c.mentions::jsonb AS mentions
@@ -45,8 +47,16 @@ WHERE c.session_id = sqlc.arg(session_id)::uuid AND c.session_seq > sqlc.arg(aft
   AND (sqlc.arg(up_to)::bigint = 0 OR c.session_seq <= sqlc.arg(up_to)::bigint)
   AND c.at >= sqlc.arg(since)::timestamptz
   AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.id = c.message_id AND n.notice)
-  AND NOT EXISTS (SELECT 1 FROM runs r JOIN runs root ON root.id = r.root_run_id JOIN messages n ON n.id = root.message_id
-                  WHERE r.id = c.run_id AND n.notice)
+  AND NOT EXISTS (
+      SELECT 1 FROM runs r
+      CROSS JOIN LATERAL (
+          SELECT bool_or(m.notice) AS told, bool_or(NOT m.notice AND NOT m.answer AND m.received_at <= c.at) AS asked
+          FROM came_of(r.root_run_id) AS came(id)
+          JOIN runs t ON t.root_run_id = came.id
+          JOIN message_asks a ON a.consumed_by = t.id
+          JOIN messages m ON m.id = a.message_id
+      ) work
+      WHERE r.id = c.run_id AND work.told AND NOT work.asked)
 ORDER BY c.session_seq
 LIMIT sqlc.arg(page_size);
 

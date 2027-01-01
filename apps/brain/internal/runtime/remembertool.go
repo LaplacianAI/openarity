@@ -138,7 +138,7 @@ func (t *rememberTool) unasked() string {
 	return "Use it unasked, in the same turn, when someone corrects such a fact or, in their own chat, tells you " +
 		"something lasting about themselves that changes how to work with them: what they know or are new to, how " +
 		"they like to be answered, when they are away. Leave out what is private, such as their health, family, " +
-		"beliefs or pay, and why they are away, unless they ask you to remember it. "
+		"beliefs, pay or address, and why they are away, unless they ask you to remember it. "
 }
 
 type rememberArgs struct {
