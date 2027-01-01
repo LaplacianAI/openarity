@@ -97,26 +97,28 @@ func (t heldRun) origin() Origin { return Origin{Run: t.Run, Session: t.Session}
 // may not let agents schedule, the person may not, or the run is one a
 // schedule or watcher started, which proposes no more of either (D10).
 func (s *Service) Tools(ctx context.Context, r ToolRun) ([]agent.Tool, string, error) {
+	t, why, err := s.held(ctx, r)
+	if err != nil || why != "" {
+		return nil, why, err
+	}
+	return []agent.Tool{s.scheduleTool(t), s.watchTool(t)}, "", nil
+}
+
+// held is r as the tools need it, or why it may not hold them.
+func (s *Service) held(ctx context.Context, r ToolRun) (t heldRun, why string, err error) {
 	l, err := s.limits(ctx, r.Team)
 	if err != nil {
-		return nil, "", err
+		return t, "", err
 	}
 	if !l.AgentsMaySchedule {
-		return nil, "the team's settings do not let agents schedule", nil
+		return t, "the team's settings do not let agents schedule", nil
 	}
-	var t heldRun
-	var why string
-	if err := s.store.InTx(ctx, func(q *db.Queries) error {
+	err = s.store.InTx(ctx, func(q *db.Queries) error {
 		var err error
 		t, why, err = probeRun(ctx, q, r)
 		return err
-	}); err != nil {
-		return nil, "", err
-	}
-	if why != "" {
-		return nil, why, nil
-	}
-	return []agent.Tool{s.scheduleTool(t), s.watchTool(t)}, "", nil
+	})
+	return t, why, err
 }
 
 // probeRun is what the tools need to know of r's person and conversation, or

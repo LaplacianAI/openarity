@@ -75,6 +75,10 @@ type inboxStore struct {
 	notices []db.InsertNoticeParams
 	// pending is the requests waiting in every conversation.
 	pending []db.Approval
+	// yesWaits is what YesWaitsForBot answers, and yesAsked what it was asked.
+	yesWaits bool
+	yesErr   error
+	yesAsked []db.YesWaitsForBotParams
 	// rival is a tap on the same surface that another transaction commits
 	// while this one runs: the next choice inserted loses to it, and it is
 	// there once that transaction rolls back.
@@ -1395,6 +1399,11 @@ func (f *inboxStore) ListPendingApprovalsBySession(context.Context, uuid.UUID) (
 
 func (f *inboxStore) GetApproval(context.Context, db.GetApprovalParams) (db.Approval, error) {
 	return db.Approval{}, pgx.ErrNoRows
+}
+
+func (f *inboxStore) YesWaitsForBot(_ context.Context, arg db.YesWaitsForBotParams) (bool, error) {
+	f.yesAsked = append(f.yesAsked, arg)
+	return f.yesWaits, f.yesErr
 }
 
 func (f *inboxStore) GetOwnApprovalByCode(context.Context, db.GetOwnApprovalByCodeParams) (db.Approval, error) {

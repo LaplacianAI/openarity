@@ -62,6 +62,8 @@ type Runs interface {
 	ActiveSessionChain(ctx context.Context, arg db.ActiveSessionChainParams) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
 	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
+	// YesWaitsForBot is whether a yes code is for a bot of the conversation.
+	YesWaitsForBot(ctx context.Context, arg db.YesWaitsForBotParams) (bool, error)
 	Superseding
 	Approvals
 	Questions

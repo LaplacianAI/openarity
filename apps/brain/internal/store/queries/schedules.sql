@@ -67,6 +67,27 @@ WHERE team_id = sqlc.arg('team_id') AND created_by = sqlc.arg('maker')::uuid
   AND yes_code = sqlc.arg('code')::text AND status <> 'deleted'
 LIMIT 2;
 
+-- Whether a yes code written in a conversation is for a bot: one of its runs there
+-- asked the writer, on a schedule or a watcher of theirs. No bot is a channel that
+-- has none.
+-- name: YesWaitsForBot :one
+SELECT EXISTS (
+    SELECT 1 FROM (
+        SELECT coalesce(pending_run, proposed_run) AS run, coalesce(pending_in, proposed_in) AS said_in
+        FROM schedules
+        WHERE team_id = sqlc.arg('team_id')::uuid AND created_by = sqlc.arg('maker')::uuid
+          AND yes_code = sqlc.arg('code')::text AND status <> 'deleted'
+        UNION ALL
+        SELECT coalesce(pending_run, proposed_run), coalesce(pending_in, proposed_in)
+        FROM watchers
+        WHERE team_id = sqlc.arg('team_id')::uuid AND created_by = sqlc.arg('maker')::uuid
+          AND yes_code = sqlc.arg('code')::text AND status <> 'deleted'
+    ) w
+    JOIN runs r ON r.id = w.run
+    WHERE w.said_in = sqlc.arg('session_id')::uuid
+      AND r.bot_id IS NOT DISTINCT FROM sqlc.narg('bot_id')::uuid
+);
+
 -- Every column a change may move, written back whole after the caller locked
 -- the row and worked out what it becomes.
 -- name: SaveSchedule :one

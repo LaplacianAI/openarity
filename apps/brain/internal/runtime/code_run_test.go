@@ -236,6 +236,8 @@ func (s *seeingScheduling) Tools(_ context.Context, r SchedulingRun) ([]agent.To
 	return out, "", nil
 }
 
+func (*seeingScheduling) TakeYes(context.Context, SchedulingRun) (string, error) { return "", nil }
+
 func (*seeingScheduling) StandIns() []agent.Tool { return (&fakeScheduling{}).StandIns() }
 
 // A script's own call marks nothing: a confirm it makes first is told the run

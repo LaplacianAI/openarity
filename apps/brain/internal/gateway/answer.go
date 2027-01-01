@@ -55,8 +55,15 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound) {
 			return outcome{}, nil
 		}
-		out, _, err := typedAnswer(ctx, c, false)
-		return out, err
+		out, handled, err := typedAnswer(ctx, c, false)
+		if handled || err != nil {
+			return out, err
+		}
+		// So does "yes 4821" to what this bot proposed on a schedule or a watcher:
+		// its words ask for just that, and name nobody.
+		if ours, err := c.yesIsOurs(ctx); err != nil || !ours {
+			return outcome{}, err
+		}
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
@@ -179,6 +186,23 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("hand run %s the message it answers: %w", id, err)
 	}
 	return outcome{run: id}, nil
+}
+
+// yesIsOurs is whether the message is the yes that this channel's bot asked its
+// writer for here. Whether it is taken is for the run that it starts
+// (triggers.TakeYes).
+func (c chat) yesIsOurs(ctx context.Context) (bool, error) {
+	code, ok := YesCode(c.m.Text, c.ch.answering().Trigger)
+	if !ok || c.m.Notice {
+		return false, nil
+	}
+	ours, err := c.q.YesWaitsForBot(ctx, db.YesWaitsForBotParams{
+		TeamID: c.ch.TeamID, Maker: c.m.UserID, Code: code, SessionID: c.s.ID, BotID: c.ch.BotID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("whether a yes in session %s is for this bot: %w", c.s.ID, err)
+	}
+	return ours, nil
 }
 
 // taken notes that a message went to a run for what it is, an answer or a

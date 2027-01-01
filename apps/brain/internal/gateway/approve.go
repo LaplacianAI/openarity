@@ -55,6 +55,29 @@ func readsAsApproval(option string) bool {
 // any mention are taken out, is yes, no, y or n, and at most a code. Anything
 // else, a "yes 7K2F" inside a sentence too, is not an answer.
 func typed(text, trigger string) (Decision, string, bool) {
+	d, code, ok := yesOrNo(text, trigger)
+	if code = strings.ToUpper(code); !ok || code != "" && !approval.IsCode(code) {
+		return "", "", false
+	}
+	return d, code, true
+}
+
+// YesCode is the code of a message that is a yes to what an agent proposed on a
+// schedule or a watcher, and nothing else: "yes 4821", with the channel's word and
+// any mention taken out. These codes are four digits, unlike a request's.
+func YesCode(text, trigger string) (string, bool) {
+	d, code, ok := yesOrNo(text, trigger)
+	if !ok || d != Approve || len(code) != yesCodeDigits || strings.Trim(code, "0123456789") != "" {
+		return "", false
+	}
+	return code, true
+}
+
+// yesCodeDigits is how long such a code is (triggers.newYesCode).
+const yesCodeDigits = 4
+
+// yesOrNo is a message that is yes, no, y or n, and at most one word after it.
+func yesOrNo(text, trigger string) (d Decision, after string, ok bool) {
 	var words []string
 	for _, w := range strings.Fields(text) {
 		bare := strings.Trim(w, ".,!?:;")
@@ -68,7 +91,6 @@ func typed(text, trigger string) (Decision, string, bool) {
 	if len(words) == 0 || len(words) > 2 {
 		return "", "", false
 	}
-	var d Decision
 	switch strings.ToLower(words[0]) {
 	case "yes", "y":
 		d = Approve
@@ -77,14 +99,10 @@ func typed(text, trigger string) (Decision, string, bool) {
 	default:
 		return "", "", false
 	}
-	if len(words) == 1 {
-		return d, "", true
+	if len(words) == 2 {
+		after = words[1]
 	}
-	code := strings.ToUpper(words[1])
-	if !approval.IsCode(code) {
-		return "", "", false
-	}
-	return d, code, true
+	return d, after, true
 }
 
 // chat is one answer given in a conversation, as it is being decided.
