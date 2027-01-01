@@ -194,7 +194,7 @@ func (s *Shell) turns(ctx context.Context) (over func(), err error) {
 		over()
 		return nil, err
 	}
-	if gone(quit) {
+	if quitSince(quit) {
 		over()
 		return nil, errQuit
 	}
@@ -229,7 +229,7 @@ func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-cha
 	o := &asked{got: make(chan act.Answer, 1)}
 	show := func(as *Ask, q act.Question) {
 		s.change(func() {
-			if gone(quit) || s.open != nil && s.open != o || len(o.shown) > 0 && s.open == nil {
+			if quitSince(quit) || s.open != nil && s.open != o || len(o.shown) > 0 && s.open == nil {
 				return // answered a moment ago
 			}
 			s.isBack() // or nobody would see it

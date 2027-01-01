@@ -437,3 +437,23 @@ func TestATitleThatSaysHowItGoes(t *testing.T) {
 		})
 	}
 }
+
+// Of many pages the one that they were at longest ago is forgotten, and no other.
+func TestOnlyTheOldestPageIsForgotten(t *testing.T) {
+	t.Parallel()
+	l, w := &looked{}, agents.Watcher{Source: "window"}
+	page := func(n int) []string { return []string{fmt.Sprint("page ", n), fmt.Sprint("line ", n)} }
+	for n := range pagesMost {
+		l.keeps(w, page(n))
+	}
+	l.keeps(w, page(0)) // they are back at the first
+	l.keeps(w, page(pagesMost))
+	if len(l.pages) != pagesMost || l.at("page 1") >= 0 {
+		t.Errorf("%d pages are known, and the oldest at %d", len(l.pages), l.at("page 1"))
+	}
+	for _, n := range []int{0, 2, pagesMost - 1} {
+		if at := l.at(page(n)[0]); at < 0 || l.pages[at][1] != page(n)[1] {
+			t.Errorf("page %d is forgotten", n)
+		}
+	}
+}

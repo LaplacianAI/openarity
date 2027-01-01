@@ -322,8 +322,8 @@ func (s *Shell) surely(ctx context.Context, said string) (is, known bool) {
 // pauses has an agent begin on what they said so far, where that is enough to begin on. mends
 // are the names in it that were heard otherwise.
 func (t *talk) pauses(said string, mends []understand.Mend) {
-	s := t.s                      // as the next talk may have begun by the time that this went out
-	if gone(t.quit) || s.away() { // it was heard as they quit
+	s := t.s                           // as the next talk may have begun by the time that this went out
+	if quitSince(t.quit) || s.away() { // it was heard as they quit
 		return
 	}
 	on, team, _ := s.session()
@@ -365,7 +365,7 @@ func (t *talk) goesOn(h speech.Heard) {
 func (t *talk) starts(said string, mends []understand.Mend) {
 	s := t.s
 	on, team, _ := s.session()
-	if on == nil || gone(t.quit) || s.away() {
+	if on == nil || quitSince(t.quit) || s.away() {
 		return
 	}
 	var sends func(context.Context) error
@@ -410,7 +410,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		s.hush()
 	}
 	s.holds(false)
-	if gone(t.quit) || s.away() { // nothing of it goes out any more
+	if quitSince(t.quit) || s.away() { // nothing of it goes out any more
 		if t.on != nil {
 			t.on.Over()
 			t.rest <- false

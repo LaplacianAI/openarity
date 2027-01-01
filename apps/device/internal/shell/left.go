@@ -111,8 +111,8 @@ func (s *Shell) asking() (<-chan struct{}, error) {
 	return s.withdrawn, nil
 }
 
-// gone is whether they quit since quit was given. Nil is never closed.
-func gone(quit <-chan struct{}) bool {
+// quitSince is whether they quit since quit was given. Nil is never closed.
+func quitSince(quit <-chan struct{}) bool {
 	select {
 	case <-quit:
 		return true
