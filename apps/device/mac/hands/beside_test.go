@@ -4,6 +4,7 @@ package hands_test
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,21 @@ func TestKeysThatNobodyTakesAreTheMenus(t *testing.T) {
 	soon(t, "the command is chosen", func() (ok bool) { on.Change(func() { ok = chosen == "Undo" }); return ok })
 }
 
+// partOf is a third of the time that it takes to read all of a window here, at its quickest: enough for some of it,
+// and never for all.
+func partOf(t *testing.T, on desk, app act.App) time.Duration {
+	t.Helper()
+	best := time.Duration(math.MaxInt64)
+	for range 4 {
+		began := time.Now()
+		if v, err := on.Read(t.Context(), app); err != nil || v.Cut() {
+			t.Fatalf("all of it is to be read at first: %v", err)
+		}
+		best = min(best, time.Since(began))
+	}
+	return best / 3
+}
+
 // A window with very much in it takes too long to read. It is one that tells nothing then, but for its
 // title and where the cursor is: half of the names would be no names to go by. It is typed in there all the same.
 func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
@@ -232,7 +248,7 @@ func TestAWindowThatIsTooSlowIsWorkedBySight(t *testing.T) {
 		v, _ := on.Read(t.Context(), p.App)
 		return slices.ContainsFunc(v, func(t screen.Item) bool { return t.Focused && t.Label() == "Ask" })
 	})
-	defer hands.WindowIn(5 * time.Millisecond)()
+	defer hands.WindowIn(partOf(t, on, p.App))() // some of it is read, and never all, on any Mac
 	v, err := on.Read(t.Context(), p.App)
 	if err != nil || v.Title() != "A window" || !act.Bare(v) || !v.Cut() {
 		t.Fatalf("it is read as (%v):\n%.400s", err, v.List().Text)
@@ -299,11 +315,7 @@ func TestAnotherWindowOfASlowAppIsReadInFull(t *testing.T) {
 	}
 	on := show(t, p)
 	item(t, on, p.App, "Button 9") // those further down are asked as well, and left out, as nobody can see them
-	began := time.Now()
-	if _, err := on.Read(t.Context(), p.App); err != nil {
-		t.Fatal(err)
-	}
-	third := time.Since(began) / 3 // of the time that all of it takes: some of it is read, and never all
+	third := partOf(t, on, p.App)
 	slowed := func() {
 		t.Helper()
 		defer hands.WindowIn(third)()
