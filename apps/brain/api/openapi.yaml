@@ -5550,7 +5550,7 @@ paths:
             text/plain:
               schema:
                 type: string
-                examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
+                examples: ["you already have 20 schedules and watchers, which is this team's limit per person; an admin can raise it in Team settings, or delete one"]
         "503":
           description: Where it is to answer, or whether the agent's bot can answer there, could not be checked just now; nothing was saved
           headers:
@@ -5934,7 +5934,7 @@ paths:
             text/plain:
               schema:
                 type: string
-                examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
+                examples: ["you already have 20 schedules and watchers, which is this team's limit per person; an admin can raise it in Team settings, or delete one"]
         "503":
           description: The secret store did not answer, or where it is to answer, or whether the agent's bot can answer there, could not be checked just now; the watcher was not made
           headers:

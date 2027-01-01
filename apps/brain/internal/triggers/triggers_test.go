@@ -224,18 +224,18 @@ func TestTheTeamsZoneIsTheDefaultAndARuleIsHeldToItsInterval(t *testing.T) {
 	}
 }
 
-// A team that saved another setting has the same limit per person as one that
-// saved none.
-func TestTheLimitPerPersonIsTheSameWhoeverSavedWhat(t *testing.T) {
+// A new settings row gives a person the same limit as having no row does.
+func TestTheLimitPerPersonIsTheSameWithASettingsRowAndWithout(t *testing.T) {
 	w := newWorld(t)
-	for _, saved := range []bool{false, true} {
-		if saved {
-			w.exec(t, `INSERT INTO team_settings (team_id, timezone) VALUES ($1, 'Asia/Kolkata')`, w.team)
-		}
+	is := func(when string) {
+		t.Helper()
 		if l, err := w.service.limits(t.Context(), w.team); err != nil || l.PerMember != defaultPerMember {
-			t.Errorf("with settings saved %v one person may have %d, %v; want %d", saved, l.PerMember, err, defaultPerMember)
+			t.Errorf("%s: one person may have %d, %v; want %d", when, l.PerMember, err, defaultPerMember)
 		}
 	}
+	is("without a row")
+	w.exec(t, `INSERT INTO team_settings (team_id, timezone) VALUES ($1, 'Asia/Kolkata')`, w.team)
+	is("with one")
 }
 
 func TestTheTeamsLimitsHoldPerPersonAndPerTeam(t *testing.T) {
@@ -245,7 +245,7 @@ func TestTheTeamsLimitsHoldPerPersonAndPerTeam(t *testing.T) {
 	w.make(t, hourly("two"))
 	_, err := w.service.CreateSchedule(t.Context(), w.who(), Origin{}, hourly("three"))
 	kindIs(t, err, Limit, "limit per person")
-	kindIs(t, err, Limit, "an admin can raise it in Team settings") // or an agent tells them to delete one
+	kindIs(t, err, Limit, "an admin can raise it in Team settings") // else an agent knows no way but to delete one
 
 	other := Who{Team: w.team, User: w.other}
 	if _, err := w.service.CreateSchedule(t.Context(), other, Origin{}, hourly("theirs")); err != nil {
