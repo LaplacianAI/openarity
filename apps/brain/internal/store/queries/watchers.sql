@@ -338,15 +338,20 @@ WHERE watcher_id IN (SELECT id FROM gone);
 UPDATE watchers SET pending = NULL, pending_run = NULL, pending_in = NULL, pending_at = NULL, yes_code = NULL, updated_at = now()
 WHERE pending_at < sqlc.arg('before')::timestamptz;
 
--- Each watcher keeps its newest checks; the rest go a batch at a time.
+-- Each watcher keeps its newest checks; the rest go a batch at a time. One that
+-- began a run stays for as long as a fire does (PruneScheduleFires).
 -- name: PruneWatcherChecks :execrows
 DELETE FROM watcher_checks c
 USING (
     SELECT id FROM (
-        SELECT id, row_number() OVER (PARTITION BY watcher_id ORDER BY checked_at DESC, id DESC) AS n
+        SELECT id, run_id, row_number() OVER (PARTITION BY watcher_id ORDER BY checked_at DESC, id DESC) AS n
         FROM watcher_checks
     ) ranked
     WHERE n > sqlc.arg('keep')::int
+      AND (ranked.run_id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM runs began WHERE began.id = ranked.run_id AND (
+            EXISTS (SELECT 1 FROM runs r WHERE r.session_id = began.session_id AND r.status IN ('queued', 'running', 'waiting'))
+            OR EXISTS (SELECT 1 FROM handovers h WHERE h.session_id = began.session_id AND h.state = 'pending'))))
     LIMIT sqlc.arg('batch')
 ) old
 WHERE c.id = old.id;

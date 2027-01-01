@@ -58,7 +58,7 @@ type LookStore interface {
 }
 
 // kindDevice is the event of what a run asks of its person's computer.
-const kindDevice = "device"
+const kindDevice = db.DeviceEvent
 
 // devicePayload is that: to Do a step, in the words the computer reads
 // (computerRules) and always a whole one, or to answer a Look, with a Picture

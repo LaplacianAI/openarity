@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // fires makes a run one that a schedule or a watcher began.
@@ -24,6 +26,24 @@ func (w *handWorld) fires(t *testing.T, run uuid.UUID, by string) {
 				VALUES (gen_random_uuid(), $1, $2, 'deploys', 'o', 'webhook', 'hook-0123456789abcdef', 'active') RETURNING id)
 			INSERT INTO watcher_checks (watcher_id, team_id, outcome, run_id) SELECT id, $1, 'changed', $3 FROM s`,
 			w.team, w.user, run)
+	}
+}
+
+// partOf is a run that does a part for another.
+func (w *handWorld) partOf(t *testing.T, run uuid.UUID) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	w.exec(t, `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_id, agent_name, input)
+		VALUES ($1, $2, $3, $4, $4, 'call-1', 1, $5, 'helper', 'x')`, id, w.team, w.session, run, w.agent)
+	return id
+}
+
+// What is not known is no "they asked for it".
+func TestARunThatIsNotIsAskedForByNobodyKnowsWhom(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	if is, err := w.store.RunUnasked(t.Context(), uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("of a run that is not it is said %v, %v; want no row", is, err)
 	}
 }
 
@@ -89,6 +109,12 @@ func TestAComputerIsToldWhatNobodyAskedFor(t *testing.T) {
 			w.deliver(t)
 			return runs{"next": w.finish(t, theirs), "theirs": theirs}
 		}, map[string]bool{"next": true, "theirs": false}},
+		"who does a part of it": {func(t *testing.T, w *handWorld) runs {
+			t.Helper()
+			fired := w.ledgerRun(t, "waiting")
+			w.fires(t, fired, "schedule")
+			return runs{"a part of it": w.partOf(t, fired), "a part of theirs": w.partOf(t, w.run)}
+		}, map[string]bool{"a part of it": true, "a part of theirs": false}},
 		"another goes on beside it": {func(t *testing.T, w *handWorld) runs {
 			t.Helper()
 			w.fires(t, w.run, "schedule")

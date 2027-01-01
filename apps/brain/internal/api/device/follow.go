@@ -193,7 +193,7 @@ func (l *chatLog) tellsUnasked(ctx context.Context, envs []stream.Envelope) erro
 	known := map[string]bool{}
 	for i, env := range envs {
 		is, ok := env.Event.(stream.Custom)
-		if !ok || is.Name != "device" {
+		if !ok || is.Name != db.DeviceEvent {
 			continue
 		}
 		unasked, met := known[env.RunID]
@@ -207,9 +207,12 @@ func (l *chatLog) tellsUnasked(ctx context.Context, envs []stream.Envelope) erro
 			}
 			known[env.RunID] = unasked
 		}
-		var asks map[string]json.RawMessage
+		asks := map[string]json.RawMessage{}
 		if err := json.Unmarshal(is.Value, &asks); err != nil {
 			return fmt.Errorf("read what event %d asks: %w", env.Seq, err)
+		}
+		if asks == nil { // a null
+			return fmt.Errorf("event %d asks nothing", env.Seq)
 		}
 		asks["unasked"] = json.RawMessage(strconv.FormatBool(unasked))
 		envs[i].Event = custom(is.Name, asks)
@@ -263,6 +266,6 @@ func (l *chatLog) quit() ([]stream.Envelope, error) {
 
 // custom is an event of the brain's own, for what the catalog has no kind of.
 func custom(name string, v any) stream.Event {
-	b, _ := json.Marshal(v) // a struct of plain fields: never fails
+	b, _ := json.Marshal(v) // plain fields, or JSON that was read before: never fails
 	return stream.Custom{Name: name, Value: b}
 }

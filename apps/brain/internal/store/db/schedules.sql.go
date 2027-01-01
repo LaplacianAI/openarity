@@ -1231,11 +1231,15 @@ const pruneScheduleFires = `-- name: PruneScheduleFires :execrows
 DELETE FROM schedule_fires f
 USING (
     SELECT schedule_id, scheduled_for FROM (
-        SELECT schedule_id, scheduled_for,
+        SELECT schedule_id, scheduled_for, run_id,
                row_number() OVER (PARTITION BY schedule_id ORDER BY scheduled_for DESC) AS n
         FROM schedule_fires
     ) ranked
     WHERE n > $1::int
+      AND (ranked.run_id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM runs began WHERE began.id = ranked.run_id AND (
+            EXISTS (SELECT 1 FROM runs r WHERE r.session_id = began.session_id AND r.status IN ('queued', 'running', 'waiting'))
+            OR EXISTS (SELECT 1 FROM handovers h WHERE h.session_id = began.session_id AND h.state = 'pending'))))
     LIMIT $2
 ) old
 WHERE f.schedule_id = old.schedule_id AND f.scheduled_for = old.scheduled_for
@@ -1246,7 +1250,10 @@ type PruneScheduleFiresParams struct {
 	Batch int32
 }
 
-// Each schedule keeps its newest fires; the rest go a batch at a time.
+// Each schedule keeps its newest fires; the rest go a batch at a time. One that
+// began a run stays while anything goes on in that run's conversation, or is on
+// its way from one agent to the next there: it is what says that nobody asked
+// for that work (run_fired), however long that waits for its person.
 func (q *Queries) PruneScheduleFires(ctx context.Context, arg PruneScheduleFiresParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneScheduleFires, arg.Keep, arg.Batch)
 	if err != nil {

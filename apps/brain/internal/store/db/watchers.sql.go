@@ -1093,10 +1093,14 @@ const pruneWatcherChecks = `-- name: PruneWatcherChecks :execrows
 DELETE FROM watcher_checks c
 USING (
     SELECT id FROM (
-        SELECT id, row_number() OVER (PARTITION BY watcher_id ORDER BY checked_at DESC, id DESC) AS n
+        SELECT id, run_id, row_number() OVER (PARTITION BY watcher_id ORDER BY checked_at DESC, id DESC) AS n
         FROM watcher_checks
     ) ranked
     WHERE n > $1::int
+      AND (ranked.run_id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM runs began WHERE began.id = ranked.run_id AND (
+            EXISTS (SELECT 1 FROM runs r WHERE r.session_id = began.session_id AND r.status IN ('queued', 'running', 'waiting'))
+            OR EXISTS (SELECT 1 FROM handovers h WHERE h.session_id = began.session_id AND h.state = 'pending'))))
     LIMIT $2
 ) old
 WHERE c.id = old.id
@@ -1107,7 +1111,8 @@ type PruneWatcherChecksParams struct {
 	Batch int32
 }
 
-// Each watcher keeps its newest checks; the rest go a batch at a time.
+// Each watcher keeps its newest checks; the rest go a batch at a time. One that
+// began a run stays for as long as a fire does (PruneScheduleFires).
 func (q *Queries) PruneWatcherChecks(ctx context.Context, arg PruneWatcherChecksParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneWatcherChecks, arg.Keep, arg.Batch)
 	if err != nil {

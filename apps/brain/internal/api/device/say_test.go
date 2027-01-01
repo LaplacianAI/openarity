@@ -849,6 +849,14 @@ func TestAStepSaysWhetherAnybodyAskedForIt(t *testing.T) {
 	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"hello"}`); strings.Contains(got.body, "Send") || strings.Contains(got.body, errDown.Error()) {
 		t.Errorf("it is not known whether anybody asked for it, and it is sent: %s", got.body)
 	}
+
+	f = chatting()
+	f.unasked = map[uuid.UUID]bool{fired: true}
+	f.log = append(f.log, step(45, fired, `null`))
+	f.answering = func(n int) bool { return n < 4 }
+	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status != 200 || strings.Contains(got.body, `"device"`) {
+		t.Errorf("an event that asks nothing: %d %s, want the stream ended", got.status, got.body)
+	}
 }
 
 // events are the numbers of what reads gives.

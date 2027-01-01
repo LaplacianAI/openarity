@@ -314,16 +314,16 @@ func (q *Queries) RunComputer(ctx context.Context, id uuid.UUID) (*uuid.UUID, er
 }
 
 const runUnasked = `-- name: RunUnasked :one
-SELECT EXISTS (
-    SELECT 1 FROM runs r CROSS JOIN LATERAL came_of(r.root_run_id) AS came(id)
-    WHERE r.id = $1::uuid AND run_fired(came.id)
-)::bool AS unasked
+SELECT EXISTS (SELECT 1 FROM came_of(r.root_run_id) AS came(id) WHERE run_fired(came.id))::bool AS unasked
+FROM runs r
+WHERE r.id = $1::uuid
 `
 
 // Whether nobody asked for what a run does just then: a schedule or a watcher
 // began it, or any of the work it carries on (came_of), handed to it as it began
 // or while it was at work. So a run of its person's own may become one. Asked
-// each time a step goes to a computer, as its person may be away.
+// each time a step goes to a computer, as its person may be away. No row: there
+// is no such run.
 func (q *Queries) RunUnasked(ctx context.Context, runID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, runUnasked, runID)
 	var unasked bool
