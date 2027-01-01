@@ -32,7 +32,13 @@ type Asked struct {
 	At   []string `json:"at"`
 	From string   `json:"from"`
 	To   string   `json:"to"`
+	// Unasked is that no words of theirs led to this work, but a time or a find did. Only the server knows, as it
+	// has who handed what to whom. None is a server that does not tell.
+	Unasked *bool `json:"unasked"`
 }
+
+// ForNobody is whether they may have asked nobody for it: where that is not known they may not have.
+func (a Asked) ForNobody() bool { return a.Unasked == nil || *a.Unasked }
 
 // Before is whether a look asks for how the window looked before it.
 func (a Asked) Before() bool { return len(a.At) > 0 || a.From != "" }

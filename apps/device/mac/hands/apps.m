@@ -54,6 +54,15 @@ apps_app apps_front(int passing) {
 
 apps_app apps_of(int pid) { @autoreleasepool { return told([NSRunningApplication runningApplicationWithProcessIdentifier:pid]); } }
 
+int apps_running(int *pids, int most) {
+	@autoreleasepool {
+		int n = 0;
+		for (NSRunningApplication *a in NSWorkspace.sharedWorkspace.runningApplications)
+			if (n < most && a.activationPolicy != NSApplicationActivationPolicyProhibited && !a.terminated) pids[n++] = a.processIdentifier;
+		return n;
+	}
+}
+
 static NSURL *anyAddress(void) { return [NSURL URLWithString:@"https://openarity.example/"]; }
 
 int apps_browses(const char *path) {

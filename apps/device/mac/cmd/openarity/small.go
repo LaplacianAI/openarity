@@ -77,7 +77,7 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model(), Changed: who.Changed}, understand.Window{Model: who.Model()}
 	o.Meant = understand.Meant{Model: who.Model()}.Is
 	o.Told = understand.Told{Model: who.Model()}.Is
-	o.Matters = understand.Matters{Model: who.Here()}.Is
+	o.Matters, o.Wanted = understand.Matters{Model: who.Here()}.Is, understand.Wanted{Model: who.Here()}.Is
 	o.Begins, o.Which = understand.Places{Model: who.Model()}.Of, understand.Which{Model: who.Here()}.Of
 	if decides {
 		o.Models = append(o.Models, comes(who, providers.Decides, "qev 0.8B", local.Qev, "Everything works without it, but you are asked a little more often.", hub.File.Whole, deciding.Run))

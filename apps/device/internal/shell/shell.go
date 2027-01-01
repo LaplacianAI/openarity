@@ -24,6 +24,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
+	"github.com/LaplacianAI/openarity/apps/device/internal/watch"
 )
 
 // System is what the app needs of the system it runs on, beside its hands.
@@ -36,6 +37,8 @@ type System interface {
 	Browse(ctx context.Context, address string) error
 	// Locale is which language and region it is set to: "en_IN".
 	Locale(ctx context.Context) string
+	// Away is whether the computer is locked, and how long nobody touched it.
+	Away() (locked bool, since time.Duration)
 	// Allowed is whether the system lets this app read and work other apps, and Allow
 	// shows the person where to say so.
 	Allowed() bool
@@ -95,6 +98,8 @@ type Options struct {
 	Told func(ctx context.Context, said string, d understand.Deed) bool
 	// Matters is whether something new on the screen matters for what an agent does, or none.
 	Matters func(ctx context.Context, asked, was, is string) bool
+	// Wanted is whether what came and what went at a place is what they wait for, or none: then all of it is.
+	Wanted func(ctx context.Context, wants, place string, came, went []string) bool
 	// Took is told how long the parts of an answer take, or is none (session.Session.Times).
 	Took func(what string, took time.Duration)
 	// Show is given all that is on show each time some of it changed, one at a time and
@@ -109,11 +114,15 @@ type Shell struct {
 	choices *choices
 
 	turn     chan struct{} // who may ask them: one at a time
-	toLink   chan string   // the server they want this computer linked to
-	toUnlink chan bool     // that it is to be signed out, and whether that holds where the server cannot be told
-	toHear   chan wish     // that it is to hear them, or to be muted, in the order they said so
-	muted    atomic.Bool   // what they said of that last
-	toPick   chan picking  // what they want of who does the smaller jobs
+	times    *watch.Times  // what begins here at a time
+	looking  *watch.Looks  // for what they wait for
+	alone    aloneAs       // what is known of both
+	setter   *agents.Client
+	toLink   chan string  // the server they want this computer linked to
+	toUnlink chan bool    // that it is to be signed out, and whether that holds where the server cannot be told
+	toHear   chan wish    // that it is to hear them, or to be muted, in the order they said so
+	muted    atomic.Bool  // what they said of that last
+	toPick   chan picking // what they want of who does the smaller jobs
 
 	mu     sync.Mutex
 	now    Shows
@@ -169,7 +178,7 @@ func New(o Options) *Shell {
 	}
 	s := &Shell{
 		early: true, // else one that is linked is taken for one that is not, and they are asked to link it
-		o:     o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
+		alone: nothingAlone(), o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
 		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan wish, 9), toPick: make(chan picking, 99),
 		begun: map[string]int{}, asks: map[int]time.Time{}, runs: map[string]going{}, outs: map[string]*readOut{},
 		mute: func() {}, coming: make([]coming, len(o.Models)), picks: picks{kept: map[string]string{}, has: map[string][]offer.Model{}, asks: map[string]func(){}, whys: map[providers.Job]string{}, found: map[string]hub.File{}, mine: map[string]coming{}, stops: map[string]func(){}},
@@ -330,6 +339,10 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 		s.lets()
 	})
 	go s.looksAtApps(ctx, 0)
+	times, looking := watch.New(c, atTime{s}), watch.NewLooks(c, s.looksAt())
+	s.change(func() { s.times, s.looking, s.setter, s.alone = times, looking, c, nothingAlone() })
+	go func() { _ = times.Run(ctx) }() // signed out, these end as the rest does
+	go func() { _ = looking.Run(ctx) }()
 	return on.Listen(ctx)
 }
 
@@ -368,7 +381,7 @@ func (s *Shell) forgets(why string) error {
 	s.takesBack()
 	s.kept(s.choices.asksAgain())
 	s.change(func() {
-		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
+		s.s, s.team, s.unsaid, s.called, s.times, s.looking, s.setter, s.alone = nil, nil, nil, nil, nil, nil, nil, nothingAlone()
 		s.mute()
 		s.endsNow()
 		s.voice(func(v *Voice) { v.On = false })
@@ -465,6 +478,18 @@ func (s *Shell) does(ctx context.Context, d Does, aloud bool) {
 	case DoMoments:
 		s.kept(s.choices.setMoments(d.Yes))
 		s.change(func() { s.now.Hour = s.hourNow() })
+	case DoWatches, DoBegins:
+		s.mu.Lock()
+		c, ctx := s.setter, s.team
+		s.mu.Unlock()
+		if c == nil {
+			return
+		}
+		change := c.Watches
+		if d.Do == DoBegins {
+			change = c.Begins
+		}
+		go s.sets(ctx, change, d.By, d.Yes)
 	case DoTold:
 		go s.putsAway()
 	case DoForgets:

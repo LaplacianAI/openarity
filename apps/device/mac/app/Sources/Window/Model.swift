@@ -119,7 +119,7 @@ public final class Model {
 		return Int((ContinuousClock.now - shown.since) / .milliseconds(1))
 	}
 
-	public func answers(_ ask: Ask, yes: Bool) { core.does(Does(.answer, yes: yes, ask: ask.id, ms: stood(ask.id))) }
+	public func answers(_ ask: Ask, yes: Bool, later: Bool = false) { core.does(Does(.answer, yes: yes, later: later ? true : nil, ask: ask.id, ms: stood(ask.id))) }
 
 	/// They had time to read all of it.
 	public func puts(away last: Int) { seen = max(seen, last) }

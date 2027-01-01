@@ -302,6 +302,7 @@
     "small": "Asked each time.",
     "yes": "Send",
     "no": "No",
+    "later": "When I pause",
     "app": "Mail",
     "again": true,
     "ring": {
@@ -339,6 +340,24 @@
   "hour": {
     "minutes": 60,
     "moments": true
+  },
+  "alone": {
+    "watches": [
+      {
+        "id": "w1",
+        "name": "Export",
+        "text": "Mail, every minute, last look 10:41",
+        "on": true
+      }
+    ],
+    "times": [
+      {
+        "id": "s1",
+        "name": "Report",
+        "text": "next today at 17:00, with Max",
+        "on": true
+      }
+    ]
   },
   "aim": {
     "id": 9,

@@ -22,7 +22,7 @@ func (r *run) looks() agents.Answer {
 	r.t.change(func() {
 		id := fmt.Sprintf("look%d", len(r.t.looks))
 		r.t.looks[id] = got
-		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Look: id, Picture: true})
+		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Look: id, Picture: true, Unasked: new(bool)})
 		r.t.put(r.id, stream.Custom{Name: "device", Value: is})
 	})
 	return <-got

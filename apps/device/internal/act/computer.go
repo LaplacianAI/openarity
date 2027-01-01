@@ -81,6 +81,8 @@ type Computer interface {
 	// Apps are all apps that are installed, wherever they lie, by the names the system
 	// shows for them. The one in front goes by the same (App.Name).
 	Apps(ctx context.Context) ([]string, error)
+	// Running are the apps that are open now, those in front of others or not. Nothing comes to the front.
+	Running(ctx context.Context) ([]App, error)
 	// Launch opens one of these, or brings it to the front, and gives it as it runs.
 	// One that is never touched (Locked) it leaves alone.
 	Launch(ctx context.Context, name string) (App, error)

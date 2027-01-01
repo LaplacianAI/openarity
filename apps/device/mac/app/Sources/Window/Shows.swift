@@ -22,13 +22,14 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var apps: [App] = []
 	public var homes: [Home] = []
 	public var hour: Hour?
+	public var alone: Alone?
 	public var asks = Asks(way: .ask)
 	public var aim: Aim?
 	public var waits: Waits?
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, right, apps, homes, hour, asks, aim, waits }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, voice, coming, models, lost, allowed, may, busy, talk, behind, ask, kept, right, apps, homes, hour, alone, asks, aim, waits }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,6 +52,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		apps = try c.decode([App].self, forKey: .apps)
 		homes = try c.decodeIfPresent([Home].self, forKey: .homes) ?? []
 		hour = try c.decodeIfPresent(Hour.self, forKey: .hour)
+		alone = try c.decodeIfPresent(Alone.self, forKey: .alone)
 		asks = try c.decodeIfPresent(Asks.self, forKey: .asks) ?? Asks(way: .ask)
 		aim = try c.decodeIfPresent(Aim.self, forKey: .aim)
 		waits = try c.decodeIfPresent(Waits.self, forKey: .waits)
@@ -454,19 +456,22 @@ public struct Ask: Decodable, Equatable, Identifiable, Sendable {
 	public var small: String?
 	public var yes: String
 	public var no: String
+	/// A third button, for what can wait.
+	public var later: String?
 	public var app: String?
 	public var again: Bool?
 	public var ring: Box?
 	/// A picture of what it is about, where it is known by that alone.
 	public var spot: Data?
 
-	public init(id: Int, title: String, body: [Part]? = nil, small: String? = nil, yes: String, no: String, app: String? = nil, again: Bool? = nil, ring: Box? = nil, spot: Data? = nil) {
+	public init(id: Int, title: String, body: [Part]? = nil, small: String? = nil, yes: String, no: String, later: String? = nil, app: String? = nil, again: Bool? = nil, ring: Box? = nil, spot: Data? = nil) {
 		self.id = id
 		self.title = title
 		self.body = body
 		self.small = small
 		self.yes = yes
 		self.no = no
+		self.later = later
 		self.app = app
 		self.again = again
 		self.ring = ring
@@ -555,13 +560,40 @@ public struct Hour: Decodable, Equatable, Sendable {
 	}
 }
 
+/// Alone is what this Mac does without a word of theirs: what it watches for them, and what begins at a time.
+public struct Alone: Decodable, Equatable, Sendable {
+	public var watches: [Setting]
+	public var times: [Setting]
+
+	public init(watches: [Setting], times: [Setting]) {
+		self.watches = watches
+		self.times = times
+	}
+}
+
+/// Setting is one thing that was set, how it stands, and whether it is on.
+public struct Setting: Decodable, Equatable, Identifiable, Sendable {
+	public var id: String
+	public var name: String
+	public var text: String
+	public var on: Bool
+
+	public init(id: String, name: String, text: String, on: Bool = true) {
+		self.id = id
+		self.name = name
+		self.text = text
+		self.on = on
+	}
+}
+
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, moments, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, sees, home, asks, keeps, forgets, moments, watches, begins, pictures, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush, look, get, drop, told, know, spell, right }
 
 	public var `do`: Deed
 	public var text: String?
 	public var yes: Bool?
+	public var later: Bool?
 	public var ask: Int?
 	public var ms: Int?
 	public var by: String?
@@ -569,10 +601,11 @@ public struct Does: Encodable, Equatable, Sendable {
 	public var key: String?
 	public var names: [String]?
 
-	public init(_ deed: Deed, text: String? = nil, yes: Bool? = nil, ask: Int? = nil, ms: Int? = nil, by: String? = nil, for job: Job? = nil, key: String? = nil, names: [String]? = nil) {
+	public init(_ deed: Deed, text: String? = nil, yes: Bool? = nil, later: Bool? = nil, ask: Int? = nil, ms: Int? = nil, by: String? = nil, for job: Job? = nil, key: String? = nil, names: [String]? = nil) {
 		self.do = deed
 		self.text = text
 		self.yes = yes
+		self.later = later
 		self.ask = ask
 		self.ms = ms
 		self.by = by

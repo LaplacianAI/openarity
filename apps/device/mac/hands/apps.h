@@ -20,6 +20,7 @@ typedef struct {
 
 apps_app apps_front(int passing);
 apps_app apps_of(int pid);
+int apps_running(int *pids, int most); // those that people work in, how many there are
 
 int apps_browses(const char *path); // whether it opens web addresses
 char *apps_browser(void);           // the one the person uses

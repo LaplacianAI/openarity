@@ -298,6 +298,24 @@ func TestOnlyWebAddressesAreOpened(t *testing.T) {
 	}
 }
 
+// The apps that are open are known by the names that people have for them, and nothing comes to the front for it.
+func TestOpenAppsAreKnown(t *testing.T) {
+	h := hands.New()
+	front, _ := h.Front(t.Context())
+	all, err := h.Running(t.Context())
+	if err != nil || len(all) == 0 {
+		t.Fatalf("open are %v, %v", all, err)
+	}
+	for _, app := range all {
+		if app.PID == 0 || app.Name == "" {
+			t.Errorf("one is %+v", app)
+		}
+	}
+	if front.PID != 0 && !slices.Contains(all, front) {
+		t.Errorf("%+v is in front, and not among the open ones", front)
+	}
+}
+
 // All that can be opened is found: in the usual folders, one folder further down, and
 // wherever else macOS's search knows of one. Of two with one name it is the first.
 func TestAllInstalledAppsAreFound(t *testing.T) {

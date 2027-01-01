@@ -112,6 +112,7 @@ let blender = [
 	("At work", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.aim = Aim(id: 9, x: 1, y: 1) }),
 	("They touch it", with { $0.voice = Voice(on: true); $0.busy = true; $0.talk = blender; $0.waits = Waits(who: "Max", app: "Blender") }),
 	("It asks", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Click “Publish” in Figma?", yes: "Click it", no: "No", spot: publish("Publish")) }),
+	("It is time", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Time for “Weekly report”", small: "Max does it on this Mac. It waits as long as you use it.", yes: "Start now", no: "Skip it", later: "When I pause") }),
 	("Two places", with { $0.voice = Voice(on: true); $0.ask = Ask(id: 7, title: "Drag it “onto the list” in Figma?", yes: "Drag it", no: "No", spot: publish("Card 4", "Delete")) }),
 	("To see an app", with { $0.ask = Ask(id: 8, title: "Let agents see Safari?", body: [.init(text: "Max needs more than the names in its window. A picture of it then goes along with what you say and with each look, and they work with your mouse there.")], small: "The picture shows this window alone, with only password boxes painted over. It goes to your team’s model, and Openarity deletes it some minutes after they are done. Deleting, sending and paying ask you each time.", yes: "Let them see it", no: "Not now", app: "Safari") }),
 	("Not sent", with { $0.voice = Voice(on: true); $0.talk = [Entry(id: 5, kind: .note, title: "Not sent", text: "“Yeah. Hi.” did not sound like it was for your agents.", do: "say", of: "Yeah. Hi.")] }),
@@ -278,6 +279,15 @@ try MainActor.assumeIsolated {
 		}.padding(20), "start-heard", dark: dark, to: folder)
 		try draw(Settings(model: with { _ in }).frame(width: 690, height: 640), "settings", dark: dark, to: folder)
 		try draw(Settings(model: with(.you) { _ in }).frame(width: 690, height: 300), "settings-you", dark: dark, to: folder)
+		try draw(HStack(spacing: 20) {
+			Settings(model: with(.alone) { $0.alone = Alone(watches: [
+				Setting(id: "1", name: "Export is done", text: "Video Editor, every 30 seconds, last look 10:41"),
+				Setting(id: "2", name: "New invoices", text: "~/Downloads, every 10 minutes, last look 10:35"),
+				Setting(id: "3", name: "Kim answers", text: "Messages, every minute, not open now"),
+				Setting(id: "4", name: "Build is green", text: "Safari, found it. Switch it on to look again", on: false),
+			], times: [Setting(id: "5", name: "Morning summary", text: "next tomorrow at 09:00, with Max"), Setting(id: "6", name: "Weekly report", text: "off", on: false)]) }).frame(width: 690, height: 520)
+			Settings(model: with(.alone) { $0.alone = Alone(watches: [], times: []) }).frame(width: 690, height: 520)
+		}, "settings-alone", dark: dark, to: folder)
 		try draw(VStack(spacing: 24) {
 			Settings(model: with(.models) { $0.models = models() }).frame(width: 690, height: 430)
 			Settings(model: with(.job(.hears)) { $0.models = models() }).frame(width: 690, height: 720)
