@@ -930,16 +930,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   though Slack may still list it, and one Slack will not name is left for a
   day, so it never holds up the rest.
 - **A run is told it remembers more than it is shown, and never how much.** Its
-  always memories are in the prompt; the rest are found with `graph`, which
-  only that tool's own description said. Asked to chase an invoice, a run looked in the mailbox and then
-  asked who to write to, with the answer in its memory: it searched its memories
-  in 2 of 12 tries on two models, and in 12 of 12 once each block ended with a
-  line saying there is more. The line says only that, as a count would change
-  with each memory kept, and the prompt with it. It is left out where the run has
-  no way to search. `remember` says when to use it, and how long a memory may
-  be, for the same reason: told only what it is for, a model kept "the port is
-  5433" but not "I have never written code, go easy", and it had part of every
-  long request refused for a length it was never told.
+  always memories are in the prompt; the rest are found with `graph`, which only
+  that tool's own description said. Asked to chase an invoice, a run looked in
+  the mailbox and then asked who to write to, with the answer in its memory: it
+  searched its memories in 2 of 12 tries on two models, and in 12 of 12 once
+  each block ended with a line saying there is more. The line says only that, as
+  a count would change with each memory kept, and the prompt with it. It is left
+  out where the run has no way to search. `remember` says when to use it, and
+  how long a memory may be, for the same reason: told only what it is for, a
+  model kept "the port is 5433" but not "I have never written code, go easy",
+  and it had part of every long request refused for a length it was never told.
+  What someone says of themselves is kept with no approval, so the tool and the
+  sorter both leave out what is private (health, family, beliefs, pay, why they
+  are away) unless the person asked for it to be kept, and the tool does not ask
+  for any of it where the team keeps no people's memory, as it would be refused.
+  Told nothing of what is private, a model kept "away for a knee operation" in 5
+  of 5 tries; told, it kept the dates alone in 5 of 5.
 - **What is learned of someone belongs to them in one chat.** A memory of scope
   `about` is owned by a `chat_people` row, which is in one chat, so what was said
   in a private channel cannot be read in another by a query that forgot to ask:

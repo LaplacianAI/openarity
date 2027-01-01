@@ -301,12 +301,16 @@ func TestARunIsToldItRemembersMoreThanItIsShown(t *testing.T) {
 		group  bool
 		own    string
 		leaves func(*memoryFixture)
+		// unless is what keeps the run from the person's memory.
+		unless func(*memoryFixture)
 	}{
 		"the person's":                       {add: persons, own: "about this person than are shown here."},
 		"the conversation's":                 {add: conversations, group: true, own: "about this conversation than are shown here."},
 		"someone else's":                     {add: someoneElses},
 		"the person's, in a group":           {add: persons, group: true},
 		"the person's, with none always had": {add: persons, own: "about this person than are shown here.", leaves: onlySearched},
+		"the person's, for a delegate":       {add: persons, unless: asDelegate},
+		"the person's, with theirs off":      {add: persons, unless: peoplesMemoryOff},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newMemoryFixture()
@@ -317,6 +321,9 @@ func TestARunIsToldItRemembersMoreThanItIsShown(t *testing.T) {
 			tc.add(f)
 			if tc.leaves != nil {
 				tc.leaves(f)
+			}
+			if tc.unless != nil {
+				tc.unless(f)
 			}
 
 			b := f.build(t)
@@ -339,6 +346,14 @@ func TestARunIsToldItRemembersMoreThanItIsShown(t *testing.T) {
 			}
 		})
 	}
+}
+
+func asDelegate(f *memoryFixture) { f.run.ParentRunID = new(uuid.New()) }
+
+func peoplesMemoryOff(f *memoryFixture) {
+	s := defaultTeamSettings()
+	s.TeamID, s.MemoryUser = f.run.TeamID, false
+	f.store.settings = &s
 }
 
 // onlySearched takes every always memory away.
@@ -453,9 +468,7 @@ func TestMemoryOffLeavesEveryBlockOut(t *testing.T) {
 func TestPeoplesMemoryOffLeavesOnlyThePersonsOut(t *testing.T) {
 	f := newMemoryFixture()
 	f.runIn(f.direct, &f.person)
-	s := defaultTeamSettings()
-	s.TeamID, s.MemoryUser = f.run.TeamID, false
-	f.store.settings = &s
+	peoplesMemoryOff(f)
 
 	b := f.build(t)
 

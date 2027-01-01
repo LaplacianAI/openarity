@@ -28,8 +28,9 @@ func (b *Builder) remember(ctx context.Context, run db.Run, owners memoryOwners,
 	if !owners.on {
 		return nil
 	}
+	today := memory.Today(time.Now())
 	rows, err := b.store.ListPromptMemories(ctx, db.ListPromptMemoriesParams{
-		TeamID: run.TeamID, Today: memory.Today(time.Now()),
+		TeamID: run.TeamID, Today: today,
 		AgentID: owners.agent, SessionID: owners.session, UserID: owners.person,
 	})
 	if err != nil {
@@ -39,7 +40,7 @@ func (b *Builder) remember(ctx context.Context, run db.Run, owners memoryOwners,
 	var moreShared, moreOwn string
 	if b.graph.searchesMemories() {
 		scopes, err := b.store.ListSearchScopes(ctx, db.ListSearchScopesParams{
-			TeamID: run.TeamID, Today: memory.Today(time.Now()),
+			TeamID: run.TeamID, Today: today,
 			AgentID: owners.agent, SessionID: owners.session, UserID: owners.person,
 		})
 		if err != nil {

@@ -631,10 +631,21 @@ func TestWhatMoreARunMaySearchIsByWhoseItIs(t *testing.T) {
 
 	w.add(t, w.teamOwner(), Draft{Text: "Always.", Always: true})
 	w.add(t, Owner{Scope: User, UserID: w.other}, Draft{Text: "Another person's."})
+	var agent, group uuid.UUID
+	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'writer', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
+	w.scan(t, &group, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind)
+		SELECT team_id, channel_id, 'C2', 'group' FROM sessions WHERE id = $1 RETURNING id`, w.group)
+	w.add(t, Owner{Scope: Agent, AgentID: agent}, Draft{Text: "Another agent's."})
+	w.add(t, Owner{Scope: Conversation, SessionID: group}, Draft{Text: "Another conversation's."})
+	var team uuid.UUID
+	w.scan(t, &team, `INSERT INTO teams (name) VALUES ('sales') RETURNING id`)
+	w.exec(t, `INSERT INTO memories (team_id, scope, text, source) VALUES ($1, 'team', 'Another team''s.', 'person')`, team)
+	w.exec(t, `INSERT INTO memories (team_id, scope, user_id, text, source) VALUES ($1, 'user', $2, 'Theirs, in another team.', 'person')`, team, w.person)
 	dropped := w.add(t, Owner{Scope: Agent, AgentID: w.agent}, Draft{Text: "Dropped."})
 	w.exec(t, `UPDATE memories SET status = 'dropped' WHERE id = $1`, dropped.ID)
 	if got := read(everyone); got != "" {
-		t.Errorf("with only always, dropped and another person's, more = %q, want none", got)
+		t.Errorf("with only always, dropped and what is another's, more = %q, want none", got)
 	}
 
 	ends := w.clock

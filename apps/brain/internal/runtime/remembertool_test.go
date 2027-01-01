@@ -448,6 +448,30 @@ func TestRememberSaysHowLongAMemoryMayBe(t *testing.T) {
 	}
 }
 
+// What people say of themselves is asked for unprompted only where the team
+// keeps it as theirs, as it is refused anywhere else; and a replay is told
+// what a run is.
+func TestPeopleAreRememberedUnaskedOnlyWhereItIsTheirs(t *testing.T) {
+	for _, theirs := range []bool{true, false} {
+		f := newRememberFixture()
+		f.set.MemoryUser = theirs
+		live := f.tool(t, f.direct())
+		f.builder.replay = true
+
+		if !strings.Contains(live.Description, "someone corrects such a fact") {
+			t.Errorf("with people's memory %t, a correction is not asked for:\n%s", theirs, live.Description)
+		}
+		for _, words := range []string{"about themselves", "Leave out what is private"} {
+			if strings.Contains(live.Description, words) != theirs {
+				t.Errorf("with people's memory %t, the description says %q: %t", theirs, words, !theirs)
+			}
+		}
+		if got := f.tool(t, f.direct()).Description; got != live.Description {
+			t.Errorf("with people's memory %t, a replay is told:\n%s\nand a run:\n%s", theirs, got, live.Description)
+		}
+	}
+}
+
 // What is said of someone is asked for in a group chat, of one person in it,
 // by someone who may say it; and each refusal says why, and queues nothing.
 func TestWhatIsSaidOfSomeoneIsQueued(t *testing.T) {

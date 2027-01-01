@@ -127,7 +127,8 @@ ORDER BY scope, created_at, id;
 -- name: ListSearchScopes :many
 -- The scopes in which a run has memories to search for beyond those its
 -- prompt carries: whether there are any, not how many, so the prompt that
--- says so changes only with the first and the last.
+-- says so changes only with the first and the last. One with no vector yet
+-- counts, though a search finds it only once it has one.
 SELECT DISTINCT scope FROM memories
 WHERE team_id = sqlc.arg(team_id) AND status = 'active' AND NOT always
   AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)

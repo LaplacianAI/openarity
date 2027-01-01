@@ -85,7 +85,7 @@ func (b *Builder) rememberFor(run db.Run, a db.Agent, sess *db.GetMemorySessionR
 		return agent.Tool{}, false
 	}
 	if b.replay {
-		return (&rememberTool{run: run, maxChars: int(set.MemoryMaxChars)}).tool(), true
+		return (&rememberTool{run: run, maxChars: int(set.MemoryMaxChars), user: set.MemoryUser}).tool(), true
 	}
 	t := &rememberTool{
 		store: b.memoryRequests, run: run, sess: sess, here: here,
@@ -103,9 +103,7 @@ func (t *rememberTool) tool() agent.Tool {
 	return agent.Tool{
 		Name: RememberToolName,
 		Description: "Ask for one fact to be remembered in later runs: something stated, decided or corrected " +
-			"that will still hold, not what happened in this task. Use it unasked, in the same turn, when someone " +
-			"corrects such a fact or, in their own chat, tells you something lasting about themselves that changes " +
-			"how to work with them: what they know or are new to, how they like to be answered, when they are away. " +
+			"that will still hold, not what happened in this task. " + t.unasked() +
 			"Not for a fix to this task alone. scope says whose memory it becomes: user, the " +
 			"person's own, only in their own chat; conversation, this group conversation's; agent, yours; team, " +
 			"every agent's. In a group chat, about says instead whom the fact is about, for this chat alone: someone " +
@@ -127,6 +125,20 @@ func (t *rememberTool) tool() agent.Tool {
 			`"required":["text"],"additionalProperties":false}`),
 		Invoke: t.invoke,
 	}
+}
+
+// unasked is when to remember without being told to. What someone says of
+// themselves is asked for only where the team keeps people's own memory, as
+// it is refused anywhere else. It goes by the team's setting and not by who is
+// speaking, as tools are cached for every chat of the agent.
+func (t *rememberTool) unasked() string {
+	if !t.user {
+		return "Use it unasked, in the same turn, when someone corrects such a fact. "
+	}
+	return "Use it unasked, in the same turn, when someone corrects such a fact or, in their own chat, tells you " +
+		"something lasting about themselves that changes how to work with them: what they know or are new to, how " +
+		"they like to be answered, when they are away. Leave out what is private, such as their health, family or " +
+		"pay, and why they are away, unless they ask you to remember it. "
 }
 
 type rememberArgs struct {

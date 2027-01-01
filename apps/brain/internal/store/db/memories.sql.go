@@ -762,7 +762,8 @@ type ListSearchScopesParams struct {
 
 // The scopes in which a run has memories to search for beyond those its
 // prompt carries: whether there are any, not how many, so the prompt that
-// says so changes only with the first and the last.
+// says so changes only with the first and the last. One with no vector yet
+// counts, though a search finds it only once it has one.
 func (q *Queries) ListSearchScopes(ctx context.Context, arg ListSearchScopesParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listSearchScopes,
 		arg.TeamID,
