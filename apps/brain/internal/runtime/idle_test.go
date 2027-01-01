@@ -159,6 +159,10 @@ func TestThoughtsFollowOnWhatTheyFollowedOn(t *testing.T) {
 	if last := second[len(second)-1].Text(); strings.Contains(last, "in a row") {
 		t.Errorf("after a step it is told %q", last)
 	}
+	third := withoutIdleLooks("another", msgs) // which gets no thoughts back, so all of it is one span
+	if last := third[len(third)-1].Text(); !strings.Contains(last, actNowBegins) || strings.Contains(last, "in a row") {
+		t.Errorf("after a step with no thoughts it is told %q", last)
+	}
 }
 
 // keeps is a model that keeps what it was asked.
