@@ -75,8 +75,8 @@ func (q *Queries) GetSurfaceChoice(ctx context.Context, arg GetSurfaceChoicePara
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions, choice, device_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::jsonb, '[]'), $10::jsonb, $11::uuid)
+INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions, choice, device_id, unasked)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::jsonb, '[]'), $10::jsonb, $11::uuid, $12::bool)
 ON CONFLICT (channel_id, external_id) DO NOTHING
 RETURNING id
 `
@@ -93,6 +93,7 @@ type InsertMessageParams struct {
 	Mentions   []byte
 	Choice     []byte
 	DeviceID   *uuid.UUID
+	Unasked    bool
 }
 
 // InsertMessage returns the id it wrote, and no row at all for a replay. Both
@@ -123,6 +124,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (u
 		arg.Mentions,
 		arg.Choice,
 		arg.DeviceID,
+		arg.Unasked,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -130,7 +132,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (u
 }
 
 const listMessagesBySession = `-- name: ListMessagesBySession :many
-SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice, device_id FROM messages
+SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice, device_id, unasked FROM messages
 WHERE session_id = $1 AND NOT answer
   AND (NOT $2::bool
    OR (received_at, id) < ($3::timestamptz, $4::uuid))
@@ -178,6 +180,7 @@ func (q *Queries) ListMessagesBySession(ctx context.Context, arg ListMessagesByS
 			&i.Mentions,
 			&i.Choice,
 			&i.DeviceID,
+			&i.Unasked,
 		); err != nil {
 			return nil, err
 		}

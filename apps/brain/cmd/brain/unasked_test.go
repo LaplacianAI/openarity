@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // fires makes a run one that a schedule or a watcher began.
@@ -44,6 +46,23 @@ func TestARunThatIsNotIsAskedForByNobodyKnowsWhom(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	if is, err := w.store.RunUnasked(t.Context(), uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("of a run that is not it is said %v, %v; want no row", is, err)
+	}
+}
+
+// tellsToGoOn is a word of their app that run reads.
+func (w *handWorld) tellsToGoOn(t *testing.T, run uuid.UUID, unasked bool) {
+	t.Helper()
+	id, err := w.store.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: w.channel.ID, SessionID: w.session, UserID: w.user, ExternalID: uuid.NewString(), Text: "[From this computer] Go on.", Unasked: unasked,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: id, RunID: run}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: run, Only: &id}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -115,6 +134,19 @@ func TestAComputerIsToldWhatNobodyAskedFor(t *testing.T) {
 			w.fires(t, fired, "schedule")
 			return runs{"a part of it": w.partOf(t, fired), "a part of theirs": w.partOf(t, w.run)}
 		}, map[string]bool{"a part of it": true, "a part of theirs": false}},
+		"they said yes to a step of it, and it is handed on": {func(t *testing.T, w *handWorld) runs {
+			t.Helper()
+			w.tellsToGoOn(t, w.run, true)
+			w.post(t, w.run, 1, "Ledger, pay them.", "ledger")
+			handed := w.deliver(t)[0]
+			w.finish(t, w.run)
+			return runs{"goes on": w.run, "handed": handed}
+		}, map[string]bool{"goes on": true, "handed": true}},
+		"their app tells what they asked for to go on": {func(t *testing.T, w *handWorld) runs {
+			t.Helper()
+			w.tellsToGoOn(t, w.run, false)
+			return runs{"goes on": w.run, "beside": w.ledgerRun(t, "queued")}
+		}, map[string]bool{"goes on": false, "beside": false}},
 		"another goes on beside it": {func(t *testing.T, w *handWorld) runs {
 			t.Helper()
 			w.fires(t, w.run, "schedule")

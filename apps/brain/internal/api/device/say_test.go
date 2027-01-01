@@ -400,6 +400,12 @@ func TestTheAppTellsAnAgentSomething(t *testing.T) {
 	if got := f.call(t, "POST", "/device/say", `{"key":"k-5","text":"[From this computer] New.","notice":true,"only_at_work":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 200 || len(f.said) != 3 || !f.said[2].m.OnlyAtWork {
 		t.Errorf("%d %s: %+v, want a notice for a run at work alone", got.status, got.body, f.said)
 	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-6","text":"[From this computer] Go on.","unasked":true}`); got.status != 400 || !strings.Contains(got.body, "unasked") || len(f.said) != 3 {
+		t.Errorf("%d %s: what a person says is asked for by nobody", got.status, got.body)
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-7","text":"[From this computer] Go on.","notice":true,"unasked":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 200 || len(f.said) != 4 || !f.said[3].m.Unasked || f.said[2].m.Unasked {
+		t.Errorf("%d %s: %+v, want a notice that has work go on which nobody asked for", got.status, got.body, f.said)
+	}
 }
 
 // An app that lost its connection says it again: one message, and the answer

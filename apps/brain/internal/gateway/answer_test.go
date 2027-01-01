@@ -602,6 +602,24 @@ func TestANoticeIsNobodysWords(t *testing.T) {
 	}
 }
 
+// A notice that has work go on which nobody asked for is stored as that, so that
+// what comes of it is known for it later. Any other is not.
+func TestANoticeOfWorkNobodyAskedForIsStoredAsThat(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	for id, unasked := range map[string]bool{"m-1": true, "m-2": false} {
+		d := delivery(id, "[From this computer] Go on.")
+		d.Notice, d.Unasked = true, unasked
+		if _, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil {
+			t.Fatal(err)
+		}
+		if got, stored := a.store.stored[a.ch.ID.String()+"/"+id]; !stored || got.Unasked != unasked {
+			t.Errorf("%s is stored as %+v, want unasked %v", id, got, unasked)
+		}
+	}
+}
+
 // A notice may be worth something to a run at work alone. It is left there as that, and where none
 // is at work none begins.
 func TestANoticeForARunAtWorkAlone(t *testing.T) {

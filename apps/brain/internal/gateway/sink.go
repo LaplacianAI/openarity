@@ -74,6 +74,8 @@ type Delivery struct {
 	// Notice is that nobody wrote it: the app on Device tells an agent something.
 	// It answers nothing, stops nothing, and gives up nothing that a run waits for.
 	Notice bool
+	// Unasked is that a Notice has work go on that no words of its person led to.
+	Unasked bool
 	// OnlyAtWork is that it is for a run at work alone: none begins for it. Only a Notice is (the
 	// device API refuses it otherwise).
 	OnlyAtWork bool

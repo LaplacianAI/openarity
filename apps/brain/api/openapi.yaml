@@ -5817,7 +5817,8 @@ paths:
       description: |
         Requires `schedule:read` in this team, and the schedule to be the
         caller's own or the caller to hold `schedule:manage` (404
-        otherwise). Newest first; each schedule keeps its newest 200.
+        otherwise). Newest first; each schedule keeps its newest 200, and one
+        that began a run until nothing goes on in that conversation.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -6223,7 +6224,8 @@ paths:
       description: |
         Requires `schedule:read` in this team. The caller's own watcher, or
         anyone's with `schedule:manage` (404 otherwise). Newest first; each
-        watcher keeps its newest 200.
+        watcher keeps its newest 200, and one that began a run until nothing
+        goes on in that conversation.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -8709,6 +8711,14 @@ components:
             no answer to a question or a request, and gives up nothing that waits
             for its person. In the chat it stands as their message, so its text
             says that it is not theirs.
+        unasked:
+          type: boolean
+          description: |
+            A notice has work go on that no words of its person led to, as the
+            `device` events of that work said: they said yes to one step of it,
+            and were asked for no more than that. So what comes of it is
+            `unasked` as well, and whatever that hands on. Only with `notice`:
+            without that it is a 400.
         only_at_work:
           type: boolean
           description: |
