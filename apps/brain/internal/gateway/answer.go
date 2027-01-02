@@ -34,9 +34,10 @@ type outcome struct {
 	stopBy    uuid.UUID
 	stopWho   string
 	// over is the run that stands for a yes to a schedule or a watcher, which the brain
-	// took itself, and begun are the runs that the yes began.
+	// took itself, begun are the runs that the yes began, and saved is what it left to do.
 	over  uuid.UUID
 	begun []uuid.UUID
+	saved func(context.Context)
 }
 
 // answer is what a stored message does: answers a request its sender was
@@ -229,7 +230,7 @@ func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
 			return outcome{}, true, err
 		}
 	}
-	out.over, out.begun = run, got.Begun
+	out.over, out.begun, out.saved = run, got.Begun, got.Saved
 	return out, true, nil
 }
 

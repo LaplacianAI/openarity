@@ -142,11 +142,13 @@ type Yes struct {
 }
 
 // Taken is what came of a yes: the run that asked for it, uuid.Nil where nothing waits on
-// its code there, what the chat is told, and the runs that it began.
+// its code there, what the chat is told, and the runs that it began. Saved, where there is
+// one, does what is left to do once all of it is saved, and never where it is not.
 type Taken struct {
 	Run   uuid.UUID
 	Says  string
 	Begun []uuid.UUID
+	Saved func(ctx context.Context)
 }
 
 // TakingYeses has a plain yes taken through y as it comes, whatever is at work.
@@ -313,6 +315,9 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		default:
 			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
 		}
+	}
+	if out.saved != nil {
+		out.saved(ctx)
 	}
 	for _, run := range out.begun {
 		if err := i.runs.Enqueue(ctx, run); err != nil {

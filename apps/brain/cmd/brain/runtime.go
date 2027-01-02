@@ -185,7 +185,7 @@ func newRunJob(
 	// executor, and a direct conversation is opened on its platform as the
 	// routes open one.
 	builder.WithScheduling(scheduling{
-		service:   triggers.NewService(dbStore, executor, logger).WithChats(chats),
+		service:   destroying(triggers.NewService(dbStore, executor, logger).WithChats(chats), secretStore),
 		dashboard: cfg.PublicURL,
 	})
 

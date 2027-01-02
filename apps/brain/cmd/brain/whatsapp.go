@@ -55,7 +55,7 @@ func runWhatsApp(ctx context.Context, cfg *config.Config, logger *slog.Logger, d
 
 	runs := runtime.NewEnqueuer(runQueue, dbStore, logger)
 	sink := gateway.NewInbox(inbox{dbStore}, runs, logger).StoppingChains(dbStore).
-		TakingYeses(yeses{triggers.NewService(dbStore, runs, logger)})
+		TakingYeses(yeses{destroying(triggers.NewService(dbStore, runs, logger), secretStore)})
 	// Files are read from the connection, never downloaded by URL, so the
 	// ingest has no client. A notice is not kicked: this role sends its own
 	// channels' notices, every two seconds.

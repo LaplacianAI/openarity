@@ -663,9 +663,14 @@ func deleteWatcherRow(ctx context.Context, q *db.Queries, row *db.Watcher, now t
 	return row, nil
 }
 
-// destroySecret destroys a deleted webhook watcher's secret, if there is one.
+// destroySecret destroys a deleted webhook watcher's secret, if there is one. Where its
+// delete is not saved yet that waits: were it undone, the watcher would be there without it.
 func (s *Service) destroySecret(ctx context.Context, hooked *db.Watcher) {
 	if hooked == nil {
+		return
+	}
+	if s.gone != nil {
+		*s.gone = append(*s.gone, hooked)
 		return
 	}
 	if err := s.secrets.Delete(ctx, secretPath(hooked)); err != nil && !errors.Is(err, secrets.ErrNotFound) {

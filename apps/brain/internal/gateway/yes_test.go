@@ -84,8 +84,14 @@ func TestAYesIsTakenAsItComes(t *testing.T) {
 		a.store.botAgent = map[uuid.UUID]uuid.UUID{bot: *a.ch.AgentID}
 		asker := uuid.New()
 		y := &yesTaker{taken: Taken{Run: asker, Says: "“summary” is on."}}
+		saved := 0
 		if c.by {
 			y.taken.Begun = []uuid.UUID{uuid.New()}
+			y.taken.Saved = func(context.Context) {
+				if saved++; a.store.inTx {
+					t.Errorf("%s: what waits until it is saved is done before", name)
+				}
+			}
 		}
 		a.inbox.TakingYeses(y)
 		place := func(d Delivery, named bool) Delivery {
@@ -142,6 +148,9 @@ func TestAYesIsTakenAsItComes(t *testing.T) {
 		}
 		if n := a.store.notices; c.live && len(n) != 0 || !c.live && (len(n) != 1 || n[0].Text != y.taken.Says || n[0].RunID != over.ID || n[0].MessageID != said.Message) {
 			t.Errorf("%s: the chat is posted %+v", name, n)
+		}
+		if c.by && saved != 1 {
+			t.Errorf("%s: what it left to do once it is saved was done %d times", name, saved)
 		}
 		if got := a.runs.runs[handed:]; !slices.Equal(got, y.taken.Begun) {
 			t.Errorf("%s: handed to the workers are %v, want %v", name, got, y.taken.Begun)
@@ -220,6 +229,7 @@ func TestAYesThatIsNotTakenIsAMessage(t *testing.T) {
 	}
 	a = newAnswering()
 	a.store.noPosts = true
+	waits.Saved = func(context.Context) { t.Error("it was not saved, and what waits for that is done") }
 	if err := a.inbox.TakingYeses(&yesTaker{taken: waits}).Deliver(t.Context(), a.ch, []Delivery{inGroup(delivery("m-1", "yes 4821"), false)}); err == nil {
 		t.Error("a yes whose answer could not be kept is delivered")
 	}

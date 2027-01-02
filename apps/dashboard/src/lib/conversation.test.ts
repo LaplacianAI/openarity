@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Reply, Run } from "@/api/types";
 
-import { awaitsReply, replyLine } from "./conversation";
+import { awaitsReply, needsLook, readAgain, replyLine } from "./conversation";
 
 const T = (min: number) => new Date(Date.UTC(2026, 10, 1, 9, min)).toISOString();
 
@@ -27,17 +27,17 @@ function run(id: string, min: number, extra: Partial<Run> = {}): Run {
   };
 }
 
-describe("replyLine", () => {
-  const reply = (extra: Partial<Reply>): Reply => ({
-    kind: "answer",
-    status: "pending",
-    attempts: 0,
-    last_error: null,
-    sent_at: null,
-    next_attempt_at: null,
-    ...extra,
-  });
+const reply = (extra: Partial<Reply>): Reply => ({
+  kind: "answer",
+  status: "pending",
+  attempts: 0,
+  last_error: null,
+  sent_at: null,
+  next_attempt_at: null,
+  ...extra,
+});
 
+describe("replyLine", () => {
   it("says nothing for a run that answers no channel, or a brain that does not say", () => {
     expect(replyLine(null)).toBeNull();
     expect(replyLine(undefined)).toBeNull();
@@ -101,5 +101,48 @@ describe("replyLine", () => {
       false,
     );
     expect(awaitsReply([run("a", 1), run("b", 2, { reply: reply({}) })])).toBe(true);
+  });
+});
+
+describe("the runs of a conversation, newest first", () => {
+  const over = run("yes", 2);
+  const waits = run("b", 1, { reply: reply({}) });
+  it.each([
+    {
+      name: "an older one works",
+      runs: [over, run("a", 1, { status: "running" })],
+      again: "soon",
+      look: true,
+    },
+    {
+      name: "an older one waits",
+      runs: [over, run("a", 1, { status: "waiting" })],
+      again: "soon",
+      look: false,
+    },
+    {
+      name: "the newest is queued",
+      runs: [run("a", 2, { status: "queued" })],
+      again: "soon",
+      look: false,
+    },
+    { name: "a reply is on its way", runs: [over, waits], again: "later", look: false },
+    {
+      name: "the newest failed",
+      runs: [run("a", 2, { status: "failed" }), over],
+      again: null,
+      look: true,
+    },
+    {
+      name: "an older one failed",
+      runs: [over, run("a", 1, { status: "failed" })],
+      again: null,
+      look: false,
+    },
+    { name: "all are over", runs: [over], again: null, look: false },
+    { name: "there are none", runs: [], again: null, look: false },
+  ])("$name", ({ runs, again, look }) => {
+    expect(readAgain(runs)).toBe(again);
+    expect(needsLook(runs)).toBe(look);
   });
 });

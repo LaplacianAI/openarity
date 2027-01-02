@@ -31,7 +31,7 @@ import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
 import { ChainLines } from "@/components/handovers/chain-lines";
 import { useSessionChains } from "@/components/handovers/use-session-chains";
-import { isLive, RunDetail } from "@/components/run-detail";
+import { RunDetail } from "@/components/run-detail";
 import { RunFeedbackControls, useCanGiveFeedback } from "@/components/run-feedback";
 import { RunSwitcher } from "@/components/run-switcher";
 import { useSessionStream } from "@/components/session-stream";
@@ -43,7 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
 import { placeOf } from "@/lib/channels";
-import { awaitsReply } from "@/lib/conversation";
+import { needsLook, readAgain } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useFoundApp } from "@/lib/found";
@@ -154,24 +154,26 @@ function SessionPage() {
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
     enabled: Boolean(teamId),
-    // While the newest run works, its answer is read again until it lands:
+    // While a run works, its answer is read again until it lands:
     // the conversation shows it whether or not its trace is open. A reply
     // still on its way to the channel is read again too, more slowly: its
     // next try can be an hour off.
     refetchInterval: (q) => {
-      const newest = q.state.data?.pages[0]?.items[0];
-      if (newest && isLive(newest.status)) return LIVE_EVERY_MS;
-      return awaitsReply(q.state.data?.pages.flatMap((p) => p.items) ?? [])
-        ? REPLY_EVERY_MS
-        : false;
+      const again = readAgain(q.state.data?.pages.flatMap((p) => p.items) ?? []);
+      if (again === "soon") return LIVE_EVERY_MS;
+      return again === "later" ? REPLY_EVERY_MS : false;
     },
   });
 
-  // A failed or running latest run is what the reader came for, so a phone
+  // A failed latest run, or one at work, is what the reader came for, so a phone
   // opens on it; a tab the reader chose always wins.
-  const latest = runs.data?.pages[0]?.items[0];
-  const needsLook = latest?.status === "failed" || latest?.status === "running";
-  const tab: Tab = search.tab ?? defaultTab({ run: search.run, app: search.app, needsLook });
+  const tab: Tab =
+    search.tab ??
+    defaultTab({
+      run: search.run,
+      app: search.app,
+      needsLook: needsLook(runs.data?.pages.flatMap((p) => p.items) ?? []),
+    });
   const s = session.data ?? null;
   const title = s ? sessionName(s) : sessionId;
   const loadedRuns = runs.data?.pages.reduce((n, p) => n + p.items.length, 0) ?? 0;
