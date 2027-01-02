@@ -203,81 +203,6 @@ func TestWhatCameTooLateIsForWhoWroteIt(t *testing.T) {
 	}
 }
 
-// Words that came too late from one who has other access by then start the
-// run's own person's: its transcript is no longer theirs to read.
-func TestWhatCameTooLateFromOneWithOtherAccessIsNotForThem(t *testing.T) {
-	t.Parallel()
-	s := queryStore(t)
-	a := newApart(t, s)
-	exec(t, s, `UPDATE agents SET workspace = true WHERE id = $1`, a.agent)
-	r := a.run(t, s, "admin")
-	claim(t, s, r.ID, "w1")
-	if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: "and this", Person: a.people["member"]}); err != nil {
-		t.Fatal(err)
-	}
-	exec(t, s, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, a.team, a.people["member"])
-	_, next, err := s.FinishRunWithEvent(t.Context(), db.FinishRunParams{ID: r.ID, Worker: "w1", Status: "succeeded"}, db.AppendRunEventParams{RunID: r.ID, Worker: "w1", Kind: "finished", Payload: []byte(`{}`)})
-	if err != nil || next == uuid.Nil {
-		t.Fatalf("no run followed: %v", err)
-	}
-	if got, err := s.GetRun(t.Context(), next); err != nil || *got.UserID != *a.people["admin"] {
-		t.Errorf("it is for %v, %v; want the admin", got.UserID, err)
-	}
-}
-
-// Nor is it the run's own person's once their access changed: they are
-// answered on the transcript they have now, by the run they have at work there,
-// or else by one that starts. The message behind it is asked there too, so it
-// is taken, and by nobody who reads the old one.
-func TestWhatFollowsARunWhosePersonHasOtherAccessIsOnTheirs(t *testing.T) {
-	t.Parallel()
-	for name, busy := range map[string]bool{"free": false, "at work": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := queryStore(t)
-			a := newApart(t, s)
-			exec(t, s, `UPDATE agents SET workspace = true WHERE id = $1`, a.agent)
-			var theirs db.Run
-			if busy {
-				theirs = a.run(t, s, "guest")
-			}
-			r := a.run(t, s, "member")
-			claim(t, s, r.ID, "w1")
-			message := scalar[uuid.UUID](t, s, `WITH c AS (INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'late') RETURNING id)
-				INSERT INTO messages (channel_id, session_id, user_id, external_id, text) SELECT id, $2, $3, 'm', 'and this' FROM c RETURNING id`, a.team, a.session, a.people["member"])
-			if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: message, RunID: r.ID}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: "and this", Person: a.people["member"]}); err != nil {
-				t.Fatal(err)
-			}
-			exec(t, s, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, a.team, a.people["member"])
-			_, next, err := s.FinishRunWithEvent(t.Context(), db.FinishRunParams{ID: r.ID, Worker: "w1", Status: "succeeded"}, db.AppendRunEventParams{RunID: r.ID, Worker: "w1", Kind: "finished", Payload: []byte(`{}`)})
-			if err != nil || (next == uuid.Nil) != busy {
-				t.Fatalf("a run followed: %s, %v", next, err)
-			}
-			key := transcriptKey(a.session, a.agent.String()) + ":for:everyone"
-			if busy {
-				next = theirs.ID
-				if got := scalar[string](t, s, `SELECT string_agg(session || ' ' || text || ' ' || user_id, ',') FROM agent_steers`); got != key+" and this "+a.people["member"].String() {
-					t.Errorf("left to be read: %q", got)
-				}
-				if err := s.ConsumeSteer(t.Context(), next); err != nil {
-					t.Fatal(err)
-				}
-			} else if got, err := s.GetRun(t.Context(), next); err != nil || *got.UserID != *a.people["member"] || *got.Transcript != key {
-				t.Errorf("it is for %v on %s, %v; want the member on %s", got.UserID, *got.Transcript, err, key)
-			}
-			if got := scalar[string](t, s, `SELECT string_agg(transcript || ' ' || consumed_by, ',') FROM message_asks`); got != key+" "+next.String() {
-				t.Errorf("the message was asked and taken as %q, want %s by %s", got, key, next)
-			}
-			if n := scalar[int](t, s, `SELECT count(*) FROM run_events WHERE kind = 'consumed' AND run_id = $1`, next); n != 1 {
-				t.Errorf("%d messages said to be taken by it, want one", n)
-			}
-		})
-	}
-}
-
 // Conversations from before levels were kept are noted with what their agents
 // held at the upgrade, so a server opened after it shows nobody what it
 // answered before, though the agent never ran again.
@@ -465,7 +390,7 @@ func TestEveryTranscriptKeyNamesItsPerson(t *testing.T) {
 		"ActiveAgentRun":      "sqlc.narg('person')::uuid",
 		"ActiveSessionChain":  writer,
 		"MessageAsksAnswerer": writer,
-		"FollowUpPlace":       theirs + " and who.id",
+		"MoveLateWords":       "coalesce(s.user_id, p.user_id) and coalesce(m.user_id, p.user_id)",
 		"RecordTaken":         "(SELECT m.user_id FROM messages m WHERE m.id = sqlc.arg('message_id')::uuid)",
 		"DeviceMessageAsked":  "m.user_id",
 		"DeviceTalksWith":     "said.user_id",

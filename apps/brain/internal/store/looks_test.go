@@ -449,12 +449,17 @@ func TestTheComputerGoesWithTheWorkAndNoFurther(t *testing.T) {
 		t.Errorf("the agent the work was handed to may work %v, want the same computer", got)
 	}
 	settle(t, a.s, run.ID)
-	after, err := a.s.CreateFollowUpRun(t.Context(), db.CreateFollowUpRunParams{ID: uuid.New(), Input: "make it Saturday", After: run.ID, Transcript: *run.Transcript})
+	after, err := a.s.CreateFollowUpRun(t.Context(), db.CreateFollowUpRunParams{ID: uuid.New(), Input: "make it Saturday", After: run.ID, UserID: run.UserID, Transcript: run.Transcript})
 	if err != nil {
 		t.Fatalf("CreateFollowUpRun: %v", err)
 	}
 	if got := of(after.ID); got == nil || *got != mac {
 		t.Errorf("the run for words that came late may work %v, want the same computer", got)
+	}
+	settle(t, a.s, after.ID)
+	another := insertUser(t, a.s, "dev", "another")
+	if after, err = a.s.CreateFollowUpRun(t.Context(), db.CreateFollowUpRunParams{ID: uuid.New(), Input: "and mine", After: run.ID, UserID: &another, Transcript: run.Transcript}); err != nil || of(after.ID) != nil {
+		t.Errorf("the run for another's words may work %v, %v; want none", of(after.ID), err)
 	}
 
 	// The computer's row may go. What was done with it stays.

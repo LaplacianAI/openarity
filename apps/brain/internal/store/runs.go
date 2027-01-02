@@ -26,9 +26,10 @@ const Apology = "Sorry, the team couldn't answer that just now. Please try again
 // steer it after this has looked nor start a second run beside the one this
 // starts:
 //
-//   - the steers that came after its last model request are taken, and one run
+//   - the steers that came after its last model request are taken, and a run
 //     of the same kind is started to answer them, in the same transcript,
-//     returned for the caller to hand to the workers;
+//     returned for the caller to hand to the workers; those of people whose
+//     access changed since are answered on theirs (carryOn);
 //   - a channel's run also puts its reply in the outbox: its answer, or the
 //     apology if it failed;
 //   - a run a schedule or watcher started is counted on its fire or check
@@ -59,6 +60,11 @@ func (s *Store) FinishRunWithEvent(
 		// fired run's count names them too. Users come before the rows that
 		// name them (members.go), so a bind holding that user is waited for
 		// here, holding nothing, rather than after the session.
+		if top {
+			if _, err := q.HoldLateWriters(ctx, run.ID); err != nil {
+				return fmt.Errorf("hold who wrote to run %s: %w", run.ID, err)
+			}
+		}
 		run, err = holds.RunUser(ctx, q, run)
 		if errors.Is(err, holds.ErrRunGone) {
 			return nil
@@ -106,14 +112,7 @@ func (s *Store) FinishRunWithEvent(
 		default:
 			followUp, err = carryOn(ctx, q, run)
 		}
-		if err != nil || followUp == uuid.Nil {
-			return err
-		}
-		// The messages behind those steers are the follow-up's now.
-		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: followUp}); err != nil {
-			return fmt.Errorf("hand run %s the messages it answers: %w", followUp, err)
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return 0, uuid.Nil, err
@@ -121,31 +120,90 @@ func (s *Store) FinishRunWithEvent(
 	return n, followUp, nil
 }
 
-// carryOn starts a run for the steers a finished run never read
-// (startFollowUp), so a message sent as it finished is answered rather than
-// lost.
+// carryOn has what a finished run never read answered, so a message sent as it
+// finished is answered rather than lost. Each who wrote is answered by their own
+// access now: words that are for the run's transcript start a run on it, as do
+// those of anyone whose transcript is another by now on theirs, unless a run is
+// at work there, which reads them (MoveLateWords). People who left the team are
+// answered by nobody. It returns one run that started, for the caller to hand to
+// the workers; where access changed there can be more, and the sweep starts those
+// and a run it woke.
 func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) {
+	dropped, err := q.DropStrangersWords(ctx, run.ID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("drop what people who left wrote to run %s: %w", run.ID, err)
+	}
+	for _, message := range dropped {
+		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: run.ID, Only: &message}); err != nil {
+			return uuid.Nil, fmt.Errorf("end message %s, whose writer left: %w", message, err)
+		}
+	}
+	moved, err := q.MoveLateWords(ctx, run.ID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("move what came after run %s: %w", run.ID, err)
+	}
+	var first uuid.UUID
+	for _, m := range moved {
+		if m.Busy != nil {
+			if err := handToBusy(ctx, q, run.ID, *m.Busy, m.Written); err != nil {
+				return uuid.Nil, err
+			}
+			continue
+		}
+		words, err := q.TakeSteersOf(ctx, m.Transcript)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("take what moved to %s: %w", m.Transcript, err)
+		}
+		left := make([]db.TakeLeftoverSteersRow, len(words))
+		for i, w := range words {
+			left[i] = db.TakeLeftoverSteersRow(w)
+		}
+		id, err := startFollowUp(ctx, q, run, left, &m.Transcript)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if first == uuid.Nil {
+			first = id
+		}
+	}
 	left, err := q.TakeLeftoverSteers(ctx, run.ID)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("take the steers run %s never read: %w", run.ID, err)
 	}
 	if len(left) == 0 {
-		return uuid.Nil, nil
+		return first, nil
 	}
-	return startFollowUp(ctx, q, run, left)
+	id, err := startFollowUp(ctx, q, run, left, run.Transcript)
+	if err != nil || id != uuid.Nil {
+		return id, err
+	}
+	return first, nil
 }
 
-// startFollowUp starts the run that answers left, the steers run never read:
-// a copy of run, the same agent, answering where it answered and through the
-// same bot, in the same transcript, or in the one its person has now where
-// their access changed (store query FollowUpPlace). With a run at work in that
-// one already, which is theirs as well, that one reads them, and none starts. One that was for a run at work alone is
-// answered by none: with nothing else left, no run starts, and the messages
+// handToBusy is words that run never read, and that are kept for busy now: what
+// it was handed is busy's, and busy is queued again if it only waits for its
+// delegates. A request or a question that it waits on stands, as the words may
+// be older than it: it reads them once that is over.
+func handToBusy(ctx context.Context, q *db.Queries, run, busy uuid.UUID, written []time.Time) error {
+	if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: busy, FromRun: run, Unread: written}); err != nil {
+		return fmt.Errorf("pass on to run %s what run %s was handed: %w", busy, run, err)
+	}
+	if _, _, err := q.WakeParked(ctx, busy); err != nil {
+		return fmt.Errorf("have run %s read what came after run %s: %w", busy, run, err)
+	}
+	return nil
+}
+
+// startFollowUp starts the run that answers left, the steers run never read, on
+// transcript: a copy of run, the same agent, answering where it answered and
+// through the same bot, and gives it the messages behind them. One that was for
+// a run at work alone is answered by none: with nothing else left, no run
+// starts, and the messages
 // behind these end as run's own, so nobody waits for an answer to them. That
 // is said after run has finished, as it did not read them. Beside something
 // that is answered, their messages end with the run that answers that, which
 // is not told of them.
-func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow) (uuid.UUID, error) {
+func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow, transcript *string) (uuid.UUID, error) {
 	left = slices.DeleteFunc(slices.Clone(left), func(l db.TakeLeftoverSteersRow) bool { return l.Passing })
 	if len(left) == 0 {
 		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: run.ID}); err != nil {
@@ -154,59 +212,44 @@ func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.Tak
 		return uuid.Nil, nil
 	}
 	texts, written := make([]string, len(left)), make([]time.Time, len(left))
-	var person *uuid.UUID // the first who wrote, not run's own
+	var person *uuid.UUID // the first who wrote
 	for i, l := range left {
 		texts[i], written[i] = l.Text, l.CreatedAt
 		if person == nil {
 			person = l.UserID
 		}
 	}
-	place, err := q.FollowUpPlace(ctx, db.FollowUpPlaceParams{After: run.ID, UserID: person})
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("where what came after run %s is answered: %w", run.ID, err)
+	if person == nil {
+		person = run.UserID
 	}
-	if err := q.MoveWaitingAsks(ctx, db.MoveWaitingAsksParams{After: run.ID, Transcript: place.Transcript}); err != nil {
-		return uuid.Nil, fmt.Errorf("move the messages that came after run %s: %w", run.ID, err)
-	}
-	if place.Busy != nil {
-		for _, l := range left {
-			if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: *place.Busy, Text: l.Text, Person: l.UserID}); err != nil {
-				return uuid.Nil, fmt.Errorf("give run %s what came after run %s: %w", *place.Busy, run.ID, err)
-			}
-		}
-		if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: *place.Busy, FromRun: run.ID, Unread: written}); err != nil {
-			return uuid.Nil, fmt.Errorf("pass on what run %s was handed: %w", run.ID, err)
-		}
-		return uuid.Nil, nil
-	}
-	input := strings.Join(texts, "\n")
 	id := uuid.New()
 	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{
-		ID: id, After: run.ID, Input: input, UserID: place.UserID, Transcript: place.Transcript,
+		ID: id, After: run.ID, Input: strings.Join(texts, "\n"), UserID: person, Transcript: transcript,
 	}); err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
 	}
 	if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: id, FromRun: run.ID, Unread: written}); err != nil {
 		return uuid.Nil, fmt.Errorf("pass on what run %s was handed: %w", run.ID, err)
 	}
+	if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id}); err != nil {
+		return uuid.Nil, fmt.Errorf("hand run %s the messages it answers: %w", id, err)
+	}
 	return id, nil
 }
 
 func answerChannel(ctx context.Context, q *db.Queries, run db.Run, finish db.FinishRunParams, silent bool) (uuid.UUID, error) {
-	left, err := q.TakeLeftoverSteers(ctx, run.ID)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("take the steers run %s never read: %w", run.ID, err)
-	}
-
-	var followUp uuid.UUID
-	// The reply quotes only what this run read: the messages behind these
-	// steers are the follow-up's to answer.
+	// The reply quotes only what this run read: the messages behind the
+	// steers it did not are the follow-up's to answer.
 	var unreadSince *time.Time
-	if len(left) > 0 {
-		unreadSince = &left[0].CreatedAt
-		if followUp, err = startFollowUp(ctx, q, run, left); err != nil {
-			return uuid.Nil, err
-		}
+	switch first, err := q.FirstUnread(ctx, run.ID); {
+	case err == nil:
+		unreadSince = &first
+	case !errors.Is(err, pgx.ErrNoRows):
+		return uuid.Nil, fmt.Errorf("what run %s never read: %w", run.ID, err)
+	}
+	followUp, err := carryOn(ctx, q, run)
+	if err != nil {
+		return uuid.Nil, err
 	}
 
 	if silent {

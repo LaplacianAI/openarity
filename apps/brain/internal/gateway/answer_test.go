@@ -600,6 +600,40 @@ func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
 	}
 }
 
+// What the writer's schedules ask in their own chat is ended by their "stop"
+// too, and not answered with the word, with work of theirs there or none.
+func TestAStopEndsWhatTheirAutomationsAsk(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]bool{"with none of their own": false, "with work of their own": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			if err := a.deliver(t, delivery("m-0", "hi")); err != nil {
+				t.Fatal(err)
+			}
+			session, fired := a.store.created[0].SessionID, uuid.New()
+			if !own {
+				delete(a.store.active, session)
+			}
+			a.store.automationQuestion = &db.Question{ID: uuid.New(), RunID: fired, RootRunID: fired, Status: "pending"}
+			a.store.asks = map[uuid.UUID]bool{fired: true}
+			a.store.requeued = &db.RequeueAnsweredRow{ID: fired, Attempt: 1}
+			if err := a.deliver(t, delivery("m-1", "stop")); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(a.store.stopped, []uuid.UUID{fired}) || len(a.store.answered) != 0 || !slices.Contains(a.store.lockedRuns, fired) {
+				t.Errorf("ended what %v ask, answered %+v, held %v", a.store.stopped, a.store.answered, a.store.lockedRuns)
+			}
+			if len(a.runs.resumed) != 1 || len(a.store.created) != 1 {
+				t.Errorf("queued again %v and started %d runs", a.runs.resumed, len(a.store.created)-1)
+			}
+			if got := len(a.store.steers) == 1; got != own {
+				t.Errorf("told %v", a.store.steers)
+			}
+		})
+	}
+}
+
 // A tap says what was pressed, which was never about a question another was
 // asked: it begins the work that any tap does.
 func TestATapIsNoTeammatesAnswer(t *testing.T) {

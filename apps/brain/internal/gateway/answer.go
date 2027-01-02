@@ -103,7 +103,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 					return outcome{}, err
 				}
 				// What its agent has at work outside the chain is not the chain's to stop.
-				_, requeued, err := stopOthers(ctx, c, nil, chain, from)
+				_, requeued, err := stopAll(ctx, c, nil, chain, from)
 				if err != nil {
 					return outcome{}, err
 				}
@@ -132,15 +132,15 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	var requeued []db.RequeueAnsweredRow
 	if stop {
 		var err error
-		if others, requeued, err = stopOthers(ctx, c, root, nil, from); err != nil {
+		if others, requeued, err = stopAll(ctx, c, root, nil, from); err != nil {
 			return outcome{}, err
 		}
 	}
 
 	// A run that asked its person something is waiting on this: the
-	// message is their answer, never a steer that would give it up. A "stop" with
-	// work to stop is for that work, and ends what it asks.
-	if !m.Notice && (!stop || root == nil && len(others) == 0) {
+	// message is their answer, never a steer that would give it up. A "stop"
+	// answers nothing: it has ended what it was asked.
+	if !m.Notice && !stop {
 		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
 			return out, err
 		}
@@ -462,6 +462,17 @@ func (a answerer) nobody() bool { return !a.builder && a.agent == nil }
 // someoneSaidStop is what work for other access is told of a "stop". Never the
 // writer's own words: work with an admin's tools would read a guest's.
 const someoneSaidStop = "Someone in this chat: stop"
+
+// stopAll has a "stop" reach all that it is for here beside own: the agent's
+// work (stopOthers), and what the writer's automations ask them (stopAsking).
+func stopAll(ctx context.Context, c chat, own, chain *uuid.UUID, from via) ([]uuid.UUID, []db.RequeueAnsweredRow, error) {
+	told, requeued, err := stopOthers(ctx, c, own, chain, from)
+	if err != nil {
+		return nil, nil, err
+	}
+	asked, again, err := stopAsking(ctx, c, from)
+	return append(told, asked...), append(requeued, again...), err
+}
 
 // stopOthers has a "stop" reach all that the agent it is for has at work here
 // beside own, the writer's: what it does for people who may use more or less

@@ -2172,7 +2172,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     brain from before this notes nothing, so an upgrade holds once the last is gone.
     Transcripts from before it are noted with what their agents held at the upgrade.
   - **What joins a run joins one of its person's access:** a message, work handed on,
-    and what came too late for a run, which starts one for the first who wrote.
+    and what came too late for a run. Each who wrote that is placed by their own
+    access as the run ends, so nobody's words start work with another's: those of
+    someone whose access changed go to their transcript, and nobody answers one who
+    left the team.
   - **A tool's file is its work's until it is sent** (`attachments.sent_at`).
   - **Still everyone's:** what is said in the chat, and the sandbox, which is one
     workspace for the conversation and all who may use it.
