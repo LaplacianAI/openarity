@@ -40,8 +40,8 @@ type AttachmentStore interface {
 	GetAttachmentInSession(ctx context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error)
 }
 
-func attachmentTools(s AttachmentStore, session uuid.UUID) []agent.Tool {
-	return []agent.Tool{listAttachments(s, session), readAttachment(s, session)}
+func attachmentTools(s AttachmentStore, run db.Run) []agent.Tool {
+	return []agent.Tool{listAttachments(s, run), readAttachment(s, run)}
 }
 
 type listedFile struct {
@@ -62,7 +62,7 @@ func fromOf(r db.Attachment) string {
 	return "a person"
 }
 
-func listAttachments(s AttachmentStore, session uuid.UUID) agent.Tool {
+func listAttachments(s AttachmentStore, run db.Run) agent.Tool {
 	return agent.Tool{
 		Name: AttachmentsToolName,
 		Description: "List the files in this conversation, newest first, those a person sent and those a tool returned: " +
@@ -71,7 +71,7 @@ func listAttachments(s AttachmentStore, session uuid.UUID) agent.Tool {
 		Schema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Invoke: func(ctx context.Context, _ json.RawMessage) (string, error) {
 			rows, err := s.ListAttachmentsBySession(ctx, db.ListAttachmentsBySessionParams{
-				SessionID: session, PageSize: listedFiles + 1,
+				SessionID: run.SessionID, Reader: &run.ID, PageSize: listedFiles + 1,
 			})
 			if err != nil {
 				return "", fmt.Errorf("listing the conversation's files: %w", err)
@@ -96,7 +96,7 @@ func listAttachments(s AttachmentStore, session uuid.UUID) agent.Tool {
 	}
 }
 
-func readAttachment(s AttachmentStore, session uuid.UUID) agent.Tool {
+func readAttachment(s AttachmentStore, run db.Run) agent.Tool {
 	return agent.Tool{
 		Name: ReadAttachmentToolName,
 		Description: "Look at a file in this conversation, by the id " + AttachmentsToolName +
@@ -115,7 +115,7 @@ func readAttachment(s AttachmentStore, session uuid.UUID) agent.Tool {
 				return agent.ToolResult{}, fmt.Errorf("%q is not a file's id; %s lists them", a.ID, AttachmentsToolName)
 			}
 
-			row, err := s.GetAttachmentInSession(ctx, db.GetAttachmentInSessionParams{ID: id, SessionID: session})
+			row, err := s.GetAttachmentInSession(ctx, db.GetAttachmentInSessionParams{ID: id, SessionID: run.SessionID, Reader: &run.ID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return agent.ToolResult{}, fmt.Errorf("there is no file %s in this conversation; %s lists them", id, AttachmentsToolName)
 			}

@@ -182,7 +182,7 @@ LIMIT 1;
 -- the chat's messages and runs are looked at, and those that wait.
 -- name: DeviceTalksWith :one
 WITH said AS (
-    SELECT id, channel_id, received_at FROM messages
+    SELECT id, channel_id, received_at, user_id FROM messages
     WHERE session_id = sqlc.arg('session_id')::uuid
     ORDER BY received_at DESC
     LIMIT 20
@@ -201,7 +201,7 @@ WITH said AS (
     FROM said
     JOIN message_asks k ON k.message_id = said.id
     JOIN bots b ON b.channel_id = said.channel_id
-               AND k.transcript = agent_transcript(sqlc.arg('session_id')::uuid, b.agent_id, false, false)
+               AND k.transcript = agent_transcript(sqlc.arg('session_id')::uuid, b.agent_id, false, false, said.user_id)
     UNION ALL
     SELECT ran.agent_id, greatest(ran.finished_at,
         (SELECT max(q.created_at) FROM questions q WHERE q.root_run_id = ran.id),
@@ -220,7 +220,7 @@ LIMIT 1;
 -- name: DeviceMessageAsked :one
 SELECT b.agent_id::uuid FROM messages m
 JOIN bots b ON b.channel_id = m.channel_id AND b.agent_id IS NOT NULL
-JOIN message_asks k ON k.message_id = m.id AND k.transcript = agent_transcript(m.session_id, b.agent_id, false, false)
+JOIN message_asks k ON k.message_id = m.id AND k.transcript = agent_transcript(m.session_id, b.agent_id, false, false, m.user_id)
 WHERE m.id = sqlc.arg('message_id')::uuid
 ORDER BY b.id
 LIMIT 1;

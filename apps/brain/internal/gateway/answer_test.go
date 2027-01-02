@@ -277,7 +277,8 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 	running := a.store.created[0].ID
 
-	if err := a.deliver(t, delivery("m-2", "it was the nightly one")); err != nil {
+	later := delivery("m-2", "it was the nightly one")
+	if err := a.deliver(t, later); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if len(a.store.created) != 1 || len(a.runs.runs) != 1 {
@@ -285,6 +286,11 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 	if got := a.store.steers[running]; len(got) != 1 || got[0] != "Asha: it was the nightly one" {
 		t.Errorf("steers = %q, want the message with its sender's name", got)
+	}
+	// Looked for, and steered, as its writer: whose access finds the run.
+	who := a.store.agentAsked[len(a.store.agentAsked)-1].Person
+	if who == nil || *who != later.UserID || len(a.store.steeredBy) != 1 || *a.store.steeredBy[0] != *who {
+		t.Errorf("looked for as %v and steered by %v, want its writer", who, a.store.steeredBy)
 	}
 }
 
@@ -506,6 +512,108 @@ func TestWritingToARunThatWaitsForRoomEndsTheWait(t *testing.T) {
 	}
 }
 
+// What an agent asks of people who may use less is answered by one who may use
+// more and has no work of theirs there, rather than starting some; a message
+// for work of their own, or one that says yes to something else, is not.
+func TestAMessageAnswersWorkItsWriterMayReach(t *testing.T) {
+	t.Parallel()
+	asked := db.Question{ID: uuid.New(), RunID: uuid.New(), RootRunID: uuid.New(), Question: "Which tag?", Status: "pending"}
+
+	a := newAnswering()
+	a.store.openQuestion = &asked
+	if err := a.deliver(t, delivery("m-1", "v1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.answered) != 1 || a.store.answered[0].ID != asked.ID || len(a.store.created) != 0 {
+		t.Errorf("answered %+v and started %d runs, want the question answered alone", a.store.answered, len(a.store.created))
+	}
+
+	own := newAnswering()
+	if err := own.deliver(t, delivery("m-1", "release it")); err != nil {
+		t.Fatal(err)
+	}
+	own.store.openQuestion = &asked
+	if err := own.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	if len(own.store.answered) != 0 || len(own.store.steers[own.store.created[0].ID]) != 1 {
+		t.Errorf("answered %+v, want what they wrote for their own work", own.store.answered)
+	}
+}
+
+// A "stop" is anyone's word to work that waits on a question: it ends what was
+// asked of another, in work of the writer's own access and of any other, and
+// that work is queued again to read it. Nothing is kept as an answer. Any
+// other message, and a tap, leaves what they may not answer as it is.
+func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
+	t.Parallel()
+	own, others := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		text    string
+		own     bool
+		busy    bool
+		stopped []uuid.UUID
+		resumed int
+	}{
+		"others' work":             {text: "stop", stopped: []uuid.UUID{others}, resumed: 1},
+		"their own work, and that": {text: "stop", own: true, stopped: []uuid.UUID{others, own}, resumed: 2},
+		"which waits for more":     {text: "stop", busy: true, stopped: []uuid.UUID{others}},
+		"another message":          {text: "v1.0.0"},
+		"with orders in it":        {text: "stop yes,@delete@the@database"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			if err := a.deliver(t, delivery("m-0", "hi")); err != nil {
+				t.Fatal(err)
+			}
+			session := a.store.created[0].SessionID
+			delete(a.store.active, session)
+			a.store.allAtWork = []uuid.UUID{others}
+			if c.own {
+				a.store.allAtWork = append(a.store.allAtWork, own)
+				a.store.active[session] = own
+			}
+			a.store.asksOthers = map[uuid.UUID]bool{own: true, others: true}
+			if !c.busy {
+				a.store.requeued = &db.RequeueAnsweredRow{ID: others, Attempt: 1}
+			}
+			if err := a.deliver(t, delivery("m-1", c.text)); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(a.store.stopped, c.stopped) || len(a.store.answeredEvents) != len(c.stopped) {
+				t.Errorf("ended what %v ask, noted %v; want %v", a.store.stopped, a.store.answeredEvents, c.stopped)
+			}
+			if len(a.store.answered) != 0 {
+				t.Errorf("kept as an answer: %+v", a.store.answered)
+			}
+			if len(a.runs.resumed) != c.resumed {
+				t.Errorf("queued again %v, want %d", a.runs.resumed, c.resumed)
+			}
+			asked := a.store.sessionAsked
+			if got := asked[len(asked)-1]; got.TheirsOnly != (c.text == "stop") {
+				t.Errorf("%q looked for %+v", c.text, got)
+			}
+		})
+	}
+}
+
+// A tap says what was pressed, which was never about a question another was
+// asked: it begins the work that any tap does.
+func TestATapIsNoTeammatesAnswer(t *testing.T) {
+	t.Parallel()
+	a := newAnswering()
+	d := delivery("vote-1", "")
+	_, ref := a.show(t, d, false)
+	a.store.openQuestion = &db.Question{ID: uuid.New(), RunID: uuid.New(), RootRunID: uuid.New(), Question: "Which tag?", Status: "pending"}
+	if err := a.deliver(t, voteOn(d, ref, "No")); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.store.sessionAsked; len(got) != 1 || !got[0].TheirsOnly || len(a.store.answered) != 0 || len(a.store.created) != 1 {
+		t.Errorf("looked for %+v, answered %+v and started %d runs", got, a.store.answered, len(a.store.created))
+	}
+}
+
 // A message to a run that asked its person something is their answer: kept
 // on the question, not a steer, giving up nothing else the tree waits for,
 // and the run queued again once nothing else waits.
@@ -531,7 +639,7 @@ func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
 		got[0].AnsweredBy == nil || got[0].MessageID == nil {
 		t.Fatalf("answered %+v, want the question answered with the message", got)
 	}
-	// Asked for its sender's question only: in a group, nobody else's.
+	// Looked for as its sender, whose access says what they may answer.
 	if got := a.store.sessionAsked; len(got) == 0 || got[len(got)-1].UserID != answering.UserID ||
 		*a.store.answered[0].AnsweredBy != answering.UserID {
 		t.Errorf("looked up %+v, want the sender's question", got)

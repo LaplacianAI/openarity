@@ -219,7 +219,7 @@ func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m De
 		// Where the channel answers changed since the surface was shown.
 		return picked{}, "a choice where the channel no longer answers", nil
 	}
-	_, err = activeRun(ctx, q, ch, s)
+	_, err = activeRun(ctx, q, ch, s, m.UserID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		why, err := cannotRun(ctx, q, ch.TeamID, answererOf(ch, s))

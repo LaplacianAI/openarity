@@ -238,6 +238,13 @@ func newExecFixture(t *testing.T, model *scripted) *execFixture {
 		t.Fatalf("CreateRun: %v", err)
 	}
 	f.run = run.ID
+	// For someone who may use the team's tools: with nobody behind it, a run
+	// has a guest's.
+	if _, err := raw.Exec(t.Context(), `WITH u AS (INSERT INTO users (issuer, subject) VALUES ('dev', $1) RETURNING id),
+		m AS (INSERT INTO team_members (team_id, user_id, role) SELECT $2, id, 'member' FROM u)
+		UPDATE runs SET user_id = (SELECT id FROM u) WHERE id = $3`, "asker-"+uuid.NewString(), team.ID, run.ID); err != nil {
+		t.Fatalf("insert who asked: %v", err)
+	}
 
 	pool, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {

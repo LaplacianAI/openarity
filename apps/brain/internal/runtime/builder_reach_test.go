@@ -102,7 +102,7 @@ func TestListMCPToolsAsksTheWorkshopAndMarksTheAnswerAsData(t *testing.T) {
 		{Name: "refund", Description: strings.Repeat("é", 150)},
 		{Name: "charge", Description: "Make\na   charge"},
 	}}
-	tool := ListMCPToolsTool(ws, [16]byte{})
+	tool := ListMCPToolsTool(ws, [16]byte{}, nil)
 
 	out, err := tool.Invoke(t.Context(), json.RawMessage(`{"url":" https://mcp.stripe.example ","auth_secret":"stripe#token"}`))
 	if err != nil {
@@ -126,7 +126,7 @@ func TestListMCPToolsAsksTheWorkshopAndMarksTheAnswerAsData(t *testing.T) {
 
 func TestListMCPToolsRefusesWhatTheSchemaDoesNotName(t *testing.T) {
 	ws := &fakeWorkshop{}
-	tool := ListMCPToolsTool(ws, [16]byte{})
+	tool := ListMCPToolsTool(ws, [16]byte{}, nil)
 	if _, err := tool.Invoke(t.Context(), json.RawMessage(`{"url":"https://x.example","command":["sh"]}`)); err == nil {
 		t.Error("an unknown field was accepted")
 	}

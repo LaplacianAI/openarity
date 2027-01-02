@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"regexp"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 )
@@ -51,6 +53,9 @@ func (h *handler) putSecret(w http.ResponseWriter, r *http.Request) {
 	}
 
 	path := secrets.TeamPath(teamID, secrets.KindMCP) + "/" + name
+	if h.guard.Refused(w, r, teamID, uuid.Nil, path) {
+		return
+	}
 	if err := h.secrets.PutAll(r.Context(), path, req.Values); err != nil {
 		h.logger.Error("failed to store an MCP secret", "subject", u.Subject, "team", teamID, "name", name, "error", err)
 		http.Error(w, "the secret store is unavailable", http.StatusServiceUnavailable)

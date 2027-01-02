@@ -33,7 +33,7 @@ type fakeWorkshop struct {
 	toolsErr error
 }
 
-func (w *fakeWorkshop) ToolsOf(_ context.Context, _ uuid.UUID, url string, authSecret *string) ([]ServerTool, error) {
+func (w *fakeWorkshop) ToolsOf(_ context.Context, _ uuid.UUID, _ *uuid.UUID, url string, authSecret *string) ([]ServerTool, error) {
 	ref := ""
 	if authSecret != nil {
 		ref = *authSecret
@@ -334,7 +334,7 @@ func (s storeAdapter) InTx(ctx context.Context, fn func(blueprints.Queries) erro
 
 type workshopAdapter struct{ ws *blueprints.Workshop }
 
-func (workshopAdapter) ToolsOf(context.Context, uuid.UUID, string, *string) ([]ServerTool, error) {
+func (workshopAdapter) ToolsOf(context.Context, uuid.UUID, *uuid.UUID, string, *string) ([]ServerTool, error) {
 	return nil, errors.New("not in this test")
 }
 

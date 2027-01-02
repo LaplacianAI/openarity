@@ -117,6 +117,8 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa mcp-servers tools <team> <server>` | List the tools it offered when it was last discovered |
 | `oa mcp-servers replace <team> <server> <name>` | Replace an MCP server's definition       |
 | `oa mcp-servers delete <team> <server>` | Delete an MCP server and its tools              |
+| `oa access <team> [--person P]` | Who can have agents use the team's MCP servers and sandbox, or what agents may use for one person |
+| `oa access set <team> <server\|sandbox> --to LEVEL [--tool T]` | Set it to `everyone`, `members` or `admins`; with `--tool`, one tool apart from its server, and `--to server` puts it back (needs `team:settings`). Opening something to `everyone` asks first; `--yes` skips that, and `--non-interactive` needs it |
 | `oa export <team>`            | Print a team as a blueprint: grants by name, ready to edit and plan; `--agent`, `--mcp-server` for only some |
 | `oa plan <team> -f <file>`    | Show what applying a [blueprint](../platform/blueprints.md) would change |
 | `oa apply <team> -f <file>`   | Make a team what a blueprint says, after showing the plan and asking; `--yes` for a script |

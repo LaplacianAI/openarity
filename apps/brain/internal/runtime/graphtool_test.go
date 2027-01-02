@@ -71,6 +71,11 @@ type fakeReach struct {
 	teamAgents, teamTools, teamSkills []uuid.UUID
 	teamAsked                         []db.ListTeamReachParams
 	teamErr                           error
+
+	// kept is the tools the run's person may not use.
+	kept      []uuid.UUID
+	keptAsked []db.ListToolsKeptFromParams
+	keptErr   error
 }
 
 func (f *fakeReach) ListReachableAgentIDs(_ context.Context, arg db.ListReachableAgentIDsParams) ([]uuid.UUID, error) {
@@ -587,5 +592,19 @@ func TestSelectToolsReportsAnOutage(t *testing.T) {
 				t.Errorf("picked %v and no error, want the outage reported", got)
 			}
 		})
+	}
+}
+
+// A tool that is not its person's is neither found nor a way to be found,
+// also by an agent that holds none itself.
+func TestToolsKeptFromARunsPersonAreHiddenFromItsSearch(t *testing.T) {
+	person, kept, theirs := uuid.New(), uuid.New(), uuid.New()
+	for name, tools := range map[string][]uuid.UUID{"holding both": {kept, theirs}, "holding none": nil} {
+		f := newGraphFixture()
+		f.reach.tools, f.reach.kept = tools, []uuid.UUID{kept}
+		r, err := theirReach(f.reach, f.team, &person, agentReach(f.reach, f.team, f.agent))(t.Context())
+		if err != nil || !slices.Equal(r.Hidden, []uuid.UUID{kept}) || slices.Contains(r.Tools, kept) || slices.Contains(r.Tools, theirs) != (tools != nil) {
+			t.Errorf("%s: reaches %v and hides %v, %v", name, r.Tools, r.Hidden, err)
+		}
 	}
 }

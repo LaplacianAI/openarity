@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
@@ -45,6 +46,7 @@ type handler struct {
 	refresher *Refresher
 	secrets   SecretWriter
 	ending    Ending
+	guard     access.Guard
 }
 
 // Ending is what ending a sign-in takes: the tokens it holds, and the
@@ -64,9 +66,10 @@ type SecretWriter interface {
 }
 
 // New takes the writer its secrets route writes with; nil, and that route
-// says the brain does not write secrets.
-func New(logger *slog.Logger, s Store, d Discoverer, w SecretWriter, e Ending) *api.Router {
-	h := &handler{logger: logger, store: s, refresher: NewRefresher(logger, d, s), secrets: w, ending: e}
+// says the brain does not write secrets. g keeps what is the team's admins'
+// alone from anyone else who may edit servers.
+func New(logger *slog.Logger, s Store, d Discoverer, w SecretWriter, e Ending, g access.Guard) *api.Router {
+	h := &handler{logger: logger, store: s, refresher: NewRefresher(logger, d, s), secrets: w, ending: e, guard: g}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/mcp-servers", h.list)
@@ -93,7 +96,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	f, ok := readRequest(w, r, teamID)
-	if !ok {
+	if !ok || h.guard.Refused(w, r, teamID, uuid.Nil, f.Refs()...) {
 		return
 	}
 
@@ -219,7 +222,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	current, ok := h.find(w, r, u, teamID)
-	if !ok {
+	if !ok || h.guard.Refused(w, r, teamID, current.ID, f.Refs()...) {
 		return
 	}
 
@@ -263,7 +266,7 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	row, ok := h.find(w, r, u, teamID)
-	if !ok {
+	if !ok || h.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 
@@ -294,7 +297,7 @@ func (h *handler) disconnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	row, ok := h.find(w, r, u, teamID)
-	if !ok {
+	if !ok || h.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 
@@ -475,7 +478,7 @@ func view(row db.McpServer) (server, error) {
 
 	return server{
 		ID: row.ID, TeamID: row.TeamID, Name: row.Name, URL: row.Url, Command: row.Command, Env: env, Vars: vars, Egress: egress,
-		AuthSecretRef: row.AuthSecretRef, Bare: row.Bare, TrustHints: row.TrustHints, Apps: row.Apps, DiscoveredAt: row.DiscoveredAt,
+		AuthSecretRef: row.AuthSecretRef, Bare: row.Bare, TrustHints: row.TrustHints, Apps: row.Apps, UsedBy: row.UsedBy, DiscoveredAt: row.DiscoveredAt,
 		AuthKind: row.AuthKind, OAuthClientID: row.OauthClientID, OAuthClientSecret: row.OauthClientSecretRef, OAuthScopes: row.OauthScopes,
 		LastDiscoveryError: row.LastDiscoveryError, LastDiscoveryAt: row.LastDiscoveryAt,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,

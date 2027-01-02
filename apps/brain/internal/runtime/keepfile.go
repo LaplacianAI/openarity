@@ -84,6 +84,9 @@ type keepFile struct {
 	team    uuid.UUID
 	timeout time.Duration // keepTimeout when zero; shorter in a test
 	kept    atomic.Int64
+	// may is asked at each call, of the server whose room the file is in, or
+	// of nil, the workspace.
+	may func(ctx context.Context, server *db.McpServer) (bool, error)
 	// one keeps a run's files one at a time: each holds a room's connection
 	// and a part of the store's upload, and a model can ask for twenty at
 	// once. A channel, so a call waiting its turn can be given up on.
@@ -127,7 +130,7 @@ func (k *keepFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	case len(p) > maxPath:
 		return "", fmt.Errorf("the path is %d bytes; no file's is", len(p))
 	}
-	read, err := k.reader(strings.TrimSpace(a.Server))
+	read, err := k.reader(ctx, strings.TrimSpace(a.Server))
 	if err != nil {
 		return "", err
 	}
@@ -191,11 +194,16 @@ func nameOf(p string) string {
 }
 
 // reader is how the file is read: from the workspace with no server, or from
-// the named server's room, when it is one of the run's command servers.
-func (k *keepFile) reader(server string) (func(context.Context, string) (io.ReadCloser, error), error) {
+// the named server's room, when it is one of the run's command servers, and
+// only while the run's person may still read it. Asked here, of the room that
+// will be read, so the one asked about is never another.
+func (k *keepFile) reader(ctx context.Context, server string) (func(context.Context, string) (io.ReadCloser, error), error) {
 	if server == "" {
 		if k.ws == nil {
 			return nil, errors.New("this run has no workspace; name the MCP server whose room the file is in")
+		}
+		if err := k.stillMay(ctx, nil); err != nil {
+			return nil, err
 		}
 		return k.fromWorkspace, nil
 	}
@@ -203,7 +211,15 @@ func (k *keepFile) reader(server string) (func(context.Context, string) (io.Read
 	if !ok {
 		return nil, fmt.Errorf("this run has no command MCP server named %q whose room could hold the file", server)
 	}
+	if err := k.stillMay(ctx, &s); err != nil {
+		return nil, err
+	}
 	return func(ctx context.Context, p string) (io.ReadCloser, error) { return k.fromServer(ctx, s, p) }, nil
+}
+
+func (k *keepFile) stillMay(ctx context.Context, server *db.McpServer) error {
+	ok, err := k.may(ctx, server)
+	return theirs(KeepFileToolName, ok, err)
 }
 
 func (k *keepFile) fromWorkspace(ctx context.Context, p string) (io.ReadCloser, error) {
@@ -283,7 +299,7 @@ func (b *Builder) keepFileFor(
 	k := &keepFile{
 		keep: b.files.keeperFor(run), ws: ws, team: run.TeamID,
 		rooms: b.roomFiles.Servers, client: b.roomFiles.Client, servers: b.serverRooms(commands),
-		one: make(chan struct{}, 1),
+		one: make(chan struct{}, 1), may: b.mayKeep(run),
 	}
 	n, err := b.roomFiles.Store.CountRunKeptFiles(ctx, db.CountRunKeptFilesParams{RunID: run.ID, Tool: KeepFileToolName})
 	if err != nil {

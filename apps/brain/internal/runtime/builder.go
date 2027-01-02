@@ -74,8 +74,9 @@ type Workshop interface {
 	Team(ctx context.Context, teamID uuid.UUID) (string, error)
 	Propose(ctx context.Context, run db.Run, blueprint json.RawMessage, summary string) (Proposal, error)
 	// ToolsOf asks a server, which need not be the team's, for its tools. A
-	// secret goes only where the team already sends it.
-	ToolsOf(ctx context.Context, teamID uuid.UUID, url string, authSecret *string) ([]ServerTool, error)
+	// secret goes only where the team already sends it, and one that reaches a
+	// server kept to admins only for one of them: person, nil for nobody.
+	ToolsOf(ctx context.Context, teamID uuid.UUID, person *uuid.UUID, url string, authSecret *string) ([]ServerTool, error)
 }
 
 // ServerTool is a tool a server offers, as list_mcp_tools shows it.
@@ -121,7 +122,7 @@ var ErrNoBuilderModel = errors.New("the team has no model set, so its builder ca
 func (b *Builder) builderTools(run db.Run, l Lineage) []agent.Tool {
 	tools := []agent.Tool{
 		TeamTool(b.workshop, run.TeamID, b.sandboxOf),
-		ListMCPToolsTool(b.workshop, run.TeamID),
+		ListMCPToolsTool(b.workshop, run.TeamID, run.UserID),
 		ProposeTool(b.workshop, run, func(ctx context.Context, kind string, p any) error {
 			if b.note == nil {
 				return nil
@@ -193,7 +194,7 @@ var listToolsSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
-func ListMCPToolsTool(ws Workshop, teamID uuid.UUID) agent.Tool {
+func ListMCPToolsTool(ws Workshop, teamID uuid.UUID, person *uuid.UUID) agent.Tool {
 	return agent.Tool{
 		Name: ListMCPToolsToolName,
 		Description: "Ask a remote MCP server for its tools, by name and description, before proposing it, " +
@@ -209,7 +210,7 @@ func ListMCPToolsTool(ws Workshop, teamID uuid.UUID) agent.Tool {
 			if err := dec.Decode(&req); err != nil {
 				return "", fmt.Errorf("the arguments are not the JSON the schema asks for: %w", err)
 			}
-			tools, err := ws.ToolsOf(ctx, teamID, strings.TrimSpace(req.URL), req.AuthSecret)
+			tools, err := ws.ToolsOf(ctx, teamID, person, strings.TrimSpace(req.URL), req.AuthSecret)
 			if err != nil {
 				return "", err
 			}

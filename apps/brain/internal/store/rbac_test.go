@@ -341,7 +341,7 @@ func TestARoleInTheFileGetsExactlyTheGrantsItLists(t *testing.T) {
 
 	want := []string{
 		"agent:write", "approval:read", "approval:self", "memory:read", "memory:write", "run:write",
-		"schedule:read", "schedule:write", "skill:write", "tool:write",
+		"schedule:read", "schedule:write", "skill:write", "tool:use", "tool:write",
 	}
 	if got := grantsOf(t, s, "member"); !slices.Equal(got, want) {
 		t.Errorf("member grants = %v, want %v", got, want)
@@ -721,6 +721,13 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/schedule-settings":                  "member",
 		"PUT /teams/{id}/schedule-settings":                  "team team:settings",
 		"PUT /teams/{id}/mcp-servers/{serverID}/trust-hints": "team team:settings",
+		// Who can use the team's servers and sandbox is for everyone in it to
+		// see, a guest told they may not among them, and an admin's to set:
+		// whoever edits servers could otherwise let themselves in.
+		"GET /teams/{id}/access":                                 "member",
+		"PUT /teams/{id}/access/sandbox":                         "team team:settings",
+		"PUT /teams/{id}/access/servers/{serverID}":              "team team:settings",
+		"PUT /teams/{id}/access/servers/{serverID}/tools/{tool}": "team team:settings",
 		// A page is the server author's code beside the dashboard: the
 		// team's setting, as trusting hints is.
 		"PUT /teams/{id}/mcp-servers/{serverID}/apps": "team team:settings",

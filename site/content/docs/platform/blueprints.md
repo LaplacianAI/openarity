@@ -95,6 +95,8 @@ described whole, and starting from the export keeps every field and grant you
 did not mean to touch. Skills are left out, since a skill is its folder and one
 the file does not name is left alone; agents still grant them by name. The API
 is `GET /teams/{id}/blueprint`, which any member may read.
+It does not say [who can use](mcp-servers.md#who-can-use-it) each server, so set that
+again in another team.
 
 ## Building with a coding agent
 

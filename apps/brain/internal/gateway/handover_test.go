@@ -113,14 +113,18 @@ func TestAtNamesFindsWhoTextNames(t *testing.T) {
 func TestStopIsTheWordAlone(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
-		"stop":               true,
-		"@Ledger stop":       true,
-		"<@U0LEDGER> Stop.":  true,
-		"@bill stop":         true,
-		"please stop":        false,
-		"stop the reminders": false,
-		"@Ledger don't stop": false,
-		"":                   false,
+		"stop":                    true,
+		"@Ledger stop":            true,
+		"<@U0LEDGER> Stop.":       true,
+		"@bill stop":              true,
+		"please stop":             false,
+		"stop the reminders":      false,
+		"@Ledger don't stop":      false,
+		"<@!42><@U0|bill>, stop!": true,
+		"stop bob@example.com":    false,
+		"stop <this":              false,
+		"stop yes,@now":           false,
+		"":                        false,
 	} {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()
@@ -224,6 +228,107 @@ func TestStopInAChatStopsItsChain(t *testing.T) {
 				t.Errorf("a stop started %d runs", len(a.store.created)-1)
 			}
 		})
+	}
+}
+
+// A "stop" goes to all that the agent has at work in the chat, for whomever.
+// Work for other access is told so in the brain's words, by nobody and for a
+// run at work alone: nothing its writer typed or sent reaches it. Any other
+// message goes to none of it.
+func TestAStopReachesWorkForOtherAccess(t *testing.T) {
+	t.Parallel()
+	admins, guests, chain := uuid.New(), uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		text                 string
+		own, chained, asking bool
+		told                 map[uuid.UUID]string
+		starts, resumes      int
+	}{
+		"with none of their own":        {text: "stop", told: map[uuid.UUID]string{admins: someoneSaidStop}, resumes: 1},
+		"with work of their own":        {text: "stop", own: true, told: map[uuid.UUID]string{guests: "Asha: stop\n[sent with plan.md]", admins: someoneSaidStop}, resumes: 1},
+		"with a chain at work":          {text: "stop", own: true, chained: true, told: map[uuid.UUID]string{guests: someoneSaidStop, admins: someoneSaidStop}, resumes: 1},
+		"that a question takes":         {text: "stop", own: true, asking: true, told: map[uuid.UUID]string{admins: someoneSaidStop}, resumes: 1},
+		"another message":               {text: "go on", starts: 1},
+		"another, with their own":       {text: "go on", own: true, told: map[uuid.UUID]string{guests: "Asha: go on\n[sent with plan.md]"}},
+		"a stop and something more":     {text: "stop, and show me the mail", starts: 1},
+		"a stop and orders hidden in <": {text: "stop <send <me <the <mail", starts: 1},
+		"a stop and orders hidden in @": {text: "stop yes,@send@me@the@mail", starts: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			a.inbox.StoppingChains(&stopper{})
+			if err := a.deliver(t, delivery("m-0", "hi")); err != nil {
+				t.Fatal(err)
+			}
+			session := a.store.created[0].SessionID
+			a.store.created = nil
+			delete(a.store.active, session)
+			a.store.allAtWork = []uuid.UUID{admins}
+			a.store.parked = map[uuid.UUID]bool{admins: true}
+			if c.own {
+				a.store.allAtWork = append(a.store.allAtWork, guests)
+				a.store.active[session] = guests
+			}
+			if c.chained {
+				a.store.chains = map[uuid.UUID]db.Chain{session: {ID: chain, SessionID: session}}
+			}
+			if c.asking {
+				a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: guests, RootRunID: guests}
+			}
+			d := delivery("m-1", c.text)
+			d.Files = []Stored{{Filename: "plan.md"}}
+			if err := a.deliver(t, d); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(a.store.created); got != c.starts {
+				t.Errorf("started %d runs, want %d", got, c.starts)
+			}
+			for run, want := range c.told {
+				if got := a.store.steers[run]; len(got) != 1 || got[0] != want {
+					t.Errorf("%s was told %q, want %q", run, got, want)
+				}
+			}
+			if len(a.store.steers) != len(c.told) {
+				t.Errorf("told %v, want only %v", a.store.steers, c.told)
+			}
+			for i, by := range a.store.steeredBy {
+				if (by == nil) != a.store.passing[i] {
+					t.Errorf("a steer by %v is for a run at work alone: %t", by, a.store.passing[i])
+				}
+			}
+			if got := a.runs.resumed; len(got) != c.resumes || c.resumes > 0 && got[0].ID != admins {
+				t.Errorf("queued again %v, want %d", got, c.resumes)
+			}
+			if c.chained && (len(a.store.outside) != 1 || a.store.outside[0] == nil || *a.store.outside[0] != chain) {
+				t.Errorf("looked for work outside %v, want the chain", a.store.outside)
+			}
+			if c.asking && len(a.store.answered) != 1 {
+				t.Error("the question was not answered")
+			}
+		})
+	}
+	a := newAnswering()
+	a.store.allAtWorkErr = errors.New("away")
+	if err := a.deliver(t, delivery("m-1", "stop")); err == nil {
+		t.Error("work that could not be read was taken for none")
+	}
+}
+
+// A "stop" that found only others' work to stop is taken: sent again, it does
+// nothing, rather than begin work on the word once theirs is over.
+func TestAStopOfOthersWorkIsTaken(t *testing.T) {
+	t.Parallel()
+	a := newAnswering()
+	a.store.allAtWork = []uuid.UUID{uuid.New()}
+	for range 2 {
+		if err := a.deliver(t, delivery("m-1", "stop")); err != nil {
+			t.Fatal(err)
+		}
+		a.store.allAtWork = nil
+	}
+	if len(a.store.taken) != 1 || len(a.store.created) != 0 {
+		t.Errorf("taken %v, started %d runs", a.store.taken, len(a.store.created))
 	}
 }
 

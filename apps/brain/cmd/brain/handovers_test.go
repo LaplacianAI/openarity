@@ -705,6 +705,38 @@ func TestAHandoverToAnAgentAtWorkSteersOrWakesIt(t *testing.T) {
 	}
 }
 
+// What is handed on for a guest joins no run that holds an admin's tools: it
+// starts one of its own beside it. For the admin it joins theirs.
+func TestAHandoverJoinsOnlyWorkForItsPersonsAccess(t *testing.T) {
+	for role, joins := range map[string]bool{"guest": false, "admin": true} {
+		t.Run(role, func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			if err := w.store.LoadRBAC(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)
+				ON CONFLICT (team_id, user_id) DO UPDATE SET role = EXCLUDED.role`, w.team, w.user, role)
+			w.exec(t, `WITH s AS (INSERT INTO mcp_servers (team_id, name, url, used_by) VALUES ($1, 'mail', 'https://mail.example/mcp', 'admins') RETURNING id)
+				INSERT INTO agent_mcp_servers (agent_id, team_id, mcp_server_id) SELECT $2, $1, id FROM s`, w.team, w.agent)
+			w.ledgerRun(t, "queued") // on the full transcript
+			w.post(t, w.run, 2, "@ledger take it", "ledger")
+			ids := w.deliver(t)
+			if joins {
+				if state, _ := w.handover(t, w.run, 2); state != "steered" || len(ids) != 0 {
+					t.Errorf("the hand-over is %s and started %v, want ledger's run steered", state, ids)
+				}
+				return
+			}
+			if n := w.count(t, "agent_steers"); n != 0 || len(ids) != 1 {
+				t.Fatalf("%d steers and runs %v, want a run beside the admin's", n, ids)
+			}
+			if r, err := w.store.GetRun(t.Context(), ids[0]); err != nil || r.UserID == nil || *r.UserID != w.user || !strings.HasSuffix(*r.Transcript, ":for:everyone") {
+				t.Errorf("the run is for %v on %v, %v; want the guest's own", r.UserID, r.Transcript, err)
+			}
+		})
+	}
+}
+
 // A hand-over whose delivery keeps failing holds up nothing behind it, and
 // is refused after five tries, one a drain.
 func TestAHandoverThatKeepsFailingIsRefusedAndHoldsUpNothing(t *testing.T) {

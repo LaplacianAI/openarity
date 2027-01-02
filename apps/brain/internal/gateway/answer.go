@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -38,6 +39,8 @@ type outcome struct {
 	over  uuid.UUID
 	begun []uuid.UUID
 	saved func(context.Context)
+	// woken are the runs that a "stop" queued again, beside resumed.
+	woken []db.RequeueAnsweredRow
 }
 
 // answer is what a stored message does: answers a request its sender was
@@ -101,7 +104,13 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 				if err := stopTaken(ctx, q, ch, s, messageID, *chain); err != nil {
 					return outcome{}, err
 				}
+				// What its agent has at work outside the chain is not the chain's to stop.
+				_, woken, err := stopOthers(ctx, c, nil, chain, from)
+				if err != nil {
+					return outcome{}, err
+				}
 				return outcome{
+					woken:     woken,
 					stopChain: chain, stopBy: m.UserID, stopWho: names.CleanName(m.Author.DisplayName),
 					unanswered: "it asked the chain at work in this chat to stop",
 				}, nil
@@ -112,17 +121,29 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	// The run at work for the agent this message is for: another agent's in
 	// the conversation is not this message's to answer, steer or start.
 	var root *uuid.UUID
-	switch active, err := activeRun(ctx, q, ch, s); {
+	switch active, err := activeRun(ctx, q, ch, s, m.UserID); {
 	case err == nil:
 		root = &active
 	case !errors.Is(err, pgx.ErrNoRows):
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
+	// "Stop" is anyone's, so it goes to all of the agent's work here, before
+	// anything it may be to the writer's own.
+	var others []uuid.UUID
+	var woken []db.RequeueAnsweredRow
+	if stop {
+		var err error
+		if others, woken, err = stopOthers(ctx, c, root, nil, from); err != nil {
+			return outcome{}, err
+		}
+	}
+
 	// A run that asked its person something is waiting on this: the
 	// message is their answer, never a steer that would give it up.
 	if !m.Notice {
 		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
+			out.woken = woken
 			return out, err
 		}
 	}
@@ -140,17 +161,29 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err != nil {
 			return outcome{}, err
 		}
-		if err := steerTree(ctx, q, active, steer(who, m)+screen, m.OnlyAtWork); err != nil {
+		if err := steerTree(ctx, q, active, steer(who, m)+screen, &m.UserID, m.OnlyAtWork); err != nil {
 			return outcome{}, err
 		}
 		if m.Notice {
 			return outcome{steered: active}, nil
 		}
-		resumed, err := Supersede(ctx, q, active, m.UserID, from.name)
+		giveUp := func() (*db.RequeueAnsweredRow, error) { return Supersede(ctx, q, active, m.UserID, from.name) }
+		if stop {
+			giveUp = func() (*db.RequeueAnsweredRow, error) { return stopRun(ctx, q, active, m.UserID, from.name) }
+		}
+		resumed, err := giveUp()
 		if err != nil {
 			return outcome{}, err
 		}
-		return outcome{steered: active, resumed: resumed}, nil
+		return outcome{steered: active, resumed: resumed, woken: woken}, nil
+	}
+
+	// A stop with only others' work to stop has done all it is for.
+	if len(others) > 0 {
+		if err := taken(ctx, q, ch, s, messageID, others[0]); err != nil {
+			return outcome{}, err
+		}
+		return outcome{steered: others[0], woken: woken}, nil
 	}
 
 	if m.OnlyAtWork {
@@ -354,15 +387,16 @@ type Steering interface {
 
 // SteerTree leaves a person's message for the run of root's tree doing the
 // work now (store query SteerTree): a delegate at work reads it at its next
-// step, rather than its root after the delegate returns. The caller holds the
-// session's lock.
-func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string) error {
-	return steerTree(ctx, q, root, text, false)
+// step, rather than its root after the delegate returns. person wrote it, nil
+// for nobody. The caller holds the session's lock, and found root at work for
+// that person's access (ActiveAgentRun).
+func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string, person *uuid.UUID) error {
+	return steerTree(ctx, q, root, text, person, false)
 }
 
 // steerTree is SteerTree, and passing that it is for a run at work alone.
-func steerTree(ctx context.Context, q Steering, root uuid.UUID, text string, passing bool) error {
-	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text, Passing: passing}); err != nil {
+func steerTree(ctx context.Context, q Steering, root uuid.UUID, text string, person *uuid.UUID, passing bool) error {
+	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text, Passing: passing, Person: person}); err != nil {
 		return fmt.Errorf("steer the tree of run %s: %w", root, err)
 	}
 	return nil
@@ -423,19 +457,61 @@ func answererOf(ch Channel, s db.Session) answerer {
 
 func (a answerer) nobody() bool { return !a.builder && a.agent == nil }
 
+// someoneSaidStop is what work for other access is told of a "stop". Never the
+// writer's own words: work with an admin's tools would read a guest's.
+const someoneSaidStop = "Someone in this chat: stop"
+
+// stopOthers has a "stop" reach all that the agent it is for has at work here
+// beside own, the writer's: what it does for people who may use more or less
+// than them, and not what is in chain, which is stopped as one. It begins
+// nothing where it comes too late. What waits for an answer, for its delegates
+// or for room in the sandbox is queued again to read it, and returned with the runs told; a
+// request waits for the person it was made for, as with any message of another's.
+func stopOthers(ctx context.Context, c chat, own, chain *uuid.UUID, from via) ([]uuid.UUID, []db.RequeueAnsweredRow, error) {
+	a := answererOf(c.ch, c.s)
+	if a.agent == nil {
+		return nil, nil, nil
+	}
+	runs, err := c.q.AgentRunsAtWork(ctx, db.AgentRunsAtWorkParams{SessionID: c.s.ID, AgentID: *a.agent, Chain: chain})
+	if err != nil {
+		return nil, nil, fmt.Errorf("what agent %s has at work in session %s: %w", *a.agent, c.s.ID, err)
+	}
+	var told []uuid.UUID
+	var woken []db.RequeueAnsweredRow
+	for _, run := range runs {
+		if own != nil && run == *own {
+			continue
+		}
+		if err := steerTree(ctx, c.q, run, someoneSaidStop, nil, true); err != nil {
+			return nil, nil, err
+		}
+		again, err := stopRun(ctx, c.q, run, c.m.UserID, from.name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if again != nil {
+			woken = append(woken, *again)
+		}
+		told = append(told, run)
+	}
+	return told, woken, nil
+}
+
 // activeRun is the top-level run at work that a message in s is for: the
 // builder's in a builder's conversation, which has no other; else its
 // agent's own, one writer to its transcript, never another agent's (a
-// sibling bot's in the same chat). pgx.ErrNoRows is none, as it always is
-// for nobody. Read under the session's lock, as ActiveSessionRun says.
-func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.UUID, error) {
+// sibling bot's in the same chat), and never its work for people who may use
+// more or less than person, whose words would steer tools that are not
+// theirs. pgx.ErrNoRows is none, as it always is for nobody. Read under the
+// session's lock, as ActiveSessionRun says.
+func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session, person uuid.UUID) (uuid.UUID, error) {
 	switch a := answererOf(ch, s); {
 	case a.builder:
 		return q.ActiveSessionRun(ctx, s.ID)
 	case a.nobody():
 		return uuid.Nil, pgx.ErrNoRows
 	default:
-		return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: a.agent, TeamID: ch.TeamID})
+		return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: a.agent, TeamID: ch.TeamID, Person: &person})
 	}
 }
 
@@ -682,6 +758,10 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 	return out, true, nil
 }
 
+// mentionWord is a word that is mentions and nothing else, in any form a
+// channel writes them: <@U0LEDGER>, <@!42>, <@U0|ledger>, @ledger.
+var mentionWord = regexp.MustCompile(`^(?:(?:<[@!][^<>]*>)+|@[^@<>,]+)[.,!?;:]*$`)
+
 // saysStop is whether somebody says "stop" with a message. A notice is nobody's
 // words.
 func saysStop(ch Channel, m Delivery) bool {
@@ -692,13 +772,16 @@ func saysStop(ch Channel, m Delivery) bool {
 // and the trigger word that address it, in any case: the same rule on every
 // channel, whatever form its mentions take. Said aloud a name has no mark on
 // it, so there the names it goes to are given (spokenStop).
+//
+// Only a whole mention is passed over: a word that merely holds an @ or a < is
+// something else that they said.
 func isStop(text, trigger string, called []string) bool {
 	if len(called) > 0 {
 		return spokenStop(text, called)
 	}
 	var left []string
 	for _, w := range strings.Fields(text) {
-		if strings.ContainsAny(w, "@<") || (trigger != "" && strings.EqualFold(w, trigger)) {
+		if mentionWord.MatchString(w) || (trigger != "" && strings.EqualFold(w, trigger)) {
 			continue
 		}
 		left = append(left, strings.ToLower(strings.Trim(w, ".!,;:")))

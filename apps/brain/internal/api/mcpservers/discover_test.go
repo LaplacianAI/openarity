@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
@@ -566,7 +567,7 @@ func TestARefreshTheCallerGivesUpOnReturnsTheCallersError(t *testing.T) {
 func discoverCancelled(t *testing.T, ctx context.Context, s *fakeStore, d *fakeDiscoverer, logger *slog.Logger, row db.McpServer) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
-	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).
+	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}, access.NewGuard(discardLogger(), s, &fakeAuthz{allowed: true})).
 		Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
 	req := httptest.NewRequestWithContext(auth.WithUser(ctx, memberOf(row.TeamID)), http.MethodPost, discoverOf(row.TeamID, row.ID), http.NoBody)
 	req.Header.Set("Content-Type", "application/json")

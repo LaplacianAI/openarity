@@ -38,7 +38,7 @@ func named(err error) error {
 	case errors.Is(err, runtime.ErrConsentRequired):
 		return errors.Join(sessions.ErrConsentRequired, err)
 	case errors.Is(err, runtime.ErrAppsOff), errors.Is(err, runtime.ErrNotForApps),
-		errors.Is(err, runtime.ErrAppDenied), errors.Is(err, runtime.ErrAppNeedsOther):
+		errors.Is(err, runtime.ErrAppDenied), errors.Is(err, runtime.ErrAppNeedsOther), errors.Is(err, runtime.ErrAppNotTheirs):
 		return &sessions.AppRefused{Reason: err.Error()}
 	case errors.Is(err, runtime.ErrAppCallFailed):
 		return errors.Join(sessions.ErrAppUnanswered, err)

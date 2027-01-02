@@ -71,6 +71,7 @@ type AgentSteer struct {
 	Text      string
 	CreatedAt time.Time
 	Passing   bool
+	UserID    *uuid.UUID
 }
 
 type AgentToolNote struct {
@@ -154,6 +155,7 @@ type Attachment struct {
 	RunID      *uuid.UUID
 	Tool       *string
 	CallID     *string
+	SentAt     *time.Time
 }
 
 type Bot struct {
@@ -561,6 +563,7 @@ type McpServer struct {
 	Egress               []byte
 	TrustHints           bool
 	Apps                 bool
+	UsedBy               string
 }
 
 type McpTool struct {
@@ -575,6 +578,12 @@ type McpTool struct {
 	Annotations  []byte
 	UiResource   *string
 	UiVisibility []string
+}
+
+type McpToolAccess struct {
+	McpServerID uuid.UUID
+	Tool        string
+	UsedBy      string
 }
 
 type Memory struct {
@@ -1126,6 +1135,13 @@ type TeamSetting struct {
 	MemoryLearn                   bool
 	MemoryLearnSince              *time.Time
 	MemoryUserSince               *time.Time
+	SandboxUsedBy                 string
+}
+
+type TranscriptLevel struct {
+	Transcript string
+	Level      string
+	SessionID  uuid.UUID
 }
 
 type TriggerMove struct {

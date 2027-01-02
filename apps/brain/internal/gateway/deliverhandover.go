@@ -38,6 +38,7 @@ type HandoverQueries interface {
 	GetChainView(ctx context.Context, id uuid.UUID) (db.GetChainViewRow, error)
 	FromSignedOutDevice(ctx context.Context, runID uuid.UUID) (bool, error)
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
+	PersonOfRun(ctx context.Context, id uuid.UUID) (*uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	WakeParked(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error)
 	CreateHandoverRun(ctx context.Context, arg db.CreateHandoverRunParams) (db.Run, error)
@@ -233,7 +234,7 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (de
 	// handed run names, and the handed agent's run at work's, which a steer
 	// or a wake writes: found before the conversation is held, and found
 	// again after, held afresh when another began meanwhile.
-	active, err := holdDeliveryPeople(ctx, q, ho)
+	active, person, err := holdDeliveryPeople(ctx, q, ho)
 	if err != nil {
 		return deliveryOutcome{}, err
 	}
@@ -265,7 +266,7 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (de
 
 	steerText := handedText(ho.FromAgent, ho.Text)
 	if active != uuid.Nil {
-		if err := SteerTree(ctx, q, active, steerText); err != nil {
+		if err := SteerTree(ctx, q, active, steerText, person); err != nil {
 			return deliveryOutcome{}, fmt.Errorf("hand over to the run at work: %w", err)
 		}
 		woke, ok, err := q.WakeParked(ctx, active)
@@ -295,13 +296,21 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (de
 
 // holdDeliveryPeople holds the people a delivery writes for, then its
 // conversation, and says the handed agent's run at work there, uuid.Nil for
-// none. A run that began between the look and the conversation's lock names
-// a person not held: each try is made under a savepoint, whose rollback lets
-// go of what it took, so no lock is kept out of order while the next try
-// waits.
-func holdDeliveryPeople(ctx context.Context, q HandoverQueries, ho db.Handover) (uuid.UUID, error) {
+// none, and the person the work is for. Only its run for their access is the
+// one at work: what is handed on for a guest never joins an admin's. A run
+// that began between the look and the conversation's lock names a person not
+// held: each try is made under a savepoint, whose rollback lets go of what it
+// took, so no lock is kept out of order while the next try waits.
+func holdDeliveryPeople(ctx context.Context, q HandoverQueries, ho db.Handover) (uuid.UUID, *uuid.UUID, error) {
+	var person *uuid.UUID
 	activeRun := func() (uuid.UUID, error) {
-		id, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: ho.SessionID, AgentID: &ho.ToAgentID, TeamID: ho.TeamID})
+		if ho.FromRunID != nil {
+			var err error
+			if person, err = q.PersonOfRun(ctx, *ho.FromRunID); err != nil {
+				return uuid.Nil, fmt.Errorf("whom run %s is for: %w", *ho.FromRunID, err)
+			}
+		}
+		id, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: ho.SessionID, AgentID: &ho.ToAgentID, TeamID: ho.TeamID, Person: person})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return uuid.Nil, nil
@@ -313,7 +322,7 @@ func holdDeliveryPeople(ctx context.Context, q HandoverQueries, ho db.Handover) 
 	for range deliveryHoldTries {
 		seen, err := activeRun()
 		if err != nil {
-			return uuid.Nil, err
+			return uuid.Nil, nil, err
 		}
 		runs := []uuid.UUID{}
 		if ho.FromRunID != nil {
@@ -323,29 +332,29 @@ func holdDeliveryPeople(ctx context.Context, q HandoverQueries, ho db.Handover) 
 			runs = append(runs, seen)
 		}
 		if err := q.Savepoint(ctx, deliveryHold); err != nil {
-			return uuid.Nil, fmt.Errorf("mark before holding hand-over %s's people: %w", ho.ID, err)
+			return uuid.Nil, nil, fmt.Errorf("mark before holding hand-over %s's people: %w", ho.ID, err)
 		}
 		if err := q.HoldRunsUsers(ctx, runs...); err != nil {
-			return uuid.Nil, fmt.Errorf("hold the people of hand-over %s: %w", ho.ID, err)
+			return uuid.Nil, nil, fmt.Errorf("hold the people of hand-over %s: %w", ho.ID, err)
 		}
 		if _, err := q.LockSession(ctx, ho.SessionID); err != nil {
-			return uuid.Nil, fmt.Errorf("hold session %s: %w", ho.SessionID, err)
+			return uuid.Nil, nil, fmt.Errorf("hold session %s: %w", ho.SessionID, err)
 		}
 		active, err := activeRun()
 		if err != nil {
-			return uuid.Nil, err
+			return uuid.Nil, nil, err
 		}
 		if active == seen {
 			if err := q.ReleaseSavepoint(ctx, deliveryHold); err != nil {
-				return uuid.Nil, fmt.Errorf("keep hand-over %s's holds: %w", ho.ID, err)
+				return uuid.Nil, nil, fmt.Errorf("keep hand-over %s's holds: %w", ho.ID, err)
 			}
-			return active, nil
+			return active, person, nil
 		}
 		if err := q.RollbackToSavepoint(ctx, deliveryHold); err != nil {
-			return uuid.Nil, fmt.Errorf("let go of hand-over %s's holds: %w", ho.ID, err)
+			return uuid.Nil, nil, fmt.Errorf("let go of hand-over %s's holds: %w", ho.ID, err)
 		}
 	}
-	return uuid.Nil, fmt.Errorf("the run agent %s has at work kept changing while it was held", ho.ToAgentID)
+	return uuid.Nil, nil, fmt.Errorf("the run agent %s has at work kept changing while it was held", ho.ToAgentID)
 }
 
 // deliveryHold is the savepoint each try at a delivery's holds is made

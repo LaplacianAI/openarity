@@ -18,7 +18,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	apiaccess "github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -46,6 +48,10 @@ type Store interface {
 	GetOAuthClient(ctx context.Context, server uuid.UUID) (db.McpOauthClient, error)
 	ReplaceOAuthClient(ctx context.Context, arg db.ReplaceOAuthClientParams) (db.ReplaceOAuthClientRow, error)
 	ForgetOAuthClient(ctx context.Context, arg db.ForgetOAuthClientParams) (int64, error)
+	// Whether whoever began a sign-in may still end it.
+	access.KeptStore
+	access.Store
+	apiaccess.UserStore
 }
 
 type Discoverer interface {
@@ -72,13 +78,15 @@ type flow struct {
 	secrets   Secrets
 	refresher Refresher
 	publicURL string
+	guard     apiaccess.Guard
 }
 
 // New is the two halves of a sign-in: the team's routes that begin it and
 // forget a registered client, and the public callback that ends it.
-// publicURL is the dashboard's origin, and with none no sign-in can begin.
-func New(logger *slog.Logger, s Store, d Discoverer, sec Secrets, r Refresher, publicURL string) (start, callback *api.Router) {
-	f := &flow{logger: logger, store: s, disc: d, secrets: sec, refresher: r, publicURL: strings.TrimSuffix(publicURL, "/")}
+// publicURL is the dashboard's origin, and with none no sign-in can begin. g
+// leaves a server kept to admins to them.
+func New(logger *slog.Logger, s Store, d Discoverer, sec Secrets, r Refresher, publicURL string, g apiaccess.Guard) (start, callback *api.Router) {
+	f := &flow{logger: logger, store: s, disc: d, secrets: sec, refresher: r, publicURL: strings.TrimSuffix(publicURL, "/"), guard: g}
 
 	start = api.NewRouter("/teams")
 	start.Post("/{id}/mcp-servers/{serverID}/oauth/start", f.start)
@@ -103,7 +111,7 @@ func (f *flow) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, ok := f.server(w, r, teamID)
-	if !ok {
+	if !ok || f.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 	switch {
@@ -278,7 +286,7 @@ func (f *flow) forget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, ok := f.server(w, r, teamID)
-	if !ok {
+	if !ok || f.guard.Refused(w, r, teamID, row.ID) {
 		return
 	}
 	if row.AuthKind != "oauth" || row.OauthClientID != nil {
@@ -317,6 +325,7 @@ const (
 	outcomeExpired      = "expired"
 	outcomeDenied       = "denied"
 	outcomeRefused      = "refused"
+	outcomeKept         = "kept-to-admins"
 	outcomeFailed       = "failed"
 )
 
@@ -369,6 +378,20 @@ func (f *flow) callback(w http.ResponseWriter, r *http.Request) {
 	row, err := f.store.GetMCPServer(r.Context(), server)
 	if err != nil || row.TeamID != pending.TeamID || row.AuthKind != "oauth" {
 		f.back(w, r, server, outcomeRefused)
+		return
+	}
+	// A server kept to admins since the sign-in began is theirs to sign in:
+	// it would otherwise be reached with the account of someone who may not
+	// use it.
+	why, err := f.guard.WhyNot(r.Context(), f.store, row.TeamID, pending.StartedBy, row.ID)
+	if err != nil {
+		f.logger.Error("mcp oauth: whose the server is to sign in could not be read", "server_id", server, "error", err)
+		f.back(w, r, server, outcomeFailed)
+		return
+	}
+	if why != "" {
+		f.logger.Warn("mcp oauth: the server was kept to admins meanwhile", "server_id", server, "started_by", pending.StartedBy)
+		f.back(w, r, server, outcomeKept)
 		return
 	}
 	client, err := discovery.ClientOf(r.Context(), f.secrets, f.store, row)

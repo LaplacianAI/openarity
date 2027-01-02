@@ -421,6 +421,7 @@ func TestAKeepWaitingItsTurnCanBeGivenUpOn(t *testing.T) {
 	k := &keepFile{
 		servers: map[string]db.McpServer{"mail": {Name: "mail"}},
 		rooms:   rooms, client: testhttp.IsolatedClient(t), one: make(chan struct{}, 1),
+		may: func(context.Context, *db.McpServer) (bool, error) { return true, nil },
 	}
 	k.one <- struct{}{} // another call is reading
 	ctx, cancel := context.WithCancel(t.Context())
@@ -502,6 +503,7 @@ func TestAFailureWhileStreamingSaysWhy(t *testing.T) {
 				keep:    stubKeeper{err: tc.err, wait: tc.wait},
 				servers: map[string]db.McpServer{"mail": {Name: "mail"}},
 				rooms:   rooms, client: testhttp.IsolatedClient(t), one: make(chan struct{}, 1),
+				may:     func(context.Context, *db.McpServer) (bool, error) { return true, nil },
 				timeout: 50 * time.Millisecond,
 			}
 			_, err := k.invoke(t.Context(), []byte(`{"path":"out.bin","server":"mail"}`))

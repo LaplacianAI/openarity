@@ -74,6 +74,8 @@ WITH messages_ AS (
     UPDATE sessions SET user_id = sqlc.arg('to_user')::uuid WHERE user_id = sqlc.arg('from_user')::uuid
 ), runs_ AS (
     UPDATE runs SET user_id = sqlc.arg('to_user')::uuid WHERE user_id = sqlc.arg('from_user')::uuid
+), agent_steers_ AS (
+    UPDATE agent_steers SET user_id = sqlc.arg('to_user')::uuid WHERE user_id = sqlc.arg('from_user')::uuid
 ), schedules_ AS (
     UPDATE schedules SET created_by = sqlc.arg('to_user')::uuid WHERE created_by = sqlc.arg('from_user')::uuid
 ), watchers_ AS (

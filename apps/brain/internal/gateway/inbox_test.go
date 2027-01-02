@@ -51,6 +51,9 @@ type inboxStore struct {
 	// none, as a question ended since it was read.
 	sessionQuestion    *db.Question
 	sessionAsked       []db.PendingSessionQuestionParams
+	openQuestion       *db.Question
+	asksOthers         map[uuid.UUID]bool // the runs at work that ask somebody else
+	stopped            []uuid.UUID        // of those, the ones a stop ended
 	automationQuestion *db.Question
 	automationAsked    []db.PendingAutomationQuestionParams
 	answered           []db.AnswerQuestionParams
@@ -64,8 +67,14 @@ type inboxStore struct {
 
 	// agentActive is the run at work for an agent in a conversation, beside
 	// the conversation's own in active; agentAsked, each lookup.
-	agentActive map[agentRun]uuid.UUID
-	agentAsked  []db.ActiveAgentRunParams
+	agentActive  map[agentRun]uuid.UUID
+	agentAsked   []db.ActiveAgentRunParams
+	allAtWork    []uuid.UUID
+	allAtWorkErr error
+	outside      []*uuid.UUID       // the chain that each look at all of it left out
+	parked       map[uuid.UUID]bool // for delegates, until woken
+	// steeredBy is who wrote each steer.
+	steeredBy []*uuid.UUID
 	// named are runs in active of another agent than the one asked for,
 	// which ActiveAgentRun passes over.
 	named map[uuid.UUID]bool
@@ -228,6 +237,12 @@ func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunPara
 	return uuid.Nil, pgx.ErrNoRows
 }
 
+// AgentRunsAtWork is what allAtWork says, whoever it is for.
+func (f *inboxStore) AgentRunsAtWork(_ context.Context, arg db.AgentRunsAtWorkParams) ([]uuid.UUID, error) {
+	f.outside = append(f.outside, arg.Chain)
+	return slices.Clone(f.allAtWork), f.allAtWorkErr
+}
+
 // SteerTree steers the run of the root's tree at work, as the query does:
 // the one in working, else the root.
 func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (string, error) {
@@ -237,6 +252,7 @@ func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (strin
 	}
 	f.steers[run] = append(slices.Clone(f.steers[run]), arg.Text)
 	f.passing = append(f.passing, arg.Passing)
+	f.steeredBy = append(f.steeredBy, arg.Person)
 	return run.String(), nil
 }
 
@@ -268,11 +284,23 @@ func (f *inboxStore) AppendDecidedEvents(_ context.Context, ids []uuid.UUID) err
 
 func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSessionQuestionParams) (db.Question, error) {
 	f.sessionAsked = append(f.sessionAsked, arg)
-	// As the query: only a question of the root it is asked about.
-	if f.sessionQuestion == nil || f.sessionQuestion.RootRunID != arg.RootRunID {
+	// As the query: only a question of the root it is asked about, or with
+	// none, of the agent's work open to the writer (openQuestion).
+	if arg.RootRunID == nil && f.openQuestion != nil && arg.AgentID != nil && !arg.TheirsOnly {
+		return *f.openQuestion, nil
+	}
+	if f.sessionQuestion == nil || arg.RootRunID == nil || f.sessionQuestion.RootRunID != *arg.RootRunID {
 		return db.Question{}, pgx.ErrNoRows
 	}
 	return *f.sessionQuestion, nil
+}
+
+func (f *inboxStore) StopTreeQuestions(_ context.Context, arg db.StopTreeQuestionsParams) ([]uuid.UUID, error) {
+	if !f.asksOthers[arg.RootRunID] {
+		return nil, nil
+	}
+	f.stopped = append(f.stopped, arg.RootRunID)
+	return []uuid.UUID{uuid.New()}, nil
 }
 
 func (f *inboxStore) PendingAutomationQuestion(_ context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error) {
@@ -289,7 +317,7 @@ func (f *inboxStore) AnswerQuestion(_ context.Context, arg db.AnswerQuestionPara
 	}
 	f.answered = append(f.answered, arg)
 	var q db.Question
-	for _, w := range []*db.Question{f.sessionQuestion, f.automationQuestion} {
+	for _, w := range []*db.Question{f.sessionQuestion, f.automationQuestion, f.openQuestion} {
 		if w != nil && w.ID == arg.ID {
 			q = *w
 		}
@@ -315,10 +343,13 @@ func (f *inboxStore) RequeueAnswered(context.Context, uuid.UUID) (db.RequeueAnsw
 	return *f.requeued, nil
 }
 
-// Not parked for delegates: the gateway's own tests park for people, and
-// store tests cover the wake (TestAMessageWakesARunParkedForItsDelegates).
-func (f *inboxStore) WakeParked(context.Context, uuid.UUID) (db.WakeForReportRow, bool, error) {
-	return db.WakeForReportRow{}, false, nil
+// Parked for delegates only where parked says so; store tests cover the wake
+// (TestAMessageWakesARunParkedForItsDelegates).
+func (f *inboxStore) WakeParked(_ context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error) {
+	if !f.parked[run] {
+		return db.WakeForReportRow{}, false, nil
+	}
+	return db.WakeForReportRow{ID: run, Attempt: 3}, true, nil
 }
 
 func (f *inboxStore) BuilderCanRun(context.Context, uuid.UUID) (bool, error) {

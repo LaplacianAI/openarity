@@ -139,8 +139,11 @@ ORDER BY s.name;
 
 -- As ListGrantedMCPTools reads them: a tool only an app may call is left out.
 -- name: ListCandidateMCPTools :many
-SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource
+SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource,
+       coalesce(a.used_by, s.used_by)::text AS used_by
 FROM mcp_tools t
+JOIN mcp_servers s ON s.id = t.mcp_server_id
+LEFT JOIN mcp_tool_access a ON a.mcp_server_id = t.mcp_server_id AND a.tool = t.name
 WHERE t.mcp_server_id = ANY (sqlc.arg(ids)::uuid[])
   AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.mcp_server_id, t.name;

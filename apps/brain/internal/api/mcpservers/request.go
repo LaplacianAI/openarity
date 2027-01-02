@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 )
@@ -37,6 +38,15 @@ type Fields struct {
 	ClientID        *string
 	ClientSecretRef *string
 	Scopes          []string
+}
+
+// Refs is every secret the server would name.
+func (f Fields) Refs() []string {
+	refs, err := access.Refs(f.AuthSecretRef, f.ClientSecretRef, f.Env)
+	if err != nil {
+		return nil // Parse wrote Env, so it reads.
+	}
+	return refs
 }
 
 const (

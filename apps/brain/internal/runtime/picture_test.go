@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,6 +87,9 @@ func TestOnAChannelAChartIsSentAsAPictureBeforeItsWords(t *testing.T) {
 	}
 	if len(f.kicked) != 1 || f.kicked[0] != "c1" {
 		t.Errorf("kicked %v, want the picture sent now", f.kicked)
+	}
+	if !slices.Equal(f.sends.sent, []uuid.UUID{r.AttachmentID}) {
+		t.Errorf("marked %v as the conversation's, want the picture", f.sends.sent)
 	}
 	if f.log.Len() != 0 {
 		t.Errorf("logged %s", f.log)

@@ -13,9 +13,13 @@ RETURNING *, (xmax = 0)::bool AS inserted;
 
 -- How often a run has asked besides this call, for ask's limit: read under
 -- the run's session, so two calls at once never both pass it, and a call
--- asked again is never refused by its own question.
+-- asked again is never refused by its own question. One that somebody else
+-- answered than the person asked is not counted: what they wrote may have
+-- been no answer, and the run told to ask again.
 -- name: CountRunQuestions :one
-SELECT count(*) FROM questions WHERE run_id = sqlc.arg('run_id')::uuid AND call_id <> sqlc.arg('call_id')::text;
+SELECT count(*) FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.run_id = sqlc.arg('run_id')::uuid AND q.call_id <> sqlc.arg('call_id')::text
+  AND (q.answered_by IS NULL OR q.answered_by IS NOT DISTINCT FROM r.user_id);
 
 -- What a run's tree still asks, oldest first, with who asked: what its
 -- root's waiting message lists.
@@ -26,22 +30,67 @@ JOIN runs r ON r.id = q.run_id
 WHERE q.root_run_id = $1 AND q.status = 'pending'
 ORDER BY q.created_at, q.id;
 
--- The oldest question still waiting in a conversation for user, which their
--- next message there answers: a run asks the person it runs for, so in a
--- group nobody else's message answers it. A run whose person was deleted
--- asks nobody, and its question only expires. Read without a lock: it is
--- answered under its root's session, as the sweep expires it, so the two
--- never deadlock. root_run_id is the run at work that the message is for:
--- its agent's (ActiveAgentRun), or the builder's (ActiveSessionRun). Another agent's question in the conversation is not this
--- message's to answer. A question waits only while its root does, so an
--- agent with no run at work has none.
+-- The oldest question still waiting in a conversation that a message of
+-- user's there answers: one asked of them, or of somebody whose work they may
+-- reach (run_open_to). A question from a schedule or a watcher is its owner's
+-- alone, and so is any for a message that is no teammate's answer (theirs_only):
+-- a tap, and a "stop", which ends the question instead (StopTreeQuestions). Read
+-- without a lock: it is answered under its root's session, as the sweep
+-- expires it, so the two never deadlock. root_run_id is the run at work that
+-- the message is for: its agent's (ActiveAgentRun), or the builder's
+-- (ActiveSessionRun). With none, it is whatever agent_id has waiting here:
+-- work for people who may use less, which the writer may reach as well, as
+-- the agent has no other for them. Another agent's question in the
+-- conversation is not this message's to answer. A question waits only while
+-- its root does, so an agent with no run at work has none.
 -- name: PendingSessionQuestion :one
 SELECT q.* FROM questions q
 JOIN runs r ON r.id = q.run_id
-WHERE q.session_id = sqlc.arg('session_id')::uuid AND r.user_id = sqlc.arg('user_id')::uuid
-  AND q.root_run_id = sqlc.arg('root_run_id')::uuid
+JOIN runs root ON root.id = q.root_run_id
+WHERE q.session_id = sqlc.arg('session_id')::uuid
+  AND CASE WHEN sqlc.narg('root_run_id')::uuid IS NULL THEN root.agent_id = sqlc.narg('agent_id')::uuid
+           ELSE root.id = sqlc.narg('root_run_id')::uuid END
   AND q.status = 'pending' AND q.expires_at > now()
+  AND (r.user_id = sqlc.arg('user_id')::uuid
+       OR (NOT sqlc.arg('theirs_only')::bool AND NOT run_fired(root.id)
+           AND may_use(run_open_to(root.id), root.team_id, sqlc.arg('user_id')::uuid)))
 ORDER BY q.created_at, q.id
+LIMIT 1;
+
+-- A "stop" from somebody else than the person asked ends what a run's tree
+-- asks, answering nothing: it is anyone's word, and no answer of theirs. What a
+-- schedule or a watcher asks is its owner's, and stands.
+-- name: StopTreeQuestions :many
+UPDATE questions q SET status = 'cancelled', ended_at = now()
+FROM runs r
+WHERE q.root_run_id = sqlc.arg('root_run_id')::uuid AND r.id = q.run_id AND q.status = 'pending'
+  AND r.user_id IS DISTINCT FROM sqlc.arg('user_id')::uuid AND NOT run_fired(q.root_run_id)
+RETURNING q.id;
+
+-- Who can answer what a run's tree asks, and how, for its waiting message to
+-- say: whether several people are in the conversation, whether a schedule or a
+-- watcher asks, whose owner (asked_of) alone answers, else the level it is open
+-- to, and the word its bot is called by, if it has one.
+-- name: WhoAnswers :one
+SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to,
+       named_in(s.id, r.user_id)::text AS asked_of, coalesce(b.trigger_word, '')::text AS trigger_word
+FROM runs r JOIN sessions s ON s.id = r.session_id
+LEFT JOIN bots b ON b.id = r.bot_id
+WHERE r.id = sqlc.arg('root_run_id')::uuid;
+
+-- The question a run's own agent waits on in the same conversation that the
+-- run's person may not answer, the newest: their message began this run, and
+-- may have been meant as the answer. No row: none, or nobody wrote.
+-- name: QuestionNotTheirs :one
+SELECT q.question, run_open_to(root.id)::text AS open_to, named_in(q.session_id, r.user_id)::text AS asked_of,
+       named_in(q.session_id, me.user_id)::text AS writer
+FROM runs me
+JOIN runs root ON root.session_id = me.session_id AND root.agent_id = me.agent_id AND root.id <> me.id
+JOIN questions q ON q.root_run_id = root.id AND q.status = 'pending' AND q.expires_at > now()
+JOIN runs r ON r.id = q.run_id
+WHERE me.id = sqlc.arg('run_id')::uuid AND me.message_id IS NOT NULL
+  AND NOT run_fired(root.id) AND NOT may_use(run_open_to(root.id), me.team_id, me.user_id)
+ORDER BY q.created_at DESC, q.id DESC
 LIMIT 1;
 
 -- The oldest question still waiting from a schedule or a watcher of user's
@@ -91,11 +140,14 @@ WHERE root_run_id = $1 AND status = 'pending'
 RETURNING id;
 
 -- What a resumed run is told: its questions that were answered or went
--- unanswered since it asked.
+-- unanswered since it asked; and of one that somebody else answered than the
+-- person asked, both their names.
 -- name: ListUntoldQuestions :many
-SELECT * FROM questions
-WHERE run_id = $1 AND status <> 'pending' AND told_at IS NULL
-ORDER BY created_at, id;
+SELECT sqlc.embed(q), (q.answered_by IS NOT NULL AND q.answered_by IS DISTINCT FROM r.user_id)::bool AS by_other,
+       named_in(q.session_id, q.answered_by)::text AS answerer, named_in(q.session_id, r.user_id)::text AS asked_of
+FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.run_id = $1 AND q.status <> 'pending' AND q.told_at IS NULL
+ORDER BY q.created_at, q.id;
 
 -- name: MarkQuestionsTold :exec
 UPDATE questions SET told_at = now()

@@ -283,7 +283,7 @@ type Asked struct {
 
 // Answered is how a question ended: answered, by the person's message the
 // conversation already holds; expired, nobody answering in time; or
-// cancelled, the run ending first.
+// cancelled, by a "stop" or the run ending first.
 type Answered struct {
 	QuestionID string `json:"question_id"`
 	ToolCallID string `json:"tool_call_id,omitempty"`

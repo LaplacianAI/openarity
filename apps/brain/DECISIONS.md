@@ -810,7 +810,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   stored transcript moves. A hub changed in a conversation starts the new
   agent's own transcript; it reads what it missed through `history`. A
   transcript has one writer, held by the unique index `runs_one_writer`, so
-  one top-level run of an agent works in a session at a time. `POST /runs`
+  one top-level run of an agent works in a session at a time, for each level of
+  access (*An agent's work is kept apart by access*). `POST /runs`
   steers the agent it names when that agent is working there (200 with that
   run), and another agent's run may start beside it; a chat, a schedule or a
   watcher still steers whatever run works in its conversation, so those have
@@ -2074,8 +2075,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   name, rather than posted by the tool: a delegate's question and its
   parent's waiting line would otherwise be two messages (*user*,
   2026-11-28). The person's next message answers the oldest question
-  still waiting, so quoting one does not pick it; the person is the run's
-  (`runs.user_id`), so in a group nobody else's message answers it. In a person's own chat
+  still waiting, so quoting one does not pick it. **In a group, whoever may
+  reach the work that asks may answer** (*user*, 2027-01-02; `run_open_to`, *An
+  agent's work is kept apart by access*): who has the same access, or more where
+  the agent has no other work for them. It was the run's person alone, and a
+  teammate's answer was put aside while the chat said "Reply here to answer" to
+  everybody. What they wrote may be no answer ("any news?"), so the run is told
+  who answered and whom it had asked, and may ask again, uncounted. The message
+  says who can answer. One who cannot has a run of their own, which is told of the
+  question and says so to them if they meant to answer it. **A "stop" is no
+  answer:** anyone may say it, so it ends the question instead (`cancelled`), and
+  none of a guest's words is kept as the answer to an admin's. A tap answers only
+  what its own person was asked. In a person's own chat
   with no question of its own, their message answers the oldest question a
   schedule or watcher of theirs asks there, as those runs are in
   conversations of their own (*user*, 2026-11-28); nobody else's message
@@ -2111,6 +2122,62 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   off or empty, is dropped and its steers left to the loop. Never a
   delegate's, which answers nobody, nor a parked run's, which has no worker
   (*user*, 2026-11-29).
+- **A run is given only the tools its person may use.** Approvals are about the
+  action: they ask, and a team may have them off. Who can use a tool is about the
+  person, so a tool that is not theirs is never the agent's to call, and there is
+  nothing to talk it into (`internal/access`, `internal/runtime/toolaccess.go`).
+  Each MCP server and the sandbox has a level, and a tool may have its own. Levels
+  are permissions (`run:write`, `tool:use`, `team:settings`), so a team's own roles
+  have them too. `may_use` in SQL decides it, once, for a run as it is built, for
+  each of its calls and for an app's. Nobody behind a run is a guest.
+  - **A tool's level is kept by its name,** apart from `mcp_tools`, whose rows go
+    when a discovery does not find the tool: it would come back as open as its
+    server.
+  - **A command server's files are for who may use the whole server,** with every
+    tool set apart from it: `keep_file` reads any file in its room, whichever tool
+    wrote it. It asks at each call, of the room it is about to read.
+  - **A level holds those after it, in SQL as well:** `team:settings` is enough for
+    the members' level, so a role of a team's own cannot have the more and not the
+    less.
+  - **The graph leaves out a tool that is not theirs,** and any path through one, or
+    the agent would look for a way to it. The builder's does not, as it designs the team and calls none of it.
+  - **A server for admins is theirs to change too,** by every route: an edit, a
+    blueprint, a sign-in, and a secret that reaches it, named or written. Someone
+    with `tool:write` could otherwise point it, or its key, at a place of their own.
+    A sign-in asks again as it ends, of whoever began it. Another server that already
+    holds the key is said (`secret_also_on`) and not refused: two servers may share
+    an account on purpose.
+  - **A blueprint carries no levels yet.** A server it creates is its team's members',
+    which the docs say; carrying them would take `team:settings` to apply.
+  - **The agent is told with the message,** not in the system prompt, which
+    everyone's runs share the cache of.
+- **An agent's work is kept apart by access** (*user*, 2027-01-02). In a
+  conversation it has a transcript for whoever may use all it holds, and one for
+  members and one for everyone beside it, for those who may not. A guest's run on an
+  admin's transcript is sent what the admin's tools answered, and a guest's message
+  in an admin's run steers their tools. So neither waits for the other, either: to
+  make a guest wait would still leave the results in view.
+  - **`agent_transcript(conversation, agent, hub, builder, person)` is the one place a
+    key is made,** in SQL, inside the statements that need it, as `may_use` is: a run
+    started, and one looked for at work, cannot disagree. A test reads every query
+    for a call that names no person.
+  - **What an agent can give work to holds counts as held,** however far down: its
+    report is in the parent's transcript.
+  - **The full transcript's key did not change,** so nothing an agent knew was lost
+    for those who may use it all. Access that changed since moves someone to another.
+  - **What a transcript was written with stays with it** (`transcript_levels`, noted as
+    each run of its tree is built). By what the agent holds today alone, detaching an
+    admin's server, or opening it, would hand a guest all that it had answered. A
+    brain from before this notes nothing, so an upgrade holds once the last is gone.
+  - **What joins a run joins one of its person's access:** a message, work handed on,
+    and what came too late for a run, which starts one for the first who wrote.
+  - **A tool's file is its work's until it is sent** (`attachments.sent_at`).
+  - **Still everyone's:** what is said in the chat, and the sandbox, which is one
+    workspace for the conversation and all who may use it.
+  - **"Stop" is anyone's,** and goes to all that the agent has at work there. Work for
+    other access is told so in the brain's words, never the writer's, which could
+    carry an order to it, and begins nothing where it comes too late. A request in it
+    waits for the person it was made for: a stop approves and refuses nothing.
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

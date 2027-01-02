@@ -28,6 +28,11 @@ ORDER BY created_at, id;
 SELECT * FROM attachments
 WHERE session_id = sqlc.arg('session_id')
   AND (NOT sqlc.arg('people_only')::bool OR message_id IS NOT NULL)
+  -- A tool's file is for work on the transcript of the run it was returned
+  -- to, and everyone's once sent. With no reader, a person's own look at the
+  -- conversation, all of them.
+  AND (sqlc.narg('reader')::uuid IS NULL OR message_id IS NOT NULL OR sent_at IS NOT NULL
+       OR same_work(run_id, sqlc.narg('reader')::uuid))
   AND (NOT sqlc.arg('use_cursor')::bool
    OR (created_at, id) < (sqlc.arg('after_created_at')::timestamptz, sqlc.arg('after_id')::uuid))
 ORDER BY created_at DESC, id DESC
@@ -40,7 +45,12 @@ LIMIT sqlc.arg('page_size');
 --
 -- name: GetAttachmentInSession :one
 SELECT * FROM attachments
-WHERE id = $1 AND session_id = $2;
+WHERE id = sqlc.arg('id')::uuid AND session_id = sqlc.arg('session_id')::uuid
+  -- A tool's file is for work on the transcript of the run it was returned
+  -- to, and everyone's once sent. With no reader, a person's own look at the
+  -- conversation, all of them.
+  AND (sqlc.narg('reader')::uuid IS NULL OR message_id IS NOT NULL OR sent_at IS NOT NULL
+       OR same_work(run_id, sqlc.narg('reader')::uuid));
 
 -- A file a tool returned, kept for the conversation its run is in. Its
 -- source is the run's call, so it has no message; the run and the session
@@ -61,3 +71,7 @@ RETURNING *;
 -- to the twenty it may keep, counting those before.
 -- name: CountRunKeptFiles :one
 SELECT count(*) FROM attachments WHERE run_id = sqlc.arg('run_id')::uuid AND tool = sqlc.arg('tool')::text;
+
+-- A tool's file sent to the conversation: everyone's there from now on.
+-- name: MarkAttachmentSent :exec
+UPDATE attachments SET sent_at = now() WHERE id = sqlc.arg('id')::uuid AND sent_at IS NULL;

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -86,6 +87,7 @@ func defaultTeamSettings() db.TeamSetting {
 	return db.TeamSetting{
 		SearchProvider:      noSearchProvider,
 		BrowserProvider:     noBrowserProvider,
+		SandboxUsedBy:       string(access.Members),
 		CompactionMessages:  defaultCompactionMessages,
 		CompactionTokensMin: defaultCompactionTokensMin,
 		CompactionTokensMax: defaultCompactionTokensMax,

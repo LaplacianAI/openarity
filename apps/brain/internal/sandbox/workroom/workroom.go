@@ -8,7 +8,8 @@
 // addresses.
 //
 // One room per session, shared by every run on it, delegates included: a
-// file one agent writes is there for the next.
+// file one agent writes is there for the next. Access does not divide it:
+// whoever may use the sandbox can have read what a run for anyone wrote there.
 package workroom
 
 import (

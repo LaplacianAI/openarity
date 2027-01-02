@@ -340,7 +340,13 @@ func queuePrompt(ctx context.Context, q *db.Queries, at waitEvent, said string) 
 	if err != nil {
 		return nil, fmt.Errorf("list what it asks its person: %w", err)
 	}
-	said = withQuestions(said, questions)
+	if len(questions) > 0 {
+		who, err := q.WhoAnswers(ctx, at.runID)
+		if err != nil {
+			return nil, fmt.Errorf("who can answer what it asks: %w", err)
+		}
+		said = withQuestions(said, questions, who)
+	}
 	// Empty only when what the tree waits for is sandbox room or an answer:
 	// a run that has just parked goes back to the queue when nothing of its
 	// tree is pending and no room is still waited for.
@@ -399,11 +405,10 @@ func promptRequests(ctx context.Context, q *db.Queries, pending []db.Approval) (
 
 // withQuestions is what a run said as it parked, with each question its tree
 // asks after it, as it was asked: a delegate's named, so the person knows
-// who asks, and how to answer.
-func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) string {
-	if len(questions) == 0 {
-		return said
-	}
+// who asks, and how to answer: by the word the bot is called by, where it has
+// one, and else by its name where several people are. There, who can, too: what a
+// schedule or a watcher asks is its owner's to answer, as it always was.
+func withQuestions(said string, questions []db.ListTreePendingQuestionsRow, who db.WhoAnswersRow) string {
 	var b strings.Builder
 	if !blank(said) {
 		b.WriteString(strings.TrimSpace(said) + "\n\n")
@@ -417,10 +422,24 @@ func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) stri
 		}
 		b.WriteString(q.Question + "\n")
 	}
+	how, call, next := "To answer", "", "."
+	switch {
+	case who.TriggerWord != "":
+		call = ", write " + who.TriggerWord + " in your message here"
+	case who.Shared:
+		call = ", mention me here"
+	default:
+		how = "Reply here to answer"
+	}
 	if len(questions) > 1 {
-		b.WriteString("\nReply here to answer the first; each message after answers the next.")
-	} else {
-		b.WriteString("\nReply here to answer.")
+		how, next = how+" the first", "; each message after answers the next."
+	}
+	b.WriteString("\n" + how + call + next)
+	switch can := answerableBy(who.OpenTo); {
+	case who.Shared && who.Fired:
+		b.WriteString(" Only " + calledOr(who.AskedOf, "whoever set this up") + " can.")
+	case who.Shared:
+		b.WriteString(" " + strings.ToUpper(can[:1]) + can[1:] + " can.")
 	}
 	return b.String()
 }
