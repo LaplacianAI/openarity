@@ -357,9 +357,9 @@ func TestADelegateWrittenAsADrainBeginsIsLeftForAnother(t *testing.T) {
 	if got := f.runOf(t, child.ID); got.Status != "running" || got.FinishedAt != nil {
 		t.Fatalf("billing is %s, want left running", got.Status)
 	}
-	f.mustExec(t, `UPDATE runs SET heartbeat_at = now() - interval '1 hour' WHERE id = $1`, child.ID)
+	// Let go of, so taken up with no silence to wait out.
 	taken, err := f.store.AdoptOrphan(t.Context(), db.AdoptOrphanParams{
-		ID: child.ID, ParentID: f.run, Worker: "next", StaleSeconds: 60,
+		ID: child.ID, ParentID: f.run, Worker: "next", StaleSeconds: staleAfter.Seconds(),
 	})
 	if err != nil || taken.ID != child.ID {
 		t.Fatalf("AdoptOrphan = %v, %v; want the next worker to take billing up", taken.ID, err)

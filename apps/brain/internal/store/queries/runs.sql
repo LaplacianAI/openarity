@@ -143,7 +143,7 @@ WHERE id IN (
     ORDER BY heartbeat_at
     LIMIT 20
     FOR UPDATE SKIP LOCKED)
-RETURNING id;
+RETURNING id, attempt;
 
 -- Top-level runs only: a delegate's run shows in its parent's trace.
 -- name: ListRunsBySession :many

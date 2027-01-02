@@ -1311,7 +1311,7 @@ func TestAStoppingWorkerLetsGoOfItsRuns(t *testing.T) {
 				t.Errorf("Execute() = %v", err)
 			}
 			taken, err := f.store.TakeOverStaleRuns(t.Context(), staleAfter.Seconds())
-			if err != nil || slices.Contains(taken, f.run) != c.left {
+			if err != nil || slices.Contains(taken, db.TakeOverStaleRunsRow{ID: f.run}) != c.left {
 				t.Errorf("taken over at once: %v, %v; want it %t", taken, err, c.left)
 			}
 		})

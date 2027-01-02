@@ -1511,8 +1511,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   282 s on average. A stopping worker is not a dead one. Once a run's loop,
   recorder and heartbeat have ended, `letGo` sets its heartbeat to that much
   silence, a delegate's too, so what finds a dead worker's runs finds them at
-  once. The next worker sweeps as it starts (`worker.Starter`). One killed
-  outright is still found by its silence.
+  once. The next worker sweeps as it starts (`worker.Starter`), and restarts
+  what it took over in the same sweep. That is at once where the old worker
+  stops before the new one starts, as both of our deployments have it; beside
+  one already running, it is that one's next sweep. One killed outright, or a
+  run it failed to let go of, is still found by its silence, so the container
+  is given longer to stop than the worker takes (`stop_grace_period`).
 - **A resumed run carries on the children its worker left, and reaps the
   rest.** It replaces decision A, which reaped every running child and had
   the model ask again: a deploy restarted a review's delegates from nothing,

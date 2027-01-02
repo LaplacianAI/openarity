@@ -563,7 +563,7 @@ func TestARunLeftByItsWorkerIsTakenOverAtOnce(t *testing.T) {
 	if n := leave("w1"); n != 1 {
 		t.Errorf("its worker left %d rows, want it", n)
 	}
-	if got, err := s.TakeOverStaleRuns(t.Context(), 90); err != nil || !slices.Equal(got, []uuid.UUID{r.ID}) {
+	if got, err := s.TakeOverStaleRuns(t.Context(), 90); err != nil || !slices.Equal(got, []db.TakeOverStaleRunsRow{{ID: r.ID}}) {
 		t.Errorf("took %v, %v; want the run that was left", got, err)
 	}
 }
@@ -578,7 +578,7 @@ func TestTakeOverStaleRunsTakesAStalledRun(t *testing.T) {
 	age(t, s, r.ID, "heartbeat_at", 120)
 
 	got, err := s.TakeOverStaleRuns(t.Context(), 90)
-	if err != nil || !slices.Equal(got, []uuid.UUID{r.ID}) {
+	if err != nil || !slices.Equal(got, []db.TakeOverStaleRunsRow{{ID: r.ID}}) {
 		t.Fatalf("took %v, %v; want the stalled run", got, err)
 	}
 

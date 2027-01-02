@@ -2239,25 +2239,30 @@ WHERE id IN (
     ORDER BY heartbeat_at
     LIMIT 20
     FOR UPDATE SKIP LOCKED)
-RETURNING id
+RETURNING id, attempt
 `
+
+type TakeOverStaleRunsRow struct {
+	ID      uuid.UUID
+	Attempt int32
+}
 
 // One winner per stale run: the row is locked while it is handed back, and
 // the old worker's next heartbeat finds it no longer running and stops.
 // A child is never taken over: only its parent decides what becomes of it.
-func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error) {
+func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]TakeOverStaleRunsRow, error) {
 	rows, err := q.db.Query(ctx, takeOverStaleRuns, staleSeconds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []TakeOverStaleRunsRow
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i TakeOverStaleRunsRow
+		if err := rows.Scan(&i.ID, &i.Attempt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
