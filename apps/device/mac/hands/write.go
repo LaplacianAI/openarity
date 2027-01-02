@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -32,7 +33,8 @@ var errSecret = errors.New("that is a password box")
 // Write has the text in the field as if it had been typed there, but all at once:
 // the end that is to go is marked and replaced. What does not offer that is given all
 // it is to hold, and else it is typed. The next way is taken only where the field
-// still holds what it did, or it would have the text twice.
+// still holds what it did, or it would have the text twice. A box of a page that turns out
+// to be for formatted text once it was given all of it has that typed over (ax_formatted).
 func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep int, s string) error {
 	var was string
 	var all []func(C.AXUIElementRef) error
@@ -73,8 +75,47 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		if err := h.arrives(ctx, field, was); err != nil {
 			return err
 		}
+		if n == given {
+			if over, err := h.typedOver(ctx, app, field, was, string([]rune(was)[:keep])+s); over || err != nil {
+				return err
+			}
+		}
 	}
 	return nil // what comes of it shows in the window
+}
+
+// given is which of the ways gives a field all that it is to hold.
+const given = 1
+
+// typedOver types all of a text over what a box of a page was given, where the page was not
+// told of that, and says whether it did. What cannot be typed there is not left standing:
+// it would look written, and go nowhere.
+func (h *Hands) typedOver(ctx context.Context, app act.App, field screen.Item, was, all string) (over bool, err error) {
+	page := pageOf(field)
+	if page == 0 {
+		return false, nil
+	}
+	err = work(ctx, field, func(el C.AXUIElementRef) error {
+		if over = C.ax_formatted(el) != 0; !over {
+			return nil
+		}
+		now, ok := again(field)
+		switch {
+		case !ok || !words.Same(now.Lines, all) && !words.Same(now.Lines, was):
+			return act.ErrChanged
+		case now.Kind == screen.Password:
+			return errSecret
+		}
+		_, count, err := end(el, now.Lines, 0)
+		if err == nil {
+			err = typeIn(app, el, page, 0, count, all)
+		}
+		if err != nil {
+			return errors.Join(err, put(el, was))
+		}
+		return nil
+	})
+	return over, err
 }
 
 // ways are how a field may take a text at once: in place of what is marked, or with all
@@ -84,7 +125,7 @@ func ways(app act.App, field screen.Item, was string, keep, from, count int, s s
 	return []func(C.AXUIElementRef) error{
 		func(el C.AXUIElementRef) error { return replace(app, el, page, from, count, s) },
 		func(el C.AXUIElementRef) error {
-			if page == 0 && from > 0 || page != 0 && C.ax_parts(el, flag(from > 0)) != 0 {
+			if page == 0 && from > 0 || page != 0 && (C.ax_parts(el, flag(from > 0)) != 0 || C.ax_formatted(el) != 0) {
 				return errCannot
 			}
 			return put(el, string([]rune(was)[:keep])+s)
@@ -203,16 +244,68 @@ func typeIn(app act.App, el, page C.AXUIElementRef, from, count int, s string) e
 	if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 		return err
 	}
-	if err := why(C.ax_mark(el, C.long(from), C.long(count))); err != nil {
-		if count > 0 {
-			return err // it would stand beside what is to go
-		}
-		if err := key(app, steps.Keys{Key: "down", Mods: steps.Main}); err != nil { // to its end
-			return err
-		}
+	if err := mark(app, el, page, from, count); err != nil {
+		return err
+	}
+	if s == "" && count > 0 {
+		return key(app, steps.Keys{Key: "delete"})
 	}
 	if u := utf16.Encode([]rune(steps.Letters(s))); len(u) > 0 {
 		C.ax_letters(C.int(app.PID), (*C.UniChar)(unsafe.Pointer(&u[0])), C.int(len(u)))
 	}
 	return nil
+}
+
+// mark marks a part of a field, or puts the cursor at its end where there is nothing to
+// mark. What a page draws in a box of its own, as its hint, stands in what the box holds and
+// cannot be marked: all of such a box is marked by the keys for it.
+func mark(app act.App, el, page C.AXUIElementRef, from, count int) error {
+	err := why(C.ax_mark(el, C.long(from), C.long(count)))
+	k := steps.Keys{Key: "down", Mods: steps.Main} // to its end
+	switch {
+	case err == nil:
+		return nil
+	case count > 0 && (from > 0 || page == 0):
+		return err // it would stand beside what is to go
+	case count > 0:
+		k.Key = "a"
+	}
+	return key(app, k)
+}
+
+// Blank is whether a field holds nothing where it shows some text: the hint that a page draws
+// in a box of its own, of which nothing can be marked. That of a page behind another app is
+// not known, and taken for text.
+func (h *Hands) Blank(ctx context.Context, app act.App, field screen.Item) (blank bool, err error) {
+	page := pageOf(field)
+	if page == 0 {
+		return false, nil
+	}
+	err = work(ctx, field, func(el C.AXUIElementRef) error {
+		now, ok := again(field)
+		if !ok {
+			return act.ErrChanged
+		}
+		if now.Kind == screen.Password || C.ax_formatted(el) == 0 || !inFront(app) {
+			return nil
+		}
+		_, count, err := end(el, now.Lines, 0)
+		if err != nil || count == 0 {
+			return err
+		}
+		if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
+			return err
+		}
+		if C.ax_mark(el, 0, C.long(count)) == 0 {
+			return nil
+		}
+		if err := key(app, steps.Keys{Key: "a", Mods: steps.Main}); err != nil {
+			return err
+		}
+		marked := C.ax_marked(el)
+		defer C.free(unsafe.Pointer(marked))
+		blank = strings.TrimSpace(C.GoString(marked)) == "" // an empty line can be
+		return nil
+	})
+	return blank, err
 }

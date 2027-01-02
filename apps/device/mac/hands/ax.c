@@ -555,6 +555,24 @@ int ax_parts(AXUIElementRef field, int adds) {
 	return yes;
 }
 
+// ax_formatted is whether a box of a page in Chrome, or in an app that is made with it, is one
+// for formatted text. Chrome puts a text in that and does not tell the page: a page that
+// keeps the text itself has the old one back in a moment, and another never knows of the
+// new one and sends nothing. Such a box has its text in it as a thing of its own, or a
+// paragraph, and a field of a form has neither. One that is empty may tell of nothing yet.
+int ax_formatted(AXUIElementRef field) {
+	CFTypeRef by = ask(field, CFSTR("ChromeAXNodeId")), kids = by ? ask(field, kAXChildrenAttribute) : NULL;
+	int yes = 0;
+	for (CFIndex i = 0; kids && !yes && i < CFArrayGetCount(kids); i++) {
+		CFTypeRef role = ask((AXUIElementRef)CFArrayGetValueAtIndex(kids, i), kAXRoleAttribute);
+		yes = role && (CFEqual(role, kAXStaticTextRole) || CFEqual(role, kAXGroupRole));
+		if (role) CFRelease(role);
+	}
+	if (kids) CFRelease(kids);
+	if (by) CFRelease(by);
+	return yes;
+}
+
 long ax_length(AXUIElementRef field) {
 	CFTypeRef v = ask(field, kAXNumberOfCharactersAttribute);
 	long n = -1;
@@ -579,6 +597,19 @@ int ax_mark(AXUIElementRef field, long from, long count) {
 		if (now.location == from && now.length == count) return kAXErrorSuccess;
 	} while (later(until));
 	return kAXErrorAttributeUnsupported;
+}
+
+// ax_marked is the text that is marked in a field, which takes a moment after the keys for it.
+char *ax_marked(AXUIElementRef field) {
+	double until = CFAbsoluteTimeGetCurrent() + moment;
+	char *s = NULL;
+	do {
+		free(s);
+		CFTypeRef v = ask(field, kAXSelectedTextAttribute);
+		s = text(v);
+		if (v) CFRelease(v);
+	} while ((!s || !*s) && later(until));
+	return s;
 }
 
 static CGSize size(AXUIElementRef el) {

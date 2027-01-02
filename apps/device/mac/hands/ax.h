@@ -55,8 +55,10 @@ int ax_replace(AXUIElementRef field, const char *text);
 int ax_operates(AXUIElementRef page); // 1 or 0
 int ax_operate(AXUIElementRef page, const char *text, int marked);
 int ax_parts(AXUIElementRef field, int adds); // 1 or 0
+int ax_formatted(AXUIElementRef field);       // 1 or 0
 int ax_page_by(AXUIElementRef area, int up);
 
+char *ax_marked(AXUIElementRef field); // what is marked in it
 char *ax_address(AXUIElementRef page);
 int ax_loaded(AXUIElementRef page); // 1 or 0, or -1 where it does not say
 char *ax_words(AXUIElementRef page);

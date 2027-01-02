@@ -30,6 +30,7 @@ type Program struct {
 	Press  func(it screen.Item)
 	Open   func(it screen.Item)
 	Write  func(field screen.Item, text string)
+	Blank  func(field screen.Item) bool          // whether what it shows is a hint; nil is no
 	Return func(field screen.Item, k steps.Keys) // Return in a field, alone or with others held down
 	Keys   func(k steps.Keys)
 	Scroll func(up bool)
@@ -340,6 +341,14 @@ func (c *Computer) Write(ctx context.Context, app act.App, field screen.Item, ke
 			p.Write(field, string([]rune(field.Lines)[:keep])+text)
 		}
 	})
+}
+
+// Blank is as the program says, and no step of its own.
+func (c *Computer) Blank(ctx context.Context, app act.App, field screen.Item) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	return err == nil && p.Blank != nil && p.Blank(field), err
 }
 
 func (c *Computer) KeysIn(ctx context.Context, app act.App, k steps.Keys, field screen.Item, boxes []screen.Item) error {

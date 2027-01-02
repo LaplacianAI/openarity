@@ -3,6 +3,7 @@
 package hands_test
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"os"
@@ -596,12 +597,13 @@ func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
 	})
 }
 
-// Chrome tells what is on its page once it is asked to. This one has a profile of its
-// own, and is not the person's.
-func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
+// chrome shows a page in a Chrome with a profile of its own, which is not the person's. It
+// tells what is on its page once it is asked to.
+func chrome(t *testing.T, html string) (act.App, *hands.Hands) {
+	t.Helper()
 	besides(t)
-	const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err != nil && os.Getenv("CI") == "" {
+	const program = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+	if _, err := os.Stat(program); err != nil && os.Getenv("CI") == "" {
 		t.Skip("there is no Chrome")
 	}
 	dir, err := os.MkdirTemp("", "chrome")
@@ -614,26 +616,110 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		}
 	})
 	page := filepath.Join(dir, "page.html")
-	if err := os.WriteFile(page, []byte(`<!doctype html><title>Tickets</title><h1>Two are left</h1>
-<input aria-label=Name oninput="document.title='Name: '+this.value"><textarea aria-label=Message>Dear Priya,</textarea>
-<div contenteditable role=textbox aria-label=Mail oninput="document.title='Mail: '+this.innerHTML">Dear <b>Priya</b>,</div>
-<div contenteditable role=textbox aria-label=Reply oninput="document.title=(this.querySelector('a')?'Kept: ':'Lost: ')+this.innerText.trim()"><div>She wrote:</div><div>Does <a href="https://example.com/">Friday</a> work?</div></div>
-<div contenteditable role=textbox aria-label=Logo oninput="document.title=(this.querySelector('img')?'Kept: ':'Lost: ')+this.innerText.trim()"><div><img alt=Acme width=20 height=20 src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>
-<button onclick="document.title='bought'">Buy</button>`), 0o600); err != nil {
+	if err := os.WriteFile(page, []byte(html), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := exec.CommandContext(t.Context(), chrome, "--user-data-dir="+dir, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--use-mock-keychain", "file://"+page)
+	c := exec.CommandContext(t.Context(), program, "--user-data-dir="+dir, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--use-mock-keychain", "file://"+page)
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
 	app, h := act.App{PID: c.Process.Pid, Name: "Google Chrome", Kind: act.Browser}, hands.New()
-	defer h.Close()
+	t.Cleanup(h.Close)
 	for began := time.Now(); time.Since(began) < 40*time.Second; time.Sleep(200 * time.Millisecond) { // its first start takes a while
 		if v, err := h.Read(t.Context(), app); err == nil && v.First(screen.Page) >= 0 {
 			break
 		}
 	}
+	return app, h
+}
+
+// A page keeps the text of a box for formatted text itself. It is to know of what is typed
+// there, and what it does not know of is not to stand there as if it were written: a page
+// has its own text back a moment later, or sends nothing.
+func TestAPageOfChromeKnowsWhatIsTyped(t *testing.T) {
+	app, h := chrome(t, `<!doctype html><title>Chat</title><style>.none::before { content: 'Write a message'; float: left; height: 0 }</style>
+<div contenteditable role=textbox aria-label=Bare></div>
+<div contenteditable role=textbox aria-label=Kept></div>
+<div contenteditable role=textbox aria-label=Hinted></div>
+<textarea aria-label=Plain></textarea>
+<script>
+const box = name => document.querySelector('[aria-label=' + name + ']');
+const tell = (name, has) => document.title = name + ' has ' + (has || 'nothing');
+for (const name of ['Bare', 'Plain']) box(name).oninput = e => tell(name, e.target.value ?? e.target.innerText.trim());
+function keeps(name, hint) {
+  let has = ''; const at = box(name), seen = new MutationObserver(() => setTimeout(draw, 300));
+  function draw() {
+    const p = document.createElement('p');
+    if (has) p.textContent = has; else { p.append(document.createElement('br')); if (hint) p.className = 'none'; }
+    at.replaceChildren(p); seen.takeRecords();
+    if (document.activeElement === at) getSelection().selectAllChildren(p), getSelection().collapseToEnd();
+  }
+  seen.observe(at, { childList: true, characterData: true, subtree: true });
+  at.addEventListener('beforeinput', e => {
+    e.preventDefault();
+    if (!getSelection().isCollapsed) has = has.replace(getSelection().toString().trim(), '');
+    has += e.data ?? ''; draw(); tell(name, has);
+  });
+  draw();
+}
+keeps('Kept'); keeps('Hinted', true);
+</script>`)
+	knows := func(want string) {
+		t.Helper()
+		soon(t, "the page says "+want, func() bool {
+			v, err := h.Read(t.Context(), app)
+			return err == nil && strings.HasPrefix(v.Title(), want)
+		})
+	}
+	goTo(t, h, app.PID)
+	for _, name := range []string{"Bare", "Kept", "Hinted", "Plain"} {
+		box := item(t, h, app, name)
+		blank, err := h.Blank(t.Context(), app, box)
+		if err != nil || blank != (name == "Hinted") {
+			t.Errorf("%s: it shows %q alone as its hint: %v, %v", name, box.Lines, blank, err)
+		}
+		keep := 0
+		if blank {
+			keep = utf8.RuneCountInString(box.Lines) // nothing is to be deleted
+		}
+		for _, words := range []string{"Friday works.", "Monday does.", ""} {
+			if err := h.Write(t.Context(), app, item(t, h, app, name), keep, words); err != nil {
+				t.Errorf("%s, %q: %v", name, words, err)
+			}
+			knows(name + " has " + cmp.Or(words, "nothing"))
+			keep = 0
+			if blank, err := h.Blank(t.Context(), app, item(t, h, app, name)); err != nil || blank != (name == "Hinted" && words == "") {
+				t.Errorf("%s with %q: its hint alone: %v, %v", name, words, blank, err)
+			}
+		}
+	}
+
+	finder, err := exec.CommandContext(t.Context(), "pgrep", "-x", "Finder").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(finder)))
+	goTo(t, h, pid)
+	for _, name := range []string{"Bare", "Kept"} {
+		if err := h.Write(t.Context(), app, item(t, h, app, name), 0, "Friday works."); err == nil || !strings.Contains(err.Error(), "only while it is in front") {
+			t.Errorf("%s behind the Finder: %v", name, err)
+		}
+		soon(t, name+" shows nothing", func() bool { return strings.TrimSpace(item(t, h, app, name).Lines) == "" })
+	}
+	if err := h.Write(t.Context(), app, item(t, h, app, "Plain"), 0, "Friday works."); err != nil {
+		t.Error(err)
+	}
+	knows("Plain has Friday works.")
+}
+
+func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
+	app, h := chrome(t, `<!doctype html><title>Tickets</title><h1>Two are left</h1>
+<input aria-label=Name oninput="document.title='Name: '+this.value"><textarea aria-label=Message>Dear Priya,</textarea>
+<div contenteditable role=textbox aria-label=Mail oninput="document.title='Mail: '+this.innerHTML">Dear <b>Priya</b>,</div>
+<div contenteditable role=textbox aria-label=Reply oninput="document.title=(this.querySelector('a')?'Kept: ':'Lost: ')+this.innerText.trim()"><div>She wrote:</div><div>Does <a href="https://example.com/">Friday</a> work?</div></div>
+<div contenteditable role=textbox aria-label=Logo oninput="document.title=(this.querySelector('img')?'Kept: ':'Lost: ')+this.innerText.trim()"><div><img alt=Acme width=20 height=20 src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>
+<button onclick="document.title='bought'">Buy</button>`)
 	title := func(want string) {
 		t.Helper()
 		soon(t, "its title is "+want, func() bool {

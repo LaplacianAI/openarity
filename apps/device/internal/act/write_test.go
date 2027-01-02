@@ -1,6 +1,7 @@
 package act_test
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -42,6 +43,52 @@ func TestThePersonsOwnWordsAreNeverWrittenOver(t *testing.T) {
 				app, holds := page(c.kind, "Note", c.holds)
 				if got := run(t, pretend.New(app), &person{}, nil, app.App, "write it down", c.steps...); got.Next != act.More || *holds != c.want {
 					t.Errorf("%+v, it holds %q, want %q", got, *holds, c.want)
+				}
+			})
+		})
+	}
+}
+
+// A page may draw its hint in a box as if it were text there. Nobody wrote that: the box is
+// empty, what goes in it is all it holds, and may be written anew.
+func TestAHintIsNoText(t *testing.T) {
+	t.Parallel()
+	const hint = "Write a message"
+	for name, c := range map[string]struct {
+		kind  screen.Kind
+		holds string
+		steps []string
+		want  string
+		says  string // "" is that it was done
+	}{
+		"typed in":                 {screen.Document, "", []string{`type "Box" "Hello"`}, "Hello", ""},
+		"added to":                 {screen.Document, "", []string{`add "Box" "Hello"`}, "Hello", ""},
+		"written anew":             {screen.Document, "", []string{`type "Box" "Hello"`, `type "Box" "Bye"`}, "Bye", ""},
+		"in a field of one line":   {screen.Field, "", []string{`type "Box" "Hello"`}, "Hello", ""},
+		"emptied":                  {screen.Document, "", []string{`type "Box" ""`, `type "Box" "Hello"`}, "Hello", ""},
+		"what is theirs, emptied":  {screen.Document, "Dear Sam", []string{`type "Box" ""`}, "Dear Sam", "what “Box” holds was not typed for this, and stays"},
+		"what was typed, emptied":  {screen.Document, "", []string{`type "Box" "Hello"`, `type "Box" ""`}, "", ""},
+		"and a field, emptied":     {screen.Field, "Sam", []string{`type "Box" ""`}, "", ""},
+		"theirs, by the same word": {screen.Document, hint + " to Sam", []string{`type "Box" "Hello"`}, hint + " to Sam Hello", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				holds := c.holds
+				p := window(act.App{Name: "Chat"}, "Chat", func() []screen.Item { return []screen.Item{field(c.kind, "Box", cmp.Or(holds, hint))} })
+				p.Write = func(_ screen.Item, text string) {
+					if holds == "" && text == "Hello" {
+						t.Error("all that the box shows was to go, and it may be theirs")
+					}
+					holds = strings.TrimPrefix(text, hint)
+				}
+				if holds != "" {
+					p.Write = func(_ screen.Item, text string) { holds = text }
+				}
+				p.Blank = func(screen.Item) bool { return holds == "" }
+				got := run(t, pretend.New(p), &person{}, nil, p.App, "write to them", c.steps...)
+				if got.Text != c.says && c.says != "" || (got.Next == act.Failed) != (c.says != "") || holds != c.want {
+					t.Errorf("%+v, it holds %q, want %q", got, holds, c.want)
 				}
 			})
 		})
