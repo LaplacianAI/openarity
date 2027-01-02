@@ -43,7 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
 import { placeOf } from "@/lib/channels";
-import { needsLook, readAgain } from "@/lib/conversation";
+import { readAgain } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useFoundApp } from "@/lib/found";
@@ -165,15 +165,11 @@ function SessionPage() {
     },
   });
 
-  // A failed latest run, or one at work, is what the reader came for, so a phone
+  // A failed or running latest run is what the reader came for, so a phone
   // opens on it; a tab the reader chose always wins.
-  const tab: Tab =
-    search.tab ??
-    defaultTab({
-      run: search.run,
-      app: search.app,
-      needsLook: needsLook(runs.data?.pages.flatMap((p) => p.items) ?? []),
-    });
+  const latest = runs.data?.pages[0]?.items[0];
+  const needsLook = latest?.status === "failed" || latest?.status === "running";
+  const tab: Tab = search.tab ?? defaultTab({ run: search.run, app: search.app, needsLook });
   const s = session.data ?? null;
   const title = s ? sessionName(s) : sessionId;
   const loadedRuns = runs.data?.pages.reduce((n, p) => n + p.items.length, 0) ?? 0;

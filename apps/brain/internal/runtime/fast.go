@@ -288,13 +288,13 @@ var (
 		`(?:can|could|will|would) you|i (?:want|need) to|i wanna|i['’]d like to)[^\p{L}\p{M}\p{N}@]+)*`)
 	called = regexp.MustCompile(`^(?:@\S+|[\p{L}\p{M}]+,) `)
 	// notCalled are words that stand where a name may, and change what is asked.
-	notCalled = regexp.MustCompile(`(?i)^(?:yes|yeah|no|nope|thanks|sorry|wait|stop|cancel|hold|actually|instead|never|nevermind|maybe|not|today|tonight|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day),`)
+	notCalled = regexp.MustCompile(`(?i)^(?:yes|yeah|no|nah|nope|thanks|sorry|wait|stop|cancel|hold|actually|instead|never|nevermind|maybe|not|today|tonight|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day),`)
 	courtesy  = regexp.MustCompile(`(?i)(?:,? (?:please|now|again|for me|thanks|thank you))*[^\p{L}\p{M}\p{N}]*$`)
 	// goesTo is a thing to do and what it is done to, and turns the next or the last of its kind, or a way.
 	goesTo = regexp.MustCompile(`(?i)^(?:(?:go )?back to|go to|open|launch|switch|show|bring up|pull up|take me to|scroll|search|find|play|pause|press|click)(?: .+)?$`)
 	turns  = regexp.MustCompile(`(?i)^(?:go )?(?:back|forward|up|down|home|(?:the )?(?:next|previous)(?: (?:one|song|track|video|tab|page|window|slide|photo|picture|message|(?:e-?)?mail|meeting|result|chat|item))?)$`)
 	// twoThings is what joins one thing to do to another. A name may have some of these within a word.
-	twoThings = regexp.MustCompile(`(?i),[^\p{N}]|[.!?] |[;–—…]| [&+-]|[&+-] | (?:and|then) `)
+	twoThings = regexp.MustCompile(`(?i),[^\p{N}]|[.!?:] |[;–—…(]| [&+-]|[&+-] | (?:and|then) `)
 )
 
 // shortOrder is whether they ask for one thing that needs nobody to plan it, as far as
@@ -302,7 +302,7 @@ var (
 // came to nothing, each after two seconds in which the agent could have begun.
 func shortOrder(said string) bool {
 	all := strings.Fields(said)
-	if len(all) > shortWords || strings.ContainsAny(strings.TrimSpace(said), "\r\n") { // a line for each thing
+	if len(all) > shortWords || strings.ContainsAny(strings.TrimSpace(said), "\r\n\u2028\u2029") { // a line for each thing
 		return false
 	}
 	order := strings.Join(all, " ")

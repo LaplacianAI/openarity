@@ -234,3 +234,15 @@ func TestAYesThatIsNotTakenIsAMessage(t *testing.T) {
 		t.Error("a yes whose answer could not be kept is delivered")
 	}
 }
+
+// What a yes left to do is done by nobody later, so it is done also where whoever sent it is gone by then.
+func TestWhatAYesLeftIsDoneThoughItsSenderIsGone(t *testing.T) {
+	t.Parallel()
+	a, left := newAnswering(), errors.New("it was not done")
+	y := &yesTaker{taken: Taken{Run: uuid.New(), Says: "“releases” is deleted.", Saved: func(ctx context.Context) { left = ctx.Err() }}}
+	ctx, gone := context.WithCancel(t.Context())
+	gone()
+	if err := a.inbox.TakingYeses(y).Deliver(ctx, a.ch, []Delivery{inGroup(delivery("m-1", "yes 4821"), false)}); err != nil || left != nil {
+		t.Errorf("it is delivered with %v, and what it left: %v", err, left)
+	}
+}

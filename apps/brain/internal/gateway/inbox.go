@@ -127,6 +127,9 @@ type Inbox struct {
 	yeses Yeses
 }
 
+// savedWithin is how long what a yes left to do may take, as its delivery waits for it.
+const savedWithin = 10 * time.Second
+
 // Yeses takes a plain yes to what a bot proposed on a schedule or a watcher as its message
 // is stored, and in that transaction (triggers.TakeMessage).
 type Yeses interface {
@@ -316,8 +319,10 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
 		}
 	}
-	if out.saved != nil {
+	if out.saved != nil { // nobody does it later, so whoever sent the yes may be gone
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), savedWithin)
 		out.saved(ctx)
+		done()
 	}
 	for _, run := range out.begun {
 		if err := i.runs.Enqueue(ctx, run); err != nil {

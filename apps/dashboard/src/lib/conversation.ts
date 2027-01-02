@@ -58,16 +58,13 @@ export function awaitsReply(runs: Run[]): boolean {
 }
 
 /**
- * How soon a conversation's runs are worth reading again: soon while any of
- * them works, later while a reply is on its way. The newest may be over and an
- * older one at work still, as with a yes that was taken while it works.
+ * How soon a conversation's runs, newest first, are worth reading again: soon
+ * while any of them works, later while an older one waits for somebody, which
+ * can be hours, or a reply is on its way. The newest may be over and an older
+ * one at work still, as with a yes that was taken while it works.
  */
 export function readAgain(runs: Run[]): "soon" | "later" | null {
-  if (runs.some(isLive)) return "soon";
-  return awaitsReply(runs) ? "later" : null;
-}
-
-/** Whether the runs are what a reader came for: the newest, first, failed, or any is running. */
-export function needsLook(runs: Run[]): boolean {
-  return runs[0]?.status === "failed" || runs.some((r) => r.status === "running");
+  const live = runs.filter(isLive);
+  if (live.some((r) => r.status !== "waiting" || r === runs[0])) return "soon";
+  return live.length > 0 || awaitsReply(runs) ? "later" : null;
 }
