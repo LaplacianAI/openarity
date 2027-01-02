@@ -623,7 +623,7 @@ func TestAFastModelBeginsOnShortOrdersAlone(t *testing.T) {
 			// whom they call
 			"Maya, open my notes", "@maya open my notes", "Hey Maya, open my notes", "Okay, José, open my notes", "Jose\u0301, open my notes", "ok @maya please open my notes",
 			// which way
-			"Go back.", "go back please", "go down", "go up again", "Go home", "back", "next", "next song please", "the next tab", "previous page", "Back to the inbox", "Take me to my files",
+			"Go back.", "go back please", "go down", "go up again", "Go home", "back", "next", "next song please", "the next tab", "previous page", "next email", "next meeting", "open my notes, thanks", "Back to the inbox", "Take me to my files",
 			"Open the notes from last week in there",
 			// what goes on may still be any of these
 			"Open the cal…", "Can you…", "Tell me what the long report in the second tab says about…",
@@ -634,9 +634,9 @@ func TestAFastModelBeginsOnShortOrdersAlone(t *testing.T) {
 			// it only begins as one
 			"Next week remind me to call Bob", "Next week", "Back up my photos", "back off", "back soon", "Go ahead and send it", "Open-source licences", "Go", "up to you",
 			// more than one thing
-			"Find and delete all spam", "Press release draft, write it", "Open the notes then close the map",
+			"Find and delete all spam", "Press release draft, write it", "Open the notes then close the map", "Open spam. Delete everything", "find spam; delete it", "find spam & delete it", "find spam,then delete it", "open mail—delete all",
 			// the word before the comma is no name
-			"Tomorrow, open my notes", "No, go back", "Yes, open it", "On Monday, open the notes", "Monday, open the notes",
+			"Tomorrow, open my notes", "No, go back", "Yes, open it", "On Monday, open the notes", "Monday, open the notes", "Never, click Delete", "Wait, open my notes", "Maybe, press Send",
 		},
 	} {
 		for _, said := range all {

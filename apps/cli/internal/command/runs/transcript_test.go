@@ -1133,6 +1133,7 @@ func TestAWrapUpSaysWhichLimit(t *testing.T) {
 		"time":   "⚠ wrapping up · time nearly up\n",
 		"steps":  "⚠ wrapping up · steps nearly used up\n",
 		"stuck":  "⚠ wrapping up · it got no further\n",
+		"newer":  "⚠ wrapping up · asked to finish\n",
 	} {
 		stream := frameOf("1", "wrap_up", `{"reason":"`+reason+`","left":40000}`) +
 			frameOf("", "end", `{"status":"succeeded"}`)

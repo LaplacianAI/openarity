@@ -203,8 +203,10 @@ func (t *transcript) event(f frame, p payload) error {
 		t.compacted(p)
 	case "wrap_up":
 		t.block()
-		why := "token budget nearly spent"
+		why := "asked to finish"
 		switch p.Reason {
+		case "budget":
+			why = "token budget nearly spent"
 		case "time":
 			why = "time nearly up"
 		case "steps":

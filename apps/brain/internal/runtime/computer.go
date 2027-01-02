@@ -118,18 +118,15 @@ type computer struct {
 	// looked is whether the look before gave no step and asked for a picture. One more
 	// is no more use where none came than where one did.
 	looked bool
-	// steps are those of the look that is being answered. stuck are those of the last
-	// one that had any, where they came to nothing, and problem why they stopped.
-	// rounds is how many looks in a row came to nothing. end asks the run to finish,
-	// nil for one that cannot be asked.
-	steps, stuck []string
-	problem      string
-	rounds       int
-	end          func(text string) bool
-	// waiting is whether that look only waits for something new, which no look of a fast
+	// steps are those of the look that is being answered, and rounds the looks that came
+	// to nothing so far. end asks the run to finish, nil for one that cannot be asked.
+	steps  []string
+	rounds rounds
+	end    func(text string) bool
+	// onlyWaits is whether that look only waits for something new, which no look of a fast
 	// model does, and waits are all that did so far. The person's words wait at transcript.
 	transcript string
-	waiting    bool
+	onlyWaits  bool
 	waits      waits
 }
 
@@ -197,7 +194,7 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
-			c.steps, c.waiting = steps, len(steps) == 0 && !look.Picture && !look.before() && !strings.HasPrefix(look.Call, fastBy)
+			c.steps, c.onlyWaits = steps, len(steps) == 0 && !look.Picture && !look.before() && !strings.HasPrefix(look.Call, fastBy)
 			return c.look(ctx, look, len(steps) == 0 && c.idles(look))
 		},
 	}
@@ -218,119 +215,6 @@ func (c *computer) idles(look devicePayload) bool {
 		c.back = false
 	}
 	return look.Picture && (c.pictured || asked)
-}
-
-const (
-	// unchanged is how their computer ends what it says of a step that it did and
-	// that changed nothing (the app's internal/act).
-	unchanged = ", and nothing changed that can be seen"
-	// nothingCame is in what it says of a look that waited for something new, which did
-	// not come.
-	nothingCame = "nothing changed since your last look"
-	// roundsEnd is after how many looks in a row that came to nothing a run is asked
-	// to finish: each costs its person seconds in which nothing happens.
-	roundsEnd = 4
-	stuckEnds = "Nothing came of your last %d looks. Stop calling tools and answer now, in one or two short sentences: " +
-		"what is done, what is not, and what you need from them."
-	sameAgain = "You did the same before, and it came to nothing then either. Do something else. To wait for something new, look with no step and with picture false. " +
-		"Where nothing is left to do, or nothing helps, say so and end."
-)
-
-// round is what a run is told that goes round. idle is that it looked and gave no step,
-// done what came of its steps and problem why these stopped: they may be the steps that
-// came to nothing before, and do so again. After roundsEnd of these in a row it is to
-// end. To wait for what does not come is neither: it may come yet, and waited counts it.
-func (c *computer) round(idle bool, done []string, problem string) string {
-	if len(c.steps) == 0 && len(done) == 1 && strings.Contains(done[0], nothingCame) {
-		return ""
-	}
-	nothing := len(c.steps) > 0 && len(done)+len(problem) > 0 &&
-		!slices.ContainsFunc(done, func(d string) bool { return !strings.HasSuffix(d, unchanged) })
-	same := nothing && problem == c.problem && slices.Equal(c.steps, c.stuck)
-	switch {
-	case nothing:
-		c.stuck, c.problem = c.steps, problem
-	case !idle:
-		c.stuck, c.problem = nil, ""
-	}
-	if !idle && !same {
-		c.rounds = 0
-		return ""
-	}
-	if c.rounds++; c.rounds >= roundsEnd && c.end != nil && c.end(fmt.Sprintf(stuckEnds, c.rounds)) || idle {
-		return "" // told to finish, or to act
-	}
-	return sameAgain
-}
-
-const (
-	// emptyMost is how many waits in a row may come to nothing, and waitsMost how many
-	// there may be while something changes: a clock on the screen does all the time, and
-	// a run may wait by one until its person stops it. In four days of real runs two
-	// waited 24 and 25 times in a row, and all others three times at most.
-	emptyMost = 3
-	waitsMost = 8
-	waitEnds  = "You waited long enough: what you wait for takes its time, and the person waits with you. Stop calling tools and answer now, in one or two short sentences: " +
-		"what is done, and what is still to come. Then, where you have a tool to watch for something, ask whether you are to tell them once it is there. Say nothing of what it may bring."
-)
-
-// waits are the looks of a run that only waited, since its last step or the last word of
-// its person: how many, and how many of the newest brought nothing.
-type waits struct{ all, empty int }
-
-// add counts one more, and is whether that is enough.
-func (w *waits) add(empty bool) bool {
-	w.all++
-	w.empty++
-	if !empty {
-		w.empty = 0
-	}
-	return w.empty >= emptyMost || w.all >= waitsMost
-}
-
-// waited is what a run is told that waits on and on, by looks with no step and no
-// picture: it is to end, and may offer to watch for it. A step begins the count anew,
-// and so does a word of the person's. A look for a picture, or back, does neither: a run
-// that waits may look at one in between. Where it was asked to end before, it is told here.
-func (c *computer) waited(ctx context.Context, done []string, problem string) string {
-	empty := len(done) > 0 && !slices.ContainsFunc(done, func(d string) bool { return !strings.Contains(d, nothingCame) })
-	switch {
-	case len(c.steps) > 0 || problem != "" || len(done) > 0 && !empty:
-		c.waits = waits{}
-		return ""
-	case !c.waiting:
-		return ""
-	}
-	if enough := c.waits.add(empty); !enough {
-		return ""
-	}
-	// Their words cut a wait short, and the run has them next. Where nobody can tell
-	// whether they said some, it is not ended on a guess.
-	words, err := c.store.HasWords(ctx, c.transcript)
-	if err != nil {
-		return ""
-	}
-	if words {
-		c.waits = waits{}
-		return ""
-	}
-	if c.end != nil && c.end(waitEnds) {
-		return ""
-	}
-	return waitEnds
-}
-
-// told is the texts of what the run takes before its next request. A word of the
-// person's begins the count of waits anew, and their app's of something new does not:
-// a clock on the screen may be that.
-func (c *computer) told(taken []db.TakeSteersUnlessCancelledRow) []string {
-	var texts []string
-	for _, one := range taken {
-		if texts = append(texts, one.Text); c != nil && !one.Passing {
-			c.waits = waits{}
-		}
-	}
-	return texts
 }
 
 // stepsOf is the steps of a call as their computer reads them, a line each. In

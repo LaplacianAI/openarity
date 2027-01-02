@@ -3387,8 +3387,8 @@ type Channel struct {
 	// FastModel The model that does the quick steps on people's computers, as
 	// the model gateway names it: it is asked before the agent when a
 	// job begins with a short order ("open my notes"), or while they
-	// still talk, with the window and what they said alone, and hands on what it is not sure of.
-	// Null is none, and the agent does all of it.
+	// still talk, with the window and what they said alone, and hands on
+	// what it is not sure of. Null is none, and the agent does all of it.
 	//
 	//
 	// Examples: claude-haiku-5-5
@@ -3839,8 +3839,8 @@ type CreatedChannel struct {
 	// FastModel The model that does the quick steps on people's computers, as
 	// the model gateway names it: it is asked before the agent when a
 	// job begins with a short order ("open my notes"), or while they
-	// still talk, with the window and what they said alone, and hands on what it is not sure of.
-	// Null is none, and the agent does all of it.
+	// still talk, with the window and what they said alone, and hands on
+	// what it is not sure of. Null is none, and the agent does all of it.
 	//
 	//
 	// Examples: claude-haiku-5-5
@@ -4793,8 +4793,8 @@ type ListedChannel struct {
 	// FastModel The model that does the quick steps on people's computers, as
 	// the model gateway names it: it is asked before the agent when a
 	// job begins with a short order ("open my notes"), or while they
-	// still talk, with the window and what they said alone, and hands on what it is not sure of.
-	// Null is none, and the agent does all of it.
+	// still talk, with the window and what they said alone, and hands on
+	// what it is not sure of. Null is none, and the agent does all of it.
 	//
 	//
 	// Examples: claude-haiku-5-5
