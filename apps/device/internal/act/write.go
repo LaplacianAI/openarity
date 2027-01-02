@@ -192,9 +192,9 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, f f
 	}
 	arrived := got.changed || got.then != nil
 	if !arrived && f.hint && words.Same(text(field), s) { // it shows these words either way, so the box itself is asked
-		hint, err := w.on.Blank(ctx, w.app, field)
+		hint, err := w.hintAlone(ctx, field)
 		if err != nil {
-			return err
+			return fmt.Errorf("whether the words are in %s is not known: %w", quote(field.Label()), err)
 		}
 		arrived = !hint
 	}

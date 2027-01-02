@@ -312,7 +312,7 @@ func TestAServerThatWasThereForAWhileIsNotLost(t *testing.T) {
 	down := says(503, "down")
 	b := newBrain(t, append(slices.Repeat([]http.HandlerFunc{quiet}, giveUp+2), down, down, down, quiet, down, down, streams(false, delivered, started, finished, ends(8)))...)
 	c := b.client()
-	c.steady = 40 * time.Millisecond
+	c.steady, c.stays = 40*time.Millisecond, 10*time.Millisecond
 	var lost []int
 	c.Lost = func(error) { lost = append(lost, len(b.seen())) }
 	if got, err := heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || !strings.HasSuffix(got, "8 run_finished coder") {
@@ -323,8 +323,8 @@ func TestAServerThatWasThereForAWhileIsNotLost(t *testing.T) {
 	}
 }
 
-// A server that is back is told of by its first sign of life, though nothing new came in the chat, and told of
-// once. So it is where another stream than the one that lost it gives that.
+// A server that is back is told of once a stream of it stays open, though nothing new came in the chat, and
+// told of once. So it is where that is another stream than the one that lost it.
 func TestAServerThatIsBackIsToldOf(t *testing.T) {
 	t.Parallel()
 
@@ -335,7 +335,7 @@ func TestAServerThatIsBackIsToldOf(t *testing.T) {
 	}
 	b := newBrain(t, down, down, down, following, streams(false, ": following\n\n", started), down, down, down, streams(false, ": following\n\n", ends(5)))
 	c := b.client()
-	c.steady = 40 * time.Millisecond
+	c.steady, c.stays = 40*time.Millisecond, 10*time.Millisecond
 	var told []string
 	c.Lost = func(error) { told = append(told, "lost") }
 	c.Back = func() { told = append(told, fmt.Sprintf("back at %d", len(b.seen()))) }
@@ -364,6 +364,97 @@ func TestAServerThatIsBackIsToldOf(t *testing.T) {
 	if want := []string{"lost", "back at 4", "lost", "back at 9"}; !slices.Equal(told, want) {
 		t.Errorf("told %q, want %q", told, want)
 	}
+}
+
+// After a deploy a server that is back says one line, and then nothing for as long as nobody says anything.
+func TestAServerThatIsBackAndQuietIsToldOf(t *testing.T) {
+	t.Parallel()
+
+	down := says(503, "down")
+	b := newBrain(t, down, down, func(w http.ResponseWriter, r *http.Request) {
+		streams(false, ": following\n\n")(w, r)
+		<-r.Context().Done()
+	})
+	c, back := b.client(), make(chan struct{})
+	c.stays = 10 * time.Millisecond
+	c.Back = func() { close(back) }
+	ctx, stop := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() { defer close(ended); _, _ = heard(c.Listen(ctx, 4)) }()
+	select {
+	case <-back:
+	case <-time.After(5 * time.Second):
+		t.Error("nobody is told that it is back")
+	}
+	stop()
+	<-ended
+}
+
+// Something in between may take each call and cut it at once. That is no server, and it is said once.
+func TestAServerThatCutsEachStreamIsNotBack(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, append(slices.Repeat([]http.HandlerFunc{streams(true, ": following\n\n")}, 2*giveUp), streams(false, started))...)
+	c := b.client()
+	var told []string
+	c.Lost = func(error) { told = append(told, "lost") }
+	c.Back = func() { told = append(told, fmt.Sprintf("back at %d", len(b.seen()))) }
+	for e, err := range c.Listen(t.Context(), 4) {
+		if err != nil || e.Seq == 5 {
+			break
+		}
+	}
+	if want := []string{"lost", fmt.Sprintf("back at %d", 2*giveUp+1)}; !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
+}
+
+// One stream finds nobody there while another is open all along, as where a server is changed for a new one.
+// It is told once, and the other's next sign of life takes it back.
+func TestAStreamThatIsOpenSaysThatTheServerIsThere(t *testing.T) {
+	t.Parallel()
+
+	gone := make(chan struct{})
+	b := newBrain(t, func(w http.ResponseWriter, r *http.Request) {
+		streams(false, ": following\n\n")(w, r)
+		for range 100 {
+			select {
+			case <-gone:
+				return
+			case <-time.After(5 * time.Millisecond):
+				_, _ = w.Write([]byte(": keep-alive\n\n"))
+				_ = http.NewResponseController(w).Flush()
+			}
+		}
+	}, says(503, "down"))
+	c := b.client()
+	c.stays = time.Millisecond
+	told := make(chan string, 100)
+	c.Lost = func(error) { told <- "lost" }
+	c.Back = func() { told <- "back" }
+	ctx, stop := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() { defer close(ended); _, _ = heard(c.Listen(ctx, 4)) }()
+	for len(b.seen()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	_, _ = heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start))
+	for _, want := range []string{"lost", "back"} {
+		select {
+		case got := <-told:
+			if got != want {
+				t.Errorf("told %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("never told %q", want)
+		}
+	}
+	if len(told) != 0 {
+		t.Errorf("told %d times more", len(told))
+	}
+	stop()
+	close(gone)
+	<-ended
 }
 
 // They were asked something in the middle of an answer. The rest of it is asked

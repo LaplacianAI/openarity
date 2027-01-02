@@ -192,11 +192,12 @@ const (
 func (c *Client) joined(ctx context.Context, after int64, most int, open func(ctx context.Context, after int64) (*http.Response, error)) Heard {
 	return func(yield func(Event, error) bool) {
 		last := after
-		whose, begun := cast{}, false
+		whose, begun, told := cast{}, false, false // told is that it is lost, since it was there last
 		for try := 0; ; {
 			first, news, whole, more := !begun, false, false, true
 			opened, ahead := false, time.Duration(0) // how far the server's clock is
-			alive, err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
+			alive, stood, err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
+				c.tellBack()
 				e := whose.of(env) // whatever it is: the last stream may have been cut before it
 				if !opened {
 					opened, ahead = true, time.Until(env.At) // what a stream begins with is of now
@@ -228,12 +229,14 @@ func (c *Client) joined(ctx context.Context, after int64, most int, open func(ct
 			if news || alive > c.steady {
 				try = 0
 			}
+			told = told && !opened && !stood
 			switch try++; {
 			case try > most:
 				yield(Event{}, fmt.Errorf("given up: %w", cutErr(err)))
 				return
-			case try > 1: // once may be a server that restarts
-				c.isAway(cutErr(err))
+			case try > 1 && !told: // once may be a server that restarts
+				told = true
+				c.tellLost(cutErr(err))
 			}
 			if pause(ctx, c.again(try)) != nil {
 				yield(Event{}, ctx.Err())
@@ -269,33 +272,36 @@ func passes(err error) bool {
 // hear opens one stream and gives each of its events until it ends, which is
 // no error, or breaks. One that says nothing for too long is broken: a computer
 // that slept, or changed its network, is never told. alive is for how long it
-// gave signs of life.
-func (c *Client) hear(ctx context.Context, after int64, open func(context.Context, int64) (*http.Response, error), each func(stream.Envelope) bool) (alive time.Duration, err error) {
+// gave signs of life, and stood is that it was open long enough for its server to be there.
+func (c *Client) hear(ctx context.Context, after int64, open func(context.Context, int64) (*http.Response, error), each func(stream.Envelope) bool) (alive time.Duration, stood bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	resp, err := open(ctx, after)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	opened := time.Now()
+	stays := time.AfterFunc(c.stays, c.tellBack)
+	defer func() { stood = !stays.Stop() }()
 	silent := time.AfterFunc(c.quiet, cancel)
 	defer silent.Stop()
 	r := stream.NewReader(awake{resp.Body, func() {
 		silent.Reset(c.quiet)
-		alive = time.Since(opened)
-		c.isBack()
+		if alive = time.Since(opened); alive > c.stays { // another may have lost it meanwhile
+			c.tellBack()
+		}
 	}})
 	for {
 		env, err := r.Next()
 		if errors.Is(err, io.EOF) {
-			return alive, nil
+			return alive, false, nil
 		}
 		if err != nil {
-			return alive, err
+			return alive, false, err
 		}
 		if !each(env) {
-			return alive, nil
+			return alive, false, nil
 		}
 	}
 }

@@ -25,7 +25,7 @@ import (
 type Client struct {
 	// Lost, when set, is told that the server is not there, and why. It is
 	// tried again all the same. Back is told once it is there again, also
-	// where nothing new came in the chat.
+	// where nothing new came in the chat. Neither may call this client.
 	Lost func(error)
 	Back func()
 
@@ -40,6 +40,9 @@ type Client struct {
 	// steady is how long one has to give signs of life to count as one that was
 	// there: a server that restarts now and then is not lost.
 	steady time.Duration
+	// stays is how long one has to be open before its server counts as back, where no
+	// event comes: one that is cut at once, again and again, is no server that is there.
+	stays time.Duration
 	// again is how long to wait before a cut stream is opened again, longer
 	// each time.
 	again func(try int) time.Duration
@@ -48,7 +51,7 @@ type Client struct {
 // New is a client with the key this computer was given when it was linked.
 func New(server, key string) *Client {
 	return &Client{
-		server: server, key: key, http: client(), quiet: 45 * time.Second, steady: time.Minute,
+		server: server, key: key, http: client(), quiet: 45 * time.Second, steady: time.Minute, stays: time.Second,
 		again: func(try int) time.Duration { return min(time.Second<<min(try, 5)/2, 15*time.Second) },
 	}
 }
@@ -63,8 +66,8 @@ func client() *http.Client {
 	}
 }
 
-// isAway is that the server is not there, which is told once until it is back.
-func (c *Client) isAway(why error) {
+// tellLost is that the server is not there, which is told once until it is back.
+func (c *Client) tellLost(why error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.away && c.Lost != nil {
@@ -73,8 +76,8 @@ func (c *Client) isAway(why error) {
 	c.away = true
 }
 
-// isBack is that a stream gave a sign of life, whichever one it was that had none.
-func (c *Client) isBack() {
+// tellBack is that the server is there, whichever stream it was that lost it.
+func (c *Client) tellBack() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.away && c.Back != nil {

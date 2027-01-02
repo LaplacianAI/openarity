@@ -391,7 +391,6 @@ func (p person) NotDone(agent, why string) {
 // that one says what comes of it.
 func (p person) Hears(e agents.Event) {
 	p.change(func() {
-		p.now.Lost = false
 		if e.RunID != "" && !e.Own {
 			p.goesOn(e)
 		}
