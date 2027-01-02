@@ -358,3 +358,54 @@ func TestARunAsksWaitsAndCarriesOnWithTheAnswer(t *testing.T) {
 		t.Error("the answer was not marked told")
 	}
 }
+
+// Once a run has asked, a reply is not sent: the question says it, and the
+// run is told to end its turn. One that goes on is ended; one that hands
+// work to somebody still is sent, as nobody else says that.
+func TestNothingMoreIsSaidOnceTheRunHasAsked(t *testing.T) {
+	f := newAskFixture(reachesOnChannel)
+	replies := &replyStore{reach: reachesOnChannel, inserted: 1}
+	f.builder.WithReplies(replies)
+	built := f.build(t)
+	ended := 0
+	built.saying.enough = func() { ended++ }
+	call := func(name, args string) string {
+		t.Helper()
+		out, _ := tool(t, built, name).Invoke(agent.WithToolCallID(t.Context(), "c1"), json.RawMessage(args))
+		return out
+	}
+
+	if out := call(ReplyToolName, `{"text":"I'll look."}`); !strings.HasPrefix(out, "Sent.") {
+		t.Fatalf("before it asked: %q", out)
+	}
+	call(AskToolName, `{"question":"Which tag?"}`)
+	for n, want := range []int{0, 1, 2} {
+		if out := call(ReplyToolName, `{"text":"Still waiting."}`); out != replyAsked || ended != want {
+			t.Errorf("reply %d: %q, ended %d; want it not sent and ended %d", n+1, out, ended, want)
+		}
+	}
+	if len(replies.replies) != 1 {
+		t.Errorf("posted %d, want what it said before it asked", len(replies.replies))
+	}
+	if out := call(ReplyToolName, `{"text":"@Ann please","hand_to":["Ann"]}`); !strings.HasPrefix(out, "Sent.") {
+		t.Errorf("one that calls on somebody: %q", out)
+	}
+}
+
+// A question that was not asked, or is over, leaves the run its replies.
+func TestAQuestionNotWaitingLeavesReply(t *testing.T) {
+	for name, set := range map[string]func(*questionStore){
+		"asked too often": func(s *questionStore) { s.asked = questionsPerRun },
+		"answered":        func(s *questionStore) { s.kept = &db.InsertQuestionRow{Question: "x?", Status: "answered"} },
+	} {
+		f := newAskFixture(reachesOnChannel)
+		f.builder.WithReplies(&replyStore{reach: reachesOnChannel, inserted: 1})
+		set(f.store)
+		built := f.build(t)
+		ctx := agent.WithToolCallID(t.Context(), "c1")
+		_, _ = tool(t, built, AskToolName).Invoke(ctx, json.RawMessage(`{"question":"x?"}`))
+		if out, err := tool(t, built, ReplyToolName).Invoke(ctx, json.RawMessage(`{"text":"Done."}`)); err != nil || !strings.HasPrefix(out, "Sent.") {
+			t.Errorf("%s: %q, %v; want it sent", name, out, err)
+		}
+	}
+}

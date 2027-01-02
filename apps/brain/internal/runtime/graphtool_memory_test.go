@@ -321,7 +321,7 @@ func TestAServerDoesNotNarrowMemories(t *testing.T) {
 	t.Run("a server it does not hold", func(t *testing.T) {
 		f, _ := personsGraphFixture()
 		f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {uuid.New()}}}
-		_, err := f.invoke(t, `{"query":"issues","kinds":["memories"],"server":"slack"}`)
+		_, err := f.invoke(t, `{"query":"issues","kinds":["memories","tools"],"server":"slack"}`)
 		if err == nil || !strings.Contains(err.Error(), `no MCP server named "slack"; it holds github`) {
 			t.Errorf("err = %v, want the server refused", err)
 		}

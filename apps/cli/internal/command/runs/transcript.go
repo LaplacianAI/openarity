@@ -213,6 +213,8 @@ func (t *transcript) event(f frame, p payload) error {
 			why = "steps nearly used up"
 		case "stuck":
 			why = "it got no further"
+		case "asked":
+			why = "its question waits for an answer"
 		}
 		t.line(t.paint.warn(t.clip("⚠ wrapping up · " + why)))
 	case "approval_requested":

@@ -11242,9 +11242,10 @@ type ClientInterface interface {
 	// summary call failed and the request went out whole. `summary` is the
 	// summary written, absent when clearing was enough; the run's transcript
 	// keeps it too, so a resumed run carries on from it. A `wrap_up` is
-	// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+	// `budget`, `time`, `steps`, `stuck` for an agent that got nowhere at its
 	// person's computer, several times in a row, or waited there for
-	// what did not come; after it
+	// what did not come, or `asked` for one that went on replying after it
+	// asked its person something; after it
 	// the run's tools refuse, and its next answer ends it.
 	//
 	// Corresponds with GET /teams/{id}/runs/{runID}/events (the `StreamRunEvents` operationId).
@@ -16587,9 +16588,10 @@ func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, params *
 // summary call failed and the request went out whole. `summary` is the
 // summary written, absent when clearing was enough; the run's transcript
 // keeps it too, so a resumed run carries on from it. A `wrap_up` is
-// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+// `budget`, `time`, `steps`, `stuck` for an agent that got nowhere at its
 // person's computer, several times in a row, or waited there for
-// what did not come; after it
+// what did not come, or `asked` for one that went on replying after it
+// asked its person something; after it
 // the run's tools refuse, and its next answer ends it.
 //
 // Corresponds with GET /teams/{id}/runs/{runID}/events (the `StreamRunEvents` operationId).
@@ -30339,9 +30341,10 @@ type ClientWithResponsesInterface interface {
 	// summary call failed and the request went out whole. `summary` is the
 	// summary written, absent when clearing was enough; the run's transcript
 	// keeps it too, so a resumed run carries on from it. A `wrap_up` is
-	// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+	// `budget`, `time`, `steps`, `stuck` for an agent that got nowhere at its
 	// person's computer, several times in a row, or waited there for
-	// what did not come; after it
+	// what did not come, or `asked` for one that went on replying after it
+	// asked its person something; after it
 	// the run's tools refuse, and its next answer ends it.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -43278,9 +43281,10 @@ func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id Team
 // summary call failed and the request went out whole. `summary` is the
 // summary written, absent when clearing was enough; the run's transcript
 // keeps it too, so a resumed run carries on from it. A `wrap_up` is
-// `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+// `budget`, `time`, `steps`, `stuck` for an agent that got nowhere at its
 // person's computer, several times in a row, or waited there for
-// what did not come; after it
+// what did not come, or `asked` for one that went on replying after it
+// asked its person something; after it
 // the run's tools refuse, and its next answer ends it.
 //
 // Returns a wrapper object for the known response body format(s).

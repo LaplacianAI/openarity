@@ -59,13 +59,19 @@ func (c *Client) Complete(ctx context.Context, req agent.Request) (agent.Respons
 	return fromCompletion(*completion, req.Model.Name)
 }
 
-// refusedChoice is a request that named the tool to call, refused as a bad
+// chooses is whether a request says which tool the model calls, or that it
+// calls none.
+func chooses(req agent.Request) bool {
+	return req.MustCall != "" || req.NoCalls && len(req.Tools) > 0
+}
+
+// refusedChoice is a request that chose for the model, refused as a bad
 // request: Claude will not be told which tool to call while it thinks, and
 // some models never. Asked again without it, the model may still call the
-// tool, and the pattern reads whatever comes back.
+// tool, or one it was to leave, and the pattern reads whatever comes back.
 func refusedChoice(req agent.Request, err error) bool {
 	var answered *openai.Error
-	return req.MustCall != "" && errors.As(err, &answered) && answered.StatusCode == http.StatusBadRequest
+	return chooses(req) && errors.As(err, &answered) && answered.StatusCode == http.StatusBadRequest
 }
 
 func unforced(params openai.ChatCompletionNewParams) openai.ChatCompletionNewParams {
@@ -86,7 +92,7 @@ func (c *Client) Stream(ctx context.Context, req agent.Request) (agent.Stream, e
 	}
 
 	s := &stream{raw: c.oai.Chat.Completions.NewStreaming(ctx, params), model: req.Model.Name}
-	if req.MustCall != "" {
+	if chooses(req) {
 		s.unforced = func() *ssestream.Stream[openai.ChatCompletionChunk] {
 			return c.oai.Chat.Completions.NewStreaming(ctx, unforced(params))
 		}
@@ -354,9 +360,12 @@ func toParams(req agent.Request) (openai.ChatCompletionNewParams, error) {
 		return params, err
 	}
 	params.Tools = tools
-	if req.MustCall != "" {
+	switch {
+	case req.MustCall != "":
 		params.ToolChoice = openai.ToolChoiceOptionFunctionToolChoice(
 			openai.ChatCompletionNamedToolChoiceFunctionParam{Name: req.MustCall})
+	case chooses(req):
+		params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{OfAuto: openai.String("none")}
 	}
 
 	if format, ok := toResponseFormat(req.OutputSchema); ok {

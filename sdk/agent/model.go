@@ -23,6 +23,11 @@ type Request struct {
 	// hint: a client drops it for a model that refuses to be told, as Claude
 	// does while it thinks, so a pattern still reads whatever comes back.
 	MustCall string
+	// NoCalls is that the model may call no tool this turn, only answer: a
+	// run asked to wrap up whose model went on calling. The tools are still
+	// sent, as a provider may refuse a conversation that holds calls without
+	// them. It is a hint too, and MustCall goes before it.
+	NoCalls bool
 }
 
 type FinishReason string

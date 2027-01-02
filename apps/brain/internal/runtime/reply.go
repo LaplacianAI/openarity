@@ -83,7 +83,14 @@ type replying struct {
 	// hand decides a reply's hand_to and its mentions (handover.go); nil
 	// where nothing is handed over, as in a replay. kickHandovers has the
 	// hand-over job deliver what a reply handed now.
-	hand          HandoverDecider
+	hand HandoverDecider
+	// asked is that this run asked its person something (ask.go) and waits
+	// for them once its turn ends: what it says now would only say so again.
+	// held is how many replies were not sent for it, and enough ends the
+	// turn of a run that does not end it itself. Nil where nothing can.
+	asked         atomic.Bool
+	held          atomic.Int32
+	enough        func()
 	logger        *slog.Logger
 	kickHandovers func(seq int32)
 }
@@ -146,6 +153,12 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", fmt.Errorf("nothing was sent: %w", err)
 	}
+	if r.asked.Load() && !callsOn(a.HandTo) {
+		if r.held.Add(1) > 1 && r.enough != nil {
+			r.enough()
+		}
+		return replyAsked, nil
+	}
 	// The model opening as its system prompt asks, after the brain opened
 	// for it and before it read so: not sent, and not counted. Once only,
 	// so a second reply, something new, is sent; and never one that calls on
@@ -181,6 +194,19 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	return "Sent." + handoverLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
 }
+
+// replyAsked answers a reply after the run asked its person something: on
+// staging one said six times in half a minute that it was still waiting. A
+// run resumed by the answer is built afresh, and may say what it likes.
+const replyAsked = "Not sent: your question is with them, and your work waits for their answer. End your turn now, with no " +
+	"more tool calls. If you have something new to tell them, say it as you end it."
+
+// askedWrapUp ends the turn of a run that went on replying after that.
+const askedWrapUp = "Your question is with your person, and your work waits for their answer. Stop calling tools and end " +
+	"your turn now."
+
+// waitsOnPerson is that the run asked its person something and waits.
+func (r *replying) waitsOnPerson() { r.asked.Store(true) }
 
 // callsOn is whether hand_to names anyone.
 func callsOn(names []string) bool {

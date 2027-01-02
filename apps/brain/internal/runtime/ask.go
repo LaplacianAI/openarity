@@ -53,6 +53,9 @@ type askTool struct {
 	run   db.Run
 	ttl   time.Duration
 	note  func(ctx context.Context, kind string, payload any) (int32, error)
+	// says is the run's reply, which has nothing left to say once it asked;
+	// nil for a run that holds none.
+	says *replying
 }
 
 func (a *askTool) tool() agent.Tool {
@@ -99,7 +102,11 @@ func (a *askTool) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 		return "", errors.New("nothing was asked: this run is no longer running")
 	case err != nil:
 		return "", fmt.Errorf("nothing was asked: %w", err)
-	case q.Question != question || q.Status != "pending":
+	}
+	if a.says != nil && q.Status == "pending" {
+		a.says.waitsOnPerson()
+	}
+	if q.Question != question || q.Status != "pending" {
 		return "", toModel(questionAskedAgain)
 	}
 	// The question is kept, so the run waits whether or not its event is
@@ -142,7 +149,7 @@ func (b *Builder) WithQuestions(s QuestionStore) *Builder {
 // as its root's, or why it cannot have it: a pattern that plans every call
 // before making one cannot wait for an answer. A replay holds a stand-in
 // wherever a run might, as it has nobody to ask.
-func (b *Builder) askFor(run db.Run, l Lineage, reach db.GetReplyReachRow, ttl time.Duration, pattern agent.PatternName, inBackground bool) (agent.Tool, bool, *Unavailable) {
+func (b *Builder) askFor(run db.Run, l Lineage, reach db.GetReplyReachRow, ttl time.Duration, pattern agent.PatternName, inBackground bool, says *replying) (agent.Tool, bool, *Unavailable) {
 	if b.replay {
 		return (&askTool{run: run}).tool(), true, nil
 	}
@@ -158,7 +165,7 @@ func (b *Builder) askFor(run db.Run, l Lineage, reach db.GetReplyReachRow, ttl t
 		return agent.Tool{}, false, &Unavailable{Name: AskToolName, Reason: "it waits for the person's answer, which this pattern cannot wait for"}
 	}
 	a := &askTool{
-		store: b.questions, run: run, ttl: ttl,
+		store: b.questions, run: run, ttl: ttl, says: says,
 		note: func(ctx context.Context, kind string, p any) (int32, error) {
 			return b.noteSeq(ctx, run.ID, l.Worker, kind, p)
 		},
