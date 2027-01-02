@@ -4050,7 +4050,7 @@ describe("writing in a conversation", () => {
 
     const asked = await screen.findByRole("list", { name: "What hub asked" });
     const item = within(asked).getByRole("listitem");
-    expect(item).toHaveTextContent("Which tag?No longer asked: the run ended.");
+    expect(item).toHaveTextContent("Which tag?No longer asked.");
     expect(item).toHaveAttribute("data-question", "cancelled");
   });
 

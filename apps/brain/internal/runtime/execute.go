@@ -69,7 +69,8 @@ type Store interface {
 	RunAwaits(ctx context.Context, id uuid.UUID) (db.RunAwaitsRow, error)
 	ListUntoldRoomWaits(ctx context.Context, runID uuid.UUID) ([]db.RoomWait, error)
 	MarkRoomWaitsTold(ctx context.Context, ids []uuid.UUID) error
-	ListUntoldQuestions(ctx context.Context, runID uuid.UUID) ([]db.Question, error)
+	ListUntoldQuestions(ctx context.Context, runID uuid.UUID) ([]db.ListUntoldQuestionsRow, error)
+	QuestionNotTheirs(ctx context.Context, runID uuid.UUID) (db.QuestionNotTheirsRow, error)
 	MarkQuestionsTold(ctx context.Context, ids []uuid.UUID) error
 	AsideStore
 }

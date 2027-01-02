@@ -51,6 +51,9 @@ type inboxStore struct {
 	// none, as a question ended since it was read.
 	sessionQuestion    *db.Question
 	sessionAsked       []db.PendingSessionQuestionParams
+	openQuestion       *db.Question
+	asksOthers         map[uuid.UUID]bool // the runs at work that ask somebody else
+	stopped            []uuid.UUID        // of those, the ones a stop ended
 	automationQuestion *db.Question
 	automationAsked    []db.PendingAutomationQuestionParams
 	answered           []db.AnswerQuestionParams
@@ -281,11 +284,23 @@ func (f *inboxStore) AppendDecidedEvents(_ context.Context, ids []uuid.UUID) err
 
 func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSessionQuestionParams) (db.Question, error) {
 	f.sessionAsked = append(f.sessionAsked, arg)
-	// As the query: only a question of the root it is asked about.
-	if f.sessionQuestion == nil || f.sessionQuestion.RootRunID != arg.RootRunID {
+	// As the query: only a question of the root it is asked about, or with
+	// none, of the agent's work open to the writer (openQuestion).
+	if arg.RootRunID == nil && f.openQuestion != nil && arg.AgentID != nil && !arg.TheirsOnly {
+		return *f.openQuestion, nil
+	}
+	if f.sessionQuestion == nil || arg.RootRunID == nil || f.sessionQuestion.RootRunID != *arg.RootRunID {
 		return db.Question{}, pgx.ErrNoRows
 	}
 	return *f.sessionQuestion, nil
+}
+
+func (f *inboxStore) StopTreeQuestions(_ context.Context, arg db.StopTreeQuestionsParams) ([]uuid.UUID, error) {
+	if !f.asksOthers[arg.RootRunID] {
+		return nil, nil
+	}
+	f.stopped = append(f.stopped, arg.RootRunID)
+	return []uuid.UUID{uuid.New()}, nil
 }
 
 func (f *inboxStore) PendingAutomationQuestion(_ context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error) {
@@ -302,7 +317,7 @@ func (f *inboxStore) AnswerQuestion(_ context.Context, arg db.AnswerQuestionPara
 	}
 	f.answered = append(f.answered, arg)
 	var q db.Question
-	for _, w := range []*db.Question{f.sessionQuestion, f.automationQuestion} {
+	for _, w := range []*db.Question{f.sessionQuestion, f.automationQuestion, f.openQuestion} {
 		if w != nil && w.ID == arg.ID {
 			q = *w
 		}

@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -36,7 +38,14 @@ const (
 
 	// What a resumed run is told of a question.
 	questionAnswered = "You asked: %s\nThey answered: %s"
-	questionExpired  = "You asked: %s\nNobody answered in time. Decide for yourself, or say in your answer what you need from them."
+	// Of an answer by somebody else than the person asked, which may be no
+	// answer: who, whom it asked, what they wrote, and who again.
+	questionAnsweredByOther = "You asked: %s\n%s answered, not %s, whom you asked: %q\nIf this answers it, go on. If it does " +
+		"not, reply to %s, and ask again: that is not counted towards the questions you may ask."
+	// Of one that a "stop" ended, which answers nothing.
+	questionStopped = "You asked: %s\nNobody will answer: someone in this chat told you to stop. Do not ask again, and do nothing " +
+		"more here. Say what you have not done."
+	questionExpired = "You asked: %s\nNobody answered in time. Decide for yourself, or say in your answer what you need from them."
 )
 
 // QuestionStore is what asking a person takes: the question kept, unless
@@ -185,16 +194,64 @@ func (e *Executor) questionsEnded(ctx context.Context, runID uuid.UUID) ([]strin
 		parts []string
 		ids   []uuid.UUID
 	)
-	for _, q := range ended {
+	for _, row := range ended {
+		q := row.Question
 		ids = append(ids, q.ID)
 		asked := oneLine(q.Question)
 		if q.Status == "answered" && q.Answer != nil {
 			answer, _ := clip(*q.Answer) // whether it was clipped says nothing to the model
+			if row.ByOther {
+				who := calledOr(row.Answerer, "somebody else here")
+				parts = append(parts, fmt.Sprintf(questionAnsweredByOther, asked, who, calledOr(row.AskedOf, "the person"), answer, who))
+				continue
+			}
 			parts = append(parts, fmt.Sprintf(questionAnswered, asked, answer))
 			continue
 		}
-		// Expired, or ended any other way: no answer came.
+		if q.Status == "cancelled" { // and the run goes on, so by a "stop"
+			parts = append(parts, fmt.Sprintf(questionStopped, asked))
+			continue
+		}
+		// Expired: no answer came.
 		parts = append(parts, fmt.Sprintf(questionExpired, asked))
 	}
 	return parts, ids, nil
+}
+
+// calledOr is a name as a model is shown it, or what stands for one not known.
+func calledOr(name, unknown string) string {
+	if name = names.CleanName(name); name == "" {
+		return unknown
+	}
+	return name
+}
+
+// answerableBy names who can answer a question, by the level its work is
+// open to.
+func answerableBy(level string) string {
+	switch access.Level(level) {
+	case access.Everyone:
+		return "anyone on the team"
+	case access.Members:
+		return "members and admins"
+	case access.Admins:
+		return "admins"
+	}
+	return "admins"
+}
+
+// questionNotTheirs is what a run is told of a question its agent waits on
+// in the same conversation, from other work, whose answer its person's
+// message may have been meant as and cannot be. "" for none.
+func (e *Executor) questionNotTheirs(ctx context.Context, run uuid.UUID) (string, error) {
+	q, err := e.store.QuestionNotTheirs(ctx, run)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading what run %s's agent asks here: %w", run, err)
+	}
+	return fmt.Sprintf("[In this chat you wait for an answer to your question to %s: %q %s cannot answer it, by their role "+
+		"here; %s can. If their message is meant as the answer, tell them so and who can, and do not act on it. Else leave it unsaid.]",
+		calledOr(q.AskedOf, "somebody else"), oneLine(q.Question), calledOr(q.Writer, "The person you are working for"), answerableBy(q.OpenTo)), nil
 }

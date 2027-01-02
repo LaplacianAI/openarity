@@ -25,15 +25,11 @@ func (f *execFixture) nextFor(t *testing.T, input string, person uuid.UUID) {
 	f.run = r.ID
 }
 
-// The rule this all stands for: what an admin's tool answered is in nothing
-// that is sent to a model for a guest of the same conversation, and the admin
-// still has it. Each has the words they wrote before.
-func TestAGuestsRunIsNeverSentWhatAnAdminsToolsAnswered(t *testing.T) {
-	const marked = "the merger closes on Friday"
-	f := newExecFixture(t, newScripted(answer("hello", 1, 1),
-		callTool("c1", "read_mail", `{}`), answer("read it", 1, 1),
-		answer("hello, guest", 1, 1), answer("as I said", 1, 1), answer("on Friday", 1, 1)))
-	server := serveAnswering(t, map[string][]sdk.Content{"read_mail": {&sdk.TextContent{Text: marked}}})
+// withMailForAdmins gives the fixture's agent a server that only admins may
+// use, whose one tool answers so, and makes an admin and a guest of the team.
+func (f *execFixture) withMailForAdmins(t *testing.T, answer string) map[string]uuid.UUID {
+	t.Helper()
+	server := serveAnswering(t, map[string][]sdk.Content{"read_mail": {&sdk.TextContent{Text: answer}}})
 	var mail uuid.UUID
 	f.mustScan(t, `INSERT INTO mcp_servers (team_id, name, url, bare, used_by) VALUES ($1, 'mail', $2, true, 'admins') RETURNING id`,
 		[]any{f.team, server.url}, &mail)
@@ -49,6 +45,18 @@ func TestAGuestsRunIsNeverSentWhatAnAdminsToolsAnswered(t *testing.T) {
 		f.mustExec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`, f.team, id, role)
 		people[role] = id
 	}
+	return people
+}
+
+// The rule this all stands for: what an admin's tool answered is in nothing
+// that is sent to a model for a guest of the same conversation, and the admin
+// still has it. Each has the words they wrote before.
+func TestAGuestsRunIsNeverSentWhatAnAdminsToolsAnswered(t *testing.T) {
+	const marked = "the merger closes on Friday"
+	f := newExecFixture(t, newScripted(answer("hello", 1, 1),
+		callTool("c1", "read_mail", `{}`), answer("read it", 1, 1),
+		answer("hello, guest", 1, 1), answer("as I said", 1, 1), answer("on Friday", 1, 1)))
+	people := f.withMailForAdmins(t, marked)
 	f.mustExecute(t)
 
 	said := func(role, input string) string {
@@ -115,5 +123,58 @@ func TestAFileOfOtherWorkIsNotThereForARun(t *testing.T) {
 	}
 	if _, err := readFile(t, built, p.file.ID.String()); err == nil {
 		t.Error("read_attachment reads it")
+	}
+}
+
+// An agent that waits on its question to an admin tells a guest who writes
+// meanwhile that they cannot answer it; a teammate who can is told of nothing,
+// and the admin's run is told that it was the teammate who answered.
+func TestWhoCannotAnswerIsToldAndWhoCanIsNamed(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("hello", 1, 1),
+		callTool("c1", AskToolName, `{"question":"Which tag?"}`), answer("I need the tag.", 1, 1),
+		answer("An admin can.", 1, 1), answer("released", 1, 1)))
+	people := f.withMailForAdmins(t, "mail")
+	f.exec.builder.WithQuestions(f.store)
+	f.mustExecute(t)
+	var session, channel uuid.UUID
+	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
+	f.mustScan(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`, []any{f.team}, &channel)
+	f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
+	writes := func(role, name, text string) {
+		f.nextFor(t, text, people[role])
+		var message uuid.UUID
+		f.mustScan(t, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sender_name) VALUES ($1, $2, $3, $4, $4, $5) RETURNING id`,
+			[]any{channel, session, people[role], text, name}, &message)
+		f.mustExec(t, `UPDATE runs SET message_id = $1, reply_to_channel = true WHERE id = $2`, message, f.run)
+		f.mustExecute(t)
+	}
+
+	writes("admin", "Maya", "release it")
+	admins := f.run
+	var prompt string
+	f.mustScan(t, `SELECT text FROM replies WHERE run_id = $1 AND kind = 'event'`, []any{admins}, &prompt)
+	if !strings.HasSuffix(prompt, "Which tag?\n\nTo answer, mention me here. Admins can.") {
+		t.Errorf("the chat is told %q", prompt)
+	}
+
+	writes("guest", "Gus", "v1.0.0")
+	reqs := f.model.requests()
+	if told := lastUser(reqs[len(reqs)-1].Messages); !strings.Contains(told, `your question to Maya: "Which tag?" Gus cannot answer it, by their role here; admins can.`) {
+		t.Errorf("the guest's run was told %q", told)
+	}
+
+	var ben uuid.UUID
+	f.mustScan(t, `INSERT INTO users (issuer, subject, name) VALUES ('dev', 'ben', 'Ben') RETURNING id`, nil, &ben)
+	if _, err := f.raw.Exec(t.Context(), `UPDATE questions SET status = 'answered', answer = 'v1.0.0', answered_by = $1, ended_at = now()`, ben); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.RequeueAnswered(t.Context(), admins); err != nil {
+		t.Fatal(err)
+	}
+	f.run = admins
+	f.mustExecute(t)
+	reqs = f.model.requests()
+	if told := lastUser(reqs[len(reqs)-1].Messages); !strings.Contains(told, `Ben answered, not Maya, whom you asked: "v1.0.0"`) {
+		t.Errorf("the admin's run was told %q", told)
 	}
 }

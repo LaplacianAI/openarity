@@ -166,7 +166,11 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if m.Notice {
 			return outcome{steered: active}, nil
 		}
-		resumed, err := Supersede(ctx, q, active, m.UserID, from.name)
+		giveUp := func() (*db.RequeueAnsweredRow, error) { return Supersede(ctx, q, active, m.UserID, from.name) }
+		if stop {
+			giveUp = func() (*db.RequeueAnsweredRow, error) { return stopRun(ctx, q, active, m.UserID, from.name) }
+		}
+		resumed, err := giveUp()
 		if err != nil {
 			return outcome{}, err
 		}
@@ -459,8 +463,8 @@ const someoneSaidStop = "Someone in this chat: stop"
 // stopOthers has a "stop" reach all that the agent it is for has at work here
 // beside own, the writer's: what it does for people who may use more or less
 // than them, and not what is in chain, which is stopped as one. It begins
-// nothing where it comes too late. What waits for its delegates or for room in
-// the sandbox is queued again to read it, and returned with the runs told; a
+// nothing where it comes too late. What waits for an answer, for its delegates
+// or for room in the sandbox is queued again to read it, and returned with the runs told; a
 // request waits for the person it was made for, as with any message of another's.
 func stopOthers(ctx context.Context, c chat, own, chain *uuid.UUID, from via) ([]uuid.UUID, []db.RequeueAnsweredRow, error) {
 	a := answererOf(c.ch, c.s)
@@ -480,7 +484,7 @@ func stopOthers(ctx context.Context, c chat, own, chain *uuid.UUID, from via) ([
 		if err := steerTree(ctx, c.q, run, someoneSaidStop, nil, true); err != nil {
 			return nil, nil, err
 		}
-		again, err := Supersede(ctx, c.q, run, c.m.UserID, from.name)
+		again, err := stopRun(ctx, c.q, run, c.m.UserID, from.name)
 		if err != nil {
 			return nil, nil, err
 		}
