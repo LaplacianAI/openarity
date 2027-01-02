@@ -35,6 +35,12 @@ team's `memory_always_bytes`, 2 KiB unless changed, and one that would pass it
 is refused until another is taken out. A memory is at most
 `memory_max_chars` characters, 500 unless changed.
 
+An owner keeps at most `memory_max_per_owner` active memories, 200 unless
+changed. Lowering it, or `memory_always_bytes`, removes nothing: an owner
+already over the new limit keeps what it has. Over the count, an add, edit or
+restore is refused until enough memories are dropped or deleted. Over the bytes,
+the same holds for a write of an always memory.
+
 Always memories sit in the system prompt, after the agent's instructions: the
 agent's and the team's first, then yours or the conversation's. The system
 prompt is built afresh for every turn and never kept in the conversation, so
@@ -101,7 +107,9 @@ your own.
 A memory is refused, never quietly cleaned, when it holds a control character
 or an invisible one (a zero-width space, a direction override), so what a
 person reads is what the agent reads. A newline and a tab are kept, and a
-Windows line ending is kept as a newline.
+Windows line ending is kept as a newline. Spaces and line breaks at the start or
+end are trimmed, a lone carriage return among them; one inside the text is
+refused.
 
 An edit keeps the old memory as **replaced**; dropping one keeps it as
 **dropped**. Either can be restored, and a memory's history lists every

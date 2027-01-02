@@ -736,3 +736,29 @@ func TestAChannelUsersEditAsTheyAreRemovedDoesNotDeadlock(t *testing.T) {
 		}
 	}
 }
+
+// The handlers find only the caller's own memory, and the service holds to it
+// too.
+func TestAPersonsOwnMemoryIsEditedByThemAlone(t *testing.T) {
+	w := newWorld(t)
+	m := w.add(t, Owner{Scope: User, UserID: w.person}, Draft{Text: "Works in IST."})
+
+	_, err := w.service.Edit(t.Context(), w.team, m.ID, Draft{Text: "Works in CET."}, w.other)
+	wantKind(t, err, NotFound)
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE id = $1 AND text = 'Works in IST.'`, m.ID); n != 1 {
+		t.Errorf("rows left as they were = %d, want 1", n)
+	}
+}
+
+func TestNothingMoreIsWrittenForSomeoneWhoLeft(t *testing.T) {
+	w := newWorld(t)
+	if err := w.store.RemoveMember(t.Context(), w.team, w.person); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+
+	_, err := w.service.Add(t.Context(), w.team, Owner{Scope: User, UserID: w.person}, Draft{Text: "Works in IST."}, w.person)
+	wantKind(t, err, NotFound)
+	if err == nil || err.Error() != notAMember {
+		t.Errorf("error = %v, want %q", err, notAMember)
+	}
+}
