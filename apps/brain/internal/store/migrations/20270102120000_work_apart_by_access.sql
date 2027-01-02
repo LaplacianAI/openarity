@@ -7,14 +7,13 @@
 -- +goose Up
 SET LOCAL lock_timeout = '3s';
 
--- What of an agent's someone may use, in a team: '' for all of it, which
--- keeps the key it has; else the level they have, 'members' or 'everyone'.
--- It holds the MCP servers and tools it is granted and the sandbox, and what
--- the agents it can give work to hold, as their reports reach it. The
--- orchestrator of a team with no hub agent can give work to all of them; the
--- builder, no agent and no hub, to none.
+-- The levels of what an agent holds (access): of the MCP servers and tools it
+-- is granted and of the sandbox, and of what the agents it can give work to
+-- hold, as their reports reach it. The orchestrator of a team with no hub
+-- agent can give work to all of them; the builder, no agent and no hub, to
+-- none.
 -- +goose StatementBegin
-CREATE FUNCTION agent_access(agent uuid, hub boolean, team uuid, person uuid) RETURNS text
+CREATE FUNCTION agent_holds(agent uuid, hub boolean, team uuid) RETURNS SETOF text
 LANGUAGE sql STABLE AS $$
     WITH RECURSIVE reached AS (
         SELECT a.id, a.delegation, a.workspace FROM agents a
@@ -24,8 +23,8 @@ LANGUAGE sql STABLE AS $$
         JOIN agents d ON d.team_id = team
          AND (r.delegation = 'team' OR (r.delegation = 'listed' AND EXISTS (
                 SELECT 1 FROM agent_delegates g WHERE g.agent_id = r.id AND g.delegate_id = d.id)))
-    ), held AS (
-        SELECT s.used_by AS level FROM reached r
+    )
+        SELECT s.used_by FROM reached r
         JOIN agent_mcp_servers g ON g.agent_id = r.id JOIN mcp_servers s ON s.id = g.mcp_server_id
       UNION
         SELECT t.used_by FROM reached r
@@ -35,9 +34,17 @@ LANGUAGE sql STABLE AS $$
         SELECT ts.sandbox_used_by FROM reached r
         JOIN team_settings ts ON ts.team_id = team AND ts.sandbox_provider <> 'none'
         WHERE r.workspace
-    )
+$$;
+-- +goose StatementEnd
+
+-- What of an agent's someone may use, in a team: '' for all of what it holds,
+-- which keeps the key it has; else the level they have, 'members' or
+-- 'everyone'.
+-- +goose StatementBegin
+CREATE FUNCTION agent_access(agent uuid, hub boolean, team uuid, person uuid) RETURNS text
+LANGUAGE sql STABLE AS $$
     SELECT CASE
-        WHEN NOT EXISTS (SELECT 1 FROM held WHERE NOT may_use(held.level, team, person)) THEN ''
+        WHEN NOT EXISTS (SELECT 1 FROM agent_holds(agent, hub, team) level WHERE NOT may_use(level, team, person)) THEN ''
         WHEN may_use('members', team, person) THEN 'members'
         ELSE 'everyone'
     END
@@ -87,3 +94,4 @@ ALTER TABLE agent_steers DROP COLUMN user_id;
 DROP FUNCTION same_work(uuid, uuid);
 DROP FUNCTION agent_transcript(uuid, uuid, boolean, boolean, uuid);
 DROP FUNCTION agent_access(uuid, boolean, uuid, uuid);
+DROP FUNCTION agent_holds(uuid, boolean, uuid);

@@ -369,7 +369,7 @@ func TestTheWorkApartMigrationKnowsWhichFilesWereSent(t *testing.T) {
 	sendFile(t, s, r.ID, sent, "call-1", nil)
 
 	downTo(t, s, 20270102110000)
-	if scalar[bool](t, s, `SELECT to_regproc('agent_access') IS NOT NULL OR to_regproc('same_work') IS NOT NULL
+	if scalar[bool](t, s, `SELECT to_regproc('agent_access') IS NOT NULL OR to_regproc('agent_holds') IS NOT NULL OR to_regproc('same_work') IS NOT NULL
 		OR to_regprocedure('agent_transcript(uuid, uuid, boolean, boolean)') IS NULL`) {
 		t.Error("going back left the functions of today, or took the one before")
 	}
