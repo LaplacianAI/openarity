@@ -58,6 +58,10 @@ const WriteAction = "memory:write"
 // ReadAction is the permission reading any of them takes, but one's own.
 const ReadAction = "memory:read"
 
+// notAMember is why nothing more is written to the own memory of someone who
+// has left the team.
+const notAMember = "this person is no longer a member of the team"
+
 // MayNotKeep is why someone without WriteAction keeps no memory of their own
 // when an agent asks for one.
 const MayNotKeep = "this person may not keep memories of their own (" + WriteAction + ")"
@@ -342,6 +346,11 @@ func (s *Service) EditIn(ctx context.Context, q *db.Queries, team, id uuid.UUID,
 	old, err := lock(ctx, q, team, id)
 	if err != nil {
 		return db.Memory{}, err
+	}
+	// A person's own memory is theirs alone to change, whatever the caller
+	// checked before: to anyone else it is not there.
+	if old.Scope == string(User) && (old.UserID == nil || *old.UserID != from.By) {
+		return db.Memory{}, refuse(NotFound, "memory not found")
 	}
 	if old.Status != Active {
 		return db.Memory{}, refuse(Conflict, "the memory is %s: restore it before editing it", old.Status)
@@ -678,7 +687,7 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 			return fmt.Errorf("locking the team: %w", err)
 		}
 		if _, err := q.KeyShareUser(ctx, o.UserID); errors.Is(err, pgx.ErrNoRows) {
-			return refuse(NotFound, "member not found")
+			return refuse(NotFound, notAMember)
 		} else if err != nil {
 			return fmt.Errorf("locking the member: %w", err)
 		}
@@ -686,7 +695,7 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 		// member's memories cannot land between this check and the insert.
 		_, err := q.ShareTeamMember(ctx, db.ShareTeamMemberParams{TeamID: team, UserID: o.UserID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(NotFound, "member not found")
+			return refuse(NotFound, notAMember)
 		}
 		if err != nil {
 			return fmt.Errorf("reading the member: %w", err)
