@@ -47,7 +47,7 @@ int ax_pick(AXUIElementRef row);
 int ax_open(AXUIElementRef el);
 int ax_confirms(AXUIElementRef field); // 1 or 0
 int ax_confirm(AXUIElementRef field);
-int ax_cursor(int pid, AXUIElementRef field);
+int ax_cursor(int pid, AXUIElementRef field, double most); // so many seconds
 int ax_put(AXUIElementRef field, const char *text);
 long ax_length(AXUIElementRef field); // as macOS counts, or -1
 int ax_mark(AXUIElementRef field, long from, long count);

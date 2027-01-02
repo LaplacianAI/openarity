@@ -89,7 +89,7 @@ func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field scr
 	return work(ctx, field, func(el C.AXUIElementRef) error {
 		byName := k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document && C.ax_confirms(el) != 0
 		if !byName {
-			if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
+			if err := cursor(app, el, pageOf(field)); err != nil {
 				return err
 			}
 		}

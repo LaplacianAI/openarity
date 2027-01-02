@@ -28,6 +28,9 @@ import (
 // tells of it a moment later, and a slow one half a second later.
 const arrivesIn = answersIn
 
+// settlesIn is how long a field may take to have the cursor, where no page does.
+const settlesIn = 400 * time.Millisecond
+
 var errSecret = errors.New("that is a password box")
 
 // Write has the text in the field as if it had been typed there, but all at once:
@@ -214,7 +217,7 @@ func replace(app act.App, el, page C.AXUIElementRef, from, count int, s string) 
 	if page != 0 && C.ax_operates(page) == 0 {
 		return errCannot
 	}
-	if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
+	if err := cursor(app, el, page); err != nil {
 		return err
 	}
 	if err := why(C.ax_mark(el, C.long(from), C.long(count))); err != nil {
@@ -241,7 +244,7 @@ func typeIn(app act.App, el, page C.AXUIElementRef, from, count int, s string) e
 	if page != 0 && !inFront(app) {
 		return fmt.Errorf("%s takes typing there only while it is in front: open it first, then type again", app.Name)
 	}
-	if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
+	if err := cursor(app, el, page); err != nil {
 		return err
 	}
 	if err := mark(app, el, page, from, count); err != nil {
@@ -254,6 +257,21 @@ func typeIn(app act.App, el, page C.AXUIElementRef, from, count int, s string) e
 		C.ax_letters(C.int(app.PID), (*C.UniChar)(unsafe.Pointer(&u[0])), C.int(len(u)))
 	}
 	return nil
+}
+
+// cursor puts the cursor in a field. Most have it within a few thousandths of a second, and
+// on a busy Mac it was seen to take a quarter of one. A page is waited for longer, as what
+// is typed there has no other way in.
+func cursor(app act.App, el, page C.AXUIElementRef) error {
+	most, began := settlesIn, time.Now()
+	if page != 0 {
+		most = arrivesIn
+	}
+	err := why(C.ax_cursor(C.int(app.PID), el, C.double(most.Seconds())))
+	if errors.Is(err, errCannot) {
+		return fmt.Errorf("%w: it did not have the cursor after %v", errCannot, time.Since(began).Round(time.Millisecond))
+	}
+	return err
 }
 
 // mark marks a part of a field, or puts the cursor at its end where there is nothing to
@@ -293,7 +311,7 @@ func (h *Hands) Blank(ctx context.Context, app act.App, field screen.Item) (blan
 		if err != nil || count == 0 {
 			return err
 		}
-		if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
+		if err := cursor(app, el, page); err != nil {
 			return err
 		}
 		if C.ax_mark(el, 0, C.long(count)) == 0 {

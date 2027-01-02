@@ -98,7 +98,7 @@ func again(was screen.Item) (screen.Item, bool) {
 func press(app act.App, it screen.Item, el C.AXUIElementRef) error {
 	switch {
 	case it.Kind.TakesText():
-		return why(C.ax_cursor(C.int(app.PID), el))
+		return cursor(app, el, pageOf(it))
 	case it.Kind == screen.Row:
 		return why(C.ax_pick(el))
 	}

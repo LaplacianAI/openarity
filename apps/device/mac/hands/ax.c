@@ -473,11 +473,11 @@ static int later(double until) {
 
 // ax_cursor puts the cursor in a field, and says so only once it is there: what is
 // typed goes where the app has it, whatever the field says.
-int ax_cursor(int pid, AXUIElementRef field) {
+int ax_cursor(int pid, AXUIElementRef field, double most) {
 	int e = give(field, kAXFocusedAttribute, kCFBooleanTrue);
 	if (e) return e;
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
-	double until = CFAbsoluteTimeGetCurrent() + moment;
+	double until = CFAbsoluteTimeGetCurrent() + most;
 	do {
 		CFTypeRef now = ask(app, kAXFocusedUIElementAttribute), own = now ? NULL : ask(field, kAXFocusedAttribute);
 		e = (now ? CFEqual(now, field) : isYes(own, 0)) ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
