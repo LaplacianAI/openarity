@@ -465,3 +465,20 @@ func (q *Queries) TakeLooks(ctx context.Context, runID uuid.UUID) ([]TakeLooksRo
 	}
 	return items, nil
 }
+
+const whatHoldsUp = `-- name: WhatHoldsUp :one
+SELECT l.problem FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE r.root_run_id = $1::uuid AND r.status = 'running'
+  AND l.state <> 'answered' AND l.problem <> '' AND l.at > now() - interval '30 seconds'
+ORDER BY l.at DESC LIMIT 1
+`
+
+// What of their person's the steps of a run, or of one it began, wait for just now, as
+// the computer says it, for whoever asks how the work goes. It says so again every ten
+// seconds. No row: nothing holds them up, as far as it said.
+func (q *Queries) WhatHoldsUp(ctx context.Context, rootRunID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, whatHoldsUp, rootRunID)
+	var problem string
+	err := row.Scan(&problem)
+	return problem, err
+}

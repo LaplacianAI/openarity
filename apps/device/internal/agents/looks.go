@@ -65,7 +65,7 @@ const (
 )
 
 // Answer is what this computer says to a look of a run: that it is Still at it,
-// alone, or what was done since the last one, a line for each step, why the steps
+// with what holds that up in Problem, if the person does, or what was done since the last one, a line for each step, why the steps
 // stopped if they did, and the window as it is now. No screen is none to show.
 type Answer struct {
 	Run     string   `json:"run_id"`

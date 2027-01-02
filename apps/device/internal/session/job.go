@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -41,9 +42,12 @@ const (
 	// nothingNew stands among what was done: looking a third time shows no more.
 	nothingNew = "Waited for something new, and nothing changed since your last look. Do a step, or tell the person what you see"
 	noAnswer   = "They did not answer, so that was not done."
-	asleep     = "This computer was asleep or offline, so your steps were not done."
-	cutOff     = "Your steps were interrupted on this computer, so not all of them were done."
-	halted     = "They stopped all that went on at this computer, so your steps were not done."
+	// What of the person's the next step waits for, in words for whoever asks how it goes.
+	asksThem = "a question on the screen of this computer waits for their answer"
+	hasHands = "they use the mouse, the keys or another app: it goes on once they are in %s and leave the mouse and the keys alone for 2 seconds"
+	asleep   = "This computer was asleep or offline, so your steps were not done."
+	cutOff   = "Your steps were interrupted on this computer, so not all of them were done."
+	halted   = "They stopped all that went on at this computer, so your steps were not done."
 )
 
 // forThem is each of these in words for the person.
@@ -88,6 +92,7 @@ type job struct {
 	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said is in news
+	held    string                  // what of the person's its next step waits for, if it does
 	retract context.CancelCauseFunc // takes back what the person is asked for it, while they are
 	asksFor []*act.Said             // and what of theirs it had as it asked
 
@@ -192,21 +197,25 @@ func (j *job) keep(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		looks, now := j.waits()
+		looks, now, held := j.waits()
 		for _, look := range looks {
-			_ = j.s.brain.Answer(ctx, look, agents.Answer{Run: j.run, Still: now}) // one that is lost is made up for by the next
+			err := j.s.brain.Answer(ctx, look, agents.Answer{Run: j.run, Still: now, Problem: held}) // one that is lost is made up for by the next
+			if no := new(agents.RefusedError); held != "" && errors.As(err, &no) {                   // an older server takes no word of why
+				_ = j.s.brain.Answer(ctx, look, agents.Answer{Run: j.run, Still: now})
+			}
 		}
 	}
 }
 
-// waits is the looks an agent waits for, and what it waits for with them.
-func (j *job) waits() ([]string, agents.Still) {
+// waits is the looks an agent waits for, what it waits for with them, and what of the person's holds
+// that up, if anything does.
+func (j *job) waits() (looks []string, still agents.Still, held string) {
 	j.s.mu.Lock()
 	defer j.s.mu.Unlock()
 	if j.retract != nil {
-		return slices.Clone(j.looks), agents.Asking
+		return slices.Clone(j.looks), agents.Asking, asksThem
 	}
-	return slices.Clone(j.looks), agents.Working
+	return slices.Clone(j.looks), agents.Working, j.held
 }
 
 // worker is the job's hands, in the app that was in front as it began.
@@ -668,7 +677,14 @@ func (a asker) may(ctx context.Context, app act.App, bare, sees bool, ask func(c
 	return may && err == nil, err
 }
 
-func (a asker) Waits(app act.App, yes bool) { a.Person.Waits(a.j.agent, app, yes) }
+func (a asker) Waits(app act.App, yes bool) {
+	a.j.s.mu.Lock()
+	if a.j.held = ""; yes {
+		a.j.held = fmt.Sprintf(hasHands, app.Name)
+	}
+	a.j.s.mu.Unlock()
+	a.Person.Waits(a.j.agent, app, yes)
+}
 
 // asking has the person asked something by ask. The time they have for it goes by
 // the clock on the wall. A question that slept with its computer is over before that:

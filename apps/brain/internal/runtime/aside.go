@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -55,7 +56,7 @@ const (
 	// asideRead is what one side request reads, as the budget counts it: the
 	// system and framing (requestTokens), and its input at bytesPerToken.
 	// What it may write is the agent's max_tokens on top (aside.cost).
-	asideRead = requestTokens + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
+	asideRead = requestTokens + (asideInputMax+(asideLines+1)*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
 	// bytesPerToken is how a side request's input is counted before it is
 	// sent, and requestTokens what its system and framing add.
 	bytesPerToken = 3
@@ -94,6 +95,7 @@ type AsideStore interface {
 	UnannotateSteers(ctx context.Context, arg db.UnannotateSteersParams) (int64, error)
 	ListTreeEventsTail(ctx context.Context, arg db.ListTreeEventsTailParams) ([]db.ListTreeEventsTailRow, error)
 	CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error)
+	WhatHoldsUp(ctx context.Context, rootRunID uuid.UUID) (string, error)
 }
 
 // aside answers what a person writes while the run that reads it is busy in
@@ -308,12 +310,16 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 	if err != nil {
 		return fmt.Errorf("reading what the tree did: %w", err)
 	}
+	held, err := a.store.WhatHoldsUp(ctx, a.run.RootRunID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("reading what the work waits for: %w", err)
+	}
 	ids := make([]int64, len(steers))
 	for i, st := range steers {
 		ids[i] = st.ID
 	}
 	last := ids[len(ids)-1]
-	text, done, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
+	text, done, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, held, steers),
 		asideTimeout, "side answer")
 	if done {
 		// Answered or given up from here, never asked again: a request that
@@ -403,9 +409,9 @@ func (a *aside) unmark(ctx context.Context, ids []int64, suffix string) {
 	}
 }
 
-// asidePrompt is the run's task, the tree's work as lines oldest first, and
-// what the person wrote.
-func asidePrompt(input string, work []db.ListTreeEventsTailRow, steers []db.UnreadSteersRow) string {
+// asidePrompt is the run's task, the tree's work as lines oldest first, what of the
+// person's holds it up, if anything does, and what they wrote.
+func asidePrompt(input string, work []db.ListTreeEventsTailRow, held string, steers []db.UnreadSteersRow) string {
 	var b strings.Builder
 	task := clipTo(input, asideInputMax)
 	b.WriteString("Your task:\n" + task + "\n\nWhat has happened so far, oldest first:\n")
@@ -418,6 +424,10 @@ func asidePrompt(input string, work []db.ListTreeEventsTailRow, steers []db.Unre
 	}
 	if lines == 0 {
 		b.WriteString("- nothing recorded yet\n")
+	}
+	if held != "" {
+		b.WriteString("\nRight now it stands still and waits for the person on their computer. Tell them so first, and what to do: " +
+			clipTo(oneLine(held), asideLineMax) + "\n")
 	}
 	b.WriteString("\nThey wrote:\n")
 	for _, s := range steers {

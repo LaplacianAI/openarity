@@ -302,7 +302,8 @@ compiler, and `depguard` refuses the import.
   (`act/sight.go`). Five checks come before each click there, on every system: the app may be used
   and seen, and its window is the one in the picture; the step is harmless by the agent's words, by
   what the system knows to be there, and by the small model that sees the place and hears none of the
-  words; the place looks as it did; the person has left mouse and keys alone; and then it is done. A
+  words; the place looks as it did, but for what its own step erased, filled or drew over with one
+  colour (`painted`); the person has left mouse and keys alone; and then it is done. A
   system adds a picture of one window, the mouse, and since when nobody touched it.
 - **A model that takes no pictures says that all of them are harmless.** So `Judge.RiskyAt` tries
   each with two whose answers are known, and an error means that the person is asked.

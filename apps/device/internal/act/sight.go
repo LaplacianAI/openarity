@@ -74,6 +74,8 @@ const (
 	restsFor = 2 * time.Second // the mouse and the keys, once they had them
 	waitsFor = 5 * time.Minute // for that
 	spotSide = 48              // dots of the picture around a place that has to look the same
+	otherDot = 40              // how far apart two colours are, of 255, that are not the same
+	likeDot  = 24              // and at most where they are
 	spotWide = 320             // and that they, or the small model, are shown of it
 	spotHigh = 200
 	fewNames = 3 // a window with fewer tells nothing
@@ -357,7 +359,7 @@ func same(was, now Picture, t steps.Target) bool {
 		for c := range 3 {
 			d = max(d, int(math.Abs(float64(a.Pix[i+c])-float64(b.Pix[i+c]))))
 		}
-		if d > 40 {
+		if d > otherDot {
 			other++
 		}
 	}
@@ -463,26 +465,120 @@ func (w *Worker) leaves(ctx context.Context, s steps.Step) {
 		return // the next step tells what is wrong
 	}
 	w.after = &now
-	if s.Way == "" && changed(w.shown.Picture, now) > fewDots {
-		return
-	}
 	// What looks different now has to be looked at anew, though it be by what was drawn there.
 	w.shown.looked = slices.DeleteFunc(w.shown.looked, func(was image.Point) bool {
 		return !same(w.shown.Picture, now, steps.Target{Point: true, X: float64(was.X), Y: float64(was.Y)})
 	})
+	many := changed(w.shown.Picture, now) > fewDots
+	w.shown.painted(s, now)
+	if s.Way == "" && many {
+		return
+	}
 	lines, wide := [][]steps.Target{{s.On}}, spotSide // so that the one beside a button is in it
 	if s.Verb == steps.Drag {
 		lines, wide = s.Lines(), spotSide/2
 	}
-	for _, line := range lines { // close by it alone: what came up elsewhere nobody has seen
+	along(lines, func(x, y int) { // close by it alone: what came up elsewhere nobody has seen
+		at := image.Rect(x-wide, y-wide, x+wide, y+wide).Intersect(now.Image.Bounds())
+		draw.Draw(w.shown.Image, at, now.Image, at.Min, draw.Src)
+	})
+}
+
+// painted has the picture know what a step erased, filled or drew over with one colour, however far that
+// goes: where it was done there is a colour now that was not. All else that changed is not known, as the
+// words and the buttons of a box that came up are.
+func (p *pictured) painted(s steps.Step, now Picture) {
+	switch {
+	case s.Verb == steps.Drag:
+		p.drawnOver(s.Lines(), now)
+	case clicking(s.Verb):
+		p.filled(image.Pt(int(s.On.X), int(s.On.Y)), now)
+	}
+}
+
+// drawnOver is that of a drag: the colour that is new along most of its way, in all that lies between its
+// places and a little beyond, as a brush is wide.
+func (p *pictured) drawnOver(lines [][]steps.Target, now Picture) {
+	var in image.Rectangle
+	for _, at := range slices.Concat(lines...) {
+		in = in.Union(image.Rect(int(at.X), int(at.Y), int(at.X)+1, int(at.Y)+1))
+	}
+	in = in.Inset(-spotSide).Intersect(p.Image.Bounds())
+	new := func(x, y int) bool { return differ(p.Image.RGBAAt(x, y), now.Image.RGBAAt(x, y)) > otherDot }
+	var paint []color.RGBA
+	along(lines, func(x, y int) {
+		if image.Pt(x, y).In(in) && new(x, y) {
+			paint = append(paint, now.Image.RGBAAt(x, y))
+		}
+	})
+	most, by := 0, color.RGBA{}
+	for _, c := range paint {
+		n := 0
+		for _, other := range paint {
+			if differ(c, other) <= likeDot {
+				n++
+			}
+		}
+		if n > most {
+			most, by = n, c
+		}
+	}
+	if most*2 <= len(paint) { // of many colours, or of none: that is no paint
+		return
+	}
+	for y := in.Min.Y; y < in.Max.Y; y++ {
+		for x := in.Min.X; x < in.Max.X; x++ {
+			if is := now.Image.RGBAAt(x, y); new(x, y) && differ(is, by) <= likeDot {
+				p.Image.SetRGBA(x, y, is)
+			}
+		}
+	}
+}
+
+// filled is that of a click: all that had one colour around it has another. Where only a part of that has,
+// something came up on it, though it be as plain.
+func (p *pictured) filled(at image.Point, now Picture) {
+	in := p.Image.Bounds()
+	if !at.In(in) {
+		return
+	}
+	was, by := p.Image.RGBAAt(at.X, at.Y), now.Image.RGBAAt(at.X, at.Y)
+	if differ(was, by) <= otherDot {
+		return
+	}
+	seen := make([]bool, in.Dx()*in.Dy())
+	index := func(q image.Point) int { return (q.Y-in.Min.Y)*in.Dx() + q.X - in.Min.X }
+	part, has := []image.Point{at}, 0
+	seen[index(at)] = true
+	for i := 0; i < len(part); i++ {
+		q := part[i]
+		if differ(now.Image.RGBAAt(q.X, q.Y), by) <= likeDot {
+			has++
+		}
+		for _, to := range []image.Point{{q.X + 1, q.Y}, {q.X - 1, q.Y}, {q.X, q.Y + 1}, {q.X, q.Y - 1}} {
+			if to.In(in) && !seen[index(to)] && differ(p.Image.RGBAAt(to.X, to.Y), was) <= likeDot {
+				seen[index(to)] = true
+				part = append(part, to)
+			}
+		}
+	}
+	if has*100 < len(part)*97 { // all of it, but for its edge
+		return
+	}
+	for _, q := range part {
+		p.Image.SetRGBA(q.X, q.Y, now.Image.RGBAAt(q.X, q.Y))
+	}
+}
+
+// along goes by the places of some lines, a quarter of a spot apart.
+func along(lines [][]steps.Target, at func(x, y int)) {
+	for _, line := range lines {
 		for i, to := range line {
 			from := line[max(0, i-1)]
 			n := 1 + int(math.Hypot(to.X-from.X, to.Y-from.Y))/(spotSide/4)
 			for k := range n + 1 {
 				by := float64(k) / float64(n)
-				x, y := int(from.X+(to.X-from.X)*by), int(from.Y+(to.Y-from.Y)*by)
-				at := image.Rect(x-wide, y-wide, x+wide, y+wide).Intersect(now.Image.Bounds())
-				draw.Draw(w.shown.Image, at, now.Image, at.Min, draw.Src)
+				at(int(from.X+(to.X-from.X)*by), int(from.Y+(to.Y-from.Y)*by))
 			}
 		}
 	}

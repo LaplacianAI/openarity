@@ -61,6 +61,15 @@ SELECT EXISTS (
 SELECT state, at FROM looks
 WHERE run_id = sqlc.arg('run_id')::uuid AND look = sqlc.arg('look')::text;
 
+-- What of their person's the steps of a run, or of one it began, wait for just now, as
+-- the computer says it, for whoever asks how the work goes. It says so again every ten
+-- seconds. No row: nothing holds them up, as far as it said.
+-- name: WhatHoldsUp :one
+SELECT l.problem FROM looks l JOIN runs r ON r.id = l.run_id
+WHERE r.root_run_id = sqlc.arg('root_run_id')::uuid AND r.status = 'running'
+  AND l.state <> 'answered' AND l.problem <> '' AND l.at > now() - interval '30 seconds'
+ORDER BY l.at DESC LIMIT 1;
+
 -- The answers a run has not read, once each: that of the look it waited for,
 -- and any that came too late for its own.
 -- name: TakeLooks :many

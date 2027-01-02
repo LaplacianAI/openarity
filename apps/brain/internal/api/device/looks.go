@@ -87,8 +87,8 @@ func lookProblem(a lookAnswer) string {
 	switch {
 	case a.Still != "" && a.Still != db.LookWorking && a.Still != db.LookAsking:
 		return "still must be working or asking, or left out with the answer"
-	case a.Still != "" && (len(a.Done) > 0 || a.Problem != "" || a.Screen != nil || len(a.Picture) > 0 || len(a.Moments) > 0):
-		return "still comes alone: the answer is sent once there is one"
+	case a.Still != "" && (len(a.Done) > 0 || a.Screen != nil || len(a.Picture) > 0 || len(a.Moments) > 0):
+		return "still comes with no more than a problem: the answer is sent once there is one"
 	case badScreen(a.Screen):
 		return screenRule
 	case badPicture(a.Picture, a.Screen):
@@ -102,7 +102,7 @@ func lookProblem(a lookAnswer) string {
 }
 
 // look takes what this computer says to an agent's look: that its steps go on,
-// that its person is asked something here first, or what was done and the window
+// that its person is asked something here first, with what holds them up, or what was done and the window
 // as it is now. Only a run at work on this computer has a look for it to
 // answer, and each is answered once: the same answer sent again after a lost
 // connection is taken for given.
