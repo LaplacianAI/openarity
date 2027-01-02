@@ -19,3 +19,14 @@ search:
   formats:
     - html
     - json
+
+# More engines than the image turns on. Each blocks an address that asks too
+# much (a CAPTCHA, a 403 or a 429) and is then left out for some minutes, and a
+# server's address is blocked sooner than a home's: with only the image's own,
+# an agent that searches a lot has soon used them all up. These answer without
+# a key. Where searches matter, give the team a provider with a key instead.
+engines:
+  - name: yahoo
+    disabled: false
+  - name: mwmbl
+    disabled: false
