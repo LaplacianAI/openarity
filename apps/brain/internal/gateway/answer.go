@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -32,7 +33,9 @@ type outcome struct {
 	stopChain *uuid.UUID
 	stopBy    uuid.UUID
 	stopWho   string
-	// begun are the runs that a yes to a schedule or a watcher began.
+	// over is the run that stands for a yes to a schedule or a watcher, which the brain
+	// took itself, and begun are the runs that the yes began.
+	over  uuid.UUID
 	begun []uuid.UUID
 }
 
@@ -51,10 +54,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if m.Answer != nil {
 		return answerTap(ctx, c, t)
 	}
-	// unnamed is a message that does not ask the bot, and is read on only as the yes
-	// that the bot waits for: it starts the run that takes it, and nothing else.
-	unnamed := !asksUs(ch, s, m)
-	if unnamed {
+	if !asksUs(ch, s, m) {
 		// "yes 7K2F" answers where its person writes it, a group thread
 		// without a mention too, but only where the channel answers at all.
 		if !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound) {
@@ -69,12 +69,8 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if namesSomebody(m) {
 			return outcome{}, nil
 		}
-		if out, handled, err := c.takeYes(ctx, from); handled || err != nil {
-			return out, err
-		}
-		if ours, err := c.yesIsOurs(ctx); err != nil || !ours {
-			return outcome{}, err
-		}
+		out, _, err = c.takeYes(ctx, from)
+		return out, err
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
@@ -122,24 +118,10 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
-	// A yes to what this bot proposed is here only where no brain took it (takeYes). One
-	// that does not ask the bot is no word to a run at work.
-	ourYes := unnamed
-	if !unnamed {
-		var err error
-		if ourYes, err = c.yesIsOurs(ctx); err != nil {
-			return outcome{}, err
-		}
-	}
-	if unnamed && root != nil {
-		return outcome{unanswered: yesWhileAtWork}, nil
-	}
-
 	// A run that asked its person something is waiting on this: the
-	// message is their answer, never a steer that would give it up. It may be one of
-	// their automations', which a yes to what this bot proposed is no answer to.
+	// message is their answer, never a steer that would give it up.
 	if !m.Notice {
-		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root, !ourYes); answered || err != nil {
+		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
 			return out, err
 		}
 	}
@@ -218,12 +200,17 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 // takeYes takes a plain yes to what this bot proposed on a schedule or a watcher, and
 // tells the chat what came of it. A run at work is no part of it: the yes may come while
-// one works for somebody else. It is not handled where nothing waits on its code here, nor
-// in a chat that is read live, which has nobody for it as nothing is posted there: the run
-// that it starts takes it (triggers.TakeYes).
+// one works for somebody else. It is not handled where nothing waits on its code here.
+//
+// What came of it is kept as a run that is over, by the agent that asked. So a chat that is
+// read live shows it as any answer, and that agent reads it in its next catch-up, and
+// does not ask for the yes again. Elsewhere it is posted.
 func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
 	code, ok := YesCode(c.m.Text, c.ch.answering().Trigger)
 	if !ok || from.yeses == nil || c.m.Choice != nil || c.m.Notice {
+		return outcome{}, false, nil
+	}
+	if len(c.m.Files) > 0 || len(c.m.Missed) > 0 { // somebody has to read what came with it
 		return outcome{}, false, nil
 	}
 	got, err := from.yeses.TakeYes(ctx, c.q, Yes{
@@ -232,29 +219,48 @@ func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
 	if err != nil || got.Run == uuid.Nil {
 		return outcome{}, false, err
 	}
-	if err := taken(ctx, c.q, c.ch, c.s, c.message, got.Run); err != nil {
+	run, err := c.keepTaken(ctx, got)
+	if err != nil {
 		return outcome{}, true, err
 	}
-	out, err := c.tell(ctx, got.Run, got.Says, ReplyNotice{})
-	out.begun = got.Begun
-	return out, true, err
+	var out outcome
+	if !from.live {
+		if out, err = c.tell(ctx, run, got.Says, ReplyNotice{}); err != nil {
+			return outcome{}, true, err
+		}
+	}
+	out.over, out.begun = run, got.Begun
+	return out, true, nil
 }
 
-// yesIsOurs is whether the message is the yes that this channel's bot asked its
-// writer for here. Whether it is taken is for the run that it starts
-// (triggers.TakeYes).
-func (c chat) yesIsOurs(ctx context.Context) (bool, error) {
-	code, ok := YesCode(c.m.Text, c.ch.answering().Trigger)
-	if !ok || c.m.Notice {
-		return false, nil
-	}
-	ours, err := c.q.YesWaitsForBot(ctx, db.YesWaitsForBotParams{
-		TeamID: c.ch.TeamID, Maker: c.m.UserID, Code: code, SessionID: c.s.ID, BotID: c.ch.BotID,
-	})
+// keepTaken makes the run that stands for a yes which the brain took, over at once: its
+// start and its end, its answer in the conversation, and the message as taken by it. Who
+// reads a chat live shows nothing of a run that was never told to start.
+func (c chat) keepTaken(ctx context.Context, got Taken) (uuid.UUID, error) {
+	id := uuid.New()
+	name, err := c.q.CreateTakenRun(ctx, db.CreateTakenRunParams{ID: id, AskedBy: got.Run, MessageID: c.message, Output: got.Says})
 	if err != nil {
-		return false, fmt.Errorf("whether a yes in session %s is for this bot: %w", c.s.ID, err)
+		return uuid.Nil, fmt.Errorf("keep what came of a yes: %w", err)
 	}
-	return ours, nil
+	began, err := json.Marshal(map[string]string{"agent": name})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("name the agent that run %s of a yes is by: %w", id, err)
+	}
+	if _, err := c.q.AppendBrainRunEvent(ctx, db.AppendBrainRunEventParams{RunID: id, Kind: "started", Payload: began}); err != nil {
+		return uuid.Nil, fmt.Errorf("start run %s of a yes: %w", id, err)
+	}
+	seq, err := c.q.AppendBrainRunEvent(ctx, db.AppendBrainRunEventParams{RunID: id, Kind: "finished", Payload: []byte(`{"status":"succeeded"}`)})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("finish run %s of a yes: %w", id, err)
+	}
+	n, err := c.q.InsertPost(ctx, db.InsertPostParams{RunID: id, EventSeq: seq, Kind: db.PostAnswer, Text: got.Says})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("post what came of a yes, run %s: %w", id, err)
+	}
+	if n == 0 {
+		return uuid.Nil, fmt.Errorf("what came of a yes, run %s, was not posted", id)
+	}
+	return id, taken(ctx, c.q, c.ch, c.s, c.message, id)
 }
 
 // namesSomebody is whether a message that does not ask the bot names somebody else,
@@ -371,7 +377,6 @@ const (
 	noBuilderModel = "the team has no model set, so its builder cannot run"
 	nothingToStop  = "it has nothing at work to stop"
 	nothingAtWork  = "it has nothing at work that this is for"
-	yesWhileAtWork = "a yes to a schedule or a watcher came while the agent was at work: it has to be sent again after that"
 )
 
 // mayStart is why the sender may not start runs, or "" when they may: the

@@ -600,6 +600,7 @@ int ax_mark(AXUIElementRef field, long from, long count) {
 }
 
 // ax_marked is the text that is marked in a field, which takes a moment after the keys for it.
+// It is "" where nothing is, and NULL where the field does not say.
 char *ax_marked(AXUIElementRef field) {
 	double until = CFAbsoluteTimeGetCurrent() + moment;
 	char *s = NULL;
@@ -607,6 +608,7 @@ char *ax_marked(AXUIElementRef field) {
 		free(s);
 		CFTypeRef v = ask(field, kAXSelectedTextAttribute);
 		s = text(v);
+		if (!s && v) s = strdup("");
 		if (v) CFRelease(v);
 	} while ((!s || !*s) && later(until));
 	return s;

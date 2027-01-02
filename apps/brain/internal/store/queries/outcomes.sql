@@ -6,6 +6,7 @@ SELECT r.id, r.team_id FROM runs r
 JOIN team_settings ts ON ts.team_id = r.team_id AND ts.improvement
 WHERE r.parent_run_id IS NULL AND NOT r.builder
   AND r.status IN ('succeeded', 'failed', 'cancelled')
+  AND NOT (r.status = 'succeeded' AND r.started_at IS NULL) -- the brain's own answer (CreateTakenRun)
   AND ts.improvement_since IS NOT NULL AND r.finished_at > ts.improvement_since
   AND NOT EXISTS (SELECT 1 FROM run_outcomes o WHERE o.run_id = r.id)
   AND (r.finished_at < now() - make_interval(secs => sqlc.arg('settle_seconds')::int)

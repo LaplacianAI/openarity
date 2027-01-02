@@ -744,14 +744,18 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	lines.steps = built.Spec.MaxSteps
 	lines.stepsBefore = stepsBefore
 	lines.nudger = nudger
-	if built.works != nil {
-		built.works.end = func(text string) bool {
-			if !lines.wrap(text) {
-				return false
-			}
-			_ = e.note(ctx, row.ID, l.Worker, "wrap_up", wrapUpPayload{Reason: "stuck"})
-			return true
+	end := func(reason, text string) bool {
+		if !lines.wrap(text) {
+			return false
 		}
+		_ = e.note(ctx, row.ID, l.Worker, "wrap_up", wrapUpPayload{Reason: reason})
+		return true
+	}
+	if built.works != nil {
+		built.works.end = func(text string) bool { return end("stuck", text) }
+	}
+	if built.saying != nil {
+		built.saying.enough = func() { end("asked", askedWrapUp) }
 	}
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)

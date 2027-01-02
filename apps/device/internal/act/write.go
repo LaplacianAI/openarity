@@ -66,12 +66,17 @@ func (w *Worker) put(ctx context.Context, v screen.View, field screen.Item, s st
 // person's own words stay, and it goes after them, unless that is a short box
 // of a form, as the few lines about oneself in a profile are.
 func (w *Worker) write(ctx context.Context, v screen.View, field screen.Item, s string) error {
-	if words.Same(text(field), s) {
-		return nil
-	}
 	hint, err := w.hintAlone(ctx, field)
 	if err != nil {
 		return err
+	}
+	return w.writes(ctx, v, field, s, hint)
+}
+
+// writes is write where it is known whether the field shows its hint alone.
+func (w *Worker) writes(ctx context.Context, v screen.View, field screen.Item, s string, hint bool) error {
+	if !hint && words.Same(text(field), s) {
+		return nil
 	}
 	if hint && strings.TrimSpace(s) == "" {
 		w.did(quote(field.Label()) + " is empty already: what it shows is its hint")
@@ -143,7 +148,7 @@ func (w *Worker) add(ctx context.Context, v screen.View, field screen.Item, s st
 	if hint, err := w.hintAlone(ctx, field); err != nil {
 		return err
 	} else if hint {
-		return w.write(ctx, v, field, s)
+		return w.writes(ctx, v, field, s, hint)
 	}
 	if s = onlyNew(text(field), s); strings.TrimSpace(s) == "" {
 		return errors.New("that is in there already")
@@ -185,7 +190,8 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, f f
 	if err != nil {
 		return err
 	}
-	if !got.changed && got.then == nil {
+	same := f.hint && words.Same(text(field), s) // it shows these words either way
+	if !got.changed && got.then == nil && !same {
 		if s == "" {
 			return fmt.Errorf("nothing was deleted in %s", quote(field.Label()))
 		}
@@ -199,6 +205,13 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, f f
 		did += " in " + quote(field.Label())
 	}
 	switch old := text(field); {
+	case s == "" && keep != "":
+		did = "Took out of " + quote(field.Label()) + " what was typed there"
+	case s == "":
+		did = "Emptied " + quote(field.Label())
+		if field.Kind == screen.Document && strings.TrimSpace(old) != "" {
+			did += ", which held " + screen.Quote(old, formMost)
+		}
 	case keep != "" && w.names:
 		did = "Added " + screen.Quote(s, wordsMost) + " in " + quote(field.Label())
 	case keep != "":

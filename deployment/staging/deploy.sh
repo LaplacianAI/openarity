@@ -223,8 +223,11 @@ switch() {
 	compose pull migrate "${brains[@]}"
 	compose run --rm --no-deps migrate || refuse "the migration of $DATABASE failed; the brain was not replaced"
 	# Started, not recreated: running already, it is left alone, so a deploy
-	# never interrupts a search in flight.
+	# never interrupts a search in flight, but for one that changes its
+	# settings, which it reads only as it starts.
 	if [ "$searxng" = 1 ]; then
+		SEARXNG_SETTINGS_SUM=$(cksum <"$DEPLOYMENT/searxng/settings.yml" | tr ' ' -)
+		export SEARXNG_SETTINGS_SUM
 		compose up -d --no-deps searxng
 	fi
 	if [ -n "$browser" ]; then

@@ -66,7 +66,8 @@ type Computer interface {
 	// a chat would send.
 	Write(ctx context.Context, app App, field screen.Item, keep int, text string) error
 	// Blank is whether a field that shows some text holds none: a page may draw its hint
-	// in one as if that stood there. It deletes nothing.
+	// in one as if that stood there. To find out the cursor is put in it, and what it holds
+	// may be marked for a moment. Nothing is deleted, and nothing is left marked.
 	Blank(ctx context.Context, app App, field screen.Item) (bool, error)
 	// KeysIn presses keys in a field, by the same rule.
 	KeysIn(ctx context.Context, app App, k steps.Keys, field screen.Item, boxes []screen.Item) error

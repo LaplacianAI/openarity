@@ -182,8 +182,9 @@ OPENARITY_MCP_PRIVATE_NETWORKS=172.31.255.250/32
 ```
 
 From then on, `make staging` and every deploy include
-`docker-compose.searxng.yml`. A deploy starts SearXNG if it is not running and
-recreates the worker on its network. A team chooses it with:
+`docker-compose.searxng.yml`. A deploy starts SearXNG if it is not running,
+replaces it if `searxng/settings.yml` changed, and recreates the worker on its
+network. A team chooses it with:
 
 ```sh
 oa teams settings set <team> --search searxng --search-url http://searxng:8080

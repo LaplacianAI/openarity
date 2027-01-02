@@ -807,6 +807,41 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 	return i, err
 }
 
+const createTakenRun = `-- name: CreateTakenRun :one
+INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, output,
+                  status, finished_at, hub, builder, message_id, reply_to_channel, bot_id)
+SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
+       m.user_id, m.text, $2::text,
+       'succeeded', now(), p.hub, p.builder, m.id, false, p.bot_id
+FROM runs p
+JOIN messages m ON m.id = $3::uuid AND m.session_id = p.session_id
+WHERE p.id = $4::uuid
+RETURNING agent_name
+`
+
+type CreateTakenRunParams struct {
+	ID        uuid.UUID
+	Output    string
+	MessageID uuid.UUID
+	AskedBy   uuid.UUID
+}
+
+// A message that the brain answered itself, as a run that is over: a yes to what the run
+// asked_by proposed, and the words for it. Its chat shows it as any answer. It never
+// started (started_at), which tells it from the runs an agent did, and it keeps no
+// transcript of that agent's: the agent's next run finds both in its catch-up.
+func (q *Queries) CreateTakenRun(ctx context.Context, arg CreateTakenRunParams) (string, error) {
+	row := q.db.QueryRow(ctx, createTakenRun,
+		arg.ID,
+		arg.Output,
+		arg.MessageID,
+		arg.AskedBy,
+	)
+	var agent_name string
+	err := row.Scan(&agent_name)
+	return agent_name, err
+}
+
 const deleteTreeSteers = `-- name: DeleteTreeSteers :exec
 DELETE FROM agent_steers
 WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r

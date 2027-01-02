@@ -444,7 +444,7 @@ func (s *Service) confirmedButNot(ctx context.Context, id uuid.UUID, err error, 
 	if k != 0 {
 		return refuse(k, "confirmed, but it could not %s: %s; ask for it again", what, err.Error())
 	}
-	s.logger.ErrorContext(ctx, "A confirmed ask was taken and could not be done", "id", id, "action", action, "error", err)
+	s.logger.ErrorContext(ctx, "A confirmed ask could not be done", "id", id, "action", action, "error", err)
 	if s.whole {
 		return refuse(Conflict, "it could not %s just now; send the yes again", what)
 	}

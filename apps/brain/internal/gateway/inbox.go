@@ -62,8 +62,10 @@ type Runs interface {
 	ActiveSessionChain(ctx context.Context, arg db.ActiveSessionChainParams) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
 	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
-	// YesWaitsForBot is whether a yes code is for a bot of the conversation.
-	YesWaitsForBot(ctx context.Context, arg db.YesWaitsForBotParams) (bool, error)
+	// These keep what came of a yes that the brain took itself (keepTaken).
+	CreateTakenRun(ctx context.Context, arg db.CreateTakenRunParams) (string, error)
+	AppendBrainRunEvent(ctx context.Context, arg db.AppendBrainRunEventParams) (int32, error)
+	InsertPost(ctx context.Context, arg db.InsertPostParams) (int64, error)
 	Superseding
 	Approvals
 	Questions
@@ -209,9 +211,9 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 			refused = true
 			return tombstone(ctx, q, ch.TeamID, []Delivery{m})
 		}
-		from := viaDashboard
-		if m.Device != nil {
-			from = viaDevice
+		from := via{name: "dashboard", live: true, yeses: i.yeses}
+		if m.Device != nil { // the team's app: a channel whose chats are read live
+			from.name = "channel"
 		}
 		d, out, err = deliverOne(ctx, q, ch, m, from)
 		return err
@@ -388,13 +390,7 @@ type via struct {
 	yeses Yeses
 }
 
-var (
-	viaDashboard = via{name: "dashboard", live: true}
-	// viaDevice is the team's app: a channel whose chats are read live.
-	viaDevice = via{name: "channel", live: true}
-)
-
-// viaChannel is a platform, where what came of a yes is posted.
+// viaChannel is a platform, where an answer is posted.
 func (i *Inbox) viaChannel() via { return via{name: "channel", yeses: i.yeses} }
 
 func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via) (Delivered, outcome, error) {
@@ -518,6 +514,9 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		out.notice = told.notice
 	}
 	d.Run, d.Steered, d.Answers, d.Unanswered = out.run, out.steered, out.answers, out.unanswered
+	if out.over != uuid.Nil {
+		d.Run = out.over
+	}
 	return d, out, nil
 }
 

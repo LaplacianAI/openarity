@@ -196,9 +196,15 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 			return nil, errors.New("kinds: memories cannot be searched on this brain")
 		}
 	}
-	// A server it does not hold is a mistake whatever the kinds, though only
-	// tools are narrowed by one, below. serverIDs means something only when a
-	// server is named: nil is no server, not a server with no tools.
+	// A server it does not hold is a mistake, though only tools are narrowed
+	// by one, below. Not for memories alone, which no server has: some models
+	// fill every field, and one that looked for what it had been told was
+	// refused for a server called "current", and asked its person again.
+	// serverIDs means something only when a server is named: nil is no
+	// server, not a server with no tools.
+	if !slices.ContainsFunc(kinds, func(k graph.Kind) bool { return k != graph.KindMemory }) {
+		server = ""
+	}
 	serverIDs, err := g.serverTools(server)
 	if err != nil {
 		return nil, err

@@ -39,6 +39,10 @@ services:
       # read-only the image cannot write one of its own, so the shipped
       # "ultrasecretkey" stands and SearXNG exits refusing it.
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in deployment/.env}
+      # Read by nothing in the container: a mounted file's content is not
+      # part of what compose compares, so make and deploy.sh give its sum
+      # here to have SearXNG replaced when its settings changed, and only then.
+      SETTINGS_SUM: ${SEARXNG_SETTINGS_SUM:-}
     volumes:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
     ports:

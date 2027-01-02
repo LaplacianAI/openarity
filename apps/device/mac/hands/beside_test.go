@@ -638,15 +638,19 @@ func chrome(t *testing.T, html string) (act.App, *hands.Hands) {
 // there, and what it does not know of is not to stand there as if it were written: a page
 // has its own text back a moment later, or sends nothing.
 func TestAPageOfChromeKnowsWhatIsTyped(t *testing.T) {
-	app, h := chrome(t, `<!doctype html><title>Chat</title><style>.none::before { content: 'Write a message'; float: left; height: 0 }</style>
+	app, h := chrome(t, `<!doctype html><title>Chat</title><style>.none::before, [aria-label=Drawn]:empty::before { content: 'Write a message'; float: left; height: 0 }</style>
 <div contenteditable role=textbox aria-label=Bare></div>
+<div contenteditable role=textbox aria-label=Drawn></div>
 <div contenteditable role=textbox aria-label=Kept></div>
 <div contenteditable role=textbox aria-label=Hinted></div>
 <textarea aria-label=Plain></textarea>
 <script>
 const box = name => document.querySelector('[aria-label=' + name + ']');
 const tell = (name, has) => document.title = name + ' has ' + (has || 'nothing');
-for (const name of ['Bare', 'Plain']) box(name).oninput = e => tell(name, e.target.value ?? e.target.innerText.trim());
+for (const name of ['Bare', 'Drawn', 'Plain']) box(name).oninput = e => {
+  if (e.target.innerHTML === '<br>') e.target.replaceChildren();
+  tell(name, e.target.value ?? e.target.innerText.trim());
+};
 function keeps(name, hint) {
   let has = ''; const at = box(name), seen = new MutationObserver(() => setTimeout(draw, 300));
   function draw() {
@@ -673,10 +677,11 @@ keeps('Kept'); keeps('Hinted', true);
 		})
 	}
 	goTo(t, h, app.PID)
-	for _, name := range []string{"Bare", "Kept", "Hinted", "Plain"} {
+	for _, name := range []string{"Bare", "Drawn", "Kept", "Hinted", "Plain"} {
+		hinted := name == "Drawn" || name == "Hinted"
 		box := item(t, h, app, name)
 		blank, err := h.Blank(t.Context(), app, box)
-		if err != nil || blank != (name == "Hinted") {
+		if err != nil || blank != hinted {
 			t.Errorf("%s: it shows %q alone as its hint: %v, %v", name, box.Lines, blank, err)
 		}
 		keep := 0
@@ -689,8 +694,14 @@ keeps('Kept'); keeps('Hinted', true);
 			}
 			knows(name + " has " + cmp.Or(words, "nothing"))
 			keep = 0
-			if blank, err := h.Blank(t.Context(), app, item(t, h, app, name)); err != nil || blank != (name == "Hinted" && words == "") {
+			if blank, err := h.Blank(t.Context(), app, item(t, h, app, name)); err != nil || blank != (hinted && words == "") {
 				t.Errorf("%s with %q: its hint alone: %v, %v", name, words, blank, err)
+			}
+			if words != "" && name != "Plain" { // their next key takes nothing away; a plain field is never given the cursor
+				if err := h.Keys(t.Context(), app, steps.Keys{Key: "x"}); err != nil {
+					t.Error(err)
+				}
+				knows(name + " has " + words + "x")
 			}
 		}
 	}
@@ -701,6 +712,11 @@ keeps('Kept'); keeps('Hinted', true);
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(finder)))
 	goTo(t, h, pid)
+	for _, name := range []string{"Drawn", "Hinted"} {
+		if blank, err := h.Blank(t.Context(), app, item(t, h, app, name)); blank || err == nil || !strings.Contains(err.Error(), "only while it is in front") {
+			t.Errorf("%s behind the Finder: its hint alone: %v, %v", name, blank, err)
+		}
+	}
 	for _, name := range []string{"Bare", "Kept"} {
 		if err := h.Write(t.Context(), app, item(t, h, app, name), 0, "Friday works."); err == nil || !strings.Contains(err.Error(), "only while it is in front") {
 			t.Errorf("%s behind the Finder: %v", name, err)

@@ -500,7 +500,45 @@ func ranIn(t *testing.T, s *Store, teamID, session, agent uuid.UUID, status stri
 
 	id := mustInsertRun(t, s, inState(run{id: uuid.New(), team: teamID, session: session, agent: &agent}, status))
 	age(t, s, id, "created_at", secondsAgo)
+	if status != "queued" {
+		age(t, s, id, "started_at", secondsAgo) // without it, it is an answer of the brain's own
+	}
 	return id
+}
+
+// A yes that the brain took is a run that is over, and no work of an agent's: the list goes on saying that
+// the agent is at work, and the summary does not count it.
+func TestAnAnswerOfTheBrainsIsNoRunOfAnAgent(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	ch, teamID := sessionFixture(t, s, "support")
+	agent := insertAgent(t, s, teamID, "triage")
+	asha := insertUser(t, s, "dev", "asha")
+	room := mustEnsureSession(t, s, teamID, ch.ID, "C-ROOM", "group")
+	said(t, s, ch, room.ID, asha, "yes 4821", 5)
+	asked := ranIn(t, s, teamID, room.ID, agent, "running", 60)
+	var message uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `SELECT id FROM messages WHERE session_id = $1`, room.ID).Scan(&message); err != nil {
+		t.Fatal(err)
+	}
+	by, err := s.CreateTakenRun(t.Context(), db.CreateTakenRunParams{ID: uuid.New(), AskedBy: asked, MessageID: message, Output: "It is on."})
+	if err != nil || by != "triage" {
+		t.Fatalf("CreateTakenRun = %q, %v", by, err)
+	}
+
+	working := []string{"running"}
+	rows := listRows(t, s, db.ListSessionsByTeamParams{TeamID: teamID, Moderator: true, RunStatuses: working})
+	if got := rowFor(t, rows, room.ID); deref(got.LatestRunStatus) != "running" {
+		t.Errorf("the team's list says %s", deref(got.LatestRunStatus))
+	}
+	byChannel, err := s.ListSessionsByChannel(t.Context(), db.ListSessionsByChannelParams{ChannelID: &ch.ID, PageSize: 10, Moderator: true})
+	if err != nil || len(byChannel) != 1 || deref(byChannel[0].LatestRunStatus) != "running" {
+		t.Errorf("the channel's list says %+v, %v", byChannel, err)
+	}
+	if got := summarise(t, s, db.TeamSummaryParams{TeamID: teamID, Moderator: true}); got.RunsRunning != 1 || got.RunsSucceeded != 0 {
+		t.Errorf("the summary counts %d at work and %d done", got.RunsRunning, got.RunsSucceeded)
+	}
 }
 
 // A group session is shown by its channel, whoever spoke last, what they

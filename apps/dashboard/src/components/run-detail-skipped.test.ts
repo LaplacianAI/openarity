@@ -20,6 +20,7 @@ describe("why a run was asked to finish", () => {
     expect(wrapUpWords("time")).toBe("time nearly up");
     expect(wrapUpWords("steps")).toBe("steps nearly used up");
     expect(wrapUpWords("stuck")).toBe("it got no further");
+    expect(wrapUpWords("asked")).toBe("its question waits for an answer");
     expect(wrapUpWords("something newer")).toBe("asked to finish");
   });
 });

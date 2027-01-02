@@ -4398,9 +4398,10 @@ paths:
         summary call failed and the request went out whole. `summary` is the
         summary written, absent when clearing was enough; the run's transcript
         keeps it too, so a resumed run carries on from it. A `wrap_up` is
-        `budget`, `time`, `steps`, or `stuck` for an agent that got nowhere at its
+        `budget`, `time`, `steps`, `stuck` for an agent that got nowhere at its
         person's computer, several times in a row, or waited there for
-        what did not come; after it
+        what did not come, or `asked` for one that went on replying after it
+        asked its person something; after it
         the run's tools refuse, and its next answer ends it.
       parameters:
         - name: Last-Event-ID

@@ -27,6 +27,12 @@ example, is at a private address: `deployment/docker-compose.searxng.yml` runs
 one and says which `/32` to name. Without it, the setting saves and every
 `web_search` fails.
 
+SearXNG asks public search engines, which block an address that asks too much,
+and a server's sooner than a home's. A search that found nothing while an engine
+did not answer fails and says which, so an agent does not take it for proof that
+there is nothing to find. For agents that search a lot, use a provider with a
+key.
+
 ## Reading a page
 
 `web_fetch(url)` takes an `http` or `https` address and returns the page as

@@ -47,9 +47,9 @@ type AsksForYesRow struct {
 	Granted bool
 }
 
-// What waits on a yes code that its maker writes in a conversation (YesWaitsForBot):
-// which, the run that asked, and whether the agent of that run may schedule still. Two at
-// most, as more than one is not guessed from.
+// What waits on a yes code that its maker writes in a conversation, to a bot whose run
+// there asked (no bot is a channel that has none): which, that run, and whether its agent
+// may schedule still. Two at most, as more than one is not guessed from.
 func (q *Queries) AsksForYes(ctx context.Context, arg AsksForYesParams) ([]AsksForYesRow, error) {
 	rows, err := q.db.Query(ctx, asksForYes,
 		arg.TeamID,
@@ -1638,47 +1638,4 @@ func (q *Queries) TryLockSession(ctx context.Context, id uuid.UUID) (uuid.UUID, 
 	var id_2 uuid.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
-}
-
-const yesWaitsForBot = `-- name: YesWaitsForBot :one
-SELECT EXISTS (
-    SELECT 1 FROM (
-        SELECT coalesce(pending_run, proposed_run) AS run, coalesce(pending_in, proposed_in) AS said_in
-        FROM schedules
-        WHERE team_id = $1::uuid AND created_by = $2::uuid
-          AND yes_code = $3::text AND status <> 'deleted'
-        UNION ALL
-        SELECT coalesce(pending_run, proposed_run), coalesce(pending_in, proposed_in)
-        FROM watchers
-        WHERE team_id = $1::uuid AND created_by = $2::uuid
-          AND yes_code = $3::text AND status <> 'deleted'
-    ) w
-    JOIN runs r ON r.id = w.run
-    WHERE w.said_in = $4::uuid
-      AND r.bot_id IS NOT DISTINCT FROM $5::uuid
-)
-`
-
-type YesWaitsForBotParams struct {
-	TeamID    uuid.UUID
-	Maker     uuid.UUID
-	Code      string
-	SessionID uuid.UUID
-	BotID     *uuid.UUID
-}
-
-// Whether a yes code written in a conversation is for a bot: one of its runs there
-// asked the writer, on a schedule or a watcher of theirs. No bot is a channel that
-// has none.
-func (q *Queries) YesWaitsForBot(ctx context.Context, arg YesWaitsForBotParams) (bool, error) {
-	row := q.db.QueryRow(ctx, yesWaitsForBot,
-		arg.TeamID,
-		arg.Maker,
-		arg.Code,
-		arg.SessionID,
-		arg.BotID,
-	)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }

@@ -192,6 +192,22 @@ const (
 	partlyAnswer = `{"asked":[{"part":"refund","delivered":"yes"},{"part":"confirm","delivered":"no"}],"verdict":"partly","missed":"did not confirm the order id","why":"half","implicit":"correction"}`
 )
 
+// What the brain answered itself, as a yes that it took, is no work of an agent's: nobody judges it, and it
+// says nothing of what the agent uses.
+func TestAnAnswerOfTheBrainsIsNotJudged(t *testing.T) {
+	w := newWorld(t)
+	s := w.session(t)
+	did, own := w.finished(t, s, "20 minutes"), w.finished(t, s, "20 minutes")
+	w.exec(t, `UPDATE runs SET started_at = NULL WHERE id = $1`, own)
+	if got := w.settled(t); !has(got, did) || has(got, own) {
+		t.Errorf("to be judged are %v, want %s and not %s", got, did, own)
+	}
+	recent, err := w.store.ListAgentRecentRuns(t.Context(), db.ListAgentRecentRunsParams{AgentID: &w.agent, PageSize: 10})
+	if err != nil || !has(recent, did) || has(recent, own) {
+		t.Errorf("its recent runs are %v, %v; want %s and not %s", recent, err, did, own)
+	}
+}
+
 // A run settles when a person writes again after it, or ten minutes pass;
 // only top-level, finished, non-builder runs of teams with it on, since it
 // went on, and only once.

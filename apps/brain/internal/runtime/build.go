@@ -192,9 +192,6 @@ type Built struct {
 	// outside is set once the run calls a tool that reads what someone
 	// else wrote, for a confirm to come before (scheduling.go).
 	outside *atomic.Bool
-	// takeYes confirms what the message that started the run is a yes to, nil for
-	// a run that holds no schedule tools.
-	takeYes func(ctx context.Context) (string, error)
 	servers *runServers
 	browser *runBrowser
 	// answerable is every tool a person could be asked about, by the name a
@@ -341,7 +338,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	built.servers.apps = b.appsFor(run, saying)
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
-	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil)
+	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil, saying)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)
 	}

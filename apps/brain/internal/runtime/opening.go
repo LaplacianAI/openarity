@@ -12,11 +12,11 @@ import (
 )
 
 const (
-	// openMaxTokens and openTimeout keep the opening one quick line: 300
-	// tokens are room for a model that reasons to do so before one line, its
-	// own cap and not the agent's. (openLineMax, below, is the line's bytes.)
-	openMaxTokens = 300
-	openTimeout   = 15 * time.Second
+	// openTimeout keeps the opening quick, and is the only bound on how long
+	// it takes, as asideTimeout is a side answer's: a cap of its own cut off
+	// every opening of a model that reasons first, which was then never sent.
+	// (openLineMax, below, is the line's bytes.)
+	openTimeout = 15 * time.Second
 	// openLineMax is the most of the line that is sent, as one line.
 	openLineMax = 300
 	// openHistory is how many of the conversation's earlier messages the
@@ -24,9 +24,8 @@ const (
 	// message such as "carry on" to mean something.
 	openHistory    = 6
 	openHistoryMax = 400
-	// openCost is the most the opening spends, as the budget counts it. A
-	// run with less than this left sends none.
-	openCost = openMaxTokens + requestTokens + (asideInputMax+openHistory*openHistoryMax)/bytesPerToken
+	// openRead is what the opening reads, as the budget counts it.
+	openRead = requestTokens + (asideInputMax+openHistory*openHistoryMax)/bytesPerToken
 	// openCall is the opening's said event's tool_call_id: one per run, and
 	// no side answer, as CountRunAsides counts asidePrefix's only.
 	openCall = "opening"
@@ -66,13 +65,13 @@ const (
 // cancel between the said event and its post leaves the event, counted
 // among the tree's replies, and nothing posted.
 func (a *aside) open(ctx context.Context, prompt string, heard func() bool) error {
-	if heard() || a.lines.wrapped.Load() || a.lines.left.Load() < openCost {
+	if heard() || a.lines.wrapped.Load() || a.lines.left.Load() < a.openCost() {
 		return nil
 	}
 	if quiet, err := a.quiet(ctx); err != nil || !quiet {
 		return err
 	}
-	text, _, err := a.ask(ctx, fmt.Sprintf(openSystem, a.run.AgentName), prompt, openMaxTokens, openTimeout, "opening")
+	text, _, err := a.ask(ctx, fmt.Sprintf(openSystem, a.run.AgentName), prompt, openTimeout, "opening")
 	if err != nil {
 		return err
 	}
@@ -93,6 +92,11 @@ func (a *aside) open(ctx context.Context, prompt string, heard func() bool) erro
 	}
 	return nil
 }
+
+// openCost is the most the opening spends, as the budget counts it: what it
+// reads, and the agent's max_tokens it may write. A run with less than this
+// left sends none.
+func (a *aside) openCost() int64 { return openRead + int64(a.model.MaxTokens) }
 
 // quiet is whether the tree has said nothing yet, as the store has it.
 func (a *aside) quiet(ctx context.Context) (bool, error) {

@@ -65,6 +65,7 @@ func TestAHintIsNoText(t *testing.T) {
 		"added to":                 {screen.Document, "", []string{`add "Box" "Hello"`}, "Hello", ""},
 		"written anew":             {screen.Document, "", []string{`type "Box" "Hello"`, `type "Box" "Bye"`}, "Bye", ""},
 		"in a field of one line":   {screen.Field, "", []string{`type "Box" "Hello"`}, "Hello", ""},
+		"typed in, the same words": {screen.Document, "", []string{`type "Box" "` + hint + `"`}, hint, ""},
 		"emptied":                  {screen.Document, "", []string{`type "Box" ""`, `type "Box" "Hello"`}, "Hello", ""},
 		"what is theirs, emptied":  {screen.Document, "Dear Sam", []string{`type "Box" ""`}, "Dear Sam", "what “Box” holds was not typed for this, and stays"},
 		"what was typed, emptied":  {screen.Document, "", []string{`type "Box" "Hello"`, `type "Box" ""`}, "", ""},
