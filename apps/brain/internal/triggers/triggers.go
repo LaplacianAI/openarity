@@ -194,7 +194,7 @@ func (j joined) InTx(ctx context.Context, fn func(*db.Queries) error) error {
 	err := fn(j.Queries)
 	if err != nil {
 		if back := j.RollbackToSavepoint(ctx, joinedMark); back != nil {
-			return fmt.Errorf("go back in an open transaction after %q: %w", err, back) // not err: it is no refusal then
+			return fmt.Errorf("go back in an open transaction after %q: %w", err.Error(), back) // err is not wrapped: this is no refusal
 		}
 	}
 	if done := j.ReleaseSavepoint(ctx, joinedMark); done != nil {
