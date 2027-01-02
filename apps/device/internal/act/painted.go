@@ -28,7 +28,7 @@ func (p *pictured) drawnOver(lines [][]steps.Target, now Picture) {
 	for _, at := range slices.Concat(lines...) {
 		in = in.Union(image.Rect(int(at.X), int(at.Y), int(at.X)+1, int(at.Y)+1))
 	}
-	in = in.Inset(-spotSide).Intersect(p.Image.Bounds())
+	in = in.Inset(-brushSide).Intersect(p.Image.Bounds())
 	isNew := func(x, y int) bool { return differ(p.Image.RGBAAt(x, y), now.Image.RGBAAt(x, y)) > otherDot }
 	var way, paint []color.RGBA
 	along(lines, func(x, y int) {
@@ -41,8 +41,8 @@ func (p *pictured) drawnOver(lines [][]steps.Target, now Picture) {
 		}
 	})
 	most, by := 0, color.RGBA{}
-	for _, c := range paint {
-		n := 0
+	for i := 0; i < len(paint); i += 1 + len(paint)/mostVotes { // what most of them have is among these too
+		c, n := paint[i], 0
 		for _, other := range paint {
 			if differ(c, other) <= likeDot {
 				n++
@@ -108,9 +108,7 @@ func (p *pictured) filled(at image.Point, now Picture) {
 		return
 	}
 	for _, q := range part {
-		if is := now.Image.RGBAAt(q.X, q.Y); differ(is, by) <= likeDot { // what else is there came up on it
-			p.Image.SetRGBA(q.X, q.Y, is)
-		}
+		p.Image.SetRGBA(q.X, q.Y, by) // what else is there came up on it, though it has the colour from before
 	}
 }
 

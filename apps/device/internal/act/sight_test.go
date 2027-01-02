@@ -1300,6 +1300,16 @@ func TestWhatItPaintedItKnows(t *testing.T) {
 			func(m *image.RGBA) { fill(m, part, green); fill(m, image.Rect(300, 50, 335, 82), red) },
 			fills, `click 317,66 "a dot of it"`, act.Failed,
 		},
+		"a button of the old colour came up as it was filled": {
+			func(m *image.RGBA) { fill(m, part, blue) },
+			func(m *image.RGBA) { fill(m, part, green); fill(m, image.Rect(300, 50, 330, 80), blue) },
+			fills, `click 315,65 "a dot of it"`, act.Failed,
+		},
+		"a wide eraser, and then at its side": {
+			func(m *image.RGBA) { stripes(m, large, black) },
+			func(m *image.RGBA) { stripes(m, large, black); fill(m, image.Rect(100, 325, 700, 475), white) },
+			`drag 120,400 680,400 "erase it"`, `click 400,447 "a dot"`, act.More,
+		},
 		"a box came up where the drag ended": {
 			func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, image.Rect(470, 90, 550, 180), green) },
 			erases, `click 510,135 "a dot"`, act.Failed,

@@ -77,6 +77,7 @@ const (
 	otherDot  = 40              // how far apart two colours are, of 255, that are not the same
 	likeDot   = 24              // and at most where they are
 	brushSide = 72              // dots to each side of a drag that its brush may have painted
+	mostVotes = 300             // of the dots along a drag, how many are tried for the colour of its paint
 	spotWide  = 320             // and that they, or the small model, are shown of it
 	spotHigh  = 200
 	fewNames  = 3 // a window with fewer tells nothing
