@@ -14,6 +14,7 @@ import (
 // Questions is what answering a run's question takes.
 type Questions interface {
 	PendingSessionQuestion(ctx context.Context, arg db.PendingSessionQuestionParams) (db.Question, error)
+	StopTreeQuestions(ctx context.Context, arg db.StopTreeQuestionsParams) ([]uuid.UUID, error)
 	PendingAutomationQuestion(ctx context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error)
 	AnswerQuestion(ctx context.Context, arg db.AnswerQuestionParams) (db.Question, error)
 	AppendAnsweredEvent(ctx context.Context, id uuid.UUID) error
@@ -24,11 +25,12 @@ type Questions interface {
 // pendingQuestion is the question m answers: its agent's root's, when that
 // agent has a run at work for its writer's access (root), else what it asks
 // of people with less, else, in a person's own chat, one their schedules or
-// watchers ask there. false is none.
+// watchers ask there. false is none. A tap and a "stop" answer only what was
+// asked of whoever they are from: neither is a teammate's answer.
 func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, bool, error) {
 	if a := answererOf(ch, s); root != nil || a.agent != nil {
 		asked, ok, err := foundQuestion(q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
-			SessionID: s.ID, UserID: m.UserID, RootRunID: root, AgentID: a.agent, Anyone: saysStop(ch, m),
+			SessionID: s.ID, UserID: m.UserID, RootRunID: root, AgentID: a.agent, TheirsOnly: m.Choice != nil || saysStop(ch, m),
 		}))
 		if ok || err != nil {
 			return asked, ok, err
@@ -114,4 +116,31 @@ func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m 
 		return outcome{}, false, fmt.Errorf("queue run %s again: %w", answered.RootRunID, err)
 	}
 	return outcome{steered: answered.RootRunID, answers: true, resumed: &row}, true, nil
+}
+
+// stopRun has a run that was told "stop" read it: what its tree asks of others
+// than who says it ends with no answer, and Supersede gives up what it would
+// for any message of theirs. The run is returned if that queued it again.
+func stopRun(ctx context.Context, q Queries, run, by uuid.UUID, via string) (*db.RequeueAnsweredRow, error) {
+	ended, err := q.StopTreeQuestions(ctx, db.StopTreeQuestionsParams{RootRunID: run, UserID: by})
+	if err != nil {
+		return nil, fmt.Errorf("end what run %s asks: %w", run, err)
+	}
+	for _, id := range ended {
+		if err := q.AppendAnsweredEvent(ctx, id); err != nil {
+			return nil, fmt.Errorf("record that question %s is no longer asked: %w", id, err)
+		}
+	}
+	again, err := Supersede(ctx, q, run, by, via)
+	if err != nil || again != nil || len(ended) == 0 {
+		return again, err
+	}
+	row, err := q.RequeueAnswered(ctx, run)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil // Still at work, or waiting on something else.
+	case err != nil:
+		return nil, fmt.Errorf("queue run %s again: %w", run, err)
+	}
+	return &row, nil
 }

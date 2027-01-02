@@ -7,18 +7,22 @@ SET LOCAL lock_timeout = '3s';
 
 -- Who may reach a run's work, as a level (access): its transcript's own, or,
 -- of the one for whoever may use all that the agent holds, the most that it
--- holds asks for. Whoever may use what is of this level reaches it.
+-- holds, or that it was written with, asks for. Whoever may use what is of this level reaches it.
 -- +goose StatementBegin
 CREATE FUNCTION run_open_to(run uuid) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT CASE
         WHEN root.transcript LIKE '%:for:everyone' THEN 'everyone'
         WHEN root.transcript LIKE '%:for:members' THEN 'members'
-        WHEN 'admins' IN (SELECT agent_holds(root.agent_id, root.hub, root.team_id)) THEN 'admins'
-        WHEN 'members' IN (SELECT agent_holds(root.agent_id, root.hub, root.team_id)) THEN 'members'
+        WHEN 'admins' = ANY (held.levels) THEN 'admins'
+        WHEN 'members' = ANY (held.levels) THEN 'members'
         ELSE 'everyone'
     END
-    FROM runs r JOIN runs root ON root.id = r.root_run_id WHERE r.id = run
+    FROM runs r JOIN runs root ON root.id = r.root_run_id
+    CROSS JOIN LATERAL (SELECT ARRAY(
+        SELECT agent_holds(root.agent_id, root.hub, root.team_id)
+        UNION SELECT l.level FROM transcript_levels l WHERE l.transcript = root.transcript) AS levels) held
+    WHERE r.id = run
 $$;
 -- +goose StatementEnd
 

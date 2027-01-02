@@ -33,7 +33,8 @@ ORDER BY q.created_at, q.id;
 -- The oldest question still waiting in a conversation that a message of
 -- user's there answers: one asked of them, or of somebody whose work they may
 -- reach (run_open_to). A question from a schedule or a watcher is its owner's
--- alone. anyone is for a "stop", which is anyone's word to any work. Read
+-- alone, and so is any for a message that is no teammate's answer (theirs_only):
+-- a tap, and a "stop", which ends the question instead (StopTreeQuestions). Read
 -- without a lock: it is answered under its root's session, as the sweep
 -- expires it, so the two never deadlock. root_run_id is the run at work that
 -- the message is for: its agent's (ActiveAgentRun), or the builder's
@@ -51,17 +52,30 @@ WHERE q.session_id = sqlc.arg('session_id')::uuid
            ELSE root.id = sqlc.narg('root_run_id')::uuid END
   AND q.status = 'pending' AND q.expires_at > now()
   AND (r.user_id = sqlc.arg('user_id')::uuid
-       OR (NOT run_fired(root.id)
-           AND (sqlc.arg('anyone')::bool OR may_use(run_open_to(root.id), root.team_id, sqlc.arg('user_id')::uuid))))
+       OR (NOT sqlc.arg('theirs_only')::bool AND NOT run_fired(root.id)
+           AND may_use(run_open_to(root.id), root.team_id, sqlc.arg('user_id')::uuid)))
 ORDER BY q.created_at, q.id
 LIMIT 1;
 
--- Who can answer what a run's tree asks, for its waiting message to say:
--- whether several people are in the conversation, whether a schedule or a
--- watcher asks, whose owner alone answers, and else the level it is open to.
+-- A "stop" from somebody else than the person asked ends what a run's tree
+-- asks, answering nothing: it is anyone's word, and no answer of theirs. What a
+-- schedule or a watcher asks is its owner's, and stands.
+-- name: StopTreeQuestions :many
+UPDATE questions q SET status = 'cancelled', ended_at = now()
+FROM runs r
+WHERE q.root_run_id = sqlc.arg('root_run_id')::uuid AND r.id = q.run_id AND q.status = 'pending'
+  AND r.user_id IS DISTINCT FROM sqlc.arg('user_id')::uuid AND NOT run_fired(q.root_run_id)
+RETURNING q.id;
+
+-- Who can answer what a run's tree asks, and how, for its waiting message to
+-- say: whether several people are in the conversation, whether a schedule or a
+-- watcher asks, whose owner (asked_of) alone answers, else the level it is open
+-- to, and the word its bot is called by, if it has one.
 -- name: WhoAnswers :one
-SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to
+SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to,
+       named_in(s.id, r.user_id)::text AS asked_of, coalesce(b.trigger_word, '')::text AS trigger_word
 FROM runs r JOIN sessions s ON s.id = r.session_id
+LEFT JOIN bots b ON b.id = r.bot_id
 WHERE r.id = sqlc.arg('root_run_id')::uuid;
 
 -- The question a run's own agent waits on in the same conversation that the

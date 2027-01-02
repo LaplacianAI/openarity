@@ -405,7 +405,8 @@ func promptRequests(ctx context.Context, q *db.Queries, pending []db.Approval) (
 
 // withQuestions is what a run said as it parked, with each question its tree
 // asks after it, as it was asked: a delegate's named, so the person knows
-// who asks, and how to answer; where several people are, who can. What a
+// who asks, and how to answer: by the word the bot is called by, where it has
+// one, and else by its name where several people are. There, who can, too: what a
 // schedule or a watcher asks is its owner's to answer, as it always was.
 func withQuestions(said string, questions []db.ListTreePendingQuestionsRow, who db.WhoAnswersRow) string {
 	var b strings.Builder
@@ -421,19 +422,25 @@ func withQuestions(said string, questions []db.ListTreePendingQuestionsRow, who 
 		}
 		b.WriteString(q.Question + "\n")
 	}
-	how, next := "Reply here to answer", "."
-	shared := who.Shared && !who.Fired
-	if shared {
-		how = "To answer"
+	how, call, next := "To answer", "", "."
+	switch {
+	case who.TriggerWord != "":
+		call = ", write " + who.TriggerWord + " in your message here"
+	case who.Shared:
+		call = ", mention me here"
+	default:
+		how = "Reply here to answer"
 	}
 	if len(questions) > 1 {
 		how, next = how+" the first", "; each message after answers the next."
 	}
-	if shared {
-		can := answerableBy(who.OpenTo)
-		next = ", mention me here" + next + " " + strings.ToUpper(can[:1]) + can[1:] + " can."
+	b.WriteString("\n" + how + call + next)
+	switch can := answerableBy(who.OpenTo); {
+	case who.Shared && who.Fired:
+		b.WriteString(" Only " + calledOr(who.AskedOf, "whoever set this up") + " can.")
+	case who.Shared:
+		b.WriteString(" " + strings.ToUpper(can[:1]) + can[1:] + " can.")
 	}
-	b.WriteString("\n" + how + next)
 	return b.String()
 }
 

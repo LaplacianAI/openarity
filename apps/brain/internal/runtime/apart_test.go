@@ -174,7 +174,7 @@ func TestWhoCannotAnswerIsToldAndWhoCanIsNamed(t *testing.T) {
 	f.run = admins
 	f.mustExecute(t)
 	reqs = f.model.requests()
-	if told := lastUser(reqs[len(reqs)-1].Messages); !strings.Contains(told, "Ben answered, not Maya, whom you asked: v1.0.0") {
+	if told := lastUser(reqs[len(reqs)-1].Messages); !strings.Contains(told, `Ben answered, not Maya, whom you asked: "v1.0.0"`) {
 		t.Errorf("the admin's run was told %q", told)
 	}
 }

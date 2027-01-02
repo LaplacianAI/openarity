@@ -1170,12 +1170,25 @@ bot    Published the v1.0.0 notes to the changelog.
 
 Your answer is not a steer: it gives up nothing else the run waits for, such
 as an approval. With two questions waiting, each message answers the next, in
-the order they were asked. In a group, a teammate can answer too, and the
-message says who can: anyone on the team, members and admins, or admins, by what
-the agent's work there may use
-([Who can use it](mcp-servers.md#who-can-use-it)). The agent is told who
-answered, and asks again if it was no answer. Anyone else who tries is told who
-can, and the question waits on.
+the order they were asked.
+
+In a group, a teammate can answer too:
+
+```text
+bot    Publish to the blog as well as the changelog?
+
+       To answer, mention me here. Members and admins can.
+```
+
+Who can goes by what the agent's work there may use
+([Who can use it](mcp-servers.md#who-can-use-it)). A bot with a trigger word is
+answered with the word instead. The next message that someone who can answer sends
+the agent is the answer, whatever it says: the agent is told who wrote it, and asks
+again if it was no answer. While the agent is at work for you as well, what you write
+is for that work and answers nothing else. Someone who cannot answer gets a reply of
+their own that says who can, or, with work of theirs going on, what they wrote goes
+to that; the question waits on. "Stop", from anyone, ends the question.
+
 A schedule's or a watcher's run asks too, in the chat it posts to, and only
 its owner's message there answers it. One that posts to its own
 conversation on the dashboard asks nothing: nobody writes there, so it

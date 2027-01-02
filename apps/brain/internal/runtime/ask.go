@@ -40,8 +40,11 @@ const (
 	questionAnswered = "You asked: %s\nThey answered: %s"
 	// Of an answer by somebody else than the person asked, which may be no
 	// answer: who, whom it asked, what they wrote, and who again.
-	questionAnsweredByOther = "You asked: %s\n%s answered, not %s, whom you asked: %s\nIf this answers it, go on. If it does " +
+	questionAnsweredByOther = "You asked: %s\n%s answered, not %s, whom you asked: %q\nIf this answers it, go on. If it does " +
 		"not, reply to %s, and ask again: that is not counted towards the questions you may ask."
+	// Of one that a "stop" ended, which answers nothing.
+	questionStopped = "You asked: %s\nNobody will answer: someone in this chat told you to stop. Do not ask again, and do nothing " +
+		"more here. Say what you have not done."
 	questionExpired = "You asked: %s\nNobody answered in time. Decide for yourself, or say in your answer what you need from them."
 )
 
@@ -205,7 +208,11 @@ func (e *Executor) questionsEnded(ctx context.Context, runID uuid.UUID) ([]strin
 			parts = append(parts, fmt.Sprintf(questionAnswered, asked, answer))
 			continue
 		}
-		// Expired, or ended any other way: no answer came.
+		if q.Status == "cancelled" { // and the run goes on, so by a "stop"
+			parts = append(parts, fmt.Sprintf(questionStopped, asked))
+			continue
+		}
+		// Expired: no answer came.
 		parts = append(parts, fmt.Sprintf(questionExpired, asked))
 	}
 	return parts, ids, nil
@@ -228,6 +235,7 @@ func answerableBy(level string) string {
 	case access.Members:
 		return "members and admins"
 	case access.Admins:
+		return "admins"
 	}
 	return "admins"
 }

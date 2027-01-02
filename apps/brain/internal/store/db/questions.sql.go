@@ -436,24 +436,25 @@ WHERE q.session_id = $1::uuid
            ELSE root.id = $2::uuid END
   AND q.status = 'pending' AND q.expires_at > now()
   AND (r.user_id = $4::uuid
-       OR (NOT run_fired(root.id)
-           AND ($5::bool OR may_use(run_open_to(root.id), root.team_id, $4::uuid))))
+       OR (NOT $5::bool AND NOT run_fired(root.id)
+           AND may_use(run_open_to(root.id), root.team_id, $4::uuid)))
 ORDER BY q.created_at, q.id
 LIMIT 1
 `
 
 type PendingSessionQuestionParams struct {
-	SessionID uuid.UUID
-	RootRunID *uuid.UUID
-	AgentID   *uuid.UUID
-	UserID    uuid.UUID
-	Anyone    bool
+	SessionID  uuid.UUID
+	RootRunID  *uuid.UUID
+	AgentID    *uuid.UUID
+	UserID     uuid.UUID
+	TheirsOnly bool
 }
 
 // The oldest question still waiting in a conversation that a message of
 // user's there answers: one asked of them, or of somebody whose work they may
 // reach (run_open_to). A question from a schedule or a watcher is its owner's
-// alone. anyone is for a "stop", which is anyone's word to any work. Read
+// alone, and so is any for a message that is no teammate's answer (theirs_only):
+// a tap, and a "stop", which ends the question instead (StopTreeQuestions). Read
 // without a lock: it is answered under its root's session, as the sweep
 // expires it, so the two never deadlock. root_run_id is the run at work that
 // the message is for: its agent's (ActiveAgentRun), or the builder's
@@ -468,7 +469,7 @@ func (q *Queries) PendingSessionQuestion(ctx context.Context, arg PendingSession
 		arg.RootRunID,
 		arg.AgentID,
 		arg.UserID,
-		arg.Anyone,
+		arg.TheirsOnly,
 	)
 	var i Question
 	err := row.Scan(
@@ -526,24 +527,71 @@ func (q *Queries) QuestionNotTheirs(ctx context.Context, runID uuid.UUID) (Quest
 	return i, err
 }
 
+const stopTreeQuestions = `-- name: StopTreeQuestions :many
+UPDATE questions q SET status = 'cancelled', ended_at = now()
+FROM runs r
+WHERE q.root_run_id = $1::uuid AND r.id = q.run_id AND q.status = 'pending'
+  AND r.user_id IS DISTINCT FROM $2::uuid AND NOT run_fired(q.root_run_id)
+RETURNING q.id
+`
+
+type StopTreeQuestionsParams struct {
+	RootRunID uuid.UUID
+	UserID    uuid.UUID
+}
+
+// A "stop" from somebody else than the person asked ends what a run's tree
+// asks, answering nothing: it is anyone's word, and no answer of theirs. What a
+// schedule or a watcher asks is its owner's, and stands.
+func (q *Queries) StopTreeQuestions(ctx context.Context, arg StopTreeQuestionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, stopTreeQuestions, arg.RootRunID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const whoAnswers = `-- name: WhoAnswers :one
-SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to
+SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to,
+       named_in(s.id, r.user_id)::text AS asked_of, coalesce(b.trigger_word, '')::text AS trigger_word
 FROM runs r JOIN sessions s ON s.id = r.session_id
+LEFT JOIN bots b ON b.id = r.bot_id
 WHERE r.id = $1::uuid
 `
 
 type WhoAnswersRow struct {
-	Shared bool
-	Fired  bool
-	OpenTo string
+	Shared      bool
+	Fired       bool
+	OpenTo      string
+	AskedOf     string
+	TriggerWord string
 }
 
-// Who can answer what a run's tree asks, for its waiting message to say:
-// whether several people are in the conversation, whether a schedule or a
-// watcher asks, whose owner alone answers, and else the level it is open to.
+// Who can answer what a run's tree asks, and how, for its waiting message to
+// say: whether several people are in the conversation, whether a schedule or a
+// watcher asks, whose owner (asked_of) alone answers, else the level it is open
+// to, and the word its bot is called by, if it has one.
 func (q *Queries) WhoAnswers(ctx context.Context, rootRunID uuid.UUID) (WhoAnswersRow, error) {
 	row := q.db.QueryRow(ctx, whoAnswers, rootRunID)
 	var i WhoAnswersRow
-	err := row.Scan(&i.Shared, &i.Fired, &i.OpenTo)
+	err := row.Scan(
+		&i.Shared,
+		&i.Fired,
+		&i.OpenTo,
+		&i.AskedOf,
+		&i.TriggerWord,
+	)
 	return i, err
 }

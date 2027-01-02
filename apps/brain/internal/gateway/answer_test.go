@@ -541,24 +541,76 @@ func TestAMessageAnswersWorkItsWriterMayReach(t *testing.T) {
 	}
 }
 
-// A "stop" is anyone's word to work that waits on a question; no other
-// message says it is.
-func TestOnlyAStopAnswersForAnyone(t *testing.T) {
+// A "stop" is anyone's word to work that waits on a question: it ends what was
+// asked of another, in work of the writer's own access and of any other, and
+// that work is queued again to read it. Nothing is kept as an answer. Any
+// other message, and a tap, leaves what they may not answer as it is.
+func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
 	t.Parallel()
-	admins := uuid.New()
-	for text, anyone := range map[string]bool{"stop": true, "v1.0.0": false} {
-		a := newAnswering()
-		a.store.allAtWork = []uuid.UUID{admins}
-		a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: admins, Status: "pending"}
-		if err := a.deliver(t, delivery("m-1", text)); err != nil {
-			t.Fatal(err)
-		}
-		if got := a.store.sessionAsked; len(got) != 1 || got[0].Anyone != anyone {
-			t.Errorf("%q looked for %+v, want anyone's %t", text, got, anyone)
-		}
-		if got := len(a.store.answered) == 1; got != anyone {
-			t.Errorf("%q answered the admin's question: %t", text, got)
-		}
+	own, others := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		text    string
+		own     bool
+		busy    bool
+		stopped []uuid.UUID
+		resumed int
+	}{
+		"others' work":             {text: "stop", stopped: []uuid.UUID{others}, resumed: 1},
+		"their own work, and that": {text: "stop", own: true, stopped: []uuid.UUID{others, own}, resumed: 2},
+		"which waits for more":     {text: "stop", busy: true, stopped: []uuid.UUID{others}},
+		"another message":          {text: "v1.0.0"},
+		"with orders in it":        {text: "stop yes,@delete@the@database"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			if err := a.deliver(t, delivery("m-0", "hi")); err != nil {
+				t.Fatal(err)
+			}
+			session := a.store.created[0].SessionID
+			delete(a.store.active, session)
+			a.store.allAtWork = []uuid.UUID{others}
+			if c.own {
+				a.store.allAtWork = append(a.store.allAtWork, own)
+				a.store.active[session] = own
+			}
+			a.store.asksOthers = map[uuid.UUID]bool{own: true, others: true}
+			if !c.busy {
+				a.store.requeued = &db.RequeueAnsweredRow{ID: others, Attempt: 1}
+			}
+			if err := a.deliver(t, delivery("m-1", c.text)); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(a.store.stopped, c.stopped) || len(a.store.answeredEvents) != len(c.stopped) {
+				t.Errorf("ended what %v ask, noted %v; want %v", a.store.stopped, a.store.answeredEvents, c.stopped)
+			}
+			if len(a.store.answered) != 0 {
+				t.Errorf("kept as an answer: %+v", a.store.answered)
+			}
+			if len(a.runs.resumed) != c.resumed {
+				t.Errorf("queued again %v, want %d", a.runs.resumed, c.resumed)
+			}
+			asked := a.store.sessionAsked
+			if got := asked[len(asked)-1]; got.TheirsOnly != (c.text == "stop") {
+				t.Errorf("%q looked for %+v", c.text, got)
+			}
+		})
+	}
+}
+
+// A tap says what was pressed, which was never about a question another was
+// asked: it begins the work that any tap does.
+func TestATapIsNoTeammatesAnswer(t *testing.T) {
+	t.Parallel()
+	a := newAnswering()
+	d := delivery("vote-1", "")
+	_, ref := a.show(t, d, false)
+	a.store.openQuestion = &db.Question{ID: uuid.New(), RunID: uuid.New(), RootRunID: uuid.New(), Question: "Which tag?", Status: "pending"}
+	if err := a.deliver(t, voteOn(d, ref, "No")); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.store.sessionAsked; len(got) != 1 || !got[0].TheirsOnly || len(a.store.answered) != 0 || len(a.store.created) != 1 {
+		t.Errorf("looked for %+v, answered %+v and started %d runs", got, a.store.answered, len(a.store.created))
 	}
 }
 

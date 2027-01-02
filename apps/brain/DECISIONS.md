@@ -2083,7 +2083,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   everybody. What they wrote may be no answer ("any news?"), so the run is told
   who answered and whom it had asked, and may ask again, uncounted. The message
   says who can answer. One who cannot has a run of their own, which is told of the
-  question and says so to them if they meant to answer it. In a person's own chat
+  question and says so to them if they meant to answer it. **A "stop" is no
+  answer:** anyone may say it, so it ends the question instead (`cancelled`), and
+  none of a guest's words is kept as the answer to an admin's. A tap answers only
+  what its own person was asked. In a person's own chat
   with no question of its own, their message answers the oldest question a
   schedule or watcher of theirs asks there, as those runs are in
   conversations of their own (*user*, 2026-11-28); nobody else's message

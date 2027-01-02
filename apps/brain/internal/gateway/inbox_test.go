@@ -52,6 +52,8 @@ type inboxStore struct {
 	sessionQuestion    *db.Question
 	sessionAsked       []db.PendingSessionQuestionParams
 	openQuestion       *db.Question
+	asksOthers         map[uuid.UUID]bool // the runs at work that ask somebody else
+	stopped            []uuid.UUID        // of those, the ones a stop ended
 	automationQuestion *db.Question
 	automationAsked    []db.PendingAutomationQuestionParams
 	answered           []db.AnswerQuestionParams
@@ -284,13 +286,21 @@ func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSes
 	f.sessionAsked = append(f.sessionAsked, arg)
 	// As the query: only a question of the root it is asked about, or with
 	// none, of the agent's work open to the writer (openQuestion).
-	if arg.RootRunID == nil && f.openQuestion != nil && arg.AgentID != nil {
+	if arg.RootRunID == nil && f.openQuestion != nil && arg.AgentID != nil && !arg.TheirsOnly {
 		return *f.openQuestion, nil
 	}
 	if f.sessionQuestion == nil || arg.RootRunID == nil || f.sessionQuestion.RootRunID != *arg.RootRunID {
 		return db.Question{}, pgx.ErrNoRows
 	}
 	return *f.sessionQuestion, nil
+}
+
+func (f *inboxStore) StopTreeQuestions(_ context.Context, arg db.StopTreeQuestionsParams) ([]uuid.UUID, error) {
+	if !f.asksOthers[arg.RootRunID] {
+		return nil, nil
+	}
+	f.stopped = append(f.stopped, arg.RootRunID)
+	return []uuid.UUID{uuid.New()}, nil
 }
 
 func (f *inboxStore) PendingAutomationQuestion(_ context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error) {

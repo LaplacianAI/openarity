@@ -1030,7 +1030,7 @@ function questionState(status: Question["status"]): string {
     case "expired":
       return "Nobody answered in time.";
     case "cancelled":
-      return "No longer asked: the run ended.";
+      return "No longer asked.";
     default: {
       const unknown: never = status;
       return `No longer asked (${unknown}).`;
