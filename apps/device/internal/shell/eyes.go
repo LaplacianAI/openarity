@@ -105,13 +105,13 @@ func (p person) NoPictures() {
 }
 
 func (p person) Waits(agent string, app act.App, yes bool) {
-	what, took := "it waits for their mouse", time.Duration(0)
+	what, took := "it waits until they leave the computer to it", time.Duration(0)
 	p.change(func() {
 		if p.now.Waits = nil; yes {
-			p.now.Waits, p.held = &Waits{Who: cmp.Or(Clean(agent), "Your agent"), App: Clean(app.Name)}, time.Now()
+			p.now.Waits, p.waitsSince = &Waits{Who: cmp.Or(Clean(agent), "Your agent"), App: Clean(app.Name)}, time.Now()
 			return
 		}
-		what, took = "they had the mouse", time.Since(p.held)
+		what, took = "it waited for that", time.Since(p.waitsSince)
 	})
 	if p.o.Took != nil { // as it begins too: the app may be quit meanwhile
 		p.o.Took(what, took)

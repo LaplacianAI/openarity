@@ -177,6 +177,7 @@ until you confirm:
   bot is given messages without one: on Slack reply in its thread, and on Telegram
   reply to its message if it reads only what is for it. One that names somebody
   else there is not taken.
+  Send it on its own: a yes that comes with a file is for the agent to read.
   The same holds on the dashboard and in the app;
 - **on the dashboard**, with **Confirm** on its page;
 - or with `oa schedules confirm` or `oa watchers confirm`.

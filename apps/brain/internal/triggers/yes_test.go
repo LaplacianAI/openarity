@@ -265,6 +265,40 @@ func TestAYesThatCannotBeDoneIsOneToSendAgain(t *testing.T) {
 	}
 }
 
+// A webhook watcher that a yes deletes keeps its secret until that is saved, and where it cannot be deleted
+// it keeps it for good: it would be there, and take nothing, without it.
+func TestADeleteByAYesDestroysTheSecretOnceItIsSaved(t *testing.T) {
+	for name, breaks := range map[string]bool{"it is deleted": false, "it cannot be": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHooking(t)
+			v := h.hook(t, "releases", 0)
+			path := secretPath(&v.Watcher)
+			c := h.chat(t)
+			h.call(t, c.origin, WatchToolName, map[string]any{"action": askDelete, "ref": "releases"})
+			h.granted(t, true)
+			if breaks {
+				h.exec(t, `CREATE FUNCTION breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'broken'; END $$`)
+				h.exec(t, `CREATE TRIGGER breaks BEFORE UPDATE ON watchers FOR EACH ROW WHEN (NEW.status = 'deleted') EXECUTE FUNCTION breaks()`)
+			}
+			got := h.takes(t, c, "yes "+h.codes(t))
+			if !h.vault.has(path) {
+				t.Error("its secret is destroyed before the delete is saved")
+			}
+			if (got.Saved == nil) != breaks {
+				t.Fatalf("it came to %+v", got)
+			}
+			if breaks {
+				says(t, got.Says, unchangedSays)
+				return
+			}
+			says(t, got.Says, "“releases” is deleted.")
+			if got.Saved(t.Context()); h.vault.has(path) {
+				t.Error("its secret is there still")
+			}
+		})
+	}
+}
+
 // It is saved with its message, or not at all: a delivery that fails after it is made again whole.
 func TestAYesIsSavedWithItsMessage(t *testing.T) {
 	w := newWorld(t)

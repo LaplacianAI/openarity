@@ -163,6 +163,9 @@ type Service struct {
 	// whole is that an ask which is confirmed and cannot be done waits on, as if nobody had
 	// confirmed it (within).
 	whole bool
+	// gone are the webhook watchers deleted in a transaction that somebody else has open,
+	// whose secrets are destroyed once that is saved (within); nil destroys each at once.
+	gone *[]*db.Watcher
 }
 
 // NewService is the rules over a store, handing the runs it starts to runs.
@@ -171,11 +174,11 @@ func NewService(s Store, runs Enqueuer, logger *slog.Logger) *Service {
 }
 
 // within is the service in a transaction that somebody else has open: what it does is
-// saved with that, or not at all. The runs that it starts go to runs, for whoever
-// commits to hand over after.
-func (s *Service) within(q *db.Queries, runs Enqueuer) *Service {
+// saved with that, or not at all. The runs that it starts go to runs, and the watchers whose
+// secret is to be destroyed to gone, for whoever commits to see to after.
+func (s *Service) within(q *db.Queries, runs Enqueuer, gone *[]*db.Watcher) *Service {
 	in := *s
-	in.store, in.runs, in.whole = joined{q}, runs, true
+	in.store, in.runs, in.gone, in.whole = joined{q}, runs, gone, true
 	return &in
 }
 

@@ -1248,7 +1248,8 @@ func TestAKnownPlaceIsJudgedAsItIs(t *testing.T) {
 func TestWhatItPaintedItKnows(t *testing.T) {
 	t.Parallel()
 	white, blue, green, black := color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 200, 255}, color.RGBA{0, 160, 0, 255}, color.RGBA{10, 10, 10, 255}
-	part, beside := image.Rect(250, 20, 550, 180), image.Rect(600, 20, 780, 180)
+	red := color.RGBA{200, 0, 0, 255}
+	part, beside, large := image.Rect(250, 20, 550, 180), image.Rect(600, 20, 780, 180), image.Rect(100, 200, 700, 580)
 	fill := func(m *image.RGBA, at image.Rectangle, c color.RGBA) {
 		draw.Draw(m, at, image.NewUniform(c), image.Point{}, draw.Src)
 	}
@@ -1258,6 +1259,7 @@ func TestWhatItPaintedItKnows(t *testing.T) {
 		}
 	}
 	const erases, fills, inside = `drag 255,25 545,175 "erase the old hand"`, `click 400,100 "fill it"`, `drag 300,60 420,60 460,120 "the new hand"`
+	const across = `drag 120,220 680,560 "a line"`
 	for name, c := range map[string]struct {
 		was, is func(m *image.RGBA)
 		first   string
@@ -1285,30 +1287,66 @@ func TestWhatItPaintedItKnows(t *testing.T) {
 			func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, image.Rect(280, 40, 520, 160), green) },
 			fills, inside, act.Failed,
 		},
+		"thin lines erased from plain ground": {
+			func(m *image.RGBA) {
+				fill(m, part, white)
+				for x := part.Min.X; x < part.Max.X; x += 30 {
+					fill(m, image.Rect(x, part.Min.Y, x+4, part.Max.Y), black)
+				}
+			}, func(m *image.RGBA) { fill(m, part, white) }, erases, inside, act.More,
+		},
+		"a button came up as it was filled": {
+			func(m *image.RGBA) { fill(m, part, blue) },
+			func(m *image.RGBA) { fill(m, part, green); fill(m, image.Rect(300, 50, 335, 82), red) },
+			fills, `click 317,66 "a dot of it"`, act.Failed,
+		},
+		"a box came up where the drag ended": {
+			func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, image.Rect(470, 90, 550, 180), green) },
+			erases, `click 510,135 "a dot"`, act.Failed,
+		},
+		"a box came up across its way": {
+			func(m *image.RGBA) { fill(m, large, blue) }, func(m *image.RGBA) { fill(m, image.Rect(240, 250, 560, 450), green) },
+			across, `click 500,290 "a dot"`, act.Failed,
+		},
+		"nothing was drawn, and something went black beside it": {
+			func(m *image.RGBA) { fill(m, large, black); fill(m, image.Rect(150, 295, 230, 375), blue) },
+			func(m *image.RGBA) { fill(m, large, black) }, across, `click 190,335 "a dot"`, act.Failed,
+		},
+		"one of its colour came up off its way": {
+			func(m *image.RGBA) { fill(m, large, blue) },
+			func(m *image.RGBA) {
+				for x := 120; x < 680; x += 2 {
+					fill(m, image.Rect(x-20, 200+(x-120)*340/560, x+20, 240+(x-120)*340/560), green)
+				}
+				fill(m, image.Rect(560, 210, 690, 310), green)
+			}, across, `click 625,260 "a dot"`, act.Failed,
+		},
 		"a click changed more than it filled": {
 			func(m *image.RGBA) { stripes(m, part, black); fill(m, image.Rect(385, 85, 415, 115), blue) },
 			func(m *image.RGBA) { fill(m, part, green) }, fills, inside, act.Failed,
 		},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			d := drawing(t, &judge{}, nil)
-			look, did := d.Look, false
-			d.Look = func() act.Picture {
-				p := look()
-				if c.was(p.Image); did {
-					c.is(p.Image)
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := drawing(t, &judge{}, nil)
+				look, did := d.Look, false
+				d.Look = func() act.Picture {
+					p := look()
+					if c.was(p.Image); did {
+						c.is(p.Image)
+					}
+					return p
 				}
-				return p
-			}
-			mouse := d.Mouse
-			d.Mouse = func(m act.Mouse) { mouse(m); did = true }
-			if _, err := d.w.Look(t.Context(), false); err != nil {
-				t.Fatal(err)
-			}
-			got := d.does(t, c.first, c.then)
-			if got.Next != c.next || c.next == act.Failed && !strings.Contains(got.Text, "does not look as it did") {
-				t.Errorf("%s: it ended %d with %q, and did %q", name, got.Next, got.Text, d.on.Did())
-			}
+				mouse := d.Mouse
+				d.Mouse = func(m act.Mouse) { mouse(m); did = true }
+				if _, err := d.w.Look(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				got := d.does(t, c.first, c.then)
+				if got.Next != c.next || c.next == act.Failed && !strings.Contains(got.Text, "does not look as it did") {
+					t.Errorf("it ended %d with %q, and did %q", got.Next, got.Text, d.on.Did())
+				}
+			})
 		})
 	}
 }

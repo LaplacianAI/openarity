@@ -121,8 +121,8 @@ type Shell struct {
 	alone   aloneAs       // what is known of both
 	turned  chan struct{} // closed as now.Left changes, and another one then
 
-	held   time.Time    // since when they have the mouse that an agent waits for, under mu
-	inLine atomic.Int32 // how many wait for their turn to ask them something
+	waitsSince time.Time    // since when an agent waits for them to leave the computer to it, under mu
+	inLine     atomic.Int32 // how many wait for their turn to ask them something
 
 	withdrawn chan struct{} // closed as they quit, and another one then, under mu
 	leaving   int           // how many quits are not done yet, under mu
@@ -309,6 +309,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	defer over()
 	c := agents.New(l.Server, l.Key)
 	c.Lost = func(error) { s.change(func() { s.now.Lost = true }) }
+	c.Back = func() { s.change(func() { s.now.Lost = false }) }
 	s.choices.goFor(l.Server + " " + l.Team)
 	s.change(func() {
 		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()

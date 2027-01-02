@@ -21,9 +21,9 @@ import (
 // Someone at their computer waits for each step, and an agent with its tools and
 // its memory takes seconds to begin one. A channel may name a fast model for
 // that. It is asked first, where they begin with a short order, with a short prompt and
-// the window alone, and writes the steps it is sure of, a line each. Whatever else they want it hands to the agent, which
-// goes on in the same transcript: only one of the two writes steps at a time, and
-// what the fast model did stands there as the agent's own.
+// the window alone, and writes the steps it is sure of, a line each. Whatever else they
+// want it hands to the agent, which goes on in the same transcript: only one of the two
+// writes steps at a time, and what the fast model did stands there as the agent's own.
 
 const (
 	// fastWithin is how long the fast model may take to its first line, and
@@ -288,13 +288,13 @@ var (
 		`(?:can|could|will|would) you|i (?:want|need) to|i wanna|i['’]d like to)[^\p{L}\p{M}\p{N}@]+)*`)
 	called = regexp.MustCompile(`^(?:@\S+|[\p{L}\p{M}]+,) `)
 	// notCalled are words that stand where a name may, and change what is asked.
-	notCalled = regexp.MustCompile(`(?i)^(?:yes|yeah|no|nope|thanks|sorry|wait|stop|never|maybe|not|today|tonight|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day),`)
+	notCalled = regexp.MustCompile(`(?i)^(?:yes|yeah|no|nah|nope|thanks|sorry|wait|stop|cancel|hold|actually|instead|never|nevermind|maybe|not|today|tonight|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day),`)
 	courtesy  = regexp.MustCompile(`(?i)(?:,? (?:please|now|again|for me|thanks|thank you))*[^\p{L}\p{M}\p{N}]*$`)
 	// goesTo is a thing to do and what it is done to, and turns the next or the last of its kind, or a way.
 	goesTo = regexp.MustCompile(`(?i)^(?:(?:go )?back to|go to|open|launch|switch|show|bring up|pull up|take me to|scroll|search|find|play|pause|press|click)(?: .+)?$`)
-	turns  = regexp.MustCompile(`(?i)^(?:go )?(?:back|forward|up|down|home|(?:the )?(?:next|previous)(?: (?:one|song|track|video|tab|page|window|slide|photo|picture|message|e?mail|meeting|result|chat|item))?)$`)
-	// twoThings is what joins one thing to do to another.
-	twoThings = regexp.MustCompile(`(?i), |,then|[.!?] |[;&—]| (?:and|then) `)
+	turns  = regexp.MustCompile(`(?i)^(?:go )?(?:back|forward|up|down|home|(?:the )?(?:next|previous)(?: (?:one|song|track|video|tab|page|window|slide|photo|picture|message|(?:e-?)?mail|meeting|result|chat|item))?)$`)
+	// twoThings is what joins one thing to do to another. A name may have some of these within a word.
+	twoThings = regexp.MustCompile(`(?i),[^\p{N}]|[.!?:] |[;–—…(]| [&+-]|[&+-] | (?:and|then) `)
 )
 
 // shortOrder is whether they ask for one thing that needs nobody to plan it, as far as
@@ -302,7 +302,7 @@ var (
 // came to nothing, each after two seconds in which the agent could have begun.
 func shortOrder(said string) bool {
 	all := strings.Fields(said)
-	if len(all) > shortWords {
+	if len(all) > shortWords || strings.ContainsAny(strings.TrimSpace(said), "\r\n\u2028\u2029") { // a line for each thing
 		return false
 	}
 	order := strings.Join(all, " ")

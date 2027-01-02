@@ -39,7 +39,7 @@ type brain struct {
 	looks map[string]*waited
 	beats []string // what the computer said to looks before it answered
 	held  []string // and what of the person's held it up, with each
-	older bool     // it takes no word of that
+	no    int      // with which status it refuses a word of that, if it does
 	stops []string
 	// unasked is the runs that no words of theirs led to, and silent that the server does not tell which those are.
 	unasked map[string]bool
@@ -328,8 +328,8 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 	case w.answer != nil:
 		return nil
 	case a.Still != "":
-		if b.older && a.Problem != "" {
-			return &agents.RefusedError{Status: 400, Why: "still comes alone"}
+		if b.no != 0 && a.Problem != "" {
+			return &agents.RefusedError{Status: b.no, Why: "still comes alone"}
 		}
 		b.beats, b.held = append(b.beats, string(a.Still)), append(b.held, a.Problem)
 		w.still, w.at = a.Still, time.Now()

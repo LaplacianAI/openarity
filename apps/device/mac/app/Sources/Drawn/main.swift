@@ -129,6 +129,7 @@ let blender = [
 	("An answer", with { $0.talk = [said, Entry(id: 5, kind: .agent, who: "Max", text: "Priya asks whether **Friday** still works for you. She needs to know by noon.\n\n## What she asked\n- the room is booked\n- `lunch` is at one, see [the plan](https://example.com)")] }),
 	("Not here", with { $0.may = false; $0.busy = true; $0.talk = [said, Entry(id: 5, kind: .note, title: "Agents can’t use this Mac", text: "It is switched off. They still answer what they can.", do: "may")] }),
 	("No way through", with { $0.lost = true; $0.kept = "Reply to Priya that Friday works" }),
+	("Back, and not sent yet", with { $0.kept = "Reply to Priya that Friday works" }),
 	("A question", with { $0.ask = send }),
 	("It changed", with { $0.ask = Ask(id: 8, title: "“Dear Priya, Friday works for me. I will bring the…” Send it?", body: [.init(what: "to", text: "priya@example.com, kim@example.com"), .init(what: "file", text: "drawings.pdf"), .init(what: "also", text: "Everyone in the company: off"), .init(text: "Dear Priya,\nFriday works for me. I will bring the drawings, and Kim comes along if that is fine with you.\nSam")], yes: "Send", no: "No", again: true) }),
 	("A long mail", with { $0.ask = Ask(id: 9, title: "“Dear all, here is what we agreed on…” Send it to 24 people?", body: [.init(what: "to", text: (1 ... 24).map { "person\($0)@example.com" }.joined(separator: ", ")), .init(text: "Dear all,\n" + (1 ... 14).map { "\($0). Something that we agreed on, and who does it by when" }.joined(separator: "\n"))], yes: "Send", no: "No") }),

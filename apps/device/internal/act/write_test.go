@@ -96,6 +96,27 @@ func TestAHintIsNoText(t *testing.T) {
 	}
 }
 
+// Words that are the same as the hint show either way, so the box is asked whether they are there.
+func TestWordsThatAreTheHintAreLookedFor(t *testing.T) {
+	t.Parallel()
+	for name, takes := range map[string]bool{"it takes them": true, "it takes nothing": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				const hint = "Write a message"
+				blank := true
+				p := window(act.App{Name: "Chat"}, "Chat", func() []screen.Item { return []screen.Item{field(screen.Document, "Box", hint)} })
+				p.Write = func(screen.Item, string) { blank = !takes }
+				p.Blank = func(screen.Item) bool { return blank }
+				got := run(t, pretend.New(p), &person{}, nil, p.App, "write to them", `type "Box" "`+hint+`"`)
+				if (got.Next != act.Failed) != takes || !takes && got.Text != "the words did not arrive in “Box”" {
+					t.Errorf("%+v", got)
+				}
+			})
+		})
+	}
+}
+
 // The person may go on typing in the box that Return is asked about, or move the
 // window. The question follows both.
 func TestAQuestionAboutReturnFollowsWhatTheyType(t *testing.T) {

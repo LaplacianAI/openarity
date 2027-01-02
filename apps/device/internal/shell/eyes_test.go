@@ -149,7 +149,7 @@ func TestTheyHaveTheMouse(t *testing.T) {
 	a.until("it is over", func(now Shows) bool { return !now.Busy && says("Done.")(now) })
 	mu.Lock()
 	defer mu.Unlock()
-	if _, begun := took["it waits for their mouse"]; !begun || took["they had the mouse"] < time.Second {
+	if _, begun := took["it waits until they leave the computer to it"]; !begun || took["it waited for that"] < time.Second {
 		t.Errorf("the log has %v", took)
 	}
 }

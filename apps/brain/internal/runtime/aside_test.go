@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -246,7 +247,7 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 // on. Where nobody can tell whether it does, they are answered a moment later.
 func TestASideAnswerKnowsThatItWaitsForThem(t *testing.T) {
 	t.Parallel()
-	const waits, held = "Right now it stands still and waits for the person", "they use the mouse: it goes on once they leave it alone"
+	const waits, held = "Right now it stands still and waits for the person", `they use the mouse: it goes on once they are in "Paint"`
 	for name, c := range map[string]struct {
 		held string
 		err  error
@@ -264,7 +265,7 @@ func TestASideAnswerKnowsThatItWaitsForThem(t *testing.T) {
 		if c.err != nil {
 			continue
 		}
-		if asked := lastUser(reqs[0].Messages); strings.Contains(asked, waits) != c.want || strings.Contains(asked, held) != c.want {
+		if asked := lastUser(reqs[0].Messages); strings.Contains(asked, waits) != c.want || strings.Contains(asked, strconv.Quote(held)) != c.want {
 			t.Errorf("%s: the request reads %q", name, asked)
 		}
 	}

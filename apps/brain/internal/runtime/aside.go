@@ -426,8 +426,8 @@ func asidePrompt(input string, work []db.ListTreeEventsTailRow, held string, ste
 		b.WriteString("- nothing recorded yet\n")
 	}
 	if held != "" {
-		b.WriteString("\nRight now it stands still and waits for the person on their computer. Tell them so first, and what to do: " +
-			clipTo(oneLine(held), asideLineMax) + "\n")
+		b.WriteString("\nRight now it stands still and waits for the person on their computer. Tell them so first, and what to do. Their computer reports: " +
+			strconv.Quote(clipTo(oneLine(held), asideLineMax)) + "\n")
 	}
 	b.WriteString("\nThey wrote:\n")
 	for _, s := range steers {

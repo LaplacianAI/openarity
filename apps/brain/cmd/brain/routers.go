@@ -87,7 +87,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 	// What a person says through the API, on the dashboard or a device of
 	// theirs, and their yes or no to what an agent asks.
 	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore).
-		TakingYeses(yeses{triggers.NewService(d.dbStore, d.starter, logger)})
+		TakingYeses(yeses{destroying(triggers.NewService(d.dbStore, d.starter, logger), d.secretStore)})
 	decide := decider{store: d.dbStore, resumer: d.starter}
 	changes := proposals.NewDecider(d.dbStore, d.attachments, runtime.Loops())
 	// A schedule's place is looked up on its platform with the channel's own
@@ -161,7 +161,7 @@ func newWebhookRouters(
 	// A person's "stop" in a chat stops the chain of hand-overs at work there.
 	// A yes to a schedule or a watcher is taken as it comes, whatever is at work there.
 	sink := gateway.NewInbox(inbox{dbStore}, runs, logger).StoppingChains(dbStore).
-		TakingYeses(yeses{triggers.NewService(dbStore, runs, logger)})
+		TakingYeses(yeses{destroying(triggers.NewService(dbStore, runs, logger), secretStore)})
 	// An answer given in the chat is told at once, as a stranger's notice is.
 	if k, ok := notices.(interface {
 		KickNoticeReply(ctx context.Context, messageID uuid.UUID) error
@@ -177,6 +177,15 @@ func newWebhookRouters(
 		schedules.NewHooks(logger, triggers.NewService(dbStore, runs, logger).
 			WithSecrets(channelSecrets{secretStore, secretWriter})),
 	}
+}
+
+// destroying has a schedule service destroy the secret of a webhook watcher that is deleted
+// through it, where the secret store can write. Each that may delete one needs it.
+func destroying(s *triggers.Service, secretStore secrets.Store) *triggers.Service {
+	if w, ok := secretStore.(secrets.Writer); ok {
+		s.WithSecrets(channelSecrets{secretStore, w})
+	}
+	return s
 }
 
 // yeses takes a yes in the delivery's own transaction.

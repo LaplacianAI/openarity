@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -199,8 +200,8 @@ func (j *job) keep(ctx context.Context) {
 		}
 		looks, now, held := j.waits()
 		for _, look := range looks {
-			err := j.s.brain.Answer(ctx, look, agents.Answer{Run: j.run, Still: now, Problem: held}) // one that is lost is made up for by the next
-			if no := new(agents.RefusedError); held != "" && errors.As(err, &no) {                   // an older server takes no word of why
+			err := j.s.brain.Answer(ctx, look, agents.Answer{Run: j.run, Still: now, Problem: held})                     // one that is lost is made up for by the next
+			if no := new(agents.RefusedError); held != "" && errors.As(err, &no) && no.Status == http.StatusBadRequest { // an older server takes no word of why
 				_ = j.s.brain.Answer(ctx, look, agents.Answer{Run: j.run, Still: now})
 			}
 		}

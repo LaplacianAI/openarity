@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -23,8 +24,13 @@ import (
 // Client is this computer, linked to one team on one server.
 type Client struct {
 	// Lost, when set, is told that the server is not there, and why. It is
-	// tried again all the same.
+	// tried again all the same. Back is told once it is there again, also
+	// where nothing new came in the chat. Neither may call this client.
 	Lost func(error)
+	Back func()
+
+	mu   sync.Mutex // held while either is told, so that the last one told is how it is
+	away bool
 
 	server, key string
 	http        *http.Client
@@ -34,6 +40,9 @@ type Client struct {
 	// steady is how long one has to give signs of life to count as one that was
 	// there: a server that restarts now and then is not lost.
 	steady time.Duration
+	// stays is how long one has to be open before its server counts as back, where nothing
+	// new comes: one that is cut at once, again and again, is no server that is there.
+	stays time.Duration
 	// again is how long to wait before a cut stream is opened again, longer
 	// each time.
 	again func(try int) time.Duration
@@ -42,7 +51,7 @@ type Client struct {
 // New is a client with the key this computer was given when it was linked.
 func New(server, key string) *Client {
 	return &Client{
-		server: server, key: key, http: client(), quiet: 45 * time.Second, steady: time.Minute,
+		server: server, key: key, http: client(), quiet: 45 * time.Second, steady: time.Minute, stays: time.Second,
 		again: func(try int) time.Duration { return min(time.Second<<min(try, 5)/2, 15*time.Second) },
 	}
 }
@@ -55,6 +64,26 @@ func client() *http.Client {
 		// A key goes to the server it is for, and to nowhere that names.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// tellLost is that the server is not there, which is told once until it is back.
+func (c *Client) tellLost(why error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.away && c.Lost != nil {
+		c.Lost(why)
+	}
+	c.away = true
+}
+
+// tellBack is that the server is there, whichever stream it was that lost it.
+func (c *Client) tellBack() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.away && c.Back != nil {
+		c.Back()
+	}
+	c.away = false
 }
 
 // Server is the address a person gives a server by, as the app keeps it. It has

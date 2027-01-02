@@ -2426,19 +2426,20 @@ func TestWhatADeedIsDoneFor(t *testing.T) {
 func TestWhatHoldsAStepUpIsTold(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		older bool
+		no    int
 		hold  func(j *job, yes bool)
 		still string
 		held  string
 	}{
-		"they have the mouse":  {false, func(j *job, yes bool) { asker{j.s.who, j}.Waits(act.App{Name: "Paint"}, yes) }, "working", "once they are in Paint and leave"},
-		"and an older server":  {true, func(j *job, yes bool) { asker{j.s.who, j}.Waits(act.App{Name: "Paint"}, yes) }, "working", ""},
-		"they are asked first": {false, func(j *job, yes bool) { j.s.asks(j, map[bool]context.CancelCauseFunc{true: func(error) {}}[yes]) }, "asking", "waits for their answer"},
-		"nothing holds it up":  {false, func(*job, bool) {}, "working", ""},
+		"they have the mouse":  {0, func(j *job, yes bool) { asker{j.s.who, j}.Waits(act.App{Name: "Paint"}, yes) }, "working", "once they are in Paint and leave"},
+		"and an older server":  {400, func(j *job, yes bool) { asker{j.s.who, j}.Waits(act.App{Name: "Paint"}, yes) }, "working", ""},
+		"and one that is busy": {429, func(j *job, yes bool) { asker{j.s.who, j}.Waits(act.App{Name: "Paint"}, yes) }, "", ""}, // nothing is said twice at once
+		"they are asked first": {0, func(j *job, yes bool) { j.s.asks(j, map[bool]context.CancelCauseFunc{true: func(error) {}}[yes]) }, "asking", "waits for their answer"},
+		"nothing holds it up":  {0, func(*job, bool) {}, "working", ""},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			b := newBrain(nil)
-			b.older = c.older
+			b.no = c.no
 			s := New(b, mac, nil, &person{}, nil, nil)
 			j := s.begin("run1", "Max", words{})
 			b.runs["run1"], b.looks["l1"] = &run{}, &waited{run: "run1"}
@@ -2451,6 +2452,9 @@ func TestWhatHoldsAStepUpIsTold(t *testing.T) {
 			time.Sleep(beatEvery)
 			end()
 			synctest.Wait()
+			if c.still == "" && len(b.beats) == 1 {
+				b.beats, b.held = append([]string{""}, b.beats...), append([]string{""}, b.held...) // the first was lost
+			}
 			if len(b.beats) != 2 || b.beats[0] != c.still || b.beats[1] != "working" || b.held[1] != "" ||
 				(b.held[0] == "") != (c.held == "") || !strings.Contains(b.held[0], c.held) {
 				t.Errorf("%s: told %q and %q", name, b.beats, b.held)
