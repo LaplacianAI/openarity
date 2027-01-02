@@ -58,7 +58,7 @@ type LookStore interface {
 	LookWithWords(ctx context.Context, runID uuid.UUID) (db.LookWithWordsRow, error)
 	StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, error)
 	FastModelOfRun(ctx context.Context, runID uuid.UUID) (*string, error)
-	HasSteers(ctx context.Context, session string) (bool, error)
+	HasWords(ctx context.Context, session string) (bool, error)
 }
 
 // kindDevice is the event of what a run asks of its person's computer.
@@ -126,12 +126,11 @@ type computer struct {
 	problem      string
 	rounds       int
 	end          func(text string) bool
-	// waits is whether that look only waits for something new, which no look of a fast
-	// model does. inRow is how many did since a step or a word of the person's, and empty
-	// how many of the last of them nothing came to. Their words wait at transcript.
-	transcript   string
-	waits        bool
-	inRow, empty int
+	// waiting is whether that look only waits for something new, which no look of a fast
+	// model does, and waits are all that did so far. The person's words wait at transcript.
+	transcript string
+	waiting    bool
+	waits      waits
 }
 
 // computerOf is the computer a run may work, nil where it has none: that of
@@ -198,7 +197,7 @@ func (c *computer) tool(ask func(context.Context, devicePayload) error) agent.To
 			if err := ask(ctx, look); err != nil {
 				return agent.ToolResult{}, fmt.Errorf("asking their computer: %w", err)
 			}
-			c.steps, c.waits = steps, len(steps) == 0 && !look.Picture && !look.before() && !strings.HasPrefix(look.Call, fastBy)
+			c.steps, c.waiting = steps, len(steps) == 0 && !look.Picture && !look.before() && !strings.HasPrefix(look.Call, fastBy)
 			return c.look(ctx, look, len(steps) == 0 && c.idles(look))
 		},
 	}
@@ -275,6 +274,20 @@ const (
 		"what is done, and what is still to come. Then, where you have a tool to watch for something, ask whether you are to tell them once it is there. Say nothing of what it may bring."
 )
 
+// waits are the looks of a run that only waited, since its last step or the last word of
+// its person: how many, and how many of the newest brought nothing.
+type waits struct{ all, empty int }
+
+// add counts one more, and is whether that is enough.
+func (w *waits) add(empty bool) bool {
+	w.all++
+	w.empty++
+	if !empty {
+		w.empty = 0
+	}
+	return w.empty >= emptyMost || w.all >= waitsMost
+}
+
 // waited is what a run is told that waits on and on, by looks with no step and no
 // picture: it is to end, and may offer to watch for it. A step begins the count anew,
 // and so does a word of the person's. A look for a picture, or back, does neither: a run
@@ -283,23 +296,22 @@ func (c *computer) waited(ctx context.Context, done []string, problem string) st
 	empty := len(done) > 0 && !slices.ContainsFunc(done, func(d string) bool { return !strings.Contains(d, nothingCame) })
 	switch {
 	case len(c.steps) > 0 || problem != "" || len(done) > 0 && !empty:
-		c.anew()
+		c.waits = waits{}
 		return ""
-	case !c.waits:
+	case !c.waiting:
 		return ""
 	}
-	c.inRow++
-	c.empty++
-	if !empty {
-		c.empty = 0
-	}
-	if c.empty < emptyMost && c.inRow < waitsMost {
+	if enough := c.waits.add(empty); !enough {
 		return ""
 	}
 	// Their words cut a wait short, and the run has them next. Where nobody can tell
 	// whether they said some, it is not ended on a guess.
-	if words, err := c.store.HasSteers(ctx, c.transcript); words || err != nil {
-		c.anew()
+	words, err := c.store.HasWords(ctx, c.transcript)
+	if err != nil {
+		return ""
+	}
+	if words {
+		c.waits = waits{}
 		return ""
 	}
 	if c.end != nil && c.end(waitEnds) {
@@ -308,8 +320,18 @@ func (c *computer) waited(ctx context.Context, done []string, problem string) st
 	return waitEnds
 }
 
-// anew begins the count of waits again.
-func (c *computer) anew() { c.inRow, c.empty = 0, 0 }
+// told is the texts of what the run takes before its next request. A word of the
+// person's begins the count of waits anew, and their app's of something new does not:
+// a clock on the screen may be that.
+func (c *computer) told(taken []db.TakeSteersUnlessCancelledRow) []string {
+	var texts []string
+	for _, one := range taken {
+		if texts = append(texts, one.Text); c != nil && !one.Passing {
+			c.waits = waits{}
+		}
+	}
+	return texts
+}
 
 // stepsOf is the steps of a call as their computer reads them, a line each. In
 // a call a line break inside of a quote comes as one, and not as the \n that it

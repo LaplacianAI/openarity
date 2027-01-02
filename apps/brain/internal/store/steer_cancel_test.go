@@ -96,8 +96,10 @@ func TestATakeBesideACancelNeverLosesTheSteer(t *testing.T) {
 			// Later each round, so the take lands before, inside and after
 			// the cancel's transaction across the rounds.
 			time.Sleep(time.Duration(i%25) * 400 * time.Microsecond)
-			got, terr = s.TakeSteersUnlessCancelled(t.Context(),
+			var taken []db.TakeSteersUnlessCancelledRow
+			taken, terr = s.TakeSteersUnlessCancelled(t.Context(),
 				db.TakeSteersUnlessCancelledParams{Session: child.ID.String(), RunID: child.ID})
+			got = textsOf(taken)
 		})
 		close(start)
 		if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {

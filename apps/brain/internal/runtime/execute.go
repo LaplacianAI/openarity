@@ -47,7 +47,7 @@ type Store interface {
 	HasSteers(ctx context.Context, session string) (bool, error)
 	InPlaceStore
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
-	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]string, error)
+	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]db.TakeSteersUnlessCancelledRow, error)
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
 	RunShowsEvents(ctx context.Context, runID uuid.UUID) (bool, error)
 	RunTriggerWord(ctx context.Context, runID uuid.UUID) (string, error)
@@ -528,11 +528,8 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	sessionStore := cancelAwareStore{
 		Store: e.sessions,
 		take: func(ctx context.Context, key string) ([]string, error) {
-			said, err := e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
-			if len(said) > 0 && works != nil {
-				works.anew()
-			}
-			return said, err
+			taken, err := e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
+			return works.told(taken), err
 		},
 	}
 	// Only a root hands work to the background, so only a root reads reports,

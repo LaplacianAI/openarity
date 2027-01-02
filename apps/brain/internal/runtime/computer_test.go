@@ -123,7 +123,7 @@ type sayings struct {
 	mute   error                // why that cannot be told
 }
 
-func (a *sayings) HasSteers(context.Context, string) (bool, error) { return a.words, a.mute }
+func (a *sayings) HasWords(context.Context, string) (bool, error) { return a.words, a.mute }
 
 func (a *sayings) LookWithWords(context.Context, uuid.UUID) (db.LookWithWordsRow, error) {
 	if a.with == nil {

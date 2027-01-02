@@ -276,25 +276,44 @@ func (l *fastLane) began(said string) {
 		l.half = said
 		return
 	}
-	l.over = l.over || !shortOrder(said)
+	l.over = !shortOrder(said)
 }
 
 // shortWords is how many words a short order has at most.
 const shortWords = 8
 
-// fastOrder is how a short order begins: by a name that they call, a word or two with
-// which people begin to ask, and what to do.
-var fastOrder = regexp.MustCompile(`(?i)^[^\p{L}\p{N}]*(?:@\S+\s+|\p{L}+,\s+)?` +
-	`(?:(?:um|uh|ok|okay|hey|so|now|and|then|please|just|let['’]s|(?:can|could|will|would) you|i(?: want|['’]d like) to)[^\p{L}\p{N}]+)*` +
-	`(?:(?:open|launch|go (?:back )?to|switch|show|bring up|pull up|take me to|scroll|search|find|play|pause|press|click)(?:[^\p{L}\p{N}-]|$)` +
-	`|go back[^\p{L}\p{N}]*$|(?:next|back)(?:\s+\p{L}+)?[^\p{L}\p{N}]*$)`)
+// An order as it is said: some words to begin with, whom they call, and what to do.
+var (
+	leadIn = regexp.MustCompile(`(?i)^[^\p{L}\p{N}@]*(?:(?:um|uh|ok|okay|hey|so|now|and|then|also|please|just|let['’]s|` +
+		`(?:can|could|will|would) you|i (?:want|need) to|i wanna|i['’]d like to)[^\p{L}\p{M}\p{N}@]+)*`)
+	called = regexp.MustCompile(`^(?:@\S+|[\p{L}\p{M}]+,) `)
+	// notCalled are words that stand where a name may, and change what is asked.
+	notCalled = regexp.MustCompile(`(?i)^(?:yes|yeah|no|nope|thanks|sorry|today|tonight|tomorrow|later|(?:mon|tues|wednes|thurs|fri|satur|sun)day),`)
+	courtesy  = regexp.MustCompile(`(?i)(?:,? (?:please|now|again|for me))*[^\p{L}\p{M}\p{N}]*$`)
+	// goesTo is a thing to do and what it is done to, and turns the next or the last of its kind, or a way.
+	goesTo = regexp.MustCompile(`(?i)^(?:(?:go )?back to|go to|open|launch|switch|show|bring up|pull up|take me to|scroll|search|find|play|pause|press|click)(?: .+)?$`)
+	turns  = regexp.MustCompile(`(?i)^(?:go )?(?:back|forward|up|down|home|(?:the )?(?:next|previous)(?: (?:one|song|track|video|tab|page|window|slide|photo|picture|message|mail|result|chat|item))?)$`)
+	// twoThings is what joins one thing to do to another.
+	twoThings = regexp.MustCompile(`(?i), | (?:and|then) `)
+)
 
 // shortOrder is whether they ask for one thing that needs nobody to plan it, as far as
-// its first words and its length tell. In a day of real runs 15 of the fast model's 16
-// tries at a beginning came to nothing, each after two seconds in which the agent could
-// have begun.
+// its words tell. In a day of real runs 15 of the fast model's 16 tries at a beginning
+// came to nothing, each after two seconds in which the agent could have begun.
 func shortOrder(said string) bool {
-	return len(strings.Fields(said)) <= shortWords && fastOrder.MatchString(said)
+	all := strings.Fields(said)
+	if len(all) > shortWords {
+		return false
+	}
+	order := strings.Join(all, " ")
+	order = order[len(leadIn.FindString(order)):]
+	if notCalled.MatchString(order) {
+		return false
+	}
+	order = order[len(called.FindString(order)):]
+	order = order[len(leadIn.FindString(order)):]
+	order = strings.TrimSuffix(order, courtesy.FindString(order))
+	return !twoThings.MatchString(order) && (goesTo.MatchString(order) || turns.MatchString(order))
 }
 
 // says is how often they said something so far, and the first words of what they still say, or none once
