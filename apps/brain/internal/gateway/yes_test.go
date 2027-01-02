@@ -212,6 +212,19 @@ func TestAYesThatIsNotTakenIsAMessage(t *testing.T) {
 			t.Errorf("%s: asked %d times, %d runs, %d steers, told %v; want %d, %d, %d and nothing", name, len(y.asked), len(a.store.created)-runs, steers, a.store.notices, c.asked, c.runs, c.steers)
 		}
 	}
+	// Nobody wrote a notice, and a tap's words are what was chosen.
+	for name, set := range map[string]func(*Delivery){
+		"a notice": func(d *Delivery) { d.Notice = true },
+		"a tap":    func(d *Delivery) { d.Choice = &Choice{Surface: "s"} },
+	} {
+		a := newAnswering()
+		y := &yesTaker{taken: Taken{Run: uuid.New(), Says: "“summary” is on."}}
+		d := inGroup(delivery("m-1", "yes 4821"), false)
+		set(&d)
+		if err := a.inbox.TakingYeses(y).Deliver(t.Context(), a.ch, []Delivery{d}); err != nil || len(y.asked) != 0 {
+			t.Errorf("%s was taken for a yes %d times (%v)", name, len(y.asked), err)
+		}
+	}
 	a := newAnswering()
 	y := &yesTaker{err: errors.New("the database is down")}
 	if err := a.inbox.TakingYeses(y).Deliver(t.Context(), a.ch, []Delivery{inGroup(delivery("m-1", "yes 4821"), false)}); !errors.Is(err, y.err) {

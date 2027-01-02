@@ -332,6 +332,20 @@ func TestAYesIsTakenWithNoRun(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a look of a watcher", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, w.say(t, c, "watch prices"), WatchToolName, map[string]any{
+			"action": "create", "name": "prices", "objective": "Tell me what moved.", "source": "web_page",
+			"url": "https://example.com/prices", "every": "2h",
+		})
+		w.granted(t, true)
+		w.takes(t, c, "yes "+w.codes(t))
+		w.call(t, w.say(t, c, "look now"), WatchToolName, map[string]any{"action": askRunNow, "ref": "prices"})
+		if got := w.takes(t, c, "yes "+w.codes(t)); got.Says != "“prices” checks in a moment." || len(got.Begun) != 0 {
+			t.Errorf("it came to %+v", got)
+		}
+	})
 	t.Run("a change", func(t *testing.T) {
 		w := newWorld(t)
 		w.make(t, hourly("summary"))
@@ -353,6 +367,11 @@ func TestAYesThatIsNotTakenSaysWhy(t *testing.T) {
 		"a guest's": {before: func(t *testing.T, w *world, _ chat) {
 			w.exec(t, `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, w.maker)
 		}, want: "you may not set up schedules"},
+		"one's who may start no run": {before: func(t *testing.T, w *world, _ chat) {
+			w.exec(t, `INSERT INTO roles (name) VALUES ('planner')`)
+			w.exec(t, `INSERT INTO role_permissions (role, action) VALUES ('planner', 'schedule:write')`)
+			w.exec(t, `UPDATE team_members SET role = 'planner' WHERE user_id = $1`, w.maker)
+		}, want: "you may not start runs"},
 		"where no agent may": {before: func(t *testing.T, w *world, _ chat) {
 			w.exec(t, `INSERT INTO team_settings (team_id, agents_may_schedule) VALUES ($1, false)
 				ON CONFLICT (team_id) DO UPDATE SET agents_may_schedule = false`, w.team)
@@ -390,6 +409,71 @@ func TestAYesThatIsNotTakenSaysWhy(t *testing.T) {
 			}
 			if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
 				t.Errorf("it is %s", got)
+			}
+		})
+	}
+}
+
+// What is confirmed and cannot be done is left as it was, and the message of the yes is stored all the
+// same. The ask waits on, so that the same yes does it once it can be done.
+func TestAYesThatCannotBeDoneIsOneToSendAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		ask   map[string]any
+		stops func(*testing.T, *world)
+		clear string // what has to go before it can be done
+		why   string
+		then  string
+	}{
+		"a name that is taken": {
+			ask:   map[string]any{"action": "update", "ref": "summary", "name": "tally"},
+			stops: func(t *testing.T, w *world) { w.make(t, hourly("tally")) },
+			clear: `UPDATE schedules SET name = 'another' WHERE name = 'tally'`,
+			why:   "you already have a schedule named", then: "“tally” is changed.",
+		},
+		"run while its last run works": {
+			ask: map[string]any{"action": askRunNow, "ref": "summary"},
+			stops: func(t *testing.T, w *world) {
+				if _, err := w.service.RunNow(t.Context(), w.who(), Ref{Name: "summary"}); err != nil {
+					t.Fatal(err)
+				}
+				w.clock = w.clock.Add(time.Minute)
+			},
+			clear: `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE finished_at IS NULL`,
+			why:   "try again when it has finished", then: "“summary” is begun now.",
+		},
+		"a delete that breaks half way": {
+			ask: map[string]any{"action": askDelete, "ref": "summary"},
+			stops: func(t *testing.T, w *world) {
+				w.exec(t, `CREATE FUNCTION breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'broken'; END $$`)
+				w.exec(t, `CREATE TRIGGER breaks BEFORE UPDATE ON schedules FOR EACH ROW WHEN (NEW.status = 'deleted') EXECUTE FUNCTION breaks()`)
+			},
+			clear: `DROP TRIGGER breaks ON schedules`,
+			why:   "it could not delete just now; send the yes again", then: "“summary” is deleted.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.make(t, hourly("summary"))
+			ch := w.chat(t)
+			w.call(t, ch.origin, ScheduleToolName, c.ask)
+			w.granted(t, true)
+			c.stops(t, w)
+			code := w.codes(t)
+			got := w.takes(t, ch, "yes "+code)
+			says(t, got.Says, unchangedSays, c.why)
+			if strings.Contains(got.Says, "ask for it again") || len(got.Begun) != 0 {
+				t.Errorf("it came to %+v, and the yes is to be sent again", got)
+			}
+			if n := w.count(t, `SELECT count(*) FROM messages WHERE text = 'yes ' || $1`, code); n != 1 {
+				t.Errorf("its message is stored %d times", n)
+			}
+			if now, is := w.codes(t), w.statusOf(t, "schedules", "summary"); now != code || is != Active {
+				t.Errorf("what waits has the code %q, and the schedule is %s", now, is)
+			}
+			w.exec(t, c.clear)
+			says(t, w.takes(t, ch, "yes "+code).Says, c.then)
+			if now := w.codes(t); now != "" {
+				t.Errorf("%s waits once it is done", now)
 			}
 		})
 	}

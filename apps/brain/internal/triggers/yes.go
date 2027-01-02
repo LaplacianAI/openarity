@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -149,9 +147,15 @@ func (s *Service) mayNot(ctx context.Context, q *db.Queries, y gateway.Yes, gran
 	if err != nil {
 		return "", fmt.Errorf("check the person may schedule: %w", err)
 	}
+	starts, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: y.Team, UserID: y.User, Action: runWrite})
+	if err != nil {
+		return "", fmt.Errorf("check the person may start runs: %w", err)
+	}
 	switch {
 	case !may:
 		return unchangedSays + "you may not set up schedules in this team. An admin of it can change that.", nil
+	case !starts: // a yes to an agent is a message to it
+		return unchangedSays + "you may not start runs in this team. An admin of it can change that.", nil
 	case !l.AgentsMaySchedule:
 		return unchangedSays + "this team does not let agents set up schedules. You can confirm it on the dashboard.", nil
 	case !granted:
@@ -160,30 +164,32 @@ func (s *Service) mayNot(ctx context.Context, q *db.Queries, y gateway.Yes, gran
 	return "", nil
 }
 
-// confirmSays confirms one, and says for the chat what came of it.
+// confirmSays confirms one, and says for the chat what came of it. What cannot be done is
+// left as it was, with the ask that waits: the same yes is taken again within its hour.
 func (s *Service) confirmSays(ctx context.Context, who Who, o Origin, watches bool, id uuid.UUID) (string, error) {
 	var name, act, next, is string
-	var err error
-	if watches {
-		var v WatcherView
-		if v, act, err = s.confirmWatcher(ctx, who, o, Ref{ID: id}); err == nil {
-			name, next = v.Name, "It "+watcherSays(v)+"."
-		}
-	} else {
-		var v ScheduleView
-		if v, act, err = s.confirm(ctx, who, o, Ref{ID: id}); err == nil {
-			name = v.Name
-			if v.NextFireAt != nil {
-				next = fmt.Sprintf("Next: %s (%s).", v.NextFireAt.In(zoneOr(v.Timezone)).Format(shownTime), v.Timezone)
+	err := s.store.InTx(ctx, func(*db.Queries) error {
+		if watches {
+			v, did, err := s.confirmWatcher(ctx, who, o, Ref{ID: id})
+			if err == nil {
+				name, act, next = v.Name, did, "It "+watcherSays(v)+"."
 			}
+			return err
 		}
-	}
+		v, did, err := s.confirm(ctx, who, o, Ref{ID: id})
+		if err != nil {
+			return err
+		}
+		name, act = v.Name, did
+		if v.NextFireAt != nil {
+			next = fmt.Sprintf("Next: %s (%s).", v.NextFireAt.In(zoneOr(v.Timezone)).Format(shownTime), v.Timezone)
+		}
+		return nil
+	})
 	var refused *Error
 	switch {
-	case errors.As(err, &refused) && act == "":
+	case errors.As(err, &refused):
 		return unchangedSays + refused.Msg + ".", nil
-	case errors.As(err, &refused): // it was taken, and could not be done
-		return sentence(refused.Msg) + ".", nil
 	case err != nil:
 		return "", fmt.Errorf("confirm what a yes is to: %w", err)
 	}
@@ -192,6 +198,9 @@ func (s *Service) confirmSays(ctx context.Context, who Who, o Origin, watches bo
 	case askDelete:
 		return name + "is deleted. Its conversation and runs are kept.", nil
 	case askRunNow:
+		if watches {
+			return name + "checks in a moment.", nil
+		}
 		return name + "is begun now.", nil
 	case askChange:
 		is = "is changed. "
@@ -199,10 +208,4 @@ func (s *Service) confirmSays(ctx context.Context, who Who, o Origin, watches bo
 		is = "is on. "
 	}
 	return strings.TrimSpace(name + is + next), nil
-}
-
-// sentence is text with its first letter large.
-func sentence(text string) string {
-	first, n := utf8.DecodeRuneInString(text)
-	return string(unicode.ToUpper(first)) + text[n:]
 }

@@ -430,16 +430,24 @@ func (s *Service) actOnWatcher(ctx context.Context, who Who, id uuid.UUID, actio
 // confirmedButNot is an ask confirmed and taken whose act failed: it is not
 // tried again, so it is asked for again. A refusal says why; a failure is
 // kept for whoever runs the brain. A crash between the take and the act ends
-// the same way, with nothing done.
+// the same way, with nothing done. Where the take is undone with the act (Service.whole)
+// the ask waits on, and the same yes does.
 func (s *Service) confirmedButNot(ctx context.Context, id uuid.UUID, err error, action string) error {
 	if err == nil {
 		return nil
 	}
 	what := strings.ReplaceAll(action, "_", " ")
-	if k := KindOf(err); k != 0 {
+	k := KindOf(err)
+	if k != 0 && s.whole {
+		return err
+	}
+	if k != 0 {
 		return refuse(k, "confirmed, but it could not %s: %s; ask for it again", what, err.Error())
 	}
 	s.logger.ErrorContext(ctx, "A confirmed ask was taken and could not be done", "id", id, "action", action, "error", err)
+	if s.whole {
+		return refuse(Conflict, "it could not %s just now; send the yes again", what)
+	}
 	return refuse(Conflict, "confirmed, but it could not %s just now; ask for it again", what)
 }
 

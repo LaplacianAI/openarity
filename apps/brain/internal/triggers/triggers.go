@@ -160,6 +160,9 @@ type Service struct {
 	secrets Secrets
 	logger  *slog.Logger
 	now     func() time.Time
+	// whole is that an ask which is confirmed and cannot be done waits on, as if nobody had
+	// confirmed it (within).
+	whole bool
 }
 
 // NewService is the rules over a store, handing the runs it starts to runs.
@@ -172,13 +175,33 @@ func NewService(s Store, runs Enqueuer, logger *slog.Logger) *Service {
 // commits to hand over after.
 func (s *Service) within(q *db.Queries, runs Enqueuer) *Service {
 	in := *s
-	in.store, in.runs = joined{q}, runs
+	in.store, in.runs, in.whole = joined{q}, runs, true
 	return &in
 }
 
 type joined struct{ *db.Queries }
 
-func (j joined) InTx(_ context.Context, fn func(*db.Queries) error) error { return fn(j.Queries) }
+// joinedMark is the mark that each InTx of a joined store goes back to. One within another
+// has a mark of its own by the same name, and a name is the last one's.
+const joinedMark = "joined"
+
+// InTx undoes what fn did where it fails, and no more: whoever has the transaction open can
+// go on with it. Without the mark one failed statement would end all of it.
+func (j joined) InTx(ctx context.Context, fn func(*db.Queries) error) error {
+	if err := j.Savepoint(ctx, joinedMark); err != nil {
+		return fmt.Errorf("mark an open transaction: %w", err)
+	}
+	err := fn(j.Queries)
+	if err != nil {
+		if back := j.RollbackToSavepoint(ctx, joinedMark); back != nil {
+			return fmt.Errorf("go back in an open transaction after %q: %w", err, back) // not err: it is no refusal then
+		}
+	}
+	if done := j.ReleaseSavepoint(ctx, joinedMark); done != nil {
+		return fmt.Errorf("let go of a mark in an open transaction: %w", done)
+	}
+	return err
+}
 
 // WithChats lets schedules answer in chats, channels and direct
 // conversations, looked up on their platforms through chats. Without it a

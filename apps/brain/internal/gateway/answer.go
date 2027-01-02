@@ -223,7 +223,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 // that it starts takes it (triggers.TakeYes).
 func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
 	code, ok := YesCode(c.m.Text, c.ch.answering().Trigger)
-	if !ok || from.yeses == nil {
+	if !ok || from.yeses == nil || c.m.Choice != nil || c.m.Notice {
 		return outcome{}, false, nil
 	}
 	got, err := from.yeses.TakeYes(ctx, c.q, Yes{
