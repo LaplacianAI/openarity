@@ -396,6 +396,12 @@ sixty of them costs one entry in the tool list — which matters because the too
 array is the front of the cached prefix, and a tool per skill would give every
 caller a different one.
 
+What differs from run to run, such as notes about one conversation, goes in
+`Spec.Tail` rather than `Spec.System`. It is sent after everything else in the
+system prompt, the skills and discovery listings included, so the cached prefix
+before it is the same for every run. Leave its blocks not `Cacheable` unless you
+have a cache breakpoint to spare.
+
 A skill may also carry `Resources`: named closures, like `Body`, that the
 model reads one at a time through a second tool, `SkillResource`. Their names
 are listed only once the body has been loaded, a resource is refused until its

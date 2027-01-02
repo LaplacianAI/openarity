@@ -209,6 +209,12 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 
 	counter = &countingClient{inner: beneath}
 
+	// The pattern's requests alone: the parser asks counter itself, below.
+	var model ModelClient = counter
+	if len(spec.Tail) > 0 {
+		model = &tailClient{inner: counter, tail: slices.Clone(spec.Tail)}
+	}
+
 	if spec.SteerContinuations < 0 {
 		return Result{}, fmt.Errorf(
 			"Spec.SteerContinuations is %d; a run cannot continue a negative number of times",
@@ -220,7 +226,7 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 		this, err := pattern.Run(ctx, Input{
 			Spec:     spec,
 			Messages: msgs,
-			Model:    counter,
+			Model:    model,
 			Events:   events,
 		})
 
