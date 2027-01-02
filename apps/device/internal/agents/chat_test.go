@@ -390,22 +390,57 @@ func TestAServerThatIsBackAndQuietIsToldOf(t *testing.T) {
 	<-ended
 }
 
-// Something in between may take each call and cut it at once. That is no server, and it is said once.
-func TestAServerThatCutsEachStreamIsNotBack(t *testing.T) {
+// What is told while streams come and go: once that the server is lost, and that it is back only when it is.
+func TestWhatIsToldWhileStreamsAreCut(t *testing.T) {
 	t.Parallel()
 
-	b := newBrain(t, append(slices.Repeat([]http.HandlerFunc{streams(true, ": following\n\n")}, 2*giveUp), streams(false, started))...)
-	c := b.client()
-	var told []string
-	c.Lost = func(error) { told = append(told, "lost") }
-	c.Back = func() { told = append(told, fmt.Sprintf("back at %d", len(b.seen()))) }
-	for e, err := range c.Listen(t.Context(), 4) {
-		if err != nil || e.Seq == 5 {
-			break
-		}
+	down, atOnce := says(503, "down"), streams(true, ": following\n\n")
+	begins := frame(4, "", stream.Custom{Name: atWork, Value: []byte(`{"runs":[]}`)}) // as the server begins each
+	opening := streams(true, ": following\n\n", begins)
+	news, answered := streams(false, started), streams(false, frame(1, "", stream.Custom{Name: Delivered}), ends(2))
+	stands := func(w http.ResponseWriter, r *http.Request) {
+		streams(false, ": following\n\n", begins)(w, r)
+		time.Sleep(150 * time.Millisecond)
 	}
-	if want := []string{"lost", fmt.Sprintf("back at %d", 2*giveUp+1)}; !slices.Equal(told, want) {
-		t.Errorf("told %q, want %q", told, want)
+	for name, tc := range map[string]struct {
+		server []http.HandlerFunc
+		says   int // the try after which something is said, while nobody listens
+		want   []string
+	}{
+		"something in between cuts each at once":       {append(slices.Repeat([]http.HandlerFunc{atOnce}, 2*giveUp), news), 0, []string{"lost", fmt.Sprintf("back at %d", 2*giveUp+1)}},
+		"each is cut after who is at work":             {append(slices.Repeat([]http.HandlerFunc{opening}, 2*giveUp), news), 0, []string{"lost", fmt.Sprintf("back at %d", 2*giveUp+1)}},
+		"each is cut so, from the first that is there": {[]http.HandlerFunc{down, down, opening, opening, opening, news}, 0, []string{"lost", "back at 6"}},
+		"each stays a while":                           {[]http.HandlerFunc{down, down, stands, stands, stands, news}, 0, []string{"lost", "back at 3"}},
+		"one stays a while, and then nobody":           {[]http.HandlerFunc{down, down, stands, down, news}, 0, []string{"lost", "back at 3", "lost", "back at 5"}},
+		"down again before it is listened to again":    {[]http.HandlerFunc{down, down, answered, down, down, news}, 2, []string{"lost", "back at 3", "lost", "back at 6"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			b := newBrain(t, tc.server...)
+			c := b.client()
+			c.stays = 50 * time.Millisecond
+			var told []string
+			c.Lost = func(error) { told = append(told, "lost") }
+			c.Back = func() { told = append(told, fmt.Sprintf("back at %d", len(b.seen()))) }
+			c.again = func(try int) time.Duration {
+				if try == tc.says {
+					tc.says = 0
+					if _, err := heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil {
+						t.Error(err)
+					}
+				}
+				return time.Millisecond
+			}
+			for e, err := range c.Listen(t.Context(), 4) {
+				if err != nil || e.Seq == 5 {
+					break
+				}
+			}
+			if !slices.Equal(told, tc.want) {
+				t.Errorf("told %q, want %q", told, tc.want)
+			}
+		})
 	}
 }
 

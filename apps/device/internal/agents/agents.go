@@ -40,8 +40,8 @@ type Client struct {
 	// steady is how long one has to give signs of life to count as one that was
 	// there: a server that restarts now and then is not lost.
 	steady time.Duration
-	// stays is how long one has to be open before its server counts as back, where no
-	// event comes: one that is cut at once, again and again, is no server that is there.
+	// stays is how long one has to be open before its server counts as back, where nothing
+	// new comes: one that is cut at once, again and again, is no server that is there.
 	stays time.Duration
 	// again is how long to wait before a cut stream is opened again, longer
 	// each time.

@@ -192,12 +192,11 @@ const (
 func (c *Client) joined(ctx context.Context, after int64, most int, open func(ctx context.Context, after int64) (*http.Response, error)) Heard {
 	return func(yield func(Event, error) bool) {
 		last := after
-		whose, begun, told := cast{}, false, false // told is that it is lost, since it was there last
+		whose, begun, told := cast{}, false, false // told is that this one said that it is lost, since it was there last
 		for try := 0; ; {
 			first, news, whole, more := !begun, false, false, true
 			opened, ahead := false, time.Duration(0) // how far the server's clock is
 			alive, stood, err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
-				c.tellBack()
 				e := whose.of(env) // whatever it is: the last stream may have been cut before it
 				if !opened {
 					opened, ahead = true, time.Until(env.At) // what a stream begins with is of now
@@ -205,6 +204,7 @@ func (c *Client) joined(ctx context.Context, after int64, most int, open func(ct
 				e.Late = ahead - time.Until(env.At)
 				is, servers := env.Event.(stream.Custom)
 				if servers && is.Name == over {
+					c.tellBack()
 					whole = true
 					return false
 				}
@@ -212,7 +212,13 @@ func (c *Client) joined(ctx context.Context, after int64, most int, open func(ct
 				if env.Seq < last || env.Seq == last && (!first || !servers) {
 					return true // heard before
 				}
-				begun, news, last = true, true, env.Seq
+				begun, last = true, env.Seq
+				// Who is at work begins each stream, also one that is cut at once: that is no news,
+				// and no sign that the server is back. That a stream stays open is, for a quiet one.
+				if !servers || is.Name != atWork {
+					news = true
+					c.tellBack()
+				}
 				more = yield(e, nil)
 				return more
 			})
@@ -229,12 +235,14 @@ func (c *Client) joined(ctx context.Context, after int64, most int, open func(ct
 			if news || alive > c.steady {
 				try = 0
 			}
-			told = told && !opened && !stood
+			told = told && !news && !stood
 			switch try++; {
 			case try > most:
 				yield(Event{}, fmt.Errorf("given up: %w", cutErr(err)))
 				return
-			case try > 1 && !told: // once may be a server that restarts
+			// Once may be a server that restarts, and one that stood was there just now. What listens
+			// says it each time, as something said may have got through since: tellLost tells it once.
+			case try > 1 && !stood && (!told || most == never):
 				told = true
 				c.tellLost(cutErr(err))
 			}
