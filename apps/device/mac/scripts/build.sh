@@ -3,26 +3,27 @@
 # (cmd/openarity, Go), the engines of the small models, and what macOS wants to know of all
 # of it. It needs no Xcode, only the Command Line Tools and cmake.
 #
-#   mac/scripts/build.sh [version]    makes mac/build/Openarity.app, which dmg.sh puts on a disk image
+#   mac/scripts/build.sh [1.2.3-beta.4]    makes mac/build/Openarity.app, which dmg.sh puts on a disk image
 #
 # It is for Macs with an Apple chip, on whatever Mac it is built. ARCH=x86_64 is for an
 # Intel Mac, to try it there, and has no engine but one that is given.
 #
-# What decides runs on llama.cpp's own build, of one version and by its sum. What hears
-# runs on whisper.cpp, which gives no build for a Mac: it is built here, from one commit. So
-# is audio.cpp, which reads out, with the few kinds of models that this app was tried with.
-# Each is got once. ENGINE=folder, EAR=program and MOUTH=program are for those that lie there
-# already.
+# What decides runs on llama.cpp, what hears on whisper.cpp, and what reads out on audio.cpp,
+# with the few kinds of models that this app was tried with. Each is built here, once, from one
+# commit. ENGINE=program, EAR=program and MOUTH=program are for those that lie there already.
 #
 # It is signed with no identity, so macOS takes each build for another app and asks for
 # Accessibility anew.
 set -eu
 cd "$(dirname "$0")/.."
 version=${1:-0.0.0}
+numbers=${version%%-*} # all that macOS takes for a version
+beta=999               # a version that is no beta comes after all of its betas
+case $version in *-beta.*) beta=${version##*-beta.} ;; esac
 arch=${ARCH:-arm64}
 app=build/Openarity.app
 llama=b13636
-sum=a594ef242938f86ce41a4bab8c958d1a3256e3db94d207e63050c40370c064b4
+llamacommit=20ec61bb6296e42c27a8fb0e95baf6e7792897f0
 whisper=v1.9.6
 commit=96ec4d9823e9d0211944172da35f9f29134af990
 audio=1a5ef27a9ebd4931c2317804be7e891934657364
@@ -32,7 +33,7 @@ swift build --package-path app -c release --arch "$arch"
 made=$(swift build --package-path app -c release --arch "$arch" --show-bin-path)
 rm -rf build
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources" build/Openarity.iconset
-CGO_ENABLED=1 GOOS=darwin GOARCH=$([ "$arch" = x86_64 ] && echo amd64 || echo "$arch") go build -trimpath -ldflags "-s -w" -o "$app/Contents/Helpers/openarity" ./cmd/openarity
+CGO_ENABLED=1 GOOS=darwin GOARCH=$([ "$arch" = x86_64 ] && echo amd64 || echo "$arch") go build -trimpath -ldflags "-s -w -X main.released=$version" -o "$app/Contents/Helpers/openarity" ./cmd/openarity
 cp "$made/Openarity" "$app/Contents/MacOS/Openarity"
 if [ "$arch" = "$(uname -m)" ]; then
 	"$made/Drawn" build/Openarity.iconset
@@ -68,22 +69,26 @@ licences() {
 	printf '\n\nUnicode CLDR (Unicode-DFS-2016, https://www.unicode.org/copyright.html; an earlier form is under utf8proc above)\n\n'
 	grep -h 'Copyright.*Unicode' "$src/text/TN/hindi.cpp"
 }
-if [ "$arch" = arm64 ]; then
-	from=${ENGINE:-build/llama}
-	if [ -z "${ENGINE:-}" ]; then
-		got=app/.build/llama-$llama.tar.gz
-		is() { echo "$sum  $got" | shasum -a 256 -c -s 2>/dev/null; }
-		is || curl -fsSL --retry 3 -o "$got" "https://github.com/ggml-org/llama.cpp/releases/download/$llama/llama-$llama-bin-macos-arm64.tar.gz"
-		is || { echo "llama.cpp $llama is not the one this app was tried with" >&2; exit 1; }
-		mkdir -p "$from"
-		tar -xzf "$got" -C "$from" --strip-components 1
+if [ "$arch" = arm64 ] && [ -z "${ENGINE:-}" ]; then
+	# Its own build has a web page in it, which the app never shows, with logos that are not for every use. So
+	# it is built here, with no page and no way to fetch one or a model.
+	set -- -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBUILD_SHARED_LIBS=OFF \
+		-DLLAMA_BUILD_NUMBER="${llama#b}" -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF \
+		-DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DGGML_NATIVE=OFF -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_OPENMP=OFF
+	from=app/.build/llama-$(echo "$llamacommit bare $*" | shasum -a 256 | cut -c1-16) # built otherwise it is another one
+	ENGINE=$from/llama-server
+	if [ ! -x "$ENGINE" ]; then
+		rm -rf "$from"
+		git -c advice.detachedHead=false clone -q --depth 1 --branch "$llama" https://github.com/ggml-org/llama.cpp "$from"
+		[ "$(git -C "$from" rev-parse HEAD)" = "$llamacommit" ] || { echo "llama.cpp $llama is not the one this app was tried with" >&2; exit 1; }
+		cmake -S "$from" -B "$from/build" "$@" >/dev/null
+		cmake --build "$from/build" --target llama-server -j "$(sysctl -n hw.ncpu)" >/dev/null
+		strip -x -o "$ENGINE.new" "$from/build/bin/llama-server"
+		mv "$ENGINE.new" "$ENGINE" # all of it, or none
 	fi
-	puts "$from/llama-server"
-	for part in $(otool -L "$from/llama-server" | sed -n 's|.*@rpath/\([^ ]*\).*|\1|p'); do # what it needs, of all that is there
-		puts "$from/$part"
-	done
 	cp "$from/LICENSE" "$app/Contents/Resources/llama.cpp LICENSE"
 fi
+if [ -n "${ENGINE:-}" ]; then puts "$ENGINE"; fi
 cp ../internal/speech/silero/LICENSE "$app/Contents/Resources/Silero VAD LICENSE" # its model is in the program
 if [ "$arch" = arm64 ] && [ -z "${EAR:-}" ]; then
 	from=app/.build/whisper-$commit
@@ -132,15 +137,18 @@ if [ "$arch" = "$(uname -m)" ]; then # each starts, with all it needs
 		[ ! -e "$one" ] || "$one" --help >/dev/null 2>&1 || { echo "${one##*/} does not start" >&2; exit 1; }
 	done
 fi
-sed "s/VERSION/$version/" app/Info.plist > "$app/Contents/Info.plist"
+sed -e "s/VERSION/$numbers/" -e "s/BUILD/${numbers%.*}.$((${numbers##*.} * 1000 + beta))/" app/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 # Who gets the app gets the licences of all that is in it.
 cp ../../../LICENSE "$app/Contents/Resources/Openarity LICENSE"
 head -1 licences/engines.txt | grep -q "llama.cpp $llama and whisper.cpp $whisper\.$" || { echo "licences/engines.txt is of other engines than these" >&2; exit 1; }
 cp licences/engines.txt "$app/Contents/Resources/llama.cpp and whisper.cpp parts LICENSES"
+has=$(go version -m "$app/Contents/Helpers/openarity") # by itself, so that the build ends where this fails
+parts=$(echo "$has" | awk '$1 == "dep" { print $2 }')
+[ -n "$parts" ] || { echo "nothing is known of what is built into the program" >&2; exit 1; }
 {
 	printf 'Go\n\n' && cat "$(go env GOROOT)/LICENSE"
-	for part in $(go version -m "$app/Contents/Helpers/openarity" | awk '$1 == "dep" { print $2 }'); do
+	for part in $parts; do
 		case $part in github.com/LaplacianAI/*) continue ;; esac # as the app itself
 		printf '\n\n%s\n\n' "$part" && cat "$(go list -m -f '{{.Dir}}' "$part")/LICENSE"
 	done

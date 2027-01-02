@@ -11,6 +11,7 @@ version=${1:?which version?}
 app=build/Openarity.app
 out=build/Openarity-$version.dmg
 fails() { echo "$1" >&2; exit 1; }
+echo "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?' || fails "$version is no version, as 1.2.3-beta.4 is"
 
 [ -d "$app" ] || fails "there is no $app: make app"
 is=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
@@ -19,9 +20,10 @@ for one in MacOS/Openarity Helpers/openarity Helpers/engine/llama-server Helpers
 	[ "$(lipo -archs "$app/Contents/$one" 2>/dev/null)" = arm64 ] || fails "$one is missing, or for another chip than Apple's"
 done
 
+attached=
 work=$(mktemp -d)
 ends() {
-	[ ! -d "$work/on/Openarity.app" ] || hdiutil detach -quiet -force "$work/on"
+	[ -z "$attached" ] || hdiutil detach -quiet -force "$work/on"
 	rm -rf "$work"
 }
 trap ends EXIT
@@ -33,6 +35,7 @@ hdiutil create -quiet -ov -volname Openarity -fs HFS+ -format UDZO -srcfolder "$
 
 # What is on it is the app, whole.
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/on" "$work/made.dmg"
+attached=yes
 codesign --verify --strict --deep "$work/on/Openarity.app"
 diff -r "$app" "$work/on/Openarity.app" || fails "the app on the image is another one"
 [ -s "$work/on/How to open it.txt" ] && [ "$(readlink "$work/on/Applications")" = /Applications ] || fails "the image is not whole"

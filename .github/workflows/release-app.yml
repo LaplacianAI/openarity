@@ -73,9 +73,60 @@ jobs:
           path: notes.md
           retention-days: 1
 
+  # CI leaves the app's jobs out of a commit that changed nothing of it, and still
+  # passes. So they are run here on the very commit.
+  shared:
+    needs: check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/device
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache: false
+
+      - name: Install tools
+        run: |
+          make tools
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - run: make check
+
+  mac:
+    needs: check
+    runs-on: macos-15-intel # as ci.yml's device-mac
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/device
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache: false
+
+      - name: Install tools
+        run: |
+          make tools
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - run: make vet lint mac mac-screen window vuln
+
   # It compiles other people's sources, so it may write nothing here.
   build:
-    needs: check
+    needs: [check, shared, mac]
     runs-on: macos-15 # an Apple chip, so that each engine is started once as it is built
     timeout-minutes: 60
     defaults:
@@ -117,9 +168,17 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
 
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # By name, so that what the build made is never taken for the notes.
       - uses: actions/download-artifact@v4
         with:
-          merge-multiple: true
+          name: notes
+      - uses: actions/download-artifact@v4
+        with:
+          name: dmg
 
       - name: The image came whole
         run: sha256sum --check "Openarity-$VERSION.dmg.sha256"
@@ -127,11 +186,18 @@ jobs:
       # What people may have got already is never changed for another file.
       - name: The draft
         run: |
-          is=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          at=$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)
+          if [ "$at" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG was moved since this began, to ${at:0:12}"; exit 1
+          fi
+          is=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>said) || {
+            grep -q 'release not found' said || { cat said; exit 1; }
+            is=none
+          }
           case "$is" in
             none) gh release create "$TAG" --verify-tag --draft --prerelease --latest=false \
                     --title "Openarity for Mac $VERSION" --notes-file notes.md ;;
-            true) gh release edit "$TAG" --notes-file notes.md ;;
+            true) echo "The draft is there already: its notes are left as they are." ;;
             *) echo "::error::$TAG is published already; tag another version"; exit 1 ;;
           esac
           gh release upload "$TAG" --clobber "Openarity-$VERSION.dmg" "Openarity-$VERSION.dmg.sha256"

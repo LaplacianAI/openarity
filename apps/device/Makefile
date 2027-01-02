@@ -78,12 +78,12 @@ mac-screen:
 window:
 	swift test --package-path mac/app
 
-# The app's version, as in 1.2.3-beta.4. macOS is told the numbers alone.
+# The app's version, as in 1.2.3-beta.4.
 VERSION ?= 0.0.0
 
 ## app: put the Mac's app together: mac/build/Openarity.app
 app:
-	mac/scripts/build.sh $(firstword $(subst -, ,$(VERSION)))
+	mac/scripts/build.sh $(VERSION)
 
 ## dmg: put the app on a disk image, as people get it: mac/build/Openarity-VERSION.dmg
 dmg: app
