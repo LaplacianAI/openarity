@@ -3,6 +3,7 @@ package searxng_test
 import (
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/websearch/searxng"
@@ -67,6 +68,27 @@ func TestNoHitsIsAnEmptyList(t *testing.T) {
 	got, err := searxng.New(srv.URL, websearchtest.Client()).Search(t.Context(), "x", 5)
 	if err != nil || got == nil || len(got) != 0 {
 		t.Errorf("hits = %#v, err %v; want an empty list", got, err)
+	}
+}
+
+// Engines that block the address answer nothing, which is not finding
+// nothing; with any result, or with every engine heard from, it is a search.
+func TestBlockedEnginesAreNotNoResults(t *testing.T) {
+	hit := `{"title":"Billing","url":"https://b.example/","content":"How"}`
+	for name, c := range map[string]struct {
+		body string
+		hits int
+		says string
+	}{
+		"blocked":        {`{"results":[],"unresponsive_engines":[["duckduckgo","CAPTCHA"],["brave","Suspended: too many requests"]]}`, 0, "duckduckgo: CAPTCHA; brave: Suspended: too many requests"},
+		"some blocked":   {`{"results":[` + hit + `],"unresponsive_engines":[["brave","timeout"]]}`, 1, ""},
+		"nothing, asked": {`{"results":[],"unresponsive_engines":[]}`, 0, ""},
+	} {
+		srv := websearchtest.Serve(t, http.StatusOK, c.body)
+		got, err := searxng.New(srv.URL, websearchtest.Client()).Search(t.Context(), "x", 5)
+		if len(got) != c.hits || (err != nil) != (c.says != "") || (err != nil && !strings.Contains(err.Error(), c.says)) {
+			t.Errorf("%s: %d hits, %v; want %d and %q", name, len(got), err, c.hits, c.says)
+		}
 	}
 }
 

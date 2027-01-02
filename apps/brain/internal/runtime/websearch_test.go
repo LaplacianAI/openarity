@@ -253,6 +253,28 @@ func TestBadSearchArgumentsAreRefused(t *testing.T) {
 	}
 }
 
+// Some models quote every argument: "10" is 10, and "ten" is refused.
+func TestAQuotedLimitIsItsNumber(t *testing.T) {
+	web := &fakeWeb{}
+	for args, want := range map[string]int{
+		`{"query":"x","limit":"7"}`: 7, `{"query":"x","limit":" 2 "}`: 2, `{"query":"x","limit":null}`: defaultResults,
+		`{"query":"x","limit":"ten"}`: 0, `{"query":"x","limit":"11"}`: 0, `{"query":"x","limit":2.5}`: 0, `{"query":"x","limit":""}`: 0,
+	} {
+		web.limit = nil
+		_, err := invokeSearch(t, web, args)
+		says := "limit must be a whole number"
+		if strings.Contains(args, "11") {
+			says = "limit must be between"
+		}
+		if want == 0 && (err == nil || !strings.Contains(err.Error(), says)) {
+			t.Errorf("%s: %v, want it to say %q", args, err, says)
+		}
+		if want != 0 && (err != nil || !slices.Equal(web.limit, []int{want})) {
+			t.Errorf("%s asked for %v, %v; want %d", args, web.limit, err, want)
+		}
+	}
+}
+
 func TestTheSearchLimitsAreInclusive(t *testing.T) {
 	web := &fakeWeb{}
 	for _, args := range []string{`{"query":"` + strings.Repeat("a", 400) + `","limit":1}`, `{"query":"x","limit":10}`} {

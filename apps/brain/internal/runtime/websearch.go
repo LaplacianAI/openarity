@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -57,7 +58,24 @@ type SearchDeps struct {
 
 type searchRequest struct {
 	Query string `json:"query"`
-	Limit *int   `json:"limit"`
+	Limit *count `json:"limit"`
+}
+
+// count is a whole number, in quotes or not: some models quote every
+// argument, and "10" can only mean 10.
+type count int
+
+func (c *count) UnmarshalJSON(raw []byte) error {
+	text := string(raw)
+	if unquoted, err := strconv.Unquote(text); err == nil {
+		text = strings.TrimSpace(unquoted)
+	}
+	n, err := strconv.Atoi(text)
+	if err != nil {
+		return fmt.Errorf("limit must be a whole number, and was %s", raw)
+	}
+	*c = count(n)
+	return nil
 }
 
 func WebSearchTool(s websearch.Searcher) agent.Tool {
@@ -99,7 +117,7 @@ func parseSearch(raw json.RawMessage) (string, int, error) {
 
 	limit := defaultResults
 	if req.Limit != nil {
-		limit = *req.Limit
+		limit = int(*req.Limit)
 	}
 	if limit < 1 || limit > maxResults {
 		return "", 0, fmt.Errorf("limit must be between 1 and %d, and was %d", maxResults, limit)
