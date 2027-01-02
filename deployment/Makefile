@@ -58,6 +58,9 @@ LITELLM   := -f docker-compose.litellm.yml
 OMNIROUTE := -f docker-compose.omniroute.yml
 OLLAMA    := -f docker-compose.ollama.yml
 SEARXNG   := -f docker-compose.searxng.yml
+# The same sum as deploy.sh's, so that whichever of them comes next replaces
+# SearXNG for settings that changed, and for nothing else.
+export SEARXNG_SETTINGS_SUM := $(shell cksum < searxng/settings.yml | tr ' ' -)
 # staging takes SearXNG when .env opts into it, as deploy.sh does, so a stack
 # brought up by hand matches a deployed one.
 STAGING_SEARXNG := $(if $(shell grep -Eq "^SEARXNG_SECRET=[^\"'[:space:]]" .env 2>/dev/null && echo y),$(SEARXNG))

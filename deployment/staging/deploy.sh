@@ -226,7 +226,7 @@ switch() {
 	# never interrupts a search in flight, but for one that changes its
 	# settings, which it reads only as it starts.
 	if [ "$searxng" = 1 ]; then
-		SEARXNG_SETTINGS_SUM=$(sha256sum "$DEPLOYMENT/searxng/settings.yml" | cut -d' ' -f1)
+		SEARXNG_SETTINGS_SUM=$(cksum <"$DEPLOYMENT/searxng/settings.yml" | tr ' ' -)
 		export SEARXNG_SETTINGS_SUM
 		compose up -d --no-deps searxng
 	fi

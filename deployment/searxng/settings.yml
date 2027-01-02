@@ -28,7 +28,5 @@ search:
 engines:
   - name: yahoo
     disabled: false
-  - name: mojeek
-    inactive: false
   - name: mwmbl
     disabled: false

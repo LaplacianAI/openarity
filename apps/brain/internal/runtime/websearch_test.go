@@ -256,21 +256,16 @@ func TestBadSearchArgumentsAreRefused(t *testing.T) {
 // Some models quote every argument: "10" is 10, and "ten" is refused.
 func TestAQuotedLimitIsItsNumber(t *testing.T) {
 	web := &fakeWeb{}
-	for args, want := range map[string]int{
-		`{"query":"x","limit":"7"}`: 7, `{"query":"x","limit":" 2 "}`: 2, `{"query":"x","limit":null}`: defaultResults,
-		`{"query":"x","limit":"ten"}`: 0, `{"query":"x","limit":"11"}`: 0, `{"query":"x","limit":2.5}`: 0, `{"query":"x","limit":""}`: 0,
-	} {
+	for limit, want := range map[string]int{`"7"`: 7, `" 2 "`: 2, `null`: defaultResults} {
 		web.limit = nil
-		_, err := invokeSearch(t, web, args)
-		says := "limit must be a whole number"
-		if strings.Contains(args, "11") {
-			says = "limit must be between"
+		if _, err := invokeSearch(t, web, `{"query":"x","limit":`+limit+`}`); err != nil || !slices.Equal(web.limit, []int{want}) {
+			t.Errorf("%s asked for %v, %v; want %d", limit, web.limit, err, want)
 		}
-		if want == 0 && (err == nil || !strings.Contains(err.Error(), says)) {
-			t.Errorf("%s: %v, want it to say %q", args, err, says)
-		}
-		if want != 0 && (err != nil || !slices.Equal(web.limit, []int{want})) {
-			t.Errorf("%s asked for %v, %v; want %d", args, web.limit, err, want)
+	}
+	const whole, between = "limit must be a whole number", "limit must be between"
+	for limit, says := range map[string]string{`"ten"`: whole, `2.5`: whole, `""`: whole, `"0"`: between, `"-1"`: between, `"11"`: between} {
+		if _, err := invokeSearch(t, web, `{"query":"x","limit":`+limit+`}`); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want it to say %q", limit, err, says)
 		}
 	}
 }

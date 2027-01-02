@@ -28,9 +28,10 @@ one and says which `/32` to name. Without it, the setting saves and every
 `web_search` fails.
 
 SearXNG asks public search engines, which block an address that asks too much,
-and a server's sooner than a home's. A search that no engine answered fails and
-says which ones did not, so an agent does not take it for a search that found
-nothing. For agents that search a lot, use a provider with a key.
+and a server's sooner than a home's. A search that found nothing while an engine
+did not answer fails and says which, so an agent does not take it for proof that
+there is nothing to find. For agents that search a lot, use a provider with a
+key.
 
 ## Reading a page
 
