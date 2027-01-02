@@ -1,8 +1,9 @@
 package gateway
 
 import (
+	"context"
 	"errors"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -53,7 +54,7 @@ func TestAYesInAGroupGoesToTheBotThatAskedForIt(t *testing.T) {
 		"a sentence":      {"I said yes 4821 already", true, 0, 0},
 		"ordinary words":  {"lunch?", true, 0, 0},
 		"a request's own": {"yes 7K2F", true, 0, 0},
-		"to another bot":  {"@other_bot yes 4821", true, 1, 0},
+		"to another bot":  {"@other_bot yes 4821", true, 0, 0},
 	} {
 		a := newAnswering()
 		a.ch.BotID = &bot
@@ -87,46 +88,115 @@ func TestAYesInAGroupGoesToTheBotThatAskedForIt(t *testing.T) {
 	}
 }
 
-// Such a yes starts a run and does nothing else. The run at work may be somebody else's, and what it
-// waits for is not what the yes is to. Nor does it answer what an automation asked. Its writer is told to
-// send it again, and where the chat cannot be sent that, the agent at work has it, to say so.
-func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
+// yesTaker takes the yeses that it is given as it is told to.
+type yesTaker struct {
+	asked []Yes
+	taken Taken
+	err   error
+}
+
+func (y *yesTaker) TakeYes(_ context.Context, _ Queries, yes Yes) (Taken, error) {
+	y.asked = append(y.asked, yes)
+	return y.taken, y.err
+}
+
+// A yes to a schedule or a watcher is taken as it comes. A run at work has no part in it, whoever it works
+// for: it is not steered, what it asked stays open, and what it waits for is not given up.
+func TestAYesIsTakenAsItComes(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		named, atWork, asks, automation, live bool
-		runs, steers, told, answers           int
+		text                            string
+		named, direct, atWork, asks, by bool
 	}{
-		"while it is at work":             {atWork: true, told: 1},
-		"while its run asks something":    {atWork: true, asks: true, told: 1},
-		"while an automation asks":        {automation: true, runs: 1},
-		"on a page, naming nobody":        {atWork: true, live: true, told: 1}, // the query posts none there
-		"named, while it is at work":      {named: true, atWork: true, told: 1},
-		"named, while its run asks":       {named: true, atWork: true, asks: true, told: 1},
-		"named, while an automation asks": {named: true, automation: true, runs: 1},
-		"named, on a page":                {named: true, atWork: true, automation: true, live: true, steers: 1},
-		"named, on a page that asks":      {named: true, atWork: true, asks: true, live: true, answers: 1},
+		"in a group":                       {text: "yes 4821"},
+		"in a group, while one works":      {text: "yes 4821", atWork: true},
+		"in a group, while its run asks":   {text: "yes 4821", atWork: true, asks: true},
+		"named, while one works":           {text: "@openarity yes 4821", named: true, atWork: true},
+		"named, while its run asks":        {text: "@openarity yes 4821", named: true, atWork: true, asks: true},
+		"in a direct chat, while it works": {text: "Yes, 4821.", direct: true, atWork: true},
+		"and it begins a run":              {text: "yes 4821", by: true},
 	} {
 		a := newAnswering()
-		a.store.yesWaits = true
-		root := uuid.New()
+		bot := uuid.New()
+		a.ch.BotID = &bot
+		a.store.botAgent = map[uuid.UUID]uuid.UUID{bot: *a.ch.AgentID}
+		asker, begun := uuid.New(), uuid.New()
+		y := &yesTaker{taken: Taken{Run: asker, Says: "“summary” is on."}}
+		if c.by {
+			y.taken.Begun = []uuid.UUID{begun}
+		}
+		a.inbox.TakingYeses(y)
+		place := func(d Delivery, named bool) Delivery {
+			if c.direct {
+				return d
+			}
+			return inGroup(d, named)
+		}
+		if c.atWork {
+			if err := a.deliver(t, place(delivery("m-0", "@openarity release it"), true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runs, handed := len(a.store.created), len(a.runs.runs)
+		if c.asks {
+			a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: a.store.created[0].ID, Status: "pending"}
+		}
+		a.store.automationQuestion = &db.Question{ID: uuid.New(), RootRunID: uuid.New(), Status: "pending"}
+		d := place(delivery("m-1", c.text), c.named)
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(a.store.created) != runs || len(a.store.steers) != 0 || len(a.store.answered) != 0 || len(a.store.superseded) != 0 {
+			t.Errorf("%s: %d runs more, steers %v, %d answers, %d given up; want none", name, len(a.store.created)-runs, a.store.steers, len(a.store.answered), len(a.store.superseded))
+		}
+		if len(y.asked) != 1 {
+			t.Fatalf("%s: it was taken %d times", name, len(y.asked))
+		}
+		if got := y.asked[0]; got.Code != "4821" || got.Team != a.ch.TeamID || got.User != d.UserID || got.Session == uuid.Nil || got.Message == uuid.Nil || got.Bot == nil || *got.Bot != bot {
+			t.Errorf("%s: it is taken as %+v", name, got)
+		}
+		// The platform sends it again where it heard no answer.
+		if err := a.deliver(t, d); err != nil || len(y.asked) != 1 {
+			t.Errorf("%s: delivered again it is taken %d times, %v", name, len(y.asked), err)
+		}
+		if n := a.store.notices; len(n) != 1 || n[0].Text != y.taken.Says || n[0].RunID != asker || n[0].MessageID != y.asked[0].Message {
+			t.Errorf("%s: the chat is told %+v", name, n)
+		}
+		if got := a.runs.runs[handed:]; !slices.Equal(got, y.taken.Begun) {
+			t.Errorf("%s: handed to the workers are %v, want %v", name, got, y.taken.Begun)
+		}
+	}
+}
+
+// What is not taken goes on as it did: to a run, or nowhere where nobody is asked. A chat that is read live
+// is posted nothing, so there its run takes it. What fails is delivered again.
+func TestAYesThatIsNotTakenIsAMessage(t *testing.T) {
+	t.Parallel()
+	waits := Taken{Run: uuid.New(), Says: "on"}
+	for name, c := range map[string]struct {
+		text                string
+		named, live, atWork bool
+		taken               Taken
+		asked, runs, steers int
+	}{
+		"nothing waits on it":       {text: "yes 4821", asked: 1},
+		"and it names the bot":      {text: "@openarity yes 4821", named: true, asked: 1, runs: 1},
+		"no plain yes":              {text: "@openarity yes 4821, but at ten", named: true, taken: waits, runs: 1},
+		"a no":                      {text: "@openarity no 4821", named: true, taken: waits, runs: 1},
+		"to another bot":            {text: "@other_bot yes 4821", taken: waits},
+		"on a page":                 {text: "@openarity yes 4821", named: true, live: true, taken: waits, runs: 1},
+		"on a page, while it works": {text: "@openarity yes 4821", named: true, live: true, atWork: true, taken: waits, steers: 1},
+	} {
+		a := newAnswering()
+		y := &yesTaker{taken: c.taken}
+		a.inbox.TakingYeses(y)
 		if c.atWork {
 			if err := a.deliver(t, inGroup(delivery("m-0", "@openarity release it"), true)); err != nil {
 				t.Fatal(err)
 			}
-			root = a.store.created[0].ID
 		}
-		before := len(a.store.created)
-		asked := &db.Question{ID: uuid.New(), RootRunID: root, Status: "pending"}
-		if c.asks {
-			a.store.sessionQuestion = asked
-		}
-		if c.automation {
-			a.store.automationQuestion = asked
-		}
-		d := inGroup(delivery("m-1", "yes 4821"), c.named)
-		if c.named {
-			d.Text = "@openarity yes 4821"
-		}
+		runs := len(a.store.created)
+		d := inGroup(delivery("m-1", c.text), c.named)
 		send := func() error { return a.deliver(t, d) }
 		if c.live {
 			send = func() error { _, err := a.inbox.DeliverOne(t.Context(), a.ch, d); return err }
@@ -134,13 +204,57 @@ func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
 		if err := send(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		runs, steers := len(a.store.created)-before, len(a.store.steers[root])
-		if runs != c.runs || steers != c.steers || len(a.store.answered) != c.answers || len(a.store.superseded) != c.steers {
-			t.Errorf("%s: %d runs, %d steers, %d answers and %d given up; want %d, %d, %d and %d",
-				name, runs, steers, len(a.store.answered), len(a.store.superseded), c.runs, c.steers, c.answers, c.steers)
+		steers := 0
+		for _, s := range a.store.steers {
+			steers += len(s)
 		}
-		if got := a.store.notices; len(got) != c.told || c.told == 1 && (!strings.Contains(got[0].Text, "“yes 4821” again") || got[0].RunID != root) {
-			t.Errorf("%s: the chat is told %+v, want %d words", name, got, c.told)
+		if len(y.asked) != c.asked || len(a.store.created)-runs != c.runs || steers != c.steers || len(a.store.notices) != 0 {
+			t.Errorf("%s: asked %d times, %d runs, %d steers, told %v; want %d, %d, %d and nothing", name, len(y.asked), len(a.store.created)-runs, steers, a.store.notices, c.asked, c.runs, c.steers)
+		}
+	}
+	a := newAnswering()
+	y := &yesTaker{err: errors.New("the database is down")}
+	if err := a.inbox.TakingYeses(y).Deliver(t.Context(), a.ch, []Delivery{inGroup(delivery("m-1", "yes 4821"), false)}); !errors.Is(err, y.err) {
+		t.Errorf("a yes that could not be taken came to %v; the provider is not to take it as delivered", err)
+	}
+}
+
+// Where no brain takes it, it is still the answer to nothing else.
+func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		named, atWork, automation bool
+		runs, steers              int
+	}{
+		"while it is at work":             {atWork: true},
+		"while an automation asks":        {automation: true, runs: 1},
+		"named, while an automation asks": {named: true, automation: true, runs: 1},
+		"named, while it works as well":   {named: true, atWork: true, automation: true, steers: 1},
+	} {
+		a := newAnswering()
+		a.store.yesWaits = true
+		if c.atWork {
+			if err := a.deliver(t, inGroup(delivery("m-0", "@openarity release it"), true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := len(a.store.created)
+		if c.automation {
+			a.store.automationQuestion = &db.Question{ID: uuid.New(), RootRunID: uuid.New(), Status: "pending"}
+		}
+		d := inGroup(delivery("m-1", "yes 4821"), c.named)
+		if c.named {
+			d.Text = "@openarity yes 4821"
+		}
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		steers := 0
+		for _, s := range a.store.steers {
+			steers += len(s)
+		}
+		if runs := len(a.store.created) - before; runs != c.runs || steers != c.steers || len(a.store.answered) != 0 {
+			t.Errorf("%s: %d runs, %d steers, %d answers; want %d, %d and none", name, runs, steers, len(a.store.answered), c.runs, c.steers)
 		}
 	}
 }

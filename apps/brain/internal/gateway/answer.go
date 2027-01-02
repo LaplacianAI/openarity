@@ -32,6 +32,8 @@ type outcome struct {
 	stopChain *uuid.UUID
 	stopBy    uuid.UUID
 	stopWho   string
+	// begun are the runs that a yes to a schedule or a watcher began.
+	begun []uuid.UUID
 }
 
 // answer is what a stored message does: answers a request its sender was
@@ -63,8 +65,14 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			return out, err
 		}
 		// So does "yes 4821" to what this bot proposed on a schedule or a watcher:
-		// its words ask for just that, and name nobody.
-		if ours, err := c.yesIsOurs(ctx); err != nil || !ours || namesSomebody(m) {
+		// its words ask for just that, and name nobody else.
+		if namesSomebody(m) {
+			return outcome{}, nil
+		}
+		if out, handled, err := c.takeYes(ctx, from); handled || err != nil {
+			return out, err
+		}
+		if ours, err := c.yesIsOurs(ctx); err != nil || !ours {
 			return outcome{}, err
 		}
 	}
@@ -77,6 +85,9 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if m.Choice == nil {
 		if !m.Notice {
 			if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
+				return out, err
+			}
+			if out, handled, err := c.takeYes(ctx, from); handled || err != nil {
 				return out, err
 			}
 		}
@@ -111,11 +122,8 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
-	// A yes to what this bot proposed is taken by the run that it starts, and none
-	// starts while one is at work, which may be somebody else's: to that one it answers
-	// nothing, steers nothing and gives up no request. Its writer is told, as they take
-	// it for done otherwise. Nothing is posted to a chat that is read live: one that asks
-	// the bot there goes to the run, whose agent can say so.
+	// A yes to what this bot proposed is here only where no brain took it (takeYes). One
+	// that does not ask the bot is no word to a run at work.
 	ourYes := unnamed
 	if !unnamed {
 		var err error
@@ -123,11 +131,8 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			return outcome{}, err
 		}
 	}
-	if ourYes && root != nil && (unnamed || !from.live) {
-		code, _ := YesCode(m.Text, ch.answering().Trigger)
-		out, err := c.tell(ctx, *root, fmt.Sprintf(sendYesAgain, code), ReplyNotice{})
-		out.unanswered = yesWhileAtWork
-		return out, err
+	if unnamed && root != nil {
+		return outcome{unanswered: yesWhileAtWork}, nil
 	}
 
 	// A run that asked its person something is waiting on this: the
@@ -209,6 +214,30 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("hand run %s the message it answers: %w", id, err)
 	}
 	return outcome{run: id}, nil
+}
+
+// takeYes takes a plain yes to what this bot proposed on a schedule or a watcher, and
+// tells the chat what came of it. A run at work is no part of it: the yes may come while
+// one works for somebody else. It is not handled where nothing waits on its code here, nor
+// in a chat that is read live, which has nobody for it as nothing is posted there: the run
+// that it starts takes it (triggers.TakeYes).
+func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
+	code, ok := YesCode(c.m.Text, c.ch.answering().Trigger)
+	if !ok || from.yeses == nil {
+		return outcome{}, false, nil
+	}
+	got, err := from.yeses.TakeYes(ctx, c.q, Yes{
+		Team: c.ch.TeamID, User: c.m.UserID, Session: c.s.ID, Message: c.message, Bot: c.ch.BotID, Code: code,
+	})
+	if err != nil || got.Run == uuid.Nil {
+		return outcome{}, false, err
+	}
+	if err := taken(ctx, c.q, c.ch, c.s, c.message, got.Run); err != nil {
+		return outcome{}, true, err
+	}
+	out, err := c.tell(ctx, got.Run, got.Says, ReplyNotice{})
+	out.begun = got.Begun
+	return out, true, err
 }
 
 // yesIsOurs is whether the message is the yes that this channel's bot asked its
@@ -344,9 +373,6 @@ const (
 	nothingAtWork  = "it has nothing at work that this is for"
 	yesWhileAtWork = "a yes to a schedule or a watcher came while the agent was at work: it has to be sent again after that"
 )
-
-// sendYesAgain is what the chat is told of such a yes.
-const sendYesAgain = "I am still at work, so I have not taken that yes. Please send “yes %s” again once I am done."
 
 // mayStart is why the sender may not start runs, or "" when they may: the
 // one check for a typed message and a tap alike.

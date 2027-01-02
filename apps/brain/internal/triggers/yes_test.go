@@ -1,12 +1,14 @@
 package triggers
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -239,5 +241,179 @@ func TestAYesWaitsForTheBotThatAsked(t *testing.T) {
 		if got, err := w.store.YesWaitsForBot(t.Context(), p); err != nil || got != c.want {
 			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)
 		}
+	}
+}
+
+// takes has the brain take a message of the maker's in c as it comes, and keeps what comes of it. The
+// runs there are left as they are.
+func (w *world) takes(t *testing.T, c chat, text string, and ...func(*gateway.Yes)) gateway.Taken {
+	t.Helper()
+	y := gateway.Yes{Team: w.team, User: w.maker, Session: c.session}
+	y.Code, _ = gateway.YesCode(text, "")
+	w.scan(t, &y.Message, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text, received_at)
+		VALUES ($1, $2, $3, gen_random_uuid()::text, $4, now() + interval '1 day') RETURNING id`, c.channel, c.session, w.maker, text)
+	for _, set := range and {
+		set(&y)
+	}
+	var got gateway.Taken
+	if err := w.store.InTx(t.Context(), func(q *db.Queries) error {
+		var err error
+		got, err = w.service.TakeMessage(t.Context(), q, y)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// granted lets the agent of the chats propose, as one that did may.
+func (w *world) granted(t *testing.T, yes bool) {
+	t.Helper()
+	w.exec(t, `UPDATE agents SET schedule = $2 WHERE team_id = $1 AND name = 'chat'`, w.team, yes)
+}
+
+// A yes is taken as its message comes, whatever works there, and the run that asked may still. It is done
+// once, and what it says is for the chat.
+func TestAYesIsTakenWithNoRun(t *testing.T) {
+	t.Run("a schedule, while the run that asked still works", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		w.granted(t, true)
+		if n := w.count(t, `SELECT count(*) FROM runs WHERE session_id = $1 AND finished_at IS NULL`, c.session); n != 1 {
+			t.Fatalf("%d runs work there, want the one that asked", n)
+		}
+		code := w.codes(t)
+		got := w.takes(t, c, "yes "+code)
+		says(t, got.Says, "“summary” is on. Next: ", "(UTC).")
+		var asker uuid.UUID
+		w.scan(t, &asker, `SELECT proposed_run FROM schedules WHERE team_id = $1`, w.team)
+		if got.Run != asker || len(got.Begun) != 0 || w.statusOf(t, "schedules", "summary") != Active {
+			t.Errorf("it came to %+v, and the schedule is %s", got, w.statusOf(t, "schedules", "summary"))
+		}
+		if n := w.count(t, `SELECT count(*) FROM runs WHERE session_id = $1 AND finished_at IS NULL`, c.session); n != 1 {
+			t.Errorf("%d runs work there after it", n)
+		}
+		if again := w.takes(t, c, "yes "+code); again.Run != uuid.Nil {
+			t.Errorf("sent again it came to %+v", again)
+		}
+	})
+	t.Run("a watcher", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, w.say(t, c, "watch prices"), WatchToolName, map[string]any{
+			"action": "create", "name": "prices", "objective": "Tell me what moved.", "source": "web_page",
+			"url": "https://example.com/prices", "every": "2h",
+		})
+		w.granted(t, true)
+		says(t, w.takes(t, c, "yes "+w.codes(t)).Says, "“prices” is on. It checks")
+		if got := w.statusOf(t, "watchers", "prices"); got != Active {
+			t.Errorf("it is %s", got)
+		}
+	})
+	for action, c := range map[string]struct {
+		says  string
+		begun int
+	}{
+		askDelete: {"“summary” is deleted.", 0},
+		askRunNow: {"“summary” is begun now.", 1},
+	} {
+		t.Run(action, func(t *testing.T) {
+			w := newWorld(t)
+			w.make(t, hourly("summary"))
+			ch := w.chat(t)
+			w.call(t, ch.origin, ScheduleToolName, map[string]any{"action": action, "ref": "summary"})
+			w.granted(t, true)
+			handed := len(w.runs.ids)
+			got := w.takes(t, ch, "yes "+w.codes(t))
+			says(t, got.Says, c.says)
+			if len(got.Begun) != c.begun || len(w.runs.ids) != handed {
+				t.Errorf("it began %v, and handed over %d before it was saved", got.Begun, len(w.runs.ids)-handed)
+			}
+		})
+	}
+	t.Run("a change", func(t *testing.T) {
+		w := newWorld(t)
+		w.make(t, hourly("summary"))
+		c := w.chat(t)
+		w.call(t, c.origin, ScheduleToolName, map[string]any{"action": "update", "ref": "summary", "every": "3h"})
+		w.granted(t, true)
+		says(t, w.takes(t, c, "yes "+w.codes(t)).Says, "“summary” is changed. Next: ")
+	})
+}
+
+// What is not taken changes nothing, and the chat is told why, where it is somebody's yes to something there.
+func TestAYesThatIsNotTakenSaysWhy(t *testing.T) {
+	for name, c := range map[string]struct {
+		before func(*testing.T, *world, chat)
+		and    func(*world, *gateway.Yes)
+		want   string // "" is that nothing waits on it there
+	}{
+		"after its hour": {before: func(_ *testing.T, w *world, _ chat) { w.clock = w.clock.Add(2 * time.Hour) }, want: "waited more than an hour"},
+		"a guest's": {before: func(t *testing.T, w *world, _ chat) {
+			w.exec(t, `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, w.maker)
+		}, want: "you may not set up schedules"},
+		"where no agent may": {before: func(t *testing.T, w *world, _ chat) {
+			w.exec(t, `INSERT INTO team_settings (team_id, agents_may_schedule) VALUES ($1, false)
+				ON CONFLICT (team_id) DO UPDATE SET agents_may_schedule = false`, w.team)
+		}, want: "does not let agents set up schedules"},
+		"where that agent may not": {before: func(t *testing.T, w *world, _ chat) { w.granted(t, false) }, want: "that agent may not"},
+		"two on one code": {before: func(t *testing.T, w *world, c chat) {
+			w.propose(t, c, "tally")
+			w.exec(t, `UPDATE schedules SET yes_code = '5555' WHERE team_id = $1`, w.team)
+		}, and: func(_ *world, y *gateway.Yes) { y.Code = "5555" }, want: "two things wait on that code"},
+		"somebody else's":    {and: func(w *world, y *gateway.Yes) { y.User = w.other }},
+		"another code":       {and: func(_ *world, y *gateway.Yes) { y.Code = "none" }},
+		"another chat's":     {and: func(_ *world, y *gateway.Yes) { y.Session = uuid.New() }},
+		"to another bot":     {and: func(_ *world, y *gateway.Yes) { y.Bot = ptr(uuid.New()) }},
+		"another team's":     {and: func(_ *world, y *gateway.Yes) { y.Team = uuid.New() }},
+		"its words say less": {and: func(w *world, y *gateway.Yes) { y.Message = uuid.New() }, want: "only a message from the person"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			ch := w.chat(t)
+			w.propose(t, ch, "summary")
+			w.granted(t, true)
+			if c.before != nil {
+				c.before(t, w, ch)
+			}
+			code := strings.Fields(w.codes(t))[0]
+			got := w.takes(t, ch, "yes "+code, func(y *gateway.Yes) {
+				if c.and != nil {
+					c.and(w, y)
+				}
+			})
+			if c.want == "" && (got.Run != uuid.Nil || got.Says != "") {
+				t.Errorf("it came to %+v", got)
+			} else if c.want != "" {
+				says(t, got.Says, "Nothing was changed: ", c.want)
+			}
+			if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+				t.Errorf("it is %s", got)
+			}
+		})
+	}
+}
+
+// It is saved with its message, or not at all: a delivery that fails after it is made again whole.
+func TestAYesIsSavedWithItsMessage(t *testing.T) {
+	w := newWorld(t)
+	c := w.chat(t)
+	w.propose(t, c, "summary")
+	w.granted(t, true)
+	y := gateway.Yes{Team: w.team, User: w.maker, Session: c.session, Code: w.codes(t)}
+	w.scan(t, &y.Message, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text, received_at)
+		VALUES ($1, $2, $3, 'm-yes', $4, now() + interval '1 day') RETURNING id`, c.channel, c.session, w.maker, "yes "+y.Code)
+	lost := errors.New("the connection is lost")
+	if err := w.store.InTx(t.Context(), func(q *db.Queries) error {
+		if got, err := w.service.TakeMessage(t.Context(), q, y); err != nil || !strings.Contains(got.Says, "is on") {
+			t.Errorf("it came to %+v, %v", got, err)
+		}
+		return lost
+	}); !errors.Is(err, lost) {
+		t.Fatal(err)
+	}
+	if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+		t.Errorf("it is %s, though nothing was saved", got)
 	}
 }

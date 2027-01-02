@@ -102,9 +102,14 @@ type Who struct {
 // dashboard or with oa.
 type Origin struct {
 	Run, Session uuid.UUID
+	// Message is the yes itself, where the brain takes it as it comes and no run does.
+	Message uuid.UUID
 }
 
 func (o Origin) viaTool() bool { return o.Run != uuid.Nil }
+
+// inChat is whether it was said in a chat, which holds it to who was asked there.
+func (o Origin) inChat() bool { return o.viaTool() || o.Message != uuid.Nil }
 
 // Enqueuer hands a created run to the workers. A lost enqueue is started by
 // the runtime's sweep.
@@ -161,6 +166,19 @@ type Service struct {
 func NewService(s Store, runs Enqueuer, logger *slog.Logger) *Service {
 	return &Service{store: s, runs: runs, chats: noChats{}, secrets: noSecrets{}, logger: logger, now: time.Now}
 }
+
+// within is the service in a transaction that somebody else has open: what it does is
+// saved with that, or not at all. The runs that it starts go to runs, for whoever
+// commits to hand over after.
+func (s *Service) within(q *db.Queries, runs Enqueuer) *Service {
+	in := *s
+	in.store, in.runs = joined{q}, runs
+	return &in
+}
+
+type joined struct{ *db.Queries }
+
+func (j joined) InTx(_ context.Context, fn func(*db.Queries) error) error { return fn(j.Queries) }
 
 // WithChats lets schedules answer in chats, channels and direct
 // conversations, looked up on their platforms through chats. Without it a

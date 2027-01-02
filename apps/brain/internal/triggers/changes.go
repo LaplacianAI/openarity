@@ -356,7 +356,7 @@ func takeAsk(ctx context.Context, q *db.Queries, who Who, origin Origin, w waiti
 	if now.Sub(p.at) > proposalLife {
 		return ask{}, refuse(Conflict, "the change waited more than an hour and lapsed; ask for it again")
 	}
-	if origin.viaTool() {
+	if origin.inChat() {
 		if err := laterMessage(ctx, q, p, origin); err != nil {
 			return ask{}, err
 		}
@@ -369,7 +369,7 @@ func takeAsk(ctx context.Context, q *db.Queries, who Who, origin Origin, w waiti
 	return a, nil
 }
 
-// confirmScheduleAsk applies the ask waiting on row: a change in the same
+// confirmScheduleAsk applies the ask waiting on row, and says which it is: a change in the same
 // transaction, checked again as it is now; an action it leaves to act after.
 func confirmScheduleAsk(ctx context.Context, q *db.Queries, who Who, origin Origin, row *db.Schedule, l Limits, now time.Time) (string, error) {
 	a, err := takeAsk(ctx, q, who, origin, waitingOnSchedule(row), now)
@@ -382,7 +382,7 @@ func confirmScheduleAsk(ctx context.Context, q *db.Queries, who Who, origin Orig
 	if a.Schedule == nil {
 		return "", fmt.Errorf("the waiting change on schedule %s names no change", row.ID)
 	}
-	return "", applyPatch(ctx, q, row, *a.Schedule, l, now)
+	return a.Action, applyPatch(ctx, q, row, *a.Schedule, l, now)
 }
 
 // actOnSchedule does what a confirmed ask said to.
@@ -410,7 +410,7 @@ func confirmWatcherAsk(ctx context.Context, q *db.Queries, who Who, origin Origi
 	if a.Watcher == nil {
 		return "", fmt.Errorf("the waiting change on watcher %s names no change", row.ID)
 	}
-	return "", patchWatcher(ctx, q, row, *a.Watcher, l)
+	return a.Action, patchWatcher(ctx, q, row, *a.Watcher, l)
 }
 
 func (s *Service) actOnWatcher(ctx context.Context, who Who, id uuid.UUID, action string) error {

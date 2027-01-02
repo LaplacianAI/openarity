@@ -154,7 +154,9 @@ func newWebhookRouters(
 	downloads *http.Client,
 ) []server.Router {
 	// A person's "stop" in a chat stops the chain of hand-overs at work there.
-	sink := gateway.NewInbox(inbox{dbStore}, runs, logger).StoppingChains(dbStore)
+	// A yes to a schedule or a watcher is taken as it comes, whatever is at work there.
+	sink := gateway.NewInbox(inbox{dbStore}, runs, logger).StoppingChains(dbStore).
+		TakingYeses(yeses{triggers.NewService(dbStore, runs, logger)})
 	// An answer given in the chat is told at once, as a stranger's notice is.
 	if k, ok := notices.(interface {
 		KickNoticeReply(ctx context.Context, messageID uuid.UUID) error
@@ -170,6 +172,17 @@ func newWebhookRouters(
 		schedules.NewHooks(logger, triggers.NewService(dbStore, runs, logger).
 			WithSecrets(channelSecrets{secretStore, secretWriter})),
 	}
+}
+
+// yeses takes a yes in the delivery's own transaction.
+type yeses struct{ *triggers.Service }
+
+func (y yeses) TakeYes(ctx context.Context, q gateway.Queries, yes gateway.Yes) (gateway.Taken, error) {
+	in, ok := q.(*db.Queries)
+	if !ok {
+		return gateway.Taken{}, fmt.Errorf("a yes is taken in a transaction of the store, and not in %T", q)
+	}
+	return y.TakeMessage(ctx, in, yes)
 }
 
 type inbox struct{ *store.Store }

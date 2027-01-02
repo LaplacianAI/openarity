@@ -168,11 +168,14 @@ chat, and ask to change, delete, resume or run one that runs. Nothing happens
 until you confirm:
 
 - **in the chat**, by replying `yes` and the four-digit code the agent gave you,
-  such as `yes 4821`. In a group that needs no mention, where the bot is given
-  messages without one: on Slack reply in its thread, and on Telegram reply to
-  its message if it reads only what is for it. One that names somebody else as
-  well is not taken. Send it once the agent has answered: one that comes while it
-  is at work is not taken either, and you are asked to send it again;
+  such as `yes 4821`. It is taken as it comes, also while an agent is at work
+  there, which is not disturbed, and the chat is told what came of it:
+  "“daily summary” is on. Next: Mon 4 Jan 09:00 (UTC)." The code says which yes it
+  is, as more than one thing may wait. In a group that needs no mention, where the
+  bot is given messages without one: on Slack reply in its thread, and on Telegram
+  reply to its message if it reads only what is for it. One that names somebody
+  else there is not taken. On the dashboard and in the app your agent takes it, so
+  send it there once the agent has answered;
 - **on the dashboard**, with **Confirm** on its page;
 - or with `oa schedules confirm` or `oa watchers confirm`.
 

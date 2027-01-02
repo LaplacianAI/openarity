@@ -452,9 +452,16 @@ func resumeRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 // a later message from the same person, in the conversation it was proposed
 // in, may: text the proposing run read cannot confirm what it proposed.
 func (s *Service) Confirm(ctx context.Context, who Who, origin Origin, ref Ref) (ScheduleView, error) {
+	v, _, err := s.confirm(ctx, who, origin, ref)
+	return v, err
+}
+
+// confirm is Confirm, and what it was a yes to: an ask, or "" for a proposal. That is
+// also told where the ask was taken and could not be done.
+func (s *Service) confirm(ctx context.Context, who Who, origin Origin, ref Ref) (ScheduleView, string, error) {
 	l, err := s.limits(ctx, who.Team)
 	if err != nil {
-		return ScheduleView{}, err
+		return ScheduleView{}, "", err
 	}
 	now := s.now()
 	act := ""
@@ -479,7 +486,7 @@ func (s *Service) Confirm(ctx context.Context, who Who, origin Origin, ref Ref) 
 		if err := deviceLinked(ctx, q, scheduleOf(row)); err != nil {
 			return err
 		}
-		if origin.viaTool() {
+		if origin.inChat() {
 			if err := laterMessage(ctx, q, proposalOf(row), origin); err != nil {
 				return err
 			}
@@ -496,12 +503,13 @@ func (s *Service) Confirm(ctx context.Context, who Who, origin Origin, ref Ref) 
 		return nil
 	})
 	if err != nil {
-		return ScheduleView{}, err
+		return ScheduleView{}, "", err
 	}
 	if err := s.actOnSchedule(ctx, who, id, act); err != nil {
-		return ScheduleView{}, err
+		return ScheduleView{}, act, err
 	}
-	return s.view(ctx, who, id)
+	v, err := s.view(ctx, who, id)
+	return v, act, err
 }
 
 // A proposal is what confirming one reads: which run proposed it, where, to
@@ -528,10 +536,11 @@ func proposedAt(at *time.Time, created time.Time) time.Time {
 	return created
 }
 
-// laterMessage holds a confirmation from a tool to the conversation and the
-// person a schedule or watcher was proposed to, and to a run a later message
-// of theirs started: sent once the proposing run finished, and carrying the
-// proposal's code, which only the person's own reply can (changes.go).
+// laterMessage holds a confirmation in a chat to the conversation and the person a
+// schedule or watcher was proposed to, and to a later message of theirs that carries
+// the proposal's code, which only the person's own reply can (changes.go). From a tool
+// it is the one that started the run, sent once the proposing run finished. Whose a
+// message is that the brain takes itself, its caller knows (TakeMessage).
 func laterMessage(ctx context.Context, q *db.Queries, row proposal, origin Origin) error {
 	if row.run != nil && *row.run == origin.Run {
 		return refuse(Conflict, "ask the person; a %s is confirmed by their next message, not in the run that proposed it", row.noun)
@@ -539,14 +548,18 @@ func laterMessage(ctx context.Context, q *db.Queries, row proposal, origin Origi
 	if row.in == nil || *row.in != origin.Session {
 		return refuse(Forbidden, "a %s is confirmed in the conversation it was proposed in", row.noun)
 	}
-	run, err := q.GetRun(ctx, origin.Run)
-	if err != nil {
-		return fmt.Errorf("read the confirming run: %w", err)
+	said := origin.Message
+	if origin.viaTool() {
+		run, err := q.GetRun(ctx, origin.Run)
+		if err != nil {
+			return fmt.Errorf("read the confirming run: %w", err)
+		}
+		if run.UserID == nil || row.maker == nil || *run.UserID != *row.maker || run.MessageID == nil {
+			return refuse(Forbidden, "only a message from the person it was proposed to confirms it")
+		}
+		said = *run.MessageID
 	}
-	if run.UserID == nil || row.maker == nil || *run.UserID != *row.maker || run.MessageID == nil {
-		return refuse(Forbidden, "only a message from the person it was proposed to confirms it")
-	}
-	msg, err := q.ConfirmingMessage(ctx, db.ConfirmingMessageParams{ID: *run.MessageID, SessionID: origin.Session})
+	msg, err := q.ConfirmingMessage(ctx, db.ConfirmingMessageParams{ID: said, SessionID: origin.Session})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refuse(Forbidden, "only a message from the person it was proposed to confirms it")
 	}
@@ -557,8 +570,24 @@ func laterMessage(ctx context.Context, q *db.Queries, row proposal, origin Origi
 	if !at.After(row.at) {
 		return refuse(Forbidden, "only a message sent after the proposal confirms it")
 	}
-	// The person answers what the run said once it finished; a message sent
-	// while it worked was not an answer to it.
+	// The person answers what the run said once it finished; what an agent reads in a
+	// message that was sent while it worked is no answer to it. A message that is a yes with
+	// the code, and nothing else, is one: the code was made at random and told here.
+	if origin.viaTool() {
+		if err := afterItsRun(ctx, q, row, at); err != nil {
+			return err
+		}
+	}
+	if row.code == nil || !carriesCode(msg.Text, *row.code) {
+		return refuse(Forbidden, "the person's message does not carry this %s's code, so it is not their yes to it; "+
+			"the code is in this tool's answer when it was asked, and list gives it again, though a list counts as a read, so confirm "+
+			"only in the run their reply starts; ask them to reply with it, and do not confirm until they do", row.noun)
+	}
+	return nil
+}
+
+// afterItsRun refuses a yes that came at a time before the run that asked had finished.
+func afterItsRun(ctx context.Context, q *db.Queries, row proposal, at time.Time) error {
 	if row.run == nil {
 		return refuse(Forbidden, "only a message sent after the proposal confirms it")
 	}
@@ -571,11 +600,6 @@ func laterMessage(ctx context.Context, q *db.Queries, row proposal, origin Origi
 	}
 	if proposer.FinishedAt == nil || !at.After(*proposer.FinishedAt) {
 		return refuse(Forbidden, "only a message sent after the run that proposed it finished confirms it")
-	}
-	if row.code == nil || !carriesCode(msg.Text, *row.code) {
-		return refuse(Forbidden, "the person's message does not carry this %s's code, so it is not their yes to it; "+
-			"the code is in this tool's answer when it was asked, and list gives it again, though a list counts as a read, so confirm "+
-			"only in the run their reply starts; ask them to reply with it, and do not confirm until they do", row.noun)
 	}
 	return nil
 }

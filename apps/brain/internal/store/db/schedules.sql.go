@@ -12,6 +12,75 @@ import (
 	"github.com/google/uuid"
 )
 
+const asksForYes = `-- name: AsksForYes :many
+SELECT w.watches::bool AS watches, w.id::uuid AS id, r.id AS run, (r.hub OR coalesce(a.schedule, false))::bool AS granted
+FROM (
+    SELECT false AS watches, id, coalesce(pending_run, proposed_run) AS run, coalesce(pending_in, proposed_in) AS said_in
+    FROM schedules
+    WHERE team_id = $1::uuid AND created_by = $2::uuid
+      AND yes_code = $3::text AND status <> 'deleted'
+    UNION ALL
+    SELECT true, id, coalesce(pending_run, proposed_run), coalesce(pending_in, proposed_in)
+    FROM watchers
+    WHERE team_id = $1::uuid AND created_by = $2::uuid
+      AND yes_code = $3::text AND status <> 'deleted'
+) w
+JOIN runs r ON r.id = w.run
+LEFT JOIN agents a ON a.id = r.agent_id
+WHERE w.said_in = $4::uuid
+  AND r.bot_id IS NOT DISTINCT FROM $5::uuid
+LIMIT 2
+`
+
+type AsksForYesParams struct {
+	TeamID    uuid.UUID
+	Maker     uuid.UUID
+	Code      string
+	SessionID uuid.UUID
+	BotID     *uuid.UUID
+}
+
+type AsksForYesRow struct {
+	Watches bool
+	ID      uuid.UUID
+	Run     uuid.UUID
+	Granted bool
+}
+
+// What waits on a yes code that its maker writes in a conversation (YesWaitsForBot):
+// which, the run that asked, and whether the agent of that run may schedule still. Two at
+// most, as more than one is not guessed from.
+func (q *Queries) AsksForYes(ctx context.Context, arg AsksForYesParams) ([]AsksForYesRow, error) {
+	rows, err := q.db.Query(ctx, asksForYes,
+		arg.TeamID,
+		arg.Maker,
+		arg.Code,
+		arg.SessionID,
+		arg.BotID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AsksForYesRow
+	for rows.Next() {
+		var i AsksForYesRow
+		if err := rows.Scan(
+			&i.Watches,
+			&i.ID,
+			&i.Run,
+			&i.Granted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimDueSchedule = `-- name: ClaimDueSchedule :one
 SELECT id, team_id, created_by, agent_id, hub, name, objective, kind, rule, anchor, timezone, status, paused_reason, deleted_at, next_fire_at, retry_at, last_fired_at, last_local, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code, device_id FROM schedules
 WHERE status = 'active' AND next_fire_at <= $1::timestamptz
