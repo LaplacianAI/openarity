@@ -579,6 +579,9 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 		}
 		since = time.Now()
 		now, err := w.picture(ctx)
+		differs := func() bool {
+			return slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }) && !w.knows(now, presses(s))
+		}
 		switch {
 		case errors.Is(err, ErrNoLeave):
 			w.who.NoPictures()
@@ -587,12 +590,17 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 			return nil, now, err
 		case now.Window != was.Window:
 			return nil, now, errOther
-		case was.turned(s, now), slices.ContainsFunc(presses(s), func(at steps.Target) bool { return !same(was.Picture, now, at) }) && !w.knows(now, presses(s)):
+		case was.turned(s, now), s.Verb != steps.Scroll && differs():
 			return nil, now, errDifferent
 		}
 		v, err := w.look(ctx)
 		if err != nil {
 			return nil, now, err
+		}
+		// What is scrolled looks otherwise after each turn of the wheel. That matters only where the wheel
+		// changes what stands there, or nobody knows whether it does.
+		if x, y := now.point(s.On.X, s.On.Y); s.Verb == steps.Scroll && (v.Cut() || v.TurnsAt(x, y)) && differs() {
+			return nil, now, errDifferent
 		}
 		if touched, err := w.touched(ctx, since); err != nil || !touched {
 			return v, now, err

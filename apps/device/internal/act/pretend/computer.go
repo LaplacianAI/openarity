@@ -44,6 +44,8 @@ type Program struct {
 	Mouse func(m act.Mouse)
 	// Over is a window that lies on top of it, also one of its own: that gets each click.
 	Over uint64
+	// OverBy is whose that is.
+	OverBy act.Covering
 	// Above is what a field of it has open over it, as a window of its own, if anything.
 	Above func() act.Picture
 }
@@ -177,10 +179,14 @@ func (c *Computer) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 	}
 	c.mu.Lock()
 	p, err := c.program(ctx, app)
-	covered, along := err == nil && p.Over != 0 && p.Over != m.Window, c.along
+	along := c.along
+	var covered error
+	if err == nil && p.Over != 0 && p.Over != m.Window {
+		covered = act.Covered(p.OverBy)
+	}
 	c.mu.Unlock()
-	if covered {
-		return act.Held("another window lies on top of that place")
+	if covered != nil {
+		return covered
 	}
 	if len(m.Lines) > 0 && along > 0 { // as long as a hand takes for it
 		select {

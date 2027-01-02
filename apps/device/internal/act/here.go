@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
 )
 
 // since is what was done since the agent last saw the window. A step may say to type where the
@@ -12,9 +13,16 @@ import (
 // slow, or never come, and then the cursor is in the old one still, whose words would be lost.
 type since struct {
 	acted bool        // something was done
+	hangs bool        // and the last of it may have opened a list (hangs)
 	meant screen.Item // the field that the last step named or clicked, where the cursor is to be
 	app   App         // and the window as it was first read since then
 	was   screen.View
+}
+
+// hangs is whether a step may open a list or a menu that is gone once its window scrolls: words are typed, and a
+// place is clicked. What is named next is in that, or nowhere.
+func hangs(s steps.Step) bool {
+	return s.Verb == steps.Type || s.Verb == steps.Add || clicking(s.Verb)
 }
 
 // mayBeHere is whether the cursor is where it is meant to be. That is so in the field that the last

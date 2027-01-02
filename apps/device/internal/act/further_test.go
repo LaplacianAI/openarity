@@ -78,6 +78,68 @@ func TestAStepGoesDownToWhatItNames(t *testing.T) {
 	}
 }
 
+// A window that reads or scrolls slowly is not gone through for long, and is left as it was.
+func TestWhatIsNowhereIsNotLookedForLong(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, on, at := long(3000)
+		scroll, times := app.Scroll, 0
+		app.Scroll = func(up bool) { times++; scroll(up) }
+		app.Takes = 1200 * time.Millisecond // until it shows that it scrolled
+		began := time.Now()
+		got := run(t, pretend.New(app), &person{}, nil, app.App, "play it", `press "Song 2000"`)
+		if took := time.Since(began); *on != "" || *at != 0 || times != 6 || took > 11*time.Second || got.Next != act.Failed {
+			t.Errorf("after %s and %d scrolls it is at %d, pressed %q, and says %+v", took, times, *at, *on, got)
+		}
+	})
+}
+
+// What is named right after words were typed, or a place was clicked, is in what that opened, which a scroll would
+// close. A field is looked for all the same, and so is what is named after any other step.
+func TestWhatAStepOpenedIsNotScrolledAway(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		first   []string
+		then    string
+		scrolls bool
+	}{
+		"words are typed":           {[]string{`type "Search" "tune"`}, `press "Song 8"`, false},
+		"words are added":           {[]string{`add "Search" "tune"`}, `press "Song 8"`, false},
+		"a place is clicked":        {[]string{`click 200,200 "the red ball"`}, `press "Song 8"`, false},
+		"a button is pressed":       {[]string{`press "Song 2"`}, `press "Song 8"`, true},
+		"a field further down":      {[]string{`type "Search" "tune"`}, `type "Note" "loud"`, true},
+		"something else came after": {[]string{`type "Search" "tune"`, `press "Song 2"`}, `press "Song 8"`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := drawing(t, nil, nil)
+				words, on, times := "", "", 0
+				d.Draw = func() []screen.Item {
+					out := []screen.Item{
+						{Kind: screen.Window, Name: d.Title, Parent: -1, X: d.X, Y: d.Y, W: float64(d.W), H: float64(d.H), Enabled: true},
+						{Kind: screen.Field, Name: "Search", Value: words, X: 60, Y: 50, W: 90, H: 20, Enabled: true},
+						{Kind: screen.Button, Name: "Song 2", X: 60, Y: float64(90 - times), W: 90, H: 20, Enabled: true},
+						{Kind: screen.Text, Value: "Now on: " + on, X: 60, Y: 200, W: 90, H: 20, Enabled: true},
+					}
+					if times > 0 {
+						out = append(out, screen.Item{Kind: screen.Button, Name: "Song 8", X: 60, Y: 120, W: 90, H: 20, Enabled: true},
+							screen.Item{Kind: screen.Field, Name: "Note", X: 60, Y: 150, W: 90, H: 20, Enabled: true})
+					}
+					return out
+				}
+				d.Press = func(it screen.Item) { on = it.Label() }
+				d.Write = func(_ screen.Item, s string) { words = s }
+				d.Scroll = func(bool) { times++ }
+				got := d.does(t, slices.Concat(c.first, []string{c.then})...)
+				if (times > 0) != c.scrolls || len(got.Done) < len(c.first) {
+					t.Errorf("it was scrolled %d times, and did %q: %q", times, got.Done, got.Text)
+				}
+			})
+		})
+	}
+}
+
 // So does one by the number of something that was scrolled out of sight since.
 func TestANumberIsLookedForFurtherDown(t *testing.T) {
 	t.Parallel()
@@ -92,6 +154,30 @@ func TestANumberIsLookedForFurtherDown(t *testing.T) {
 		*at = 0
 		if got := w.Run(t.Context(), sight.List, steps(`press 2`), nil); *on != "Song 8" || got.Next != act.More {
 			t.Errorf("pressed %q, and it says %+v", *on, got)
+		}
+	})
+}
+
+// Also right after words were typed: it was there, so it is in nothing that those opened.
+func TestANumberIsLookedForAfterWordsToo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		words := ""
+		app, on, at := long(30)
+		list := app.Draw
+		app.Draw = func() []screen.Item {
+			return append(list(), screen.Item{Kind: screen.Field, Name: "Search", Value: words, X: 10, Y: 300, W: 90, H: 20, Enabled: true})
+		}
+		app.Write = func(_ screen.Item, s string) { words = s }
+		*at = 6
+		w := act.New(pretend.New(app), &person{}, nil, app.App, "play it")
+		sight, err := w.Look(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*at = 0
+		if got := w.Run(t.Context(), sight.List, steps(`type "Search" "tune"`, `press 2`), nil); *on != "Song 8" || words != "tune" {
+			t.Errorf("pressed %q, typed %q, and it says %+v", *on, words, got)
 		}
 	})
 }

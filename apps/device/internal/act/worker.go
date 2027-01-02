@@ -31,6 +31,8 @@ const (
 	newIn = 2 * time.Second
 	// furtherMost is how far down something is looked for. Some pages have no end.
 	furtherMost = 5
+	// furtherFor is for how long, before the next page down. The way back takes as long again.
+	furtherFor = 3 * time.Second
 )
 
 // Next is why the steps stopped, and so what comes next.
@@ -293,7 +295,7 @@ func means(ctx context.Context, err error) (Next, string) {
 // do does one step. moved is whether the work went to another app or page.
 func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved bool, err error) {
 	was := w.app
-	defer func() { w.since.acted = true }()
+	defer func() { w.since.acted, w.since.hangs = true, hangs(s) }()
 	if s.Verb != steps.Type && s.Verb != steps.Add && s.Verb != steps.Hover && s.Verb != steps.Scroll {
 		w.since.meant = screen.Item{} // the cursor may be anywhere from here on
 	}
@@ -526,7 +528,7 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			if err := greyed(v); err != nil {
 				return nil, was, err
 			}
-			if further {
+			if further && (toType || on.Item > 0 || !w.since.hangs) {
 				further, through = false, v // once: what it may bring is looked for above, as any other
 				if err := w.further(ctx, v, ticking(first, v), name, match, below); err != nil {
 					return nil, was, err
@@ -589,9 +591,12 @@ func (w *Worker) further(
 		}
 		return got.view, err
 	}
-	v, down := start, 0
+	v, down, since := start, 0, time.Now()
 	var no error
 	for range furtherMost {
+		if time.Since(since) > furtherFor { // it reads or scrolls slowly: the agent finds it sooner by itself
+			break
+		}
 		now, err := page(v, false)
 		if err != nil {
 			return err

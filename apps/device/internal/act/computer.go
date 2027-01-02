@@ -155,6 +155,28 @@ type Held string
 
 func (h Held) Error() string { return string(h) }
 
+// Covering is whose window lies on top of a place where something was to be done with the mouse.
+type Covering uint8
+
+const (
+	ByAnother Covering = iota // another app's, or nobody knows
+	ByItself                  // one more of the same app
+	ByUs                      // the one in which they talk with their agents
+)
+
+// Covered is that nothing was done at a place, as another window gets what is done there, and what to do about it.
+func Covered(by Covering) Held {
+	const on = "another window lies on top of that place, "
+	switch by {
+	case ByItself:
+		return on + "one of the same app, such as a list or a menu that is open, so nothing was done. Choose in that by name or with the keys, or close it with esc"
+	case ByUs:
+		return on + "the one in which they talk with you, so nothing was done. Do it by name or with the keys, or scroll so that it is elsewhere"
+	case ByAnother:
+	}
+	return on + "one of another app, so nothing was done: look again, or do it by name"
+}
+
 func isHeld(err error) bool {
 	var h Held
 	return errors.As(err, &h)

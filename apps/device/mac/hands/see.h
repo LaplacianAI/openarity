@@ -25,6 +25,7 @@ see_picture see_window(int pid, double seconds, uintptr_t wanted); // which of t
 int see_allowed(void);
 char *see_title(int pid, CGRect *at); // of that window, or NULL where macOS tells none without leave
 uint32_t see_whose(CGPoint at); // the window that a click there is for, or 0
+int see_covers(uint32_t window, CGPoint at, CGPoint to); // the program whose window lies on top of that one at a place, or else at the other. 0 is none, or macOS does not tell
 void see_ask(void);
 
 enum { mouse_click = 1, mouse_right, mouse_hover, mouse_drag, mouse_wheel };

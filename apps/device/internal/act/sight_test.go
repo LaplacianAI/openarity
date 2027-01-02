@@ -1013,6 +1013,89 @@ func TestWhatTurnedUnderItsClickIsNotClickedAgain(t *testing.T) {
 	}
 }
 
+// What is scrolled looks otherwise after each turn of the wheel, and so does a page that took the place of another.
+// The wheel is turned there all the same, but for where it would change what stands there. A click still stops.
+func TestAPlaceIsScrolledHoweverItLooks(t *testing.T) {
+	t.Parallel()
+	at := func(k screen.Kind, turns bool) []screen.Item {
+		return []screen.Item{{Kind: k, Name: "How many", X: 100, Y: 90, W: 100, H: 100, Enabled: true, Turns: turns}}
+	}
+	const twice, other = `scroll down 200,200`, `scroll up 200,200`
+	for name, c := range map[string]struct {
+		items  []screen.Item
+		cut    bool // whether not all of its names were read
+		moved  bool // whether it looks otherwise before the first step too
+		then   string
+		wheels int
+		next   act.Next
+	}{
+		"twice":                        {nil, false, false, twice, 2, act.More},
+		"and up again":                 {nil, false, true, other, 2, act.More},
+		"over a text":                  {at(screen.Document, false), false, true, twice, 2, act.More},
+		"over a slider":                {at(screen.Group, true), false, true, twice, 0, act.Failed},
+		"over a slider as it was":      {at(screen.Group, true), false, false, twice, 1, act.Failed},
+		"over a number":                {at(screen.Field, false), false, true, twice, 0, act.Failed},
+		"of which not all was read":    {nil, true, true, twice, 0, act.Failed},
+		"and a click is none of these": {nil, false, true, `click 200,200 "the red ball"`, 1, act.Failed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				wheels, page := 0, 0
+				d := drawing(t, &judge{}, func(d *drawn) {
+					d.Items = c.items
+					if c.cut {
+						cut(&d.Program)
+					}
+				})
+				look, mouse := d.Look, d.Mouse
+				d.Look = func() act.Picture { // each page is of another colour
+					p := look()
+					if page > 0 {
+						draw.Draw(p.Image, p.Image.Bounds(), image.NewUniform(color.RGBA{uint8(60 * page), 0, 200, 255}), image.Point{}, draw.Src) //nolint:gosec // a few pages
+					}
+					return p
+				}
+				d.Mouse = func(m act.Mouse) {
+					if m.Do != askeys.Scroll {
+						mouse(m)
+						return
+					}
+					wheels++
+					page++
+				}
+				if c.moved {
+					page++
+				}
+				got := d.does(t, twice, c.then)
+				if wheels != c.wheels || got.Next != c.next || c.next == act.Failed && !strings.Contains(got.Text, "does not look as it did") || len(d.Clicks) != 0 {
+					t.Errorf("the wheel was turned %d times, and it ended %d with %q: %q", wheels, got.Next, got.Text, d.on.Did())
+				}
+			})
+		})
+	}
+}
+
+// Who finds a place covered is told by what, and what may be done about it.
+func TestWhatLiesOnAPlaceIsTold(t *testing.T) {
+	t.Parallel()
+	for by, want := range map[act.Covering]string{
+		act.ByAnother: "one of another app, so nothing was done: look again",
+		act.ByItself:  "one of the same app, such as a list or a menu that is open, so nothing was done. Choose in that by name",
+		act.ByUs:      "the one in which they talk with you, so nothing was done",
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			d := drawing(t, &judge{}, nil)
+			d.on.Change(func() { d.Over, d.OverBy = 8, by })
+			for _, step := range []string{`click 200,200 "the red ball"`, `drag 200,200 300,300 "the red ball"`} {
+				if got := d.does(t, step); got.Next != act.Failed || !strings.Contains(got.Text, want) || len(d.Clicks) != 0 {
+					t.Errorf("%d: %s ended %d with %q, and clicked %+v", by, step, got.Next, got.Text, d.Clicks)
+				}
+			}
+		})
+	}
+}
+
 // The wheel may bring up a window of its own. It is not turned over that as well: nobody has seen it.
 func TestTheWheelStopsAtANewWindow(t *testing.T) {
 	t.Parallel()
