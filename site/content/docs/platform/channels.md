@@ -1124,7 +1124,11 @@ can be shown, never their email). A chain whose agent has finished but
 whose hand-over is still on its way can be stopped too. A stop that could
 not ask every run says so ("1 run in this chain could not be asked to stop
 (say stop again to retry)"), and `stop` sent again asks only the runs left.
-With no chain at work, `stop` is an ordinary message.
+With no chain at work, `stop` is for the agent it is sent to: all that the agent has
+at work in the chat is told to stop, whoever it is for
+([In a group](mcp-servers.md#in-a-group)), and what it asks there is no longer asked.
+An approval still waits for the person it was asked of. With nothing at work, `stop`
+is an ordinary message.
 
 `oa runs cancel --chain` prints what the stop did ("2 runs asked to stop, 1
 hand-over called off"); the API answers 202 with the chain, `ended` (the runs
@@ -1186,8 +1190,10 @@ answered with the word instead. The next message that someone who can answer sen
 the agent is the answer, whatever it says: the agent is told who wrote it, and asks
 again if it was no answer. While the agent is at work for you as well, what you write
 is for that work and answers nothing else. Someone who cannot answer gets a reply of
-their own that says who can, or, with work of theirs going on, what they wrote goes
-to that; the question waits on. "Stop", from anyone, ends the question.
+their own that says who can, if they meant to answer, or, with work of theirs going
+on, what they wrote goes to that; the question waits on. `stop`, from anyone who may
+start runs, ends the questions of the agent it is sent to, and answers none. A
+schedule's or a watcher's question ends only by its owner's.
 
 A schedule's or a watcher's run asks too, in the chat it posts to, and only
 its owner's message there answers it. One that posts to its own

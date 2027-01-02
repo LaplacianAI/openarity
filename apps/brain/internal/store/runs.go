@@ -136,8 +136,10 @@ func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) 
 }
 
 // startFollowUp starts the run that answers left, the steers run never read:
-// a copy of run, the same agent in the same transcript, answering where it
-// answered and through the same bot. One that was for a run at work alone is
+// a copy of run, the same agent, answering where it answered and through the
+// same bot, in the same transcript, or in the one its person has now where
+// their access changed (store query FollowUpPlace). With a run at work in that
+// one already, which is theirs as well, that one reads them, and none starts. One that was for a run at work alone is
 // answered by none: with nothing else left, no run starts, and the messages
 // behind these end as run's own, so nobody waits for an answer to them. That
 // is said after run has finished, as it did not read them. Beside something
@@ -159,9 +161,29 @@ func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.Tak
 			person = l.UserID
 		}
 	}
+	place, err := q.FollowUpPlace(ctx, db.FollowUpPlaceParams{After: run.ID, UserID: person})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("where what came after run %s is answered: %w", run.ID, err)
+	}
+	if err := q.MoveWaitingAsks(ctx, db.MoveWaitingAsksParams{After: run.ID, Transcript: place.Transcript}); err != nil {
+		return uuid.Nil, fmt.Errorf("move the messages that came after run %s: %w", run.ID, err)
+	}
+	if place.Busy != nil {
+		for _, l := range left {
+			if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: *place.Busy, Text: l.Text, Person: l.UserID}); err != nil {
+				return uuid.Nil, fmt.Errorf("give run %s what came after run %s: %w", *place.Busy, run.ID, err)
+			}
+		}
+		if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: *place.Busy, FromRun: run.ID, Unread: written}); err != nil {
+			return uuid.Nil, fmt.Errorf("pass on what run %s was handed: %w", run.ID, err)
+		}
+		return uuid.Nil, nil
+	}
 	input := strings.Join(texts, "\n")
 	id := uuid.New()
-	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input, UserID: person}); err != nil {
+	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{
+		ID: id, After: run.ID, Input: input, UserID: place.UserID, Transcript: place.Transcript,
+	}); err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
 	}
 	if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: id, FromRun: run.ID, Unread: written}); err != nil {

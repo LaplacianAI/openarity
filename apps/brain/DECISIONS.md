@@ -2084,8 +2084,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   who answered and whom it had asked, and may ask again, uncounted. The message
   says who can answer. One who cannot has a run of their own, which is told of the
   question and says so to them if they meant to answer it. **A "stop" is no
-  answer:** anyone may say it, so it ends the question instead (`cancelled`), and
-  none of a guest's words is kept as the answer to an admin's. A tap answers only
+  answer:** anyone may say it, so it ends all that the run asks instead
+  (`cancelled`), the person asked saying it included, and none of a guest's words is
+  kept as the answer to an admin's. A tap answers only
   what its own person was asked. In a person's own chat
   with no question of its own, their message answers the oldest question a
   schedule or watcher of theirs asks there, as those runs are in
@@ -2169,6 +2170,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     each run of its tree is built). By what the agent holds today alone, detaching an
     admin's server, or opening it, would hand a guest all that it had answered. A
     brain from before this notes nothing, so an upgrade holds once the last is gone.
+    Transcripts from before it are noted with what their agents held at the upgrade.
   - **What joins a run joins one of its person's access:** a message, work handed on,
     and what came too late for a run, which starts one for the first who wrote.
   - **A tool's file is its work's until it is sent** (`attachments.sent_at`).

@@ -22,9 +22,9 @@ type outcome struct {
 	steered    uuid.UUID // the run already working, which this message was sent to
 	answers    bool      // whether that run asked, and this is its answer
 	unanswered string    // why a message that asked for an answer gets none
-	// resumed is the steered run, queued again because the message gave up
-	// what it was waiting for its sender to approve.
-	resumed *db.RequeueAnsweredRow
+	// requeued are the runs queued again because the message gave up, answered or
+	// stopped what they waited for.
+	requeued []db.RequeueAnsweredRow
 	// decided is the run whose request the message decided.
 	decided uuid.UUID
 	// notice is the message the brain queued a notice about, to send now.
@@ -39,8 +39,6 @@ type outcome struct {
 	over  uuid.UUID
 	begun []uuid.UUID
 	saved func(context.Context)
-	// woken are the runs that a "stop" queued again, beside resumed.
-	woken []db.RequeueAnsweredRow
 }
 
 // answer is what a stored message does: answers a request its sender was
@@ -105,12 +103,12 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 					return outcome{}, err
 				}
 				// What its agent has at work outside the chain is not the chain's to stop.
-				_, woken, err := stopOthers(ctx, c, nil, chain, from)
+				_, requeued, err := stopOthers(ctx, c, nil, chain, from)
 				if err != nil {
 					return outcome{}, err
 				}
 				return outcome{
-					woken:     woken,
+					requeued:  requeued,
 					stopChain: chain, stopBy: m.UserID, stopWho: names.CleanName(m.Author.DisplayName),
 					unanswered: "it asked the chain at work in this chat to stop",
 				}, nil
@@ -131,19 +129,19 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	// "Stop" is anyone's, so it goes to all of the agent's work here, before
 	// anything it may be to the writer's own.
 	var others []uuid.UUID
-	var woken []db.RequeueAnsweredRow
+	var requeued []db.RequeueAnsweredRow
 	if stop {
 		var err error
-		if others, woken, err = stopOthers(ctx, c, root, nil, from); err != nil {
+		if others, requeued, err = stopOthers(ctx, c, root, nil, from); err != nil {
 			return outcome{}, err
 		}
 	}
 
 	// A run that asked its person something is waiting on this: the
-	// message is their answer, never a steer that would give it up.
-	if !m.Notice {
+	// message is their answer, never a steer that would give it up. A "stop" with
+	// work to stop is for that work, and ends what it asks.
+	if !m.Notice && (!stop || root == nil && len(others) == 0) {
 		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
-			out.woken = woken
 			return out, err
 		}
 	}
@@ -167,15 +165,19 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if m.Notice {
 			return outcome{steered: active}, nil
 		}
-		giveUp := func() (*db.RequeueAnsweredRow, error) { return Supersede(ctx, q, active, m.UserID, from.name) }
+		var again *db.RequeueAnsweredRow
 		if stop {
-			giveUp = func() (*db.RequeueAnsweredRow, error) { return stopRun(ctx, q, active, m.UserID, from.name) }
+			again, err = stopRun(ctx, q, active, m.UserID, from.name)
+		} else {
+			again, err = Supersede(ctx, q, active, m.UserID, from.name)
 		}
-		resumed, err := giveUp()
 		if err != nil {
 			return outcome{}, err
 		}
-		return outcome{steered: active, resumed: resumed, woken: woken}, nil
+		if again != nil {
+			requeued = append(requeued, *again)
+		}
+		return outcome{steered: active, requeued: requeued}, nil
 	}
 
 	// A stop with only others' work to stop has done all it is for.
@@ -183,7 +185,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err := taken(ctx, q, ch, s, messageID, others[0]); err != nil {
 			return outcome{}, err
 		}
-		return outcome{steered: others[0], woken: woken}, nil
+		return outcome{steered: others[0], requeued: requeued}, nil
 	}
 
 	if m.OnlyAtWork {

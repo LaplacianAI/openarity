@@ -626,48 +626,36 @@ const createFollowUpRun = `-- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
-       who.id,
-       $2::text, p.token_budget, p.hub, p.builder,
-       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
-                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
-                                       AND w.status IN ('queued', 'running', 'waiting'))
-            THEN p.transcript ELSE own.key END,
-       p.reply_to_channel, p.bot_id, p.device_id
+       $2::uuid, $3::text, p.token_budget, p.hub, p.builder,
+       nullif($4::text, ''), p.reply_to_channel, p.bot_id, p.device_id
 FROM runs p
-CROSS JOIN LATERAL (
-    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, $3::uuid)
-                THEN coalesce($3::uuid, p.user_id) ELSE p.user_id END AS id
-) who
-CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
-WHERE p.id = $4::uuid
+WHERE p.id = $5::uuid
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id
 `
 
 type CreateFollowUpRunParams struct {
-	ID     uuid.UUID
-	Input  string
-	UserID *uuid.UUID
-	After  uuid.UUID
+	ID         uuid.UUID
+	UserID     *uuid.UUID
+	Input      string
+	Transcript string
+	After      uuid.UUID
 }
 
 // A run started for steers that arrived too late for the run before it: the
-// same kind of run, the same agent and budget, in the same transcript,
-// answering where it answered and through the same bot. Copied, not chosen
-// again, so the steers sent to one agent are that agent's even if its bot
-// was given to another since. Its person is the first who wrote one of them,
-// not the run before's, and that run's where nobody is known to have, or
-// where the one who did has other access by now: this transcript is no longer
-// theirs to read. Where it is not that person's any more either, the run is on
-// the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
-// another, or with no leave for it, say so themselves, and the app does no step
-// it has no leave for. It is made as the run before it finishes, in that
-// transaction, so the transcript has no other working run for runs_one_writer
-// to refuse it over.
+// same kind of run, the same agent and budget, for whom and on the transcript
+// that FollowUpPlace says, answering where it answered and through the same
+// bot. Copied, not chosen again, so the steers sent to one agent are that
+// agent's even if its bot was given to another since. The computer it may work
+// is the one before's: words said on another, or with no leave for it, say so
+// themselves, and the app does no step it has no leave for. It is made as the
+// run before it finishes, in that transaction, so the transcript has no other
+// working run for runs_one_writer to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createFollowUpRun,
 		arg.ID,
-		arg.Input,
 		arg.UserID,
+		arg.Input,
+		arg.Transcript,
 		arg.After,
 	)
 	var i Run
@@ -958,6 +946,48 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const followUpPlace = `-- name: FollowUpPlace :one
+SELECT u.id AS user_id, coalesce(own.key, p.transcript, '')::text AS transcript, w.id AS busy
+FROM runs p
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, $1::uuid)
+                THEN coalesce($1::uuid, p.user_id) ELSE p.user_id END AS id
+) who
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN p.transcript IS NOT NULL
+                THEN agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) END AS key
+) own
+LEFT JOIN users u ON u.id = who.id
+LEFT JOIN runs w ON w.transcript = own.key AND w.parent_run_id IS NULL
+                AND w.status IN ('queued', 'running', 'waiting')
+WHERE p.id = $2::uuid
+`
+
+type FollowUpPlaceParams struct {
+	UserID *uuid.UUID
+	After  uuid.UUID
+}
+
+type FollowUpPlaceRow struct {
+	UserID     *uuid.UUID
+	Transcript string
+	Busy       *uuid.UUID
+}
+
+// Where what came too late for a run is answered, and for whom. Its person is
+// the first who wrote one of its steers, not the run's, and the run's where
+// nobody is known to have, or where the one who did has other access by now:
+// this transcript is no longer theirs to read. It may not be that person's any
+// more either: they are answered on the one they have now, and busy is the run
+// at work there, if there is one (runs_one_writer): the run itself is over by
+// now. transcript is ” for a run from before shared ones.
+func (q *Queries) FollowUpPlace(ctx context.Context, arg FollowUpPlaceParams) (FollowUpPlaceRow, error) {
+	row := q.db.QueryRow(ctx, followUpPlace, arg.UserID, arg.After)
+	var i FollowUpPlaceRow
+	err := row.Scan(&i.UserID, &i.Transcript, &i.Busy)
+	return i, err
 }
 
 const getRun = `-- name: GetRun :one
@@ -1724,6 +1754,27 @@ func (q *Queries) MemberMay(ctx context.Context, arg MemberMayParams) (bool, err
 	var may bool
 	err := row.Scan(&may)
 	return may, err
+}
+
+const moveWaitingAsks = `-- name: MoveWaitingAsks :exec
+UPDATE message_asks a SET transcript = $1::text
+FROM runs p
+WHERE p.id = $2::uuid AND a.transcript = p.transcript AND a.consumed_by IS NULL
+  AND p.transcript <> $1::text
+  AND NOT EXISTS (SELECT 1 FROM message_asks b
+                  WHERE b.message_id = a.message_id AND b.transcript = $1::text)
+`
+
+type MoveWaitingAsksParams struct {
+	Transcript string
+	After      uuid.UUID
+}
+
+// The messages that wait for a run's transcript, and that nobody took, asked of
+// another instead: who wrote them is answered there.
+func (q *Queries) MoveWaitingAsks(ctx context.Context, arg MoveWaitingAsksParams) error {
+	_, err := q.db.Exec(ctx, moveWaitingAsks, arg.Transcript, arg.After)
+	return err
 }
 
 const parkChild = `-- name: ParkChild :execrows

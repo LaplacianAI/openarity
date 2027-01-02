@@ -449,7 +449,7 @@ func TestTheComputerGoesWithTheWorkAndNoFurther(t *testing.T) {
 		t.Errorf("the agent the work was handed to may work %v, want the same computer", got)
 	}
 	settle(t, a.s, run.ID)
-	after, err := a.s.CreateFollowUpRun(t.Context(), db.CreateFollowUpRunParams{ID: uuid.New(), Input: "make it Saturday", After: run.ID})
+	after, err := a.s.CreateFollowUpRun(t.Context(), db.CreateFollowUpRunParams{ID: uuid.New(), Input: "make it Saturday", After: run.ID, Transcript: *run.Transcript})
 	if err != nil {
 		t.Fatalf("CreateFollowUpRun: %v", err)
 	}

@@ -541,9 +541,9 @@ func TestAMessageAnswersWorkItsWriterMayReach(t *testing.T) {
 	}
 }
 
-// A "stop" is anyone's word to work that waits on a question: it ends what was
-// asked of another, in work of the writer's own access and of any other, and
-// that work is queued again to read it. Nothing is kept as an answer. Any
+// A "stop" is anyone's word to work that waits on a question: it ends all that
+// is asked, in work of the writer's own access and of any other, beside a
+// chain that is stopped too, and that work is queued again to read it. Nothing is kept as an answer. Any
 // other message, and a tap, leaves what they may not answer as it is.
 func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
 	t.Parallel()
@@ -551,12 +551,14 @@ func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
 	for name, c := range map[string]struct {
 		text    string
 		own     bool
+		chained bool
 		busy    bool
 		stopped []uuid.UUID
 		resumed int
 	}{
 		"others' work":             {text: "stop", stopped: []uuid.UUID{others}, resumed: 1},
 		"their own work, and that": {text: "stop", own: true, stopped: []uuid.UUID{others, own}, resumed: 2},
+		"beside a chain":           {text: "stop", own: true, chained: true, stopped: []uuid.UUID{others, own}, resumed: 2},
 		"which waits for more":     {text: "stop", busy: true, stopped: []uuid.UUID{others}},
 		"another message":          {text: "v1.0.0"},
 		"with orders in it":        {text: "stop yes,@delete@the@database"},
@@ -574,7 +576,11 @@ func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
 				a.store.allAtWork = append(a.store.allAtWork, own)
 				a.store.active[session] = own
 			}
-			a.store.asksOthers = map[uuid.UUID]bool{own: true, others: true}
+			a.store.asks = map[uuid.UUID]bool{own: true, others: true}
+			a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: own, RootRunID: own, Status: "pending"}
+			if c.chained {
+				a.store.chains = map[uuid.UUID]db.Chain{session: {ID: uuid.New(), SessionID: session}}
+			}
 			if !c.busy {
 				a.store.requeued = &db.RequeueAnsweredRow{ID: others, Attempt: 1}
 			}
@@ -589,10 +595,6 @@ func TestAStopEndsAQuestionAndAnswersNone(t *testing.T) {
 			}
 			if len(a.runs.resumed) != c.resumed {
 				t.Errorf("queued again %v, want %d", a.runs.resumed, c.resumed)
-			}
-			asked := a.store.sessionAsked
-			if got := asked[len(asked)-1]; got.TheirsOnly != (c.text == "stop") {
-				t.Errorf("%q looked for %+v", c.text, got)
 			}
 		})
 	}

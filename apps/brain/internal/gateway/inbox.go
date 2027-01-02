@@ -330,9 +330,9 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 			i.logger.WarnContext(ctx, "run that a yes began not enqueued; the sweep will start it", "run", run, "err", err)
 		}
 	}
-	for _, run := range out.woken {
+	for _, run := range out.requeued {
 		if err := i.runs.Resume(ctx, run.ID, run.Attempt); err != nil {
-			i.logger.WarnContext(ctx, "run told to stop not resumed; the sweep will start it", "run", run.ID, "err", err)
+			i.logger.WarnContext(ctx, "run not resumed; the sweep will start it", "run", run.ID, "err", err)
 		}
 	}
 	switch {
@@ -340,11 +340,6 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		if err := i.runs.Enqueue(ctx, out.run); err != nil {
 			i.logger.WarnContext(ctx, "run not enqueued; the sweep will start it",
 				"run", out.run, "err", err)
-		}
-	case out.resumed != nil:
-		if err := i.runs.Resume(ctx, out.resumed.ID, out.resumed.Attempt); err != nil {
-			i.logger.WarnContext(ctx, "run not resumed; the sweep will start it",
-				"run", out.resumed.ID, "err", err)
 		}
 	case out.unanswered != "":
 		i.logger.InfoContext(ctx, "message not answered",

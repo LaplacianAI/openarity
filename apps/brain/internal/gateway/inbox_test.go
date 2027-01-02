@@ -52,7 +52,7 @@ type inboxStore struct {
 	sessionQuestion    *db.Question
 	sessionAsked       []db.PendingSessionQuestionParams
 	openQuestion       *db.Question
-	asksOthers         map[uuid.UUID]bool // the runs at work that ask somebody else
+	asks               map[uuid.UUID]bool // the runs at work that ask something
 	stopped            []uuid.UUID        // of those, the ones a stop ended
 	automationQuestion *db.Question
 	automationAsked    []db.PendingAutomationQuestionParams
@@ -296,7 +296,7 @@ func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSes
 }
 
 func (f *inboxStore) StopTreeQuestions(_ context.Context, arg db.StopTreeQuestionsParams) ([]uuid.UUID, error) {
-	if !f.asksOthers[arg.RootRunID] {
+	if !f.asks[arg.RootRunID] {
 		return nil, nil
 	}
 	f.stopped = append(f.stopped, arg.RootRunID)

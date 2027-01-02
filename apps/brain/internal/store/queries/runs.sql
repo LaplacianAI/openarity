@@ -511,36 +511,55 @@ WITH gone AS (
 )
 SELECT text, created_at, passing, user_id FROM gone ORDER BY id;
 
--- A run started for steers that arrived too late for the run before it: the
--- same kind of run, the same agent and budget, in the same transcript,
--- answering where it answered and through the same bot. Copied, not chosen
--- again, so the steers sent to one agent are that agent's even if its bot
--- was given to another since. Its person is the first who wrote one of them,
--- not the run before's, and that run's where nobody is known to have, or
--- where the one who did has other access by now: this transcript is no longer
--- theirs to read. Where it is not that person's any more either, the run is on
--- the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
--- another, or with no leave for it, say so themselves, and the app does no step
--- it has no leave for. It is made as the run before it finishes, in that
--- transaction, so the transcript has no other working run for runs_one_writer
--- to refuse it over.
--- name: CreateFollowUpRun :one
-INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
-SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
-       who.id,
-       sqlc.arg('input')::text, p.token_budget, p.hub, p.builder,
-       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
-                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
-                                       AND w.status IN ('queued', 'running', 'waiting'))
-            THEN p.transcript ELSE own.key END,
-       p.reply_to_channel, p.bot_id, p.device_id
+-- Where what came too late for a run is answered, and for whom. Its person is
+-- the first who wrote one of its steers, not the run's, and the run's where
+-- nobody is known to have, or where the one who did has other access by now:
+-- this transcript is no longer theirs to read. It may not be that person's any
+-- more either: they are answered on the one they have now, and busy is the run
+-- at work there, if there is one (runs_one_writer): the run itself is over by
+-- now. transcript is '' for a run from before shared ones.
+-- name: FollowUpPlace :one
+SELECT u.id AS user_id, coalesce(own.key, p.transcript, '')::text AS transcript, w.id AS busy
 FROM runs p
 CROSS JOIN LATERAL (
     SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, sqlc.narg('user_id')::uuid)
                 THEN coalesce(sqlc.narg('user_id')::uuid, p.user_id) ELSE p.user_id END AS id
 ) who
-CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN p.transcript IS NOT NULL
+                THEN agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) END AS key
+) own
+LEFT JOIN users u ON u.id = who.id
+LEFT JOIN runs w ON w.transcript = own.key AND w.parent_run_id IS NULL
+                AND w.status IN ('queued', 'running', 'waiting')
+WHERE p.id = sqlc.arg('after')::uuid;
+
+-- The messages that wait for a run's transcript, and that nobody took, asked of
+-- another instead: who wrote them is answered there.
+-- name: MoveWaitingAsks :exec
+UPDATE message_asks a SET transcript = sqlc.arg('transcript')::text
+FROM runs p
+WHERE p.id = sqlc.arg('after')::uuid AND a.transcript = p.transcript AND a.consumed_by IS NULL
+  AND p.transcript <> sqlc.arg('transcript')::text
+  AND NOT EXISTS (SELECT 1 FROM message_asks b
+                  WHERE b.message_id = a.message_id AND b.transcript = sqlc.arg('transcript')::text);
+
+-- A run started for steers that arrived too late for the run before it: the
+-- same kind of run, the same agent and budget, for whom and on the transcript
+-- that FollowUpPlace says, answering where it answered and through the same
+-- bot. Copied, not chosen again, so the steers sent to one agent are that
+-- agent's even if its bot was given to another since. The computer it may work
+-- is the one before's: words said on another, or with no leave for it, say so
+-- themselves, and the app does no step it has no leave for. It is made as the
+-- run before it finishes, in that transaction, so the transcript has no other
+-- working run for runs_one_writer to refuse it over.
+-- name: CreateFollowUpRun :one
+INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
+                  token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
+SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
+       sqlc.narg('user_id')::uuid, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder,
+       nullif(sqlc.arg('transcript')::text, ''), p.reply_to_channel, p.bot_id, p.device_id
+FROM runs p
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;
 

@@ -239,15 +239,15 @@ func TestAStopReachesWorkForOtherAccess(t *testing.T) {
 	t.Parallel()
 	admins, guests, chain := uuid.New(), uuid.New(), uuid.New()
 	for name, c := range map[string]struct {
-		text                 string
-		own, chained, asking bool
-		told                 map[uuid.UUID]string
-		starts, resumes      int
+		text                    string
+		own, chained, approving bool
+		told                    map[uuid.UUID]string
+		starts, resumes         int
 	}{
 		"with none of their own":        {text: "stop", told: map[uuid.UUID]string{admins: someoneSaidStop}, resumes: 1},
 		"with work of their own":        {text: "stop", own: true, told: map[uuid.UUID]string{guests: "Asha: stop\n[sent with plan.md]", admins: someoneSaidStop}, resumes: 1},
 		"with a chain at work":          {text: "stop", own: true, chained: true, told: map[uuid.UUID]string{guests: someoneSaidStop, admins: someoneSaidStop}, resumes: 1},
-		"that a question takes":         {text: "stop", own: true, asking: true, told: map[uuid.UUID]string{admins: someoneSaidStop}, resumes: 1},
+		"that waits for an approval":    {text: "stop", approving: true, told: map[uuid.UUID]string{admins: someoneSaidStop}},
 		"another message":               {text: "go on", starts: 1},
 		"another, with their own":       {text: "go on", own: true, told: map[uuid.UUID]string{guests: "Asha: go on\n[sent with plan.md]"}},
 		"a stop and something more":     {text: "stop, and show me the mail", starts: 1},
@@ -273,8 +273,11 @@ func TestAStopReachesWorkForOtherAccess(t *testing.T) {
 			if c.chained {
 				a.store.chains = map[uuid.UUID]db.Chain{session: {ID: chain, SessionID: session}}
 			}
-			if c.asking {
-				a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: guests, RootRunID: guests}
+			if c.approving { // an admin's own request, which a stop leaves with them
+				who := uuid.New()
+				a.store.parked = nil
+				a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: admins, RequestedFor: &who}}
+				a.store.requeued = &db.RequeueAnsweredRow{ID: admins, Attempt: 1}
 			}
 			d := delivery("m-1", c.text)
 			d.Files = []Stored{{Filename: "plan.md"}}
@@ -303,8 +306,8 @@ func TestAStopReachesWorkForOtherAccess(t *testing.T) {
 			if c.chained && (len(a.store.outside) != 1 || a.store.outside[0] == nil || *a.store.outside[0] != chain) {
 				t.Errorf("looked for work outside %v, want the chain", a.store.outside)
 			}
-			if c.asking && len(a.store.answered) != 1 {
-				t.Error("the question was not answered")
+			if c.approving && (len(a.store.decided) != 0 || len(a.store.asking) != 1) {
+				t.Errorf("decided %v, left %v; want the request standing", a.store.decided, a.store.asking)
 			}
 		})
 	}
