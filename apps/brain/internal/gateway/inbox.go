@@ -121,6 +121,36 @@ type Inbox struct {
 	notices func(ctx context.Context, messageID uuid.UUID) error
 	// chains stops a chain a person's "stop" names; nil leaves it running.
 	chains ChainStopper
+	// yeses takes a plain yes to a schedule or a watcher; nil leaves it to the agent.
+	yeses Yeses
+}
+
+// Yeses takes a plain yes to what a bot proposed on a schedule or a watcher as its message
+// is stored, and in that transaction (triggers.TakeMessage).
+type Yeses interface {
+	TakeYes(ctx context.Context, q Queries, y Yes) (Taken, error)
+}
+
+// Yes is a message that is a yes with a code, and nothing else.
+type Yes struct {
+	Team, User, Session, Message uuid.UUID
+	// Bot is the one that it was said to, nil on a channel that has none.
+	Bot  *uuid.UUID
+	Code string
+}
+
+// Taken is what came of a yes: the run that asked for it, uuid.Nil where nothing waits on
+// its code there, what the chat is told, and the runs that it began.
+type Taken struct {
+	Run   uuid.UUID
+	Says  string
+	Begun []uuid.UUID
+}
+
+// TakingYeses has a plain yes taken through y as it comes, whatever is at work.
+func (i *Inbox) TakingYeses(y Yeses) *Inbox {
+	i.yeses = y
+	return i
 }
 
 // ChainStopper stops a chain and cancels its runs at work, telling the chat
@@ -216,7 +246,7 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 				refused = true
 				return tombstone(ctx, q, ch.TeamID, msgs[n:])
 			}
-			_, out, err = deliverOne(ctx, q, ch, m, viaChannel)
+			_, out, err = deliverOne(ctx, q, ch, m, i.viaChannel())
 			return err
 		}); err != nil {
 			return err
@@ -280,6 +310,11 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 			i.logger.ErrorContext(ctx, "chain stopped, chat not told", "chain", *out.stopChain, "err", err)
 		default:
 			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
+		}
+	}
+	for _, run := range out.begun {
+		if err := i.runs.Enqueue(ctx, run); err != nil {
+			i.logger.WarnContext(ctx, "run that a yes began not enqueued; the sweep will start it", "run", run, "err", err)
 		}
 	}
 	switch {
@@ -349,14 +384,18 @@ func tombstone(ctx context.Context, q Queries, teamID uuid.UUID, msgs []Delivery
 type via struct {
 	name string
 	live bool
+	// yeses takes a plain yes there, nil for nobody.
+	yeses Yeses
 }
 
 var (
 	viaDashboard = via{name: "dashboard", live: true}
-	viaChannel   = via{name: "channel"}
 	// viaDevice is the team's app: a channel whose chats are read live.
 	viaDevice = via{name: "channel", live: true}
 )
+
+// viaChannel is a platform, where what came of a yes is posted.
+func (i *Inbox) viaChannel() via { return via{name: "channel", yeses: i.yeses} }
 
 func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via) (Delivered, outcome, error) {
 	session, err := q.EnsureSession(ctx, db.EnsureSessionParams{

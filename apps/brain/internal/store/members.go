@@ -84,7 +84,8 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 // signs in, which a channel user never does: they have no session. A
 // question answered (answerQuestion) and a request given up (Supersede)
 // from chat are written in the delivery's transaction, which has locked
-// the sender's user already (gateway.holdForDelivery).
+// the sender's user already (gateway.holdForDelivery), and so is the schedule
+// or watcher that a yes confirms (triggers.TakeMessage).
 //
 // A way to rate, decide or connect from chat would change that, and must
 // lock the user before any row that names them, as holdForDelivery does. A

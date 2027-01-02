@@ -23,7 +23,7 @@ internal/gateway/
   receive.go        Receiver: resolve each sender, keep the files, deliver; a webhook's and a socket's alike
   senders.go        ResolveSender, and the display-name cleaning
   sink.go           where a delivery goes; inbox.go is the stand-in
-  answer.go         whether a stored message starts a run, steers one (giving up its sender's own requests), or is left
+  answer.go         whether a stored message starts a run, steers one (giving up its sender's own requests), or is left; a plain yes to a schedule or a watcher is taken there and then (Yeses)
   question.go       a message that answers a run's question: its own conversation's, or its sender's schedule's or watcher's in the same chat
   approve.go        an answer given in the chat (typed, a tap, a vote): matched to its request and decided
   choice.go         a tap on a surface a run showed: matched to its reply and options, stored as the words chosen, the first tap settling it

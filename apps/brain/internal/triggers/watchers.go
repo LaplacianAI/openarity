@@ -559,9 +559,15 @@ func (s *Service) CheckNow(ctx context.Context, who Who, ref Ref) (WatcherView, 
 // agent's tool, only a run started by a later message from the same person,
 // in the conversation it was proposed in, may.
 func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, ref Ref) (WatcherView, error) {
+	v, _, err := s.confirmWatcher(ctx, who, origin, ref)
+	return v, err
+}
+
+// confirmWatcher is ConfirmWatcher, and what it was a yes to, as confirm says it.
+func (s *Service) confirmWatcher(ctx context.Context, who Who, origin Origin, ref Ref) (WatcherView, string, error) {
 	l, err := s.limits(ctx, who.Team)
 	if err != nil {
-		return WatcherView{}, err
+		return WatcherView{}, "", err
 	}
 	now := s.now()
 	act := ""
@@ -587,7 +593,7 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 		if err := deviceLinked(ctx, q, watcherOf(row)); err != nil {
 			return err
 		}
-		if origin.viaTool() {
+		if origin.inChat() {
 			if err := laterMessage(ctx, q, proposal{
 				run: row.ProposedRun, in: row.ProposedIn, maker: row.CreatedBy, at: at, code: row.YesCode, noun: "watcher",
 			}, origin); err != nil {
@@ -602,12 +608,13 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 		return checkSoon(ctx, q, row, now)
 	})
 	if err != nil {
-		return WatcherView{}, err
+		return WatcherView{}, "", err
 	}
 	if err := s.actOnWatcher(ctx, who, id, act); err != nil {
-		return WatcherView{}, err
+		return WatcherView{}, act, err
 	}
-	return s.watcherView(ctx, who, id)
+	v, err := s.watcherView(ctx, who, id)
+	return v, act, err
 }
 
 // PauseWatcher stops a watcher looking until it is resumed, as Pause does a

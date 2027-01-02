@@ -102,9 +102,14 @@ type Who struct {
 // dashboard or with oa.
 type Origin struct {
 	Run, Session uuid.UUID
+	// Message is the yes itself, where the brain takes it as it comes and no run does.
+	Message uuid.UUID
 }
 
 func (o Origin) viaTool() bool { return o.Run != uuid.Nil }
+
+// inChat is whether it was said in a chat, which holds it to who was asked there.
+func (o Origin) inChat() bool { return o.viaTool() || o.Message != uuid.Nil }
 
 // Enqueuer hands a created run to the workers. A lost enqueue is started by
 // the runtime's sweep.
@@ -155,11 +160,47 @@ type Service struct {
 	secrets Secrets
 	logger  *slog.Logger
 	now     func() time.Time
+	// whole is that an ask which is confirmed and cannot be done waits on, as if nobody had
+	// confirmed it (within).
+	whole bool
 }
 
 // NewService is the rules over a store, handing the runs it starts to runs.
 func NewService(s Store, runs Enqueuer, logger *slog.Logger) *Service {
 	return &Service{store: s, runs: runs, chats: noChats{}, secrets: noSecrets{}, logger: logger, now: time.Now}
+}
+
+// within is the service in a transaction that somebody else has open: what it does is
+// saved with that, or not at all. The runs that it starts go to runs, for whoever
+// commits to hand over after.
+func (s *Service) within(q *db.Queries, runs Enqueuer) *Service {
+	in := *s
+	in.store, in.runs, in.whole = joined{q}, runs, true
+	return &in
+}
+
+type joined struct{ *db.Queries }
+
+// joinedMark is the mark that each InTx of a joined store goes back to. One within another
+// has a mark of its own by the same name, and a name is the last one's.
+const joinedMark = "joined"
+
+// InTx undoes what fn did where it fails, and no more: whoever has the transaction open can
+// go on with it. Without the mark one failed statement would end all of it.
+func (j joined) InTx(ctx context.Context, fn func(*db.Queries) error) error {
+	if err := j.Savepoint(ctx, joinedMark); err != nil {
+		return fmt.Errorf("mark an open transaction: %w", err)
+	}
+	err := fn(j.Queries)
+	if err != nil {
+		if back := j.RollbackToSavepoint(ctx, joinedMark); back != nil {
+			return fmt.Errorf("go back in an open transaction after %q: %w", err.Error(), back) // err is not wrapped: this is no refusal
+		}
+	}
+	if done := j.ReleaseSavepoint(ctx, joinedMark); done != nil {
+		return fmt.Errorf("let go of a mark in an open transaction: %w", done)
+	}
+	return err
 }
 
 // WithChats lets schedules answer in chats, channels and direct

@@ -88,6 +88,28 @@ SELECT EXISTS (
       AND r.bot_id IS NOT DISTINCT FROM sqlc.narg('bot_id')::uuid
 );
 
+-- What waits on a yes code that its maker writes in a conversation (YesWaitsForBot):
+-- which, the run that asked, and whether the agent of that run may schedule still. Two at
+-- most, as more than one is not guessed from.
+-- name: AsksForYes :many
+SELECT w.watches::bool AS watches, w.id::uuid AS id, r.id AS run, (r.hub OR coalesce(a.schedule, false))::bool AS granted
+FROM (
+    SELECT false AS watches, id, coalesce(pending_run, proposed_run) AS run, coalesce(pending_in, proposed_in) AS said_in
+    FROM schedules
+    WHERE team_id = sqlc.arg('team_id')::uuid AND created_by = sqlc.arg('maker')::uuid
+      AND yes_code = sqlc.arg('code')::text AND status <> 'deleted'
+    UNION ALL
+    SELECT true, id, coalesce(pending_run, proposed_run), coalesce(pending_in, proposed_in)
+    FROM watchers
+    WHERE team_id = sqlc.arg('team_id')::uuid AND created_by = sqlc.arg('maker')::uuid
+      AND yes_code = sqlc.arg('code')::text AND status <> 'deleted'
+) w
+JOIN runs r ON r.id = w.run
+LEFT JOIN agents a ON a.id = r.agent_id
+WHERE w.said_in = sqlc.arg('session_id')::uuid
+  AND r.bot_id IS NOT DISTINCT FROM sqlc.narg('bot_id')::uuid
+LIMIT 2;
+
 -- Every column a change may move, written back whole after the caller locked
 -- the row and worked out what it becomes.
 -- name: SaveSchedule :one
