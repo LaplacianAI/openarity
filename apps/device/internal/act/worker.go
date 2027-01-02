@@ -31,6 +31,8 @@ const (
 	newIn = 2 * time.Second
 	// furtherMost is how far down something is looked for. Some pages have no end.
 	furtherMost = 5
+	// furtherFor is for how long, before the next page down. The way back takes as long again.
+	furtherFor = 3 * time.Second
 )
 
 // Next is why the steps stopped, and so what comes next.
@@ -293,7 +295,7 @@ func means(ctx context.Context, err error) (Next, string) {
 // do does one step. moved is whether the work went to another app or page.
 func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved bool, err error) {
 	was := w.app
-	defer func() { w.since.acted = true }()
+	defer func() { w.since.acted, w.since.hangs = true, w.since.hangsAfter(s) }()
 	if s.Verb != steps.Type && s.Verb != steps.Add && s.Verb != steps.Hover && s.Verb != steps.Scroll {
 		w.since.meant = screen.Item{} // the cursor may be anywhere from here on
 	}
@@ -441,6 +443,7 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 // that is not there yet is waited for.
 func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, toType bool) (screen.View, screen.Item, error) {
 	name, further := on.Name, true
+	rest := ""   // that not all of the window was looked through, if so
 	stayed := -1 // where the cursor is, though nobody knows that it is meant to be there (mayBeHere)
 	var was screen.Item
 	if on.Item > 0 {
@@ -526,23 +529,33 @@ func (w *Worker) find(ctx context.Context, list screen.List, on steps.Target, to
 			if err := greyed(v); err != nil {
 				return nil, was, err
 			}
+			if further && !toType && on.Item == 0 && w.since.hangs {
+				further, rest = false, unseenRest
+			}
 			if further {
 				further, through = false, v // once: what it may bring is looked for above, as any other
-				if err := w.further(ctx, v, ticking(first, v), name, match, below); err != nil {
+				cut, err := w.further(ctx, v, ticking(first, v), name, match, below)
+				if err != nil {
 					return nil, was, err
+				}
+				if cut {
+					rest = unseenRest
 				}
 				continue
 			}
 			if !toType && w.shown != nil && w.shown.app == w.app {
-				return nil, was, fmt.Errorf("%s goes by no such name: look again, and click it where you see it in the picture", quote(name))
+				return nil, was, fmt.Errorf("%s goes by no such name%s: look again, and click it where you see it in the picture", quote(name), rest)
 			}
-			return nil, was, fmt.Errorf("%s is not on the screen, or not as it was: look again", quote(name))
+			return nil, was, fmt.Errorf("%s is not on the screen, or not as it was%s: look again", quote(name), rest)
 		}
 		if err := pause(ctx, 5*lookEvery); err != nil {
 			return nil, was, err
 		}
 	}
 }
+
+// unseenRest is added to why something was not found, where the window goes on further than it was looked through.
+const unseenRest = ", and the rest of the window was not looked through"
 
 // noCursor is why nothing is done where the cursor is.
 func noCursor(v screen.View, stayed int) error {
@@ -559,13 +572,13 @@ func noCursor(v screen.View, stayed int) error {
 // yet: many lists have only what is in sight. Where that comes nowhere, or it is there and greyed
 // out, the window is left as it was, as near as its pages come to that. It fails where the window
 // shows something else by then, or a box: they may have gone there, and nothing is pressed in what
-// was not looked through. live is what changes there by itself.
+// was not looked through. live is what changes there by itself. cut is that it took too long to go on.
 func (w *Worker) further(
 	ctx context.Context, start screen.View, live []screen.Item, name string,
 	match func(screen.View) (screen.Item, bool, error), greyed func(screen.View) error,
-) error {
+) (cut bool, err error) {
 	if is, err := w.on.Scrolls(ctx, w.app); err != nil || !is {
-		return err
+		return false, err
 	}
 	went, left := false, func() { w.did("Scrolled down") }
 	page := func(v screen.View, up bool) (screen.View, error) {
@@ -589,16 +602,20 @@ func (w *Worker) further(
 		}
 		return got.view, err
 	}
-	v, down := start, 0
+	v, down, since := start, 0, time.Now()
 	var no error
 	for range furtherMost {
+		if time.Since(since) > furtherFor { // it reads or scrolls slowly: the agent finds it sooner by itself
+			cut = true
+			break
+		}
 		now, err := page(v, false)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if _, ok, err := match(now); ok || err != nil {
 			w.did("Scrolled down to " + quote(name))
-			return nil //nolint:nilerr // whoever looks for it finds out the same
+			return false, nil //nolint:nilerr // whoever looks for it finds out the same
 		}
 		if !moved(v, now, live) { // it goes no further
 			break
@@ -608,10 +625,11 @@ func (w *Worker) further(
 			break
 		}
 	}
+	cut = cut || down == furtherMost // it may go on for ever
 	for range down {
 		now, err := page(v, true)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !moved(v, now, live) { // it does not go back
 			left()
@@ -619,7 +637,7 @@ func (w *Worker) further(
 		}
 		v = now
 	}
-	return no
+	return cut, no
 }
 
 // elsewhere says so where a window shows something else than what was looked through, or a box.

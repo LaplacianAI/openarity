@@ -54,6 +54,16 @@ uint32_t see_whose(CGPoint at) {
 	}
 }
 
+int see_covers(uint32_t window, CGPoint at, CGPoint to) {
+	@autoreleasepool {
+		uint32_t is = see_whose(at);
+		if (is == window) is = see_whose(to);
+		if (!is || is == window) return 0;
+		NSArray *one = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, is));
+		return [[one.firstObject objectForKey:(id)kCGWindowOwnerPID] intValue];
+	}
+}
+
 static see_picture dots(CGImageRef image) {
 	see_picture p = {0};
 	p.wide = (int)CGImageGetWidth(image);

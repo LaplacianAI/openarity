@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
 	"runtime/cgo"
 	"slices"
 	"time"
@@ -31,10 +32,9 @@ const seesIn = 3 * time.Second
 const scrollsBy = 400
 
 var (
-	errMoves   = errors.New("its window moves, or macOS does not answer: look again")
-	errCovered = act.Held("another window lies on top of that place, so nothing was done: look again")
-	errPartly  = act.Held("another window lies on top of some of the way, so only a part of it is done: look, and go on from there")
-	errTheirs  = act.Held("they took the mouse on the way, so only a part of it is done: look, and go on from there")
+	errMoves  = errors.New("its window moves, or macOS does not answer: look again")
+	errPartly = act.Held("another window lies on top of some of the way, so only a part of it is done: look, and go on from there")
+	errTheirs = act.Held("they took the mouse on the way, so only a part of it is done: look, and go on from there")
 )
 
 // SeeAllowed is whether macOS lets this app take pictures of windows, and AskToSee has it ask the
@@ -131,9 +131,9 @@ func (*Hands) See(ctx context.Context, app act.App, of func(act.Picture) bool) (
 }
 
 // Mouse does something with the mouse at a place that the window has to itself.
-func (*Hands) Mouse(ctx context.Context, _ act.App, m act.Mouse) error {
+func (*Hands) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 	if len(m.Lines) > 0 {
-		return along(ctx, m)
+		return along(ctx, app, m)
 	}
 	what, times, by := C.int(C.mouse_click), 1, 0
 	switch m.Do { //nolint:exhaustive // the others are done with no mouse
@@ -153,22 +153,38 @@ func (*Hands) Mouse(ctx context.Context, _ act.App, m act.Mouse) error {
 	default:
 		return fmt.Errorf("%s is nothing for the mouse", m.Do)
 	}
-	covered := false
+	var covered error
 	if err := first(ctx, func() {
-		at, to := C.CGPoint{x: C.CGFloat(m.X), y: C.CGFloat(m.Y)}, C.CGPoint{x: C.CGFloat(m.ToX), y: C.CGFloat(m.ToY)}
-		covered = C.mouse_does(C.uint32_t(m.Window), what, at, to, C.int(times), C.int(by)) != 0
+		at := C.CGPoint{x: C.CGFloat(m.X), y: C.CGFloat(m.Y)}
+		to := at
+		if m.Do == steps.Drag {
+			to = C.CGPoint{x: C.CGFloat(m.ToX), y: C.CGFloat(m.ToY)}
+		}
+		if C.mouse_does(C.uint32_t(m.Window), what, at, to, C.int(times), C.int(by)) != 0 {
+			covered = covers(app, C.uint32_t(m.Window), at, to)
+		}
 	}); err != nil {
 		return err
 	}
-	if covered {
-		return errCovered
+	return covered
+}
+
+// covers is why nothing was done at a place, or else at the other, of an app's window: whose lies there. It is for the first thread.
+func covers(app act.App, window C.uint32_t, at, to C.CGPoint) error {
+	switch int(C.see_covers(window, at, to)) {
+	case 0:
+		return act.Covered(act.ByAnyone)
+	case app.PID:
+		return act.Covered(act.ByItself)
+	case os.Getpid(), os.Getppid(): // the app that this runs in
+		return act.Covered(act.ByUs)
 	}
-	return nil
+	return act.Covered(act.ByAnother)
 }
 
 // along drags from place to place, so that it ends between two of them where they stop it, take the
 // mouse, or another window comes up. The button is let go in any case.
-func along(ctx context.Context, m act.Mouse) error {
+func along(ctx context.Context, app act.App, m act.Mouse) error {
 	var back C.CGPoint
 	if err := first(ctx, func() { back = C.mouse_at() }); err != nil {
 		return err
@@ -184,7 +200,14 @@ func along(ctx context.Context, m act.Mouse) error {
 		case how == mouseTaken, how == mouseLeft:
 			return errTheirs
 		case how == mouseCovered && i == 0:
-			return errCovered
+			var covered error
+			if err := first(ctx, func() {
+				at := C.CGPoint{x: C.CGFloat(line[0].X), y: C.CGFloat(line[0].Y)}
+				covered = covers(app, C.uint32_t(m.Window), at, at)
+			}); err != nil {
+				return err
+			}
+			return covered
 		case how != mouseDone:
 			return errPartly
 		}
