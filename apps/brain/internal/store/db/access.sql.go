@@ -308,6 +308,23 @@ func (q *Queries) MayUseWholeServer(ctx context.Context, arg MayUseWholeServerPa
 	return may, err
 }
 
+const noteHeldLevels = `-- name: NoteHeldLevels :exec
+INSERT INTO transcript_levels (transcript, level, session_id)
+SELECT root.transcript, held.level, root.session_id
+FROM runs r JOIN runs root ON root.id = r.root_run_id
+CROSS JOIN LATERAL (SELECT agent_holds(r.agent_id, r.hub, r.team_id) AS level) held
+WHERE r.id = $1::uuid AND root.transcript IS NOT NULL AND held.level <> 'everyone'
+ON CONFLICT (transcript, level) DO NOTHING
+`
+
+// What a run's agent holds as the run is built, kept with the transcript of
+// its tree: who may read on in it must be able to use all it was ever written
+// with (agent_access). Its root's, as a delegate's report goes there.
+func (q *Queries) NoteHeldLevels(ctx context.Context, runID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, noteHeldLevels, runID)
+	return err
+}
+
 const setSandboxUsedBy = `-- name: SetSandboxUsedBy :exec
 INSERT INTO team_settings (team_id, sandbox_used_by) VALUES ($1, $2)
 ON CONFLICT (team_id) DO UPDATE SET sandbox_used_by = EXCLUDED.sandbox_used_by, updated_at = now()

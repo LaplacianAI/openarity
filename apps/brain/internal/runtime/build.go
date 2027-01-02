@@ -317,6 +317,13 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 
+	// Before a tool of it is given: what its agent holds may be others' by the
+	// time its work is read on.
+	if !b.replay {
+		if err := b.store.NoteHeldLevels(ctx, run.ID); err != nil {
+			return Built{}, fmt.Errorf("note what run %s is built with: %w", run.ID, err)
+		}
+	}
 	// Whose tools they are: a run is given only what its person may use.
 	may, err := access.Of(ctx, b.store, run.TeamID, run.UserID)
 	if err != nil {

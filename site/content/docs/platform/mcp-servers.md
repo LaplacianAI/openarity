@@ -220,8 +220,14 @@ with the same access share the agent's work, as do all where it holds nothing th
 is limited. An agent that can give work to others counts what they hold as its own.
 
 What is said in the chat is everyone's: an answer for an admin is posted where a
-guest can read it, and an agent reads what anyone wrote there. A sandbox opened to
-guests is one workspace for the whole conversation.
+guest can read it, and an agent reads what anyone wrote there. The sandbox is one
+workspace for the whole conversation: whoever may use it can read a file that an
+agent wrote there with an admin's tools. Where that matters, set it to `admins` too.
+
+Work done with an admin's tools stays apart when the agent loses them, or when they
+are opened to more people. After the upgrade that brought this, someone who may not
+use all that an agent holds starts afresh with it in each conversation, and nothing
+is deleted.
 
 ## Not built
 

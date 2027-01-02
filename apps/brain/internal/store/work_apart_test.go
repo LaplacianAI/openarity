@@ -100,7 +100,7 @@ func TestWhoMayUseWhatAnAgentHolds(t *testing.T) {
 			if strings.Contains(c.full, who+" ") {
 				want = ""
 			}
-			if got := scalar[string](t, s, `SELECT agent_access($1, $2, $3, $4)`, which, c.hub, a.team, person); got != want {
+			if got := scalar[string](t, s, `SELECT agent_access($1, $2, $3, $4, '')`, which, c.hub, a.team, person); got != want {
 				t.Errorf("%s, for %s: %q, want %q", name, who, got, want)
 			}
 		}
@@ -130,7 +130,7 @@ func TestAToolApartCountsWhereItIsGranted(t *testing.T) {
 	exec(t, s, `INSERT INTO mcp_tool_access VALUES ($1, 'delete', 'admins')`, a.mail)
 	exec(t, s, `INSERT INTO agent_mcp_servers (agent_id, team_id, mcp_server_id) VALUES ($1, $2, $3)`, a.agent, a.team, a.mail)
 	level := func() string {
-		return scalar[string](t, s, `SELECT agent_access($1, false, $2, $3)`, a.agent, a.team, a.people["member"])
+		return scalar[string](t, s, `SELECT agent_access($1, false, $2, $3, '')`, a.agent, a.team, a.people["member"])
 	}
 	if got := level(); got != "members" {
 		t.Errorf("with a tool for admins, a member has %q", got)
@@ -225,6 +225,111 @@ func TestWhatCameTooLateFromOneWithOtherAccessIsNotForThem(t *testing.T) {
 	}
 }
 
+// Nor is it the run's own person's once their access changed: what follows is
+// on the transcript they have now, or, as only one works on that at a time,
+// where the run before was.
+func TestWhatFollowsARunWhosePersonHasOtherAccessIsOnTheirs(t *testing.T) {
+	t.Parallel()
+	for name, busy := range map[string]bool{"free": false, "at work": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := queryStore(t)
+			a := newApart(t, s)
+			exec(t, s, `UPDATE agents SET workspace = true WHERE id = $1`, a.agent)
+			if busy {
+				a.run(t, s, "guest")
+			}
+			r := a.run(t, s, "member")
+			claim(t, s, r.ID, "w1")
+			if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: "and this", Person: a.people["member"]}); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, s, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, a.team, a.people["member"])
+			_, next, err := s.FinishRunWithEvent(t.Context(), db.FinishRunParams{ID: r.ID, Worker: "w1", Status: "succeeded"}, db.AppendRunEventParams{RunID: r.ID, Worker: "w1", Kind: "finished", Payload: []byte(`{}`)})
+			if err != nil || next == uuid.Nil {
+				t.Fatalf("no run followed: %v", err)
+			}
+			want := transcriptKey(a.session, a.agent.String()) + ":for:everyone"
+			if busy {
+				want = *r.Transcript
+			}
+			if got, err := s.GetRun(t.Context(), next); err != nil || *got.UserID != *a.people["member"] || *got.Transcript != want {
+				t.Errorf("it is for %v on %s, %v; want the member on %s", got.UserID, *got.Transcript, err, want)
+			}
+		})
+	}
+}
+
+// What a transcript was written with stays with it: an agent that loses an
+// admin's server, a delegate that had it, or has it opened to all, does not
+// hand what it answered to those who could not use it then. A conversation
+// where it never worked with it is everyone's.
+func TestATranscriptKeepsTheLevelsItWasWrittenWith(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		delegate bool
+		after    string
+	}{
+		"taken off":                   {false, `DELETE FROM agent_mcp_servers WHERE mcp_server_id = $1`},
+		"opened":                      {false, `UPDATE mcp_servers SET used_by = 'everyone' WHERE id = $1`},
+		"a delegate's, which is gone": {true, `DELETE FROM agents WHERE id = (SELECT agent_id FROM agent_mcp_servers WHERE mcp_server_id = $1)`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := queryStore(t)
+			a := newApart(t, s)
+			holder := a.agent
+			if c.delegate {
+				holder = insertAgent(t, s, a.team, "holder")
+				exec(t, s, `UPDATE agents SET delegation = 'team' WHERE id = $1`, a.agent)
+			}
+			exec(t, s, `INSERT INTO agent_mcp_servers (agent_id, team_id, mcp_server_id) VALUES ($1, $2, $3)`, holder, a.team, a.mail)
+			r := a.run(t, s, "admin")
+			for range 2 { // a resume builds it again
+				if err := s.NoteHeldLevels(t.Context(), r.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settle(t, s, r.ID)
+			exec(t, s, c.after, a.mail)
+
+			full := transcriptKey(a.session, a.agent.String())
+			for who, want := range map[string]string{"admin": full, "member": full + ":for:members", "guest": full + ":for:everyone"} {
+				got := a.run(t, s, who)
+				if *got.Transcript != want {
+					t.Errorf("%s is on %s, want %s", who, *got.Transcript, want)
+				}
+				settle(t, s, got.ID)
+			}
+			exec(t, s, `DELETE FROM transcript_levels`)
+			if got := a.run(t, s, "guest"); *got.Transcript != full {
+				t.Errorf("written with nothing kept back, a guest is on %s", *got.Transcript)
+			}
+		})
+	}
+}
+
+// A delegate's run notes what it holds with the transcript of its root, where
+// its report goes, and what anyone may use is nothing to note.
+func TestADelegatesLevelsAreItsRootsTranscripts(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	a := newApart(t, s)
+	root := a.run(t, s, "admin")
+	helper := insertAgent(t, s, a.team, "helper")
+	open := insertServer(t, s, a.team, "open")
+	exec(t, s, `UPDATE mcp_servers SET used_by = 'everyone' WHERE id = $1`, open)
+	exec(t, s, `INSERT INTO agent_mcp_servers (agent_id, team_id, mcp_server_id) VALUES ($1, $2, $3), ($1, $2, $4)`, helper, a.team, a.mail, open)
+	child := scalar[uuid.UUID](t, s, `INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, agent_id, agent_name, input, token_budget, depth, parent_tool_call)
+		SELECT gen_random_uuid(), team_id, session_id, id, id, $2, 'helper', 'look', token_budget, 1, 'c1' FROM runs WHERE id = $1 RETURNING id`, root.ID, helper)
+	if err := s.NoteHeldLevels(t.Context(), child); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar[string](t, s, `SELECT string_agg(transcript || ' ' || level, ',') FROM transcript_levels`); got != *root.Transcript+" admins" {
+		t.Errorf("noted %q", got)
+	}
+}
+
 // A stop is for all that the agent has at work, for whomever, and no other's.
 func TestAnAgentsWorkIsFoundWhoeverItIsFor(t *testing.T) {
 	t.Parallel()
@@ -238,6 +343,13 @@ func TestAnAgentsWorkIsFoundWhoeverItIsFor(t *testing.T) {
 	got, err := s.AgentRunsAtWork(t.Context(), db.AgentRunsAtWorkParams{SessionID: a.session, AgentID: a.agent})
 	if err != nil || len(got) != 2 || got[0] != guests.ID || got[1] != admins.ID {
 		t.Errorf("at work %v, %v; want the guest's and the admin's", got, err)
+	}
+	chain, err := s.StartChain(t.Context(), db.StartChainParams{ID: uuid.New(), TeamID: a.team, SessionID: a.session, RootID: admins.ID, MaxHandovers: 5, TokenBudget: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.AgentRunsAtWork(t.Context(), db.AgentRunsAtWorkParams{SessionID: a.session, AgentID: a.agent, Chain: chain}); err != nil || len(got) != 1 || got[0] != guests.ID {
+		t.Errorf("outside the admin's chain %v, %v; want the guest's", got, err)
 	}
 	settle(t, s, guests.ID)
 	if got, err = s.AgentRunsAtWork(t.Context(), db.AgentRunsAtWorkParams{SessionID: a.session, AgentID: a.agent}); err != nil || len(got) != 1 {
@@ -306,7 +418,7 @@ func TestEveryTranscriptKeyNamesItsPerson(t *testing.T) {
 		"ActiveAgentRun":      "sqlc.narg('person')::uuid",
 		"ActiveSessionChain":  writer,
 		"MessageAsksAnswerer": writer,
-		"CreateFollowUpRun":   theirs,
+		"CreateFollowUpRun":   theirs + " and who.id",
 		"RecordTaken":         "(SELECT m.user_id FROM messages m WHERE m.id = sqlc.arg('message_id')::uuid)",
 		"DeviceMessageAsked":  "m.user_id",
 		"DeviceTalksWith":     "said.user_id",
@@ -323,7 +435,10 @@ func TestEveryTranscriptKeyNamesItsPerson(t *testing.T) {
 		}
 		for name, body := range queriesIn(string(raw)) {
 			for _, rest := range strings.Split(body, "agent_transcript(")[1:] {
-				got[name] = strings.Join(strings.Fields(argsOf(rest)[4]), " ")
+				if got[name] != "" {
+					got[name] += " and "
+				}
+				got[name] += strings.Join(strings.Fields(argsOf(rest)[4]), " ")
 			}
 		}
 	}
@@ -365,8 +480,9 @@ func TestTheWorkApartMigrationKnowsWhichFilesWereSent(t *testing.T) {
 		return scalar[uuid.UUID](t, s, `INSERT INTO attachments (session_id, team_id, run_id, tool, call_id, object_key, key_version, media_type, size_bytes, filename)
 			SELECT session_id, team_id, id, 'mail__export', $2, $2, 1, 'text/csv', 3, $2 FROM runs WHERE id = $1 RETURNING id`, r.ID, name)
 	}
-	sent, unsent := kept("sent"), kept("unsent")
+	sent, unsent, onDashboard := kept("sent"), kept("unsent"), kept("on-dashboard")
 	sendFile(t, s, r.ID, sent, "call-1", nil)
+	exec(t, s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 900, 'file_sent', jsonb_build_object('file', jsonb_build_object('id', $2::uuid)))`, r.ID, onDashboard)
 
 	downTo(t, s, 20270102110000)
 	if scalar[bool](t, s, `SELECT to_regproc('agent_access') IS NOT NULL OR to_regproc('agent_holds') IS NOT NULL OR to_regproc('same_work') IS NOT NULL
@@ -376,7 +492,7 @@ func TestTheWorkApartMigrationKnowsWhichFilesWereSent(t *testing.T) {
 	if _, err := s.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate again: %v", err)
 	}
-	for id, want := range map[uuid.UUID]bool{sent: true, unsent: false} {
+	for id, want := range map[uuid.UUID]bool{sent: true, unsent: false, onDashboard: true} {
 		if got := scalar[bool](t, s, `SELECT sent_at IS NOT NULL FROM attachments WHERE id = $1`, id); got != want {
 			t.Errorf("the file is sent: %t, want %t", got, want)
 		}

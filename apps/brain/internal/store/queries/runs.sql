@@ -342,11 +342,12 @@ LIMIT 1;
 
 -- Every top-level run an agent has working in this conversation, whoever it
 -- is for, newest first: what a "stop" there is for, as a stop is anyone's.
--- Read as ActiveAgentRun is.
+-- Not those of chain, which is stopped as one. Read as ActiveAgentRun is.
 -- name: AgentRunsAtWork :many
 SELECT id FROM runs
 WHERE session_id = sqlc.arg('session_id')::uuid AND agent_id = sqlc.arg('agent_id')::uuid
   AND parent_run_id IS NULL AND NOT builder AND status IN ('queued', 'running', 'waiting')
+  AND (sqlc.narg('chain')::uuid IS NULL OR chain_id IS DISTINCT FROM sqlc.narg('chain')::uuid)
 ORDER BY created_at DESC, id DESC;
 
 -- A message for a run that is already working, under the transcript its loop
@@ -372,7 +373,7 @@ SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r WHERE r.i
 -- The dashboard names the run a waiting message is left for by this same
 -- walk (readerOf, session-stream.ts), from the newest working root; a chat
 -- message is left for its agent's (ActiveAgentRun), which is that root in a
--- dashboard conversation, as one agent answers it. Keep the two in step. A
+-- dashboard conversation, as one agent answers one person there. Keep the two in step. A
 -- background delegate is never steered: the walk stops at its parent, which
 -- reads the message now, as its own delegate reads only its brief. person
 -- wrote it, NULL for nobody. passing is
@@ -517,7 +518,8 @@ SELECT text, created_at, passing, user_id FROM gone ORDER BY id;
 -- was given to another since. Its person is the first who wrote one of them,
 -- not the run before's, and that run's where nobody is known to have, or
 -- where the one who did has other access by now: this transcript is no longer
--- theirs to read. The computer it may work is the one before's: words said on
+-- theirs to read. Where it is not that person's any more either, the run is on
+-- the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
 -- another, or with no leave for it, say so themselves, and the app does no step
 -- it has no leave for. It is made as the run before it finishes, in that
 -- transaction, so the transcript has no other working run for runs_one_writer
@@ -526,11 +528,19 @@ SELECT text, created_at, passing, user_id FROM gone ORDER BY id;
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
-       CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, sqlc.narg('user_id')::uuid)
-            THEN coalesce(sqlc.narg('user_id')::uuid, p.user_id) ELSE p.user_id END,
-       sqlc.arg('input')::text, p.token_budget, p.hub, p.builder, p.transcript,
+       who.id,
+       sqlc.arg('input')::text, p.token_budget, p.hub, p.builder,
+       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
+                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
+                                       AND w.status IN ('queued', 'running', 'waiting'))
+            THEN p.transcript ELSE own.key END,
        p.reply_to_channel, p.bot_id, p.device_id
 FROM runs p
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, sqlc.narg('user_id')::uuid)
+                THEN coalesce(sqlc.narg('user_id')::uuid, p.user_id) ELSE p.user_id END AS id
+) who
+CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;
 

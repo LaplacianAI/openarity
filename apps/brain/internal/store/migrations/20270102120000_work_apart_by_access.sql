@@ -11,7 +11,8 @@ SET LOCAL lock_timeout = '3s';
 -- is granted and of the sandbox, and of what the agents it can give work to
 -- hold, as their reports reach it. The orchestrator of a team with no hub
 -- agent can give work to all of them; the builder, no agent and no hub, to
--- none.
+-- none. A server counts where each tool granted of it is open wider too: the
+-- files in its room are the whole server's (keep_file).
 -- +goose StatementBegin
 CREATE FUNCTION agent_holds(agent uuid, hub boolean, team uuid) RETURNS SETOF text
 LANGUAGE sql STABLE AS $$
@@ -37,14 +38,29 @@ LANGUAGE sql STABLE AS $$
 $$;
 -- +goose StatementEnd
 
--- What of an agent's someone may use, in a team: '' for all of what it holds,
--- which keeps the key it has; else the level they have, 'members' or
--- 'everyone'.
+-- The levels that a transcript was written with: what its agent, and those it
+-- gave work to, held as each of its runs was built (NoteHeldLevels). What an
+-- agent holds can shrink or open up, and what it was told before is there still.
+-- 'everyone' is none to keep, as anyone may use that.
+CREATE TABLE transcript_levels (
+    transcript text NOT NULL,
+    level      text NOT NULL CHECK (level IN ('members', 'admins')),
+    session_id uuid NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    PRIMARY KEY (transcript, level)
+);
+CREATE INDEX transcript_levels_session ON transcript_levels (session_id);
+
+-- What of an agent's someone may use, in a team: '' for all of what it holds
+-- and of what its full transcript, written, was written with, which keeps the
+-- key it has; else the level they have, 'members' or 'everyone'.
 -- +goose StatementBegin
-CREATE FUNCTION agent_access(agent uuid, hub boolean, team uuid, person uuid) RETURNS text
+CREATE FUNCTION agent_access(agent uuid, hub boolean, team uuid, person uuid, written text) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT CASE
-        WHEN NOT EXISTS (SELECT 1 FROM agent_holds(agent, hub, team) level WHERE NOT may_use(level, team, person)) THEN ''
+        WHEN NOT EXISTS (
+            SELECT 1 FROM (SELECT agent_holds(agent, hub, team) AS level
+                           UNION SELECT l.level FROM transcript_levels l WHERE l.transcript = written) held
+            WHERE NOT may_use(held.level, team, person)) THEN ''
         WHEN may_use('members', team, person) THEN 'members'
         ELSE 'everyone'
     END
@@ -59,11 +75,12 @@ $$;
 CREATE FUNCTION agent_transcript(conversation uuid, agent_id uuid, hub boolean, builder boolean, person uuid) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT CASE a.level
-        WHEN '' THEN agent_transcript(conversation, agent_id, hub, builder)
+        WHEN '' THEN a.written
         ELSE 'session:' || conversation::text || ':agent:' || run_agent(agent_id, hub, builder) || ':for:' || a.level
     END
-    FROM (SELECT agent_access(agent_id, hub,
-                              (SELECT s.team_id FROM sessions s WHERE s.id = conversation), person) AS level) a
+    FROM (SELECT f.written, agent_access(agent_id, hub, (SELECT s.team_id FROM sessions s WHERE s.id = conversation),
+                                         person, f.written) AS level
+          FROM (SELECT agent_transcript(conversation, agent_id, hub, builder) AS written) f) a
 $$;
 -- +goose StatementEnd
 
@@ -82,9 +99,8 @@ $$;
 -- +goose StatementEnd
 
 -- A file a tool returned is its run's, and the chat's once it was sent there.
+-- Those sent before this are marked by the migration after it.
 ALTER TABLE attachments ADD COLUMN sent_at timestamptz;
-UPDATE attachments a SET sent_at = r.created_at
-FROM replies r WHERE r.attachment_id = a.id AND a.message_id IS NULL;
 
 -- +goose Down
 SET LOCAL lock_timeout = '3s';
@@ -93,5 +109,6 @@ ALTER TABLE attachments DROP COLUMN sent_at;
 ALTER TABLE agent_steers DROP COLUMN user_id;
 DROP FUNCTION same_work(uuid, uuid);
 DROP FUNCTION agent_transcript(uuid, uuid, boolean, boolean, uuid);
-DROP FUNCTION agent_access(uuid, boolean, uuid, uuid);
+DROP FUNCTION agent_access(uuid, boolean, uuid, uuid, text);
+DROP TABLE transcript_levels;
 DROP FUNCTION agent_holds(uuid, boolean, uuid);

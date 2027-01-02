@@ -100,3 +100,14 @@ WHERE s.team_id = sqlc.arg(team_id)
   AND (s.used_by = 'admins'
     OR EXISTS (SELECT 1 FROM mcp_tool_access a WHERE a.mcp_server_id = s.id AND a.used_by = 'admins'))
 ORDER BY s.name;
+
+-- What a run's agent holds as the run is built, kept with the transcript of
+-- its tree: who may read on in it must be able to use all it was ever written
+-- with (agent_access). Its root's, as a delegate's report goes there.
+-- name: NoteHeldLevels :exec
+INSERT INTO transcript_levels (transcript, level, session_id)
+SELECT root.transcript, held.level, root.session_id
+FROM runs r JOIN runs root ON root.id = r.root_run_id
+CROSS JOIN LATERAL (SELECT agent_holds(r.agent_id, r.hub, r.team_id) AS level) held
+WHERE r.id = sqlc.arg(run_id)::uuid AND root.transcript IS NOT NULL AND held.level <> 'everyone'
+ON CONFLICT (transcript, level) DO NOTHING;

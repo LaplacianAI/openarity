@@ -2155,13 +2155,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     report is in the parent's transcript.
   - **The full transcript's key did not change,** so nothing an agent knew was lost
     for those who may use it all. Access that changed since moves someone to another.
+  - **What a transcript was written with stays with it** (`transcript_levels`, noted as
+    each run of its tree is built). By what the agent holds today alone, detaching an
+    admin's server, or opening it, would hand a guest all that it had answered. A
+    brain from before this notes nothing, so an upgrade holds once the last is gone.
   - **What joins a run joins one of its person's access:** a message, work handed on,
     and what came too late for a run, which starts one for the first who wrote.
   - **A tool's file is its work's until it is sent** (`attachments.sent_at`).
-  - **Still everyone's:** what is said in the chat, and a sandbox opened to guests,
-    which is one workspace for the conversation. And "stop": it goes to all that the
-    agent has at work there, unnamed where that is kept from who said it, so what
-    carries on with the word is never theirs.
+  - **Still everyone's:** what is said in the chat, and the sandbox, which is one
+    workspace for the conversation and all who may use it.
+  - **"Stop" is anyone's,** and goes to all that the agent has at work there. Work for
+    other access is told so in the brain's words, never the writer's, which could
+    carry an order to it, and begins nothing where it comes too late. A request in it
+    waits for the person it was made for: a stop approves and refuses nothing.
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

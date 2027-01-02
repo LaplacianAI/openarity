@@ -31,6 +31,9 @@ type theirAccess struct {
 	gone bool // the server was deleted
 	// asked is whom each question was of.
 	asked []*uuid.UUID
+	// noted are the runs whose agent's levels were kept.
+	noted   []uuid.UUID
+	noteErr error
 }
 
 func (f *fakeStore) GetToolAccess(_ context.Context, arg db.GetToolAccessParams) (db.GetToolAccessRow, error) {
@@ -91,6 +94,13 @@ func (f *fakeStore) MayUseSandbox(_ context.Context, arg db.MayUseSandboxParams)
 	defer f.mu.Unlock()
 	f.theirs.asked = append(f.theirs.asked, arg.Person)
 	return !f.theirs.lost["sandbox"], f.theirs.err
+}
+
+func (f *fakeStore) NoteHeldLevels(_ context.Context, run uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.theirs.noted = append(f.theirs.noted, run)
+	return f.theirs.noteErr
 }
 
 // membersUnlessSet is rows at the level a server has unless it is given one.
@@ -453,5 +463,25 @@ func TestTheAgentIsToldWithTheMessage(t *testing.T) {
 	}
 	if system["guest"] != system["admin"] {
 		t.Error("the system prompt differs with who is asking")
+	}
+}
+
+// What a run's agent holds is kept with its transcript before a tool of it is
+// given, so a run that cannot keep it is not built. A replay works on no
+// transcript of the conversation's.
+func TestWhatARunIsBuiltWithIsNoted(t *testing.T) {
+	f := newReplayFixture(t, answer("done", 1, 1))
+	f.replay(t)
+	if len(f.store.theirs.noted) != 0 {
+		t.Errorf("a replay noted %v", f.store.theirs.noted)
+	}
+	held := newFixture()
+	held.build(t)
+	if !slices.Equal(held.store.theirs.noted, []uuid.UUID{held.run.ID}) {
+		t.Errorf("noted %v, want the run built", held.store.theirs.noted)
+	}
+	held.store.theirs.noteErr = errors.New("away")
+	if _, err := held.builder.Build(t.Context(), held.run, noSession{}, Lineage{}); err == nil {
+		t.Error("a run was built on a transcript that does not know with what")
 	}
 }

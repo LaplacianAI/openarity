@@ -1138,6 +1138,12 @@ type TeamSetting struct {
 	SandboxUsedBy                 string
 }
 
+type TranscriptLevel struct {
+	Transcript string
+	Level      string
+	SessionID  uuid.UUID
+}
+
 type TriggerMove struct {
 	Kind        string
 	ID          uuid.UUID
