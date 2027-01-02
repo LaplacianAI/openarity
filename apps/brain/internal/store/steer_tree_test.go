@@ -127,7 +127,15 @@ func takeSteers(t *testing.T, s *Store, key string, run uuid.UUID) []string {
 	if err != nil {
 		t.Fatalf("TakeSteersUnlessCancelled: %v", err)
 	}
-	return got
+	return textsOf(got)
+}
+
+func textsOf(taken []db.TakeSteersUnlessCancelledRow) []string {
+	var texts []string
+	for _, one := range taken {
+		texts = append(texts, one.Text)
+	}
+	return texts
 }
 
 func repliesOf(t *testing.T, s *Store, run uuid.UUID) int {

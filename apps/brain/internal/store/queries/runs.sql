@@ -414,7 +414,8 @@ WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r
 -- what is sent while it stops waits for the run that answers it after
 -- (FinishRunWithEvent's carry-on, or its parent). It takes no session lock:
 -- it is one statement, so a cancel's update either comes before the take or
--- after it.
+-- after it. passing is that no person said it: an app told of something new
+-- (SteerTree).
 -- name: TakeSteersUnlessCancelled :many
 WITH RECURSIVE chain AS (
     -- The run, then each run above it, up to its root.
@@ -427,9 +428,9 @@ WITH RECURSIVE chain AS (
     DELETE FROM agent_steers
     WHERE session = sqlc.arg('session')::text
       AND NOT EXISTS (SELECT 1 FROM chain WHERE cancel_requested_at IS NOT NULL)
-    RETURNING id, text
+    RETURNING id, text, passing
 )
-SELECT text FROM gone ORDER BY id;
+SELECT text, passing FROM gone ORDER BY id;
 
 -- The steers a tree's loops have not yet taken, after the one last answered
 -- beside its root (aside.go): read, not taken, so the run each was steered to
@@ -788,3 +789,7 @@ SELECT id FROM up WHERE background ORDER BY lvl LIMIT 1;
 -- Whether a message waits for the run reading this transcript.
 -- name: HasSteers :one
 SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = sqlc.arg('session')::text) AS waiting;
+
+-- Whether one waits that is more than an app's word of something new (passing).
+-- name: HasWords :one
+SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = sqlc.arg('session')::text AND NOT passing) AS waiting;

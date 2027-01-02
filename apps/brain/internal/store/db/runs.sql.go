@@ -1040,6 +1040,18 @@ func (q *Queries) HasSteers(ctx context.Context, session string) (bool, error) {
 	return waiting, err
 }
 
+const hasWords = `-- name: HasWords :one
+SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = $1::text AND NOT passing) AS waiting
+`
+
+// Whether one waits that is more than an app's word of something new (passing).
+func (q *Queries) HasWords(ctx context.Context, session string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasWords, session)
+	var waiting bool
+	err := row.Scan(&waiting)
+	return waiting, err
+}
+
 const heartbeatRun = `-- name: HeartbeatRun :one
 UPDATE runs SET heartbeat_at = now()
 WHERE id = $1 AND worker = $2::text AND status = 'running'
@@ -2254,14 +2266,19 @@ WITH RECURSIVE chain AS (
     DELETE FROM agent_steers
     WHERE session = $2::text
       AND NOT EXISTS (SELECT 1 FROM chain WHERE cancel_requested_at IS NOT NULL)
-    RETURNING id, text
+    RETURNING id, text, passing
 )
-SELECT text FROM gone ORDER BY id
+SELECT text, passing FROM gone ORDER BY id
 `
 
 type TakeSteersUnlessCancelledParams struct {
 	RunID   uuid.UUID
 	Session string
+}
+
+type TakeSteersUnlessCancelledRow struct {
+	Text    string
+	Passing bool
 }
 
 // What a run's loop takes before each request (the SDK store's TakeSteers),
@@ -2271,20 +2288,21 @@ type TakeSteersUnlessCancelledParams struct {
 // what is sent while it stops waits for the run that answers it after
 // (FinishRunWithEvent's carry-on, or its parent). It takes no session lock:
 // it is one statement, so a cancel's update either comes before the take or
-// after it.
-func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersUnlessCancelledParams) ([]string, error) {
+// after it. passing is that no person said it: an app told of something new
+// (SteerTree).
+func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersUnlessCancelledParams) ([]TakeSteersUnlessCancelledRow, error) {
 	rows, err := q.db.Query(ctx, takeSteersUnlessCancelled, arg.RunID, arg.Session)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []TakeSteersUnlessCancelledRow
 	for rows.Next() {
-		var text string
-		if err := rows.Scan(&text); err != nil {
+		var i TakeSteersUnlessCancelledRow
+		if err := rows.Scan(&i.Text, &i.Passing); err != nil {
 			return nil, err
 		}
-		items = append(items, text)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

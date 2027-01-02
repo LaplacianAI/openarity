@@ -1096,3 +1096,29 @@ func TestOnlyAParentsOwnToldReportsAreGivenBack(t *testing.T) {
 		}
 	}
 }
+
+// What an app tells of by itself is a steer, and no word of its person's.
+func TestAnAppsOwnWordIsNoneOfItsPersons(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, _ := parentWithAgent(t, s)
+	steer := func(text string, passing bool) (session string) {
+		session, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: root.ID, Text: text, Passing: passing})
+		if err != nil {
+			t.Fatalf("SteerTree: %v", err)
+		}
+		return session
+	}
+	session := steer("something is new", true)
+	if words, err := s.HasWords(t.Context(), session); err != nil || words {
+		t.Errorf("with the app's own alone HasWords = %v, %v; want none", words, err)
+	}
+	steer("is it done?", false)
+	if words, err := s.HasWords(t.Context(), session); err != nil || !words {
+		t.Errorf("HasWords = %v, %v; want theirs", words, err)
+	}
+	taken, err := s.TakeSteersUnlessCancelled(t.Context(), db.TakeSteersUnlessCancelledParams{Session: session, RunID: root.ID})
+	if err != nil || len(taken) != 2 || !taken[0].Passing || taken[1].Passing {
+		t.Errorf("taken are %+v, %v; want the app's own, and then theirs", taken, err)
+	}
+}

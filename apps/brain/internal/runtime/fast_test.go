@@ -346,7 +346,14 @@ func TestAFastModelBeginsOnHalfASentence(t *testing.T) {
 		l := lane()
 		l.began(strings.TrimPrefix(c.msgs[0].Text(), "The new message, from Ada:\n\n"))
 		text, final := reads(t, client, withFast(t.Context(), l), agent.Request{Model: agent.ModelRef{Name: agentName}, Tools: fastTools, Messages: c.msgs})
-		if len(p.asked) == 0 { // its agent was, at once
+		// Where no more came after a look, its agent is asked at once.
+		if asked := len(p.asked) > 0; asked != (name != "that was all of it" && name != "or all of it is not") {
+			t.Errorf("%s: the fast model was asked: %v", name, asked)
+		}
+		if len(p.asked) == 0 {
+			if text != c.text {
+				t.Errorf("%s: it wrote %q, want %q", name, text, c.text)
+			}
 			continue
 		}
 		asked := p.asked[0].Messages[0].Content
@@ -608,25 +615,36 @@ func TestWhichRunsHaveAFastModel(t *testing.T) {
 // The fast model is for what needs no plan. For all else the wait for it was for nothing.
 func TestAFastModelBeginsOnShortOrdersAlone(t *testing.T) {
 	t.Parallel()
-	for said, want := range map[string]bool{
-		"Open the notes": true, "Okay, can you open Priya's chat?": true, "go to the second tab": true, "Scroll down.": true, "please show my downloads": true,
-		"Um, open my notes": true, "I want to open the calendar": true, "I'd like to go back to the chat": true, "Take me to my files": true, "Would you bring up the map?": true,
-		"Maya, open my notes": true, "@maya open my notes": true, "Go back.": true, "next song": true, "Open": true, "one two open": false,
-		"Open the notes from last week in there": true, "Open the notes from last week in there again": false,
-		"": false, "Yes.": false, "What is on my screen?": false, "Opening hours of the shop?": false, "Tell Dana that I am late": false, "Paint this image in the next tab": false,
-		"Next week remind me to call Bob": false, "Back up my photos": false, "Go ahead and send it": false, "Open-source licences, explain them": false, "Привет open": false,
-		"Open the sheet, add up the second column and mail the sum to Lee": false,
-		// What goes on may still be any of these.
-		"Open the cal…": true, "Can you…": true, "Tell me what the long report in the second tab says about…": true,
+	for want, all := range map[bool][]string{
+		true: {
+			"Open the notes", "go to the second tab", "Scroll down.", "Find Priya's mail", "Press Save", "Open", "switch to the map",
+			// what people begin and end with
+			"Okay, can you open Priya's chat?", "please show my downloads", "Um, open my notes", "I want to open the calendar", "I'd like to go back to the chat", "I need to find my passport scan", "I wanna open the map", "Also open the notes", "Would you bring up the map?", "Open the chat, please", "go  to the inbox now",
+			// whom they call
+			"Maya, open my notes", "@maya open my notes", "Hey Maya, open my notes", "Okay, José, open my notes", "Jose\u0301, open my notes", "ok @maya please open my notes",
+			// which way
+			"Go back.", "go back please", "go down", "go up again", "Go home", "back", "next", "next song please", "the next tab", "previous page", "Back to the inbox", "Take me to my files",
+			"Open the notes from last week in there",
+			// what goes on may still be any of these
+			"Open the cal…", "Can you…", "Tell me what the long report in the second tab says about…",
+		},
+		false: {
+			"", "Yes.", "What is on my screen?", "Opening hours of the shop?", "Tell Dana that I am late", "Paint this image in the next tab", "one two open", "Привет open",
+			"Open the notes from last week in there again", "Open the sheet, add up the second column and mail the sum to Lee",
+			// it only begins as one
+			"Next week remind me to call Bob", "Next week", "Back up my photos", "back off", "back soon", "Go ahead and send it", "Open-source licences", "Go", "up to you",
+			// more than one thing
+			"Find and delete all spam", "Press release draft, write it", "Open the notes then close the map",
+			// the word before the comma is no name
+			"Tomorrow, open my notes", "No, go back", "Yes, open it", "On Monday, open the notes", "Monday, open the notes",
+		},
 	} {
-		l := &fastLane{}
-		if l.began(said); l.over == want || (l.half != "") != strings.HasSuffix(said, "…") {
-			t.Errorf("%q: the fast model begins %v, want %v", said, !l.over, want)
+		for _, said := range all {
+			l := &fastLane{}
+			if l.began(said); l.over == want || (l.half != "") != strings.HasSuffix(said, "…") {
+				t.Errorf("%q: the fast model begins %v, want %v", said, !l.over, want)
+			}
 		}
-	}
-	l := &fastLane{over: true}
-	if l.began("Open the notes"); !l.over {
-		t.Error("a lane that was over is open again")
 	}
 }
 

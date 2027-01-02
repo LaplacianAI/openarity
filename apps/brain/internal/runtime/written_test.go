@@ -298,3 +298,25 @@ func TestARunThatWaitsComesToAnEnd(t *testing.T) {
 		}
 	}
 }
+
+// What a run reads before its next request begins the count of its waits anew where its person said it, and
+// not where their app told of something new by itself.
+func TestTheirWordsBeginTheWaitsAnew(t *testing.T) {
+	t.Parallel()
+	theirs, own := db.TakeSteersUnlessCancelledRow{Text: "and the second one"}, db.TakeSteersUnlessCancelledRow{Text: "something is new", Passing: true}
+	for name, c := range map[string]struct {
+		taken []db.TakeSteersUnlessCancelledRow
+		anew  bool
+	}{"none": {}, "the app's own": {taken: []db.TakeSteersUnlessCancelledRow{own}}, "theirs": {[]db.TakeSteersUnlessCancelledRow{theirs}, true}, "both": {[]db.TakeSteersUnlessCancelledRow{theirs, own}, true}} {
+		c2 := aComputer(&sayings{})
+		c2.waits = waits{all: 5, empty: 2}
+		texts := c2.told(c.taken)
+		if (c2.waits == waits{}) != c.anew || len(texts) != len(c.taken) {
+			t.Errorf("%s: it counts %+v, and is told %q", name, c2.waits, texts)
+		}
+	}
+	// A run with no computer reads them all the same.
+	if got := (*computer)(nil).told([]db.TakeSteersUnlessCancelledRow{theirs, own}); !slices.Equal(got, []string{theirs.Text, own.Text}) {
+		t.Errorf("with no computer it is told %q", got)
+	}
+}
