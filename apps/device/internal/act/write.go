@@ -66,15 +66,31 @@ func (w *Worker) put(ctx context.Context, v screen.View, field screen.Item, s st
 // person's own words stay, and it goes after them, unless that is a short box
 // of a form, as the few lines about oneself in a profile are.
 func (w *Worker) write(ctx context.Context, v screen.View, field screen.Item, s string) error {
-	if words.Same(text(field), s) {
+	hint, err := w.hintAlone(ctx, field)
+	if err != nil {
+		return err
+	}
+	return w.writes(ctx, v, field, s, hint)
+}
+
+// writes is write where it is known whether the field shows its hint alone.
+func (w *Worker) writes(ctx context.Context, v screen.View, field screen.Item, s string, hint bool) error {
+	if !hint && words.Same(text(field), s) {
+		return nil
+	}
+	if hint && strings.TrimSpace(s) == "" {
+		w.did(quote(field.Label()) + " is empty already: what it shows is its hint")
 		return nil
 	}
 	keep := ""
-	if field.Kind == screen.Document && (!inForm(v, field) || !w.told(field)) {
+	if field.Kind == screen.Document && !hint && (!inForm(v, field) || !w.told(field)) {
 		keep = w.theirs(field)
 		s = onlyNew(keep, s)
 	}
-	return w.fill(ctx, v, field, keep, s, keep)
+	if s == "" && keep != "" && keep == text(field) {
+		return fmt.Errorf("what %s holds was not typed for this, and stays", quote(field.Label()))
+	}
+	return w.fill(ctx, v, field, filling{keep: keep, words: s, theirs: keep, hint: hint})
 }
 
 // formMost is how many letters a box of a form holds that is written anew: as many as an agent is
@@ -113,17 +129,46 @@ func inForm(v screen.View, field screen.Item) bool {
 	return form
 }
 
+// hintAlone is whether what a field shows is its hint, and no text that is there.
+func (w *Worker) hintAlone(ctx context.Context, field screen.Item) (bool, error) {
+	if strings.TrimSpace(text(field)) == "" {
+		return false, nil
+	}
+	if err := w.still(ctx); err != nil {
+		return false, err
+	}
+	if err := w.mayUse(ctx, w.app); err != nil {
+		return false, Held(err.Error())
+	}
+	return w.on.Blank(ctx, w.app, field)
+}
+
 // add puts text at the end of what a field holds.
 func (w *Worker) add(ctx context.Context, v screen.View, field screen.Item, s string) error {
+	if hint, err := w.hintAlone(ctx, field); err != nil {
+		return err
+	} else if hint {
+		return w.writes(ctx, v, field, s, hint)
+	}
 	if s = onlyNew(text(field), s); strings.TrimSpace(s) == "" {
 		return errors.New("that is in there already")
 	}
-	return w.fill(ctx, v, field, text(field), s, w.theirs(field))
+	return w.fill(ctx, v, field, filling{keep: text(field), words: s, theirs: w.theirs(field)})
 }
 
-// fill puts text in a field after what of it is kept. theirs is what of that
-// is the person's own.
-func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, keep, s, theirs string) error {
+// filling is what goes in a field.
+type filling struct {
+	keep, words string // the words go after what is kept
+	theirs      string // what of that is the person's own
+	hint        bool   // the field is empty, and shows its hint
+}
+
+// fill puts text in a field.
+func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, f filling) error {
+	s, keep, stands := f.words, f.keep, f.keep
+	if f.hint {
+		stands = text(field) // so that nothing is deleted, should it be text after all
+	}
 	if w.givesAway(field, s) {
 		if err := w.once(ctx, w.lookingUp(ctx, v, field, s)); err != nil {
 			return err
@@ -140,27 +185,38 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, kee
 		until.enough = func(now screen.View) bool { return !slices.Equal(besides(now, field), was) }
 	}
 	got, err := w.act(ctx, v, until, func() error {
-		return w.on.Write(ctx, w.app, field, utf8.RuneCountInString(keep), s)
+		return w.on.Write(ctx, w.app, field, utf8.RuneCountInString(stands), s)
 	})
 	if err != nil {
 		return err
 	}
-	if !got.changed && got.then == nil {
+	same := f.hint && words.Same(text(field), s) // it shows these words either way
+	if !got.changed && got.then == nil && !same {
+		if s == "" {
+			return fmt.Errorf("nothing was deleted in %s", quote(field.Label()))
+		}
 		return fmt.Errorf("the words did not arrive in %s", quote(field.Label()))
 	}
 	w.typed = slices.DeleteFunc(w.typed, func(t typed) bool { return w.place(v, t) == v.Place(field) })
-	w.typed = append(w.typed, typed{app: w.app, field: field, all: keep + s, theirs: theirs})
+	w.typed = append(w.typed, typed{app: w.app, field: field, all: keep + s, theirs: f.theirs})
 	w.typed = w.typed[max(0, len(w.typed)-typedMost):]
 	did := "Typed " + screen.Quote(s, wordsMost)
 	if w.names {
 		did += " in " + quote(field.Label())
 	}
 	switch old := text(field); {
+	case s == "" && keep != "":
+		did = "Took out of " + quote(field.Label()) + " what was typed there"
+	case s == "":
+		did = "Emptied " + quote(field.Label())
+		if field.Kind == screen.Document && strings.TrimSpace(old) != "" {
+			did += ", which held " + screen.Quote(old, formMost)
+		}
 	case keep != "" && w.names:
 		did = "Added " + screen.Quote(s, wordsMost) + " in " + quote(field.Label())
 	case keep != "":
 		did = "Added " + screen.Quote(s, wordsMost)
-	case field.Kind == screen.Document && strings.TrimSpace(old) != "": // or nobody could put it back
+	case field.Kind == screen.Document && !f.hint && strings.TrimSpace(old) != "": // or nobody could put it back
 		did += " in place of " + screen.Quote(old, formMost)
 	}
 	w.did(did + got.unseen())

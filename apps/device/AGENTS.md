@@ -467,10 +467,12 @@ compiler, and `depguard` refuses the import.
 - **What opens in a window of its own is in no picture of the one before,** as a menu or a palette,
   and gets no click by sight. A private window that lies exactly on another one of its app is
   not told apart from that: macOS has no open way to ask which one was read.
-- **What is added to a formatted text on a page in Chrome is typed,** as Chrome lets
-  no other way in that keeps how the rest is set. So its line breaks become spaces,
-  and Chrome has to be in front: behind another app it makes no text of keys. The
-  agent is told to open it first.
+- **What goes in a formatted text on a page in Chrome is typed,** also in an app that is made
+  with it. What is put there in any other way the page is not told of: it has its own text
+  back a moment later, or sends nothing. So line breaks become spaces, and Chrome has to
+  be in front: behind another app it makes no text of keys. The agent is told to open it first.
+- **A hint that a page draws in such a box is read as its text** until something is to be typed
+  there (`Computer.Blank`), as only what can be marked there tells them apart.
 - **No window speaks for the person.** In Auto something goes ahead without a question only if they said
   so themselves. Rules come first, and no model turns them round: whoever gets it was named by them
   in full, and so was each file. What they said is good for one deed like it, in whichever run, and for
