@@ -534,6 +534,40 @@ func TestTakeOverStaleRunsLeavesALiveRunAlone(t *testing.T) {
 	}
 }
 
+// A run its worker left as it stopped is taken over at once; only that
+// worker, and only while it runs, may leave it.
+func TestARunLeftByItsWorkerIsTakenOverAtOnce(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newRunFixture(t, s, "platform")
+	r := createRun(t, s, f)
+	leave := func(worker string) int64 {
+		t.Helper()
+		n, err := s.LetGoOfRun(t.Context(), db.LetGoOfRunParams{ID: r.ID, Worker: worker, StaleSeconds: 90})
+		if err != nil {
+			t.Fatalf("LetGoOfRun: %v", err)
+		}
+		return n
+	}
+	if n := leave("w1"); n != 0 {
+		t.Errorf("a run nobody runs was left: %d rows", n)
+	}
+	claim(t, s, r.ID, "w1")
+	if n := leave("w2"); n != 0 {
+		t.Errorf("another worker left it: %d rows", n)
+	}
+	if got, err := s.TakeOverStaleRuns(t.Context(), 90); err != nil || len(got) != 0 {
+		t.Fatalf("took %v, %v before it was left", got, err)
+	}
+	if n := leave("w1"); n != 1 {
+		t.Errorf("its worker left %d rows, want it", n)
+	}
+	if got, err := s.TakeOverStaleRuns(t.Context(), 90); err != nil || !slices.Equal(got, []db.TakeOverStaleRunsRow{{ID: r.ID}}) {
+		t.Errorf("took %v, %v; want the run that was left", got, err)
+	}
+}
+
 func TestTakeOverStaleRunsTakesAStalledRun(t *testing.T) {
 	t.Parallel()
 
@@ -544,7 +578,7 @@ func TestTakeOverStaleRunsTakesAStalledRun(t *testing.T) {
 	age(t, s, r.ID, "heartbeat_at", 120)
 
 	got, err := s.TakeOverStaleRuns(t.Context(), 90)
-	if err != nil || !slices.Equal(got, []uuid.UUID{r.ID}) {
+	if err != nil || !slices.Equal(got, []db.TakeOverStaleRunsRow{{ID: r.ID}}) {
 		t.Fatalf("took %v, %v; want the stalled run", got, err)
 	}
 

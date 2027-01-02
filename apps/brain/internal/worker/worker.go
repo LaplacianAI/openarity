@@ -53,6 +53,13 @@ type Job interface {
 	Register(d dbos.Context) ([]dbos.ScheduleSpec, error)
 }
 
+// Starter is a job with something to do as the worker starts, rather than at
+// its next schedule: called once, when the durable runtime has launched and
+// its schedules are in. An error is logged and stops nothing.
+type Starter interface {
+	Start(d dbos.Context) error
+}
+
 // Drainer is a job with work of its own beside its workflows, such as
 // goroutines a workflow started and did not wait for. Drain stops it and
 // waits, for at most within, once the durable runtime has shut down: false
@@ -126,6 +133,14 @@ func (w *Worker) Run(ctx context.Context) error {
 	if len(schedules) > 0 {
 		if err := dbos.ApplySchedules(d, schedules); err != nil {
 			return fmt.Errorf("install %d schedule(s): %w", len(schedules), err)
+		}
+	}
+
+	for _, j := range w.jobs {
+		if s, ok := j.(Starter); ok {
+			if err := s.Start(d); err != nil {
+				w.logger.Warn("A job did not start its first work; its schedule will", "job", j.Name(), "error", err)
+			}
 		}
 	}
 

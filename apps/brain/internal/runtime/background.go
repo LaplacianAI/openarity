@@ -97,11 +97,13 @@ func (e *Executor) waitBackgroundFor(within time.Duration) bool {
 // report reaches the parent as a note (reportNotes).
 func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if err := e.admitLocked(); err != nil {
-		// Its row stays running: another worker carries it on.
+		e.mu.Unlock()
+		// Its row stays running: another worker carries it on, at once.
+		e.letGo(ctx, child, l)
 		return errLeftForAnother
 	}
+	defer e.mu.Unlock()
 	var (
 		runCtx context.Context
 		cancel context.CancelFunc

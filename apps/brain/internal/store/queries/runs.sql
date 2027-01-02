@@ -68,6 +68,14 @@ UPDATE runs SET heartbeat_at = now()
 WHERE id = sqlc.arg('id') AND worker = sqlc.arg('worker')::text AND status = 'running'
 RETURNING cancel_requested_at;
 
+-- A run its worker leaves as it stops, held as one it was silent on for
+-- stale_seconds already: what finds a dead worker's run (TakeOverStaleRuns,
+-- ListOrphanedChildren) finds it at once, rather than after the silence that
+-- would tell it from a live one's.
+-- name: LetGoOfRun :execrows
+UPDATE runs SET heartbeat_at = now() - make_interval(secs => sqlc.arg('stale_seconds')::float8)
+WHERE id = sqlc.arg('id')::uuid AND worker = sqlc.arg('worker')::text AND status = 'running';
+
 -- Counted as it is spent, so a resumed run carries on from the same total.
 -- spent is what the run's budget counts (run_spent: a cached token as a
 -- tenth). A provider counting more cached than it read, or less than none,
@@ -135,7 +143,7 @@ WHERE id IN (
     ORDER BY heartbeat_at
     LIMIT 20
     FOR UPDATE SKIP LOCKED)
-RETURNING id;
+RETURNING id, attempt;
 
 -- Top-level runs only: a delegate's run shows in its parent's trace.
 -- name: ListRunsBySession :many

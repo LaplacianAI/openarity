@@ -1277,6 +1277,62 @@ func TestARunStoppedAsItPanicsLogsThePanicOnce(t *testing.T) {
 	}
 }
 
+// stoppingModel stops the run's life with cause as it is first asked, then
+// answers nothing, as a request cut off does.
+type stoppingModel struct{ stop func() }
+
+func (m stoppingModel) Complete(ctx context.Context, _ agent.Request) (agent.Response, error) {
+	m.stop()
+	<-ctx.Done()
+	return agent.Response{}, ctx.Err()
+}
+
+func (m stoppingModel) Stream(ctx context.Context, r agent.Request) (agent.Stream, error) {
+	_, err := m.Complete(ctx, r)
+	return nil, err
+}
+
+// A worker that stops leaves its run, and a delegate's, to be carried on at
+// once; one stopped for a reason of its own, or lost, is not left.
+func TestAStoppingWorkerLetsGoOfItsRuns(t *testing.T) {
+	for name, c := range map[string]struct {
+		cause error
+		left  bool
+	}{"the worker stops": {context.Canceled, true}, "cancelled": {ErrCancelled, false}, "lost": {ErrLostRun, false}} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecFixture(t, newScripted())
+			ctx, stop := context.WithCancelCause(t.Context())
+			defer stop(nil)
+			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+				return stoppingModel{stop: func() { stop(c.cause) }}, nil
+			}, agent.Endpoint{})
+
+			if err := f.execute(t, ctx); (err != nil) != c.left {
+				t.Errorf("Execute() = %v", err)
+			}
+			taken, err := f.store.TakeOverStaleRuns(t.Context(), staleAfter.Seconds())
+			if err != nil || slices.Contains(taken, db.TakeOverStaleRunsRow{ID: f.run}) != c.left {
+				t.Errorf("taken over at once: %v, %v; want it %t", taken, err, c.left)
+			}
+		})
+	}
+	t.Run("a delegate's", func(t *testing.T) {
+		f := newExecFixture(t, newScripted())
+		child := f.orphan(t, f.run, f.agent, "call_1", 0)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+			return stoppingModel{stop: stop}, nil
+		}, agent.Endpoint{})
+
+		_, _ = f.exec.held(ctx, child, Lineage{Worker: "w-dead"})
+		left, err := f.store.ListOrphanedChildren(t.Context(), db.ListOrphanedChildrenParams{ParentID: f.run, StaleSeconds: staleAfter.Seconds()})
+		if err != nil || len(left) != 1 {
+			t.Errorf("its parent's resume finds %d of it, %v; want it", len(left), err)
+		}
+	})
+}
+
 // A model client that ends the run's goroutine fails the run rather than
 // succeeding with nothing, and the worker carries on.
 func TestARunWhoseGoroutineIsEndedFails(t *testing.T) {

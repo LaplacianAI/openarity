@@ -335,6 +335,28 @@ func TestTheSweepResumesAStalledRun(t *testing.T) {
 	}
 }
 
+// A deploy stops a worker in the middle of a run and starts another, which
+// carries the run on as it starts: with no silence to wait out and no minute
+// to come round.
+func TestAStartingWorkerCarriesOnWhatTheOneBeforeItLeft(t *testing.T) {
+	f := newJobFixture(t, interruptedScript())
+	f.killMidRun(t)
+	// As killMidRun leaves it but for the silence, and begun just before the
+	// deploy: worker-a let go of it.
+	f.mustExec(t, `UPDATE runs SET heartbeat_at = now(), created_at = now(), started_at = now() WHERE id = $1`, f.run)
+	if n, err := f.store.LetGoOfRun(t.Context(), db.LetGoOfRunParams{ID: f.run, Worker: "worker-a", StaleSeconds: staleAfter.Seconds()}); err != nil || n != 1 {
+		t.Fatalf("LetGoOfRun: %d, %v", n, err)
+	}
+
+	bd, b, _ := f.worker(t, "worker-b")
+	if err := b.Start(bd); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if r := f.waitForStatus(t, f.run, "succeeded"); deref(r.Output) != "done" || deref(r.Worker) != "worker-b" {
+		t.Errorf("output %q on %s, want done on worker-b", deref(r.Output), deref(r.Worker))
+	}
+}
+
 // A run that answers someone at their computer is taken over in its own queue.
 // In the other it might wait behind four long jobs.
 func TestTheSweepResumesALiveRunInItsOwnQueue(t *testing.T) {
@@ -539,6 +561,7 @@ func (f *execFixture) anotherRun(t *testing.T) uuid.UUID {
 }
 
 type sweepRows struct {
+	taken     []db.TakeOverStaleRunsRow
 	unstarted []db.ListUnstartedRunsRow
 	// dueQuestions, and what expiring each does, by its id.
 	dueQuestions []db.ListDueQuestionsRow
@@ -591,10 +614,33 @@ func (*sweepRows) InTx(context.Context, func(*db.Queries) error) error {
 	return errors.New("the sweep has nothing to expire here")
 }
 
-func (*sweepRows) TakeOverStaleRuns(context.Context, float64) ([]uuid.UUID, error) { return nil, nil }
+func (s *sweepRows) TakeOverStaleRuns(context.Context, float64) ([]db.TakeOverStaleRunsRow, error) {
+	return s.taken, nil
+}
 
 func (s *sweepRows) ListUnstartedRuns(context.Context, float64) ([]db.ListUnstartedRunsRow, error) {
 	return s.unstarted, nil
+}
+
+// A run taken over is restarted by the same sweep, also one too young for the
+// list of those nobody started, and one on that list too only once.
+func TestASweepRestartsWhatItTookOver(t *testing.T) {
+	t.Parallel()
+	young, old := db.TakeOverStaleRunsRow{ID: uuid.New(), Attempt: 1}, db.TakeOverStaleRunsRow{ID: uuid.New(), Attempt: 3}
+	j := RunJob(nil, &sweepRows{
+		taken: []db.TakeOverStaleRunsRow{young, old}, unstarted: []db.ListUnstartedRunsRow{db.ListUnstartedRunsRow(old)},
+	}, quietLogger())
+	tried := map[uuid.UUID][]int32{}
+	j.restart = func(id uuid.UUID, attempt int32) error {
+		tried[id] = append(tried[id], attempt)
+		return nil
+	}
+	if err := j.sweepOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(tried) != 2 || !slices.Equal(tried[young.ID], []int32{1}) || !slices.Equal(tried[old.ID], []int32{3}) {
+		t.Errorf("restarted %v, want each once at its attempt", tried)
+	}
 }
 
 // One run the sweep cannot restart must not strand the runs queued behind it

@@ -1130,6 +1130,29 @@ func (q *Queries) IdleSessionOf(ctx context.Context, id uuid.UUID) (IdleSessionO
 	return i, err
 }
 
+const letGoOfRun = `-- name: LetGoOfRun :execrows
+UPDATE runs SET heartbeat_at = now() - make_interval(secs => $1::float8)
+WHERE id = $2::uuid AND worker = $3::text AND status = 'running'
+`
+
+type LetGoOfRunParams struct {
+	StaleSeconds float64
+	ID           uuid.UUID
+	Worker       string
+}
+
+// A run its worker leaves as it stops, held as one it was silent on for
+// stale_seconds already: what finds a dead worker's run (TakeOverStaleRuns,
+// ListOrphanedChildren) finds it at once, rather than after the silence that
+// would tell it from a live one's.
+func (q *Queries) LetGoOfRun(ctx context.Context, arg LetGoOfRunParams) (int64, error) {
+	result, err := q.db.Exec(ctx, letGoOfRun, arg.StaleSeconds, arg.ID, arg.Worker)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listOrphanedChildren = `-- name: ListOrphanedChildren :many
 SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id FROM runs
 WHERE parent_run_id = $1::uuid AND status = 'running'
@@ -2263,25 +2286,30 @@ WHERE id IN (
     ORDER BY heartbeat_at
     LIMIT 20
     FOR UPDATE SKIP LOCKED)
-RETURNING id
+RETURNING id, attempt
 `
+
+type TakeOverStaleRunsRow struct {
+	ID      uuid.UUID
+	Attempt int32
+}
 
 // One winner per stale run: the row is locked while it is handed back, and
 // the old worker's next heartbeat finds it no longer running and stops.
 // A child is never taken over: only its parent decides what becomes of it.
-func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error) {
+func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]TakeOverStaleRunsRow, error) {
 	rows, err := q.db.Query(ctx, takeOverStaleRuns, staleSeconds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []TakeOverStaleRunsRow
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i TakeOverStaleRunsRow
+		if err := rows.Scan(&i.ID, &i.Attempt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

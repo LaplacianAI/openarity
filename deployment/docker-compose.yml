@@ -272,6 +272,9 @@ services:
       context: ..
       dockerfile: deployment/Dockerfile
     command: ["worker"]
+    # It gives its work 30 seconds to end, then leaves it to the next worker:
+    # killed before that, each run waits until it is known to be dead.
+    stop_grace_period: 1m
     environment:
       <<: *brain-env
     depends_on:

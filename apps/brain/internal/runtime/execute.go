@@ -30,6 +30,7 @@ type Store interface {
 	LastStep(ctx context.Context, runID uuid.UUID) (int32, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
+	LetGoOfRun(ctx context.Context, arg db.LetGoOfRunParams) (int64, error)
 	RunStopAsked(ctx context.Context, id uuid.UUID) (db.RunStopAskedRow, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
@@ -75,6 +76,9 @@ type Store interface {
 
 const (
 	heartbeatEvery = 15 * time.Second
+	// letGoTimeout is short: the process is stopping, and is killed if it
+	// takes too long.
+	letGoTimeout = 2 * time.Second
 	// stopEvery is how often a run of a live tree looks for a stop between two
 	// heartbeats: who says "stop" aloud goes on hearing it until then.
 	stopEvery          = time.Second
@@ -436,6 +440,7 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 	<-beating
 
 	if ctx.Err() != nil && !ours(context.Cause(ctx)) {
+		e.letGo(ctx, row, l)
 		return fmt.Errorf("the worker stopped while running %s: %w", row.ID, context.Cause(ctx))
 	}
 
@@ -505,6 +510,18 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 		e.stopWorkspace(ctx, row.ID)
 	}
 	return nil
+}
+
+// letGo leaves a run to the next worker as this one stops, a deploy say: its
+// person would otherwise wait out the silence a dead worker is known by.
+// Nothing of it writes any more: its loop, its recorder and its heartbeat
+// have ended. One it fails to leave is taken over after that silence.
+func (e *Executor) letGo(ctx context.Context, row db.Run, l Lineage) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letGoTimeout)
+	defer cancel()
+	if _, err := e.store.LetGoOfRun(ctx, db.LetGoOfRunParams{ID: row.ID, Worker: l.Worker, StaleSeconds: staleAfter.Seconds()}); err != nil {
+		e.logger.WarnContext(ctx, "A run was not let go of; it is taken over once it has been silent", "run", row.ID, "error", err)
+	}
 }
 
 func ours(cause error) bool {

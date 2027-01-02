@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
@@ -40,7 +41,7 @@ var errNotDue = errors.New("the request is not yet past its time")
 
 type SweepStore interface {
 	ListUnstartedRuns(ctx context.Context, olderThanSeconds float64) ([]db.ListUnstartedRunsRow, error)
-	TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error)
+	TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]db.TakeOverStaleRunsRow, error)
 	ListDueApprovals(ctx context.Context, batch int32) ([]db.ListDueApprovalsRow, error)
 	ListDueQuestions(ctx context.Context, batch int32) ([]db.ListDueQuestionsRow, error)
 	ExpireQuestionOf(ctx context.Context, id, root uuid.UUID) (bool, *db.RequeueAnsweredRow, error)
@@ -181,6 +182,16 @@ func (*Job) schedule() dbos.ScheduleSpec {
 	}
 }
 
+// Start sweeps once as the worker starts (worker.Starter): the runs the
+// worker before it left as it stopped are carried on now, not at the next
+// minute.
+func (j *Job) Start(d dbos.Context) error {
+	if _, err := dbos.RunWorkflow(d, j.sweep, dbos.ScheduledWorkflowInput{ScheduledTime: time.Now()}); err != nil {
+		return fmt.Errorf("sweeping as the worker starts: %w", err)
+	}
+	return nil
+}
+
 // Drain stops the delegates running in the background here and waits for
 // them, for at most within, so their last writes land before the process
 // ends: false is one still stopping. The worker calls it once its workflows
@@ -227,6 +238,14 @@ func (j *Job) sweepOnce(ctx context.Context) error {
 	queued, err := j.store.ListUnstartedRuns(ctx, unstartedAfter.Seconds())
 	if err != nil {
 		failed = append(failed, fmt.Errorf("listing unstarted runs: %w", err))
+	}
+	// What was just taken over is restarted now, however young: the list holds
+	// back a run made a moment ago, whose own start may be on its way. One that
+	// does not restart is on a later sweep's list.
+	for _, r := range taken {
+		if run := db.ListUnstartedRunsRow(r); !slices.Contains(queued, run) {
+			queued = append(queued, run)
+		}
 	}
 	for _, r := range queued {
 		if err := j.restart(r.ID, r.Attempt); err != nil {

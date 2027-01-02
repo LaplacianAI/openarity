@@ -464,7 +464,7 @@ func TestTheSweepNeverTakesOverAChild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TakeOverStaleRuns: %v", err)
 	}
-	if !slices.Equal(taken, []uuid.UUID{root.ID}) {
+	if !slices.Equal(taken, []db.TakeOverStaleRunsRow{{ID: root.ID}}) {
 		t.Errorf("took over %v, want only the root", taken)
 	}
 	if got := statusOf(t, s, child.ID); got.Status != "running" || *got.Worker != "w1" {
