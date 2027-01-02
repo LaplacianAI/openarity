@@ -226,7 +226,7 @@ agent wrote there with an admin's tools. Where that matters, set it to `admins` 
 
 Someone whose role changes while an agent works is answered by the role they have now,
 also for what they wrote before it. What someone wrote who has left the team since is
-not answered.
+not answered, and work that one agent handed to another for them goes on.
 
 Work done with an admin's tools stays apart when the agent loses them, or when they
 are opened to more people. After the upgrade that brought this, someone who may not

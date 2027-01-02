@@ -531,17 +531,20 @@ WHERE r.id = sqlc.arg('run_id')::uuid
 ORDER BY s.created_at
 LIMIT 1;
 
--- What came too late for a run from people who have left its team since is
--- answered by nobody: dropped, with the messages behind it, for the caller to end.
+-- What people who have left the team since wrote to a run too late is answered
+-- by nobody: dropped, with the messages behind it, for the caller to end. Work
+-- that was handed on for them goes on, as it does where it begins a run: an
+-- agent asked for that (PassHandoversOn says how its steer is known).
 -- name: DropStrangersWords :many
 WITH p AS (
-    SELECT r.team_id, run_steer_key(r.transcript, r.id) AS key FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid
+    SELECT r.id, r.team_id, run_steer_key(r.transcript, r.id) AS key FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid
 ), strangers AS (
     SELECT DISTINCT u.id FROM p JOIN agent_steers s ON s.session = p.key JOIN users u ON u.id = s.user_id
     WHERE NOT u.is_super_admin
       AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = p.team_id AND tm.user_id = u.id)
 ), dropped AS (
     DELETE FROM agent_steers s USING p, strangers x WHERE s.session = p.key AND s.user_id = x.id
+      AND NOT EXISTS (SELECT 1 FROM handovers h WHERE h.run_id = p.id AND h.done_at = s.created_at)
 )
 SELECT m.id FROM p JOIN message_asks a ON a.transcript = p.key AND a.consumed_by IS NULL
 JOIN messages m ON m.id = a.message_id JOIN strangers x ON x.id = m.user_id;

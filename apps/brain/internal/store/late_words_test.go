@@ -252,24 +252,47 @@ func TestLateWordsReachTheRunTheyGoTo(t *testing.T) {
 }
 
 // What a run was handed and never read is the run's that reads it, where that
-// is another person's place too.
+// is another person's place too. It goes on for one who left the team, whose own
+// words nobody answers: an agent asked for it.
 func TestAHandoverGoesWithTheWordsItLeft(t *testing.T) {
 	t.Parallel()
-	s := queryStore(t)
-	l := newLate(t, s)
-	theirs, r := l.run(t, s, "guest"), l.run(t, s, "member")
-	claim(t, s, r.ID, "w1")
-	l.writes(t, s, r.ID, "member")
-	chain, err := s.StartChain(t.Context(), db.StartChainParams{ID: uuid.New(), TeamID: l.team, SessionID: l.session, RootID: r.ID, MaxHandovers: 5, TokenBudget: 1000})
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, s, `INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text, state, done_at, run_id)
-		SELECT gen_random_uuid(), $1, $2, $3, $4, 1, 'a', $5, 1, 'do it', 'steered', created_at, $4 FROM agent_steers`, chain, l.team, l.session, r.ID, l.agent)
-	l.becomes(t, s, "member", "guest")
-	l.finish(t, s, r.ID, "succeeded")
-	if got := scalar[uuid.UUID](t, s, `SELECT run_id FROM handovers`); got != theirs.ID {
-		t.Errorf("what was handed is %s's, want the run's that reads it", got)
+	for name, c := range map[string]struct {
+		role string
+		next bool
+	}{"made a guest": {"guest", false}, "gone": {"", true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := queryStore(t)
+			l := newLate(t, s)
+			theirs, r := l.run(t, s, "guest"), l.run(t, s, "member")
+			if c.next {
+				settle(t, s, theirs.ID)
+			}
+			claim(t, s, r.ID, "w1")
+			if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: "do it", Person: l.people["member"]}); err != nil {
+				t.Fatal(err)
+			}
+			chain, err := s.StartChain(t.Context(), db.StartChainParams{ID: uuid.New(), TeamID: l.team, SessionID: l.session, RootID: r.ID, MaxHandovers: 5, TokenBudget: 1000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			exec(t, s, `INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text, state, done_at, run_id)
+				SELECT gen_random_uuid(), $1, $2, $3, $4, 1, 'a', $5, 1, 'do it', 'steered', created_at, $4 FROM agent_steers`, chain, l.team, l.session, r.ID, l.agent)
+			if c.next {
+				l.writes(t, s, r.ID, "member")
+			}
+			l.becomes(t, s, "member", c.role)
+			want := theirs.ID
+			if next := l.finish(t, s, r.ID, "succeeded"); c.next {
+				want = next
+				if got, err := s.GetRun(t.Context(), next); err != nil || got.Input != "do it" {
+					t.Errorf("what goes on is %q, %v; want the work alone", got.Input, err)
+				}
+			}
+			if got := scalar[uuid.UUID](t, s, `SELECT run_id FROM handovers`); got != want {
+				t.Errorf("what was handed is %s's, want the run's that reads it, %s", got, want)
+			}
+		})
 	}
 }
 
