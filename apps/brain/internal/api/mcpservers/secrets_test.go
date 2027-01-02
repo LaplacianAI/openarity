@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 )
@@ -153,7 +154,7 @@ func TestABrainThatWritesNoSecretsSaysSo(t *testing.T) {
 	teamID := uuid.New()
 	s := newFakeStore()
 	mux := http.NewServeMux()
-	New(discardLogger(), s, &fakeDiscoverer{store: s}, nil, Ending{}).
+	New(discardLogger(), s, &fakeDiscoverer{store: s}, nil, Ending{}, access.NewGuard(discardLogger(), s, &fakeAuthz{allowed: true})).
 		Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, secretPath(teamID, "stripe"),

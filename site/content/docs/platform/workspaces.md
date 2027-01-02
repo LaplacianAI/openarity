@@ -249,6 +249,13 @@ holds `put_file` and the attachment tools with it. A room started from an
 image built before `put_file` takes no files, and the agent is told to have
 the image rebuilt on the current base.
 
+## Who can use it
+
+The sandbox is for members unless an admin says otherwise: an agent working for a
+guest has no workspace. `oa access set <team> sandbox --to everyone` opens it to
+guests too, and `--to admins` keeps it to admins. See
+[Who can use it](mcp-servers.md#who-can-use-it).
+
 ## Approvals
 
 Every call passes the team's approval policy.

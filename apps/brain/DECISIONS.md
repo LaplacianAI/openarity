@@ -2111,6 +2111,38 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   off or empty, is dropped and its steers left to the loop. Never a
   delegate's, which answers nobody, nor a parked run's, which has no worker
   (*user*, 2026-11-29).
+- **A run is given only the tools its person may use.** Approvals are about the
+  action: they ask, and a team may have them off. Who can use a tool is about the
+  person, so a tool that is not theirs is never the agent's to call, and there is
+  nothing to talk it into (`internal/access`, `internal/runtime/toolaccess.go`).
+  Each MCP server and the sandbox has a level, and a tool may have its own. Levels
+  are permissions (`run:write`, `tool:use`, `team:settings`), so a team's own roles
+  have them too. `may_use` in SQL decides it, once, for a run as it is built, for
+  each of its calls and for an app's. Nobody behind a run is a guest.
+  - **A tool's level is kept by its name,** apart from `mcp_tools`, whose rows go
+    when a discovery does not find the tool: it would come back as open as its
+    server.
+  - **A command server's files are for who may use the whole server,** with every
+    tool set apart from it: `keep_file` reads any file in its room, whichever tool
+    wrote it. It asks at each call, of the room it is about to read.
+  - **A level holds those after it, in SQL as well:** `team:settings` is enough for
+    the members' level, so a role of a team's own cannot have the more and not the
+    less.
+  - **The graph leaves out a tool that is not theirs,** or the agent would look for a
+    way to it. The builder's does not, as it designs the team and calls none of it.
+  - **A server for admins is theirs to change too,** by every route: an edit, a
+    blueprint, a sign-in, and a secret that reaches it, named or written. Someone
+    with `tool:write` could otherwise point it, or its key, at a place of their own.
+    A sign-in asks again as it ends, of whoever began it. Another server that already
+    holds the key is said (`secret_also_on`) and not refused: two servers may share
+    an account on purpose.
+  - **A blueprint carries no levels yet.** A server it creates is its team's members',
+    which the docs say; carrying them would take `team:settings` to apply.
+  - **The agent is told with the message,** not in the system prompt, which
+    everyone's runs share the cache of.
+  - **Not covered yet:** a message, or work handed on, that joins a run at work for
+    someone who may use more; and an earlier result of theirs, which the same
+    transcript's `read_output` reads back.
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

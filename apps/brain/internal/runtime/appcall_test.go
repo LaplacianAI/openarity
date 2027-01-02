@@ -830,3 +830,23 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// An app's button is the person's who pressed it: one whose role may not use
+// the tool is refused, with a yes or without, and nothing is called.
+func TestAnAppsCallIsOfWhatItsPersonMayUse(t *testing.T) {
+	srv := serveApp(t)
+	f := newAppFixture(t, srv.url)
+	f.exec(t, `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, f.person)
+	for _, consent := range []Consent{"", ConsentOnce, ConsentConversation} {
+		if _, err := f.call(t, "chart", consent); !errors.Is(err, ErrAppNotTheirs) {
+			t.Errorf("a guest's call with %q: %v, want refused as not theirs", consent, err)
+		}
+	}
+	if got := f.called(t); len(got) != 0 {
+		t.Errorf("it was called: %+v", got)
+	}
+	f.exec(t, `INSERT INTO mcp_tool_access VALUES ($1, 'chart', 'everyone')`, f.server)
+	if _, err := f.call(t, "chart", ConsentOnce); err != nil {
+		t.Errorf("a tool everyone can use: %v", err)
+	}
+}

@@ -71,6 +71,11 @@ type fakeReach struct {
 	teamAgents, teamTools, teamSkills []uuid.UUID
 	teamAsked                         []db.ListTeamReachParams
 	teamErr                           error
+
+	// kept is the tools the run's person may not use.
+	kept      []uuid.UUID
+	keptAsked []db.ListToolsKeptFromParams
+	keptErr   error
 }
 
 func (f *fakeReach) ListReachableAgentIDs(_ context.Context, arg db.ListReachableAgentIDsParams) ([]uuid.UUID, error) {

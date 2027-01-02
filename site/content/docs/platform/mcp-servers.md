@@ -167,6 +167,53 @@ server an agent is granted is not deleted: revoke the grant first. The secrets
 it referred to stay in the secret store; they are the team's to remove. So does
 the secret of a variable removed from a server's environment.
 
+## Who can use it
+
+An agent is given only the tools that the person it works for may use. Each
+server is for one of three levels, **members** unless an admin says otherwise:
+
+| Level | Who |
+| --- | --- |
+| `everyone` | Guests too |
+| `members` | Members, approvers and admins: whoever holds `tool:use` or `team:settings` |
+| `admins` | Admins: whoever holds `team:settings` |
+
+What someone may not use is never given to the agent, so there is nothing to
+approve, and the agent tells them that their role cannot use it.
+[Approvals](channels.md#approving-in-the-chat) then ask about the tools that are
+left. It holds for a delegate and for work handed on, which is still that
+person's, for the schedules they made, and for a button in a server's app. It is
+asked again at each call, so a role or a level that changes holds from the next.
+
+```sh
+oa access platform                                   # who can use what
+oa access platform --person tom                      # what agents may use for one person
+oa access set platform mail --to admins
+oa access set platform github --tool merge_pull_request --to admins
+oa access set platform github --tool merge_pull_request --to server   # as its server again
+```
+
+A tool set apart from its server keeps its level by its name: one that the server
+drops and brings back does not come back open, and one that the server renames is a
+new tool, as open as its server. The files in a command server's room are only for
+someone who may use the server and every tool of it. Setting a level takes
+`team:settings`. A server for admins, or with a tool that is, is theirs to edit,
+discover, sign in to and delete as well, with the secrets that reach it. When
+another server holds the same secret and is for more people, `oa access` says so,
+as agents reach the same account through it.
+
+A [blueprint](blueprints.md) does not carry levels. A server that it creates is for
+members, so run `oa access set` again after applying one to another team; a server
+the team already has keeps its level. An MCP server named `sandbox` is set by its id.
+
+When a brain from before levels is upgraded, every server and sandbox becomes its
+team's members'. Guests lose them until an admin opens them. A role that you made
+yourself keeps them if it holds `approval:self`, and otherwise needs `tool:use`.
+
+In a group, a message to an agent that is busy still joins what it is doing, which
+has the tools of whoever asked for it. Until that changes, keep an agent that holds
+something private out of groups with guests.
+
 ## Not built
 
 - **A deleted team's MCP secrets are left in the secret store.**

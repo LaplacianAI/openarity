@@ -82,9 +82,9 @@ func (b *Builder) reach(run db.Run, a db.Agent) ReachSource {
 	case run.Builder:
 		return teamReach(b.graph.Store, run.TeamID, self(a))
 	case run.Hub:
-		return hubReach(b.graph.Store, run.TeamID, self(a))
+		return theirReach(b.graph.Store, run.TeamID, run.UserID, hubReach(b.graph.Store, run.TeamID, self(a)))
 	}
-	return agentReach(b.graph.Store, run.TeamID, a.ID)
+	return theirReach(b.graph.Store, run.TeamID, run.UserID, agentReach(b.graph.Store, run.TeamID, a.ID))
 }
 
 func (b *Builder) delegateFor(ctx context.Context, a db.Agent, run db.Run, l Lineage) (agent.Tool, bool, error) {

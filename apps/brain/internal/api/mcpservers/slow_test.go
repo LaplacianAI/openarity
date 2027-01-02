@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 )
 
@@ -26,7 +27,7 @@ func TestADiscoveryLongerThanTheWriteTimeoutIsStillAnswered(t *testing.T) {
 	s := newFakeStore(row)
 	d := &fakeDiscoverer{store: s, tools: discovered("search_people"), during: func() { time.Sleep(300 * time.Millisecond) }}
 	mux := http.NewServeMux()
-	New(discardLogger(), s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).
+	New(discardLogger(), s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}, access.NewGuard(discardLogger(), s, &fakeAuthz{allowed: true})).
 		Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), memberOf(row.TeamID))))
@@ -78,7 +79,7 @@ func TestAWriteDeadlineThatCannotBeMovedIsLogged(t *testing.T) {
 		var logs bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&logs, nil))
 		mux := http.NewServeMux()
-		New(logger, s, &fakeDiscoverer{store: s, tools: discovered("search_people")}, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).
+		New(logger, s, &fakeDiscoverer{store: s, tools: discovered("search_people")}, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}, access.NewGuard(discardLogger(), s, &fakeAuthz{allowed: true})).
 			Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
 		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), memberOf(row.TeamID)), http.MethodPost, discoverOf(row.TeamID, row.ID), http.NoBody)
 		req.Header.Set("Content-Type", "application/json")

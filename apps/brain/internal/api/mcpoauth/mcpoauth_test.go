@@ -17,7 +17,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	apiaccess "github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
@@ -38,6 +40,29 @@ type fakeStore struct {
 	insertErr error
 	clients   map[uuid.UUID]db.McpOauthClient
 	forgotten []string
+	// admins is who holds team:settings, as the callback asks of whoever
+	// began the sign-in.
+	admins    map[uuid.UUID]bool
+	accessErr error
+}
+
+func (s *fakeStore) GetToolAccess(_ context.Context, arg db.GetToolAccessParams) (db.GetToolAccessRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return db.GetToolAccessRow{Members: true, Admins: arg.Person != nil && s.admins[*arg.Person]}, s.accessErr
+}
+
+// ListAdminsServers is the servers whose level is admins.
+func (s *fakeStore) ListAdminsServers(_ context.Context, team uuid.UUID) ([]db.ListAdminsServersRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []db.ListAdminsServersRow
+	for _, r := range s.servers {
+		if r.TeamID == team && r.UsedBy == "admins" {
+			out = append(out, db.ListAdminsServersRow{ID: r.ID, Name: r.Name})
+		}
+	}
+	return out, nil
 }
 
 func (s *fakeStore) GetOAuthClient(_ context.Context, server uuid.UUID) (db.McpOauthClient, error) {
@@ -204,11 +229,13 @@ func (r *fakeRefresher) Refresh(context.Context, db.McpServer) ([]discovery.Tool
 	return nil, r.err
 }
 
-type allow struct{ yes bool }
+// allow lets someone do everything, or, keeping settings, all but a team's
+// settings, as a member may.
+type allow struct{ yes, noSettings bool }
 
 func (allow) IsSuperAdmin(*auth.User) bool { return false }
-func (a allow) Can(context.Context, *auth.User, authz.Action, authz.Resource) (bool, error) {
-	return a.yes, nil
+func (a allow) Can(_ context.Context, _ *auth.User, action authz.Action, _ authz.Resource) (bool, error) {
+	return a.yes && (!a.noSettings || action != access.Settings), nil
 }
 
 func (allow) CanInAnyTeam(context.Context, *auth.User, authz.Action) (bool, error) {
@@ -229,6 +256,7 @@ type world struct {
 	refresher      *fakeRefresher
 	publicURL      string
 	allowed        bool
+	member         bool // may edit servers, and no team setting
 	logged         bytes.Buffer
 }
 
@@ -268,13 +296,15 @@ func (w *world) mux(t *testing.T) *http.ServeMux {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewJSONHandler(&w.logged, nil))
-	start, callback := New(logger, w.store, w.disc, w.secrets, w.refresher, w.publicURL)
+	start, callback := New(logger, w.store, w.disc, w.secrets, w.refresher, w.publicURL, apiaccess.NewGuard(logger, w.store, w.may()))
 	mux := http.NewServeMux()
-	g := api.NewGuard(rs, allow{w.allowed}, liveTeams{}, logger)
+	g := api.NewGuard(rs, w.may(), liveTeams{}, logger)
 	start.Register(mux, g)
 	callback.Register(mux, g)
 	return mux
 }
+
+func (w *world) may() allow { return allow{yes: w.allowed, noSettings: w.member} }
 
 func (w *world) start(t *testing.T) *httptest.ResponseRecorder {
 	t.Helper()
@@ -570,5 +600,54 @@ func TestStartingASignInClearsAbandonedOnes(t *testing.T) {
 
 	if _, ok := w.store.pending["old"]; ok || w.store.pruned != 1 {
 		t.Errorf("pruned %d times, old still there %v; want it cleared", w.store.pruned, ok)
+	}
+}
+
+// Signing a server in again, or forgetting the client it signs in with, changes
+// whose account it is: for a server kept to admins, an admin's to do.
+func TestSigningInAnAdminsServerIsAnAdmins(t *testing.T) {
+	for _, member := range []bool{true, false} {
+		w := newWorld(t)
+		row := w.store.servers[w.serverID]
+		row.UsedBy = "admins"
+		w.store.servers[w.serverID] = row
+		w.member = member
+		if rec := w.start(t); (rec.Code == http.StatusForbidden) != member {
+			t.Errorf("member %t: signing in answers %d %s", member, rec.Code, rec.Body)
+		}
+		if rec := w.forget(t); (rec.Code == http.StatusForbidden) != member {
+			t.Errorf("member %t: forgetting its client answers %d %s", member, rec.Code, rec.Body)
+		}
+		if member && len(w.store.pending)+len(w.store.forgotten) != 0 {
+			t.Error("a refused change was made")
+		}
+	}
+}
+
+// A server kept to admins after a member began to sign it in is not signed
+// in with the member's account: no code is exchanged and nothing is kept. An
+// admin who began it ends it.
+func TestASignInEndsOnlyForWhoMayStillMakeIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		admin bool
+		err   error
+		want  string
+	}{
+		"a member": {false, nil, outcomeRefused}, "an admin": {true, nil, outcomeConnected}, "not known": {true, errors.New("away"), outcomeFailed},
+	} {
+		w := newWorld(t)
+		state := w.begun(t)
+		w.edit(func(s *db.McpServer) { s.UsedBy = "admins" })
+		w.store.accessErr, w.store.admins = c.err, map[uuid.UUID]bool{}
+		for _, p := range w.store.pending {
+			w.store.admins[p.StartedBy] = c.admin
+		}
+		got, _ := w.callback(t, signedIn(state))
+		if got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+		if made := len(w.disc.exchanged) + len(w.store.connected); (made > 0) != (c.want == outcomeConnected) {
+			t.Errorf("%s: %d exchanges and connections were made", name, made)
+		}
 	}
 }

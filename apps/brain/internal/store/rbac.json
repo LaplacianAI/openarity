@@ -29,6 +29,10 @@
       "description": "Create and change tools"
     },
     {
+      "name": "tool:use",
+      "description": "Have agents use the team's MCP servers and sandbox for you"
+    },
+    {
       "name": "skill:write",
       "description": "Create and change skills"
     },
@@ -108,6 +112,7 @@
       "permissions": [
         "agent:write",
         "tool:write",
+        "tool:use",
         "skill:write",
         "channel:read",
         "channel:write",
@@ -135,6 +140,7 @@
         "agent:write",
         "skill:write",
         "tool:write",
+        "tool:use",
         "run:write",
         "channel:read",
         "sender:approve",
@@ -155,6 +161,7 @@
         "agent:write",
         "skill:write",
         "tool:write",
+        "tool:use",
         "run:write",
         "approval:read",
         "approval:self",
@@ -708,6 +715,29 @@
     {
       "method": "PUT",
       "path": "/teams/{id}/mcp-servers/{serverID}/trust-hints",
+      "scope": "team",
+      "permission": "team:settings"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/access",
+      "scope": "member"
+    },
+    {
+      "method": "PUT",
+      "path": "/teams/{id}/access/sandbox",
+      "scope": "team",
+      "permission": "team:settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/teams/{id}/access/servers/{serverID}",
+      "scope": "team",
+      "permission": "team:settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/teams/{id}/access/servers/{serverID}/tools/{tool}",
       "scope": "team",
       "permission": "team:settings"
     },

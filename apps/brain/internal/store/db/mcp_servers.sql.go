@@ -16,7 +16,7 @@ const createMCPServer = `-- name: CreateMCPServer :one
 INSERT INTO mcp_servers (team_id, name, url, command, env, auth_secret_ref, bare, vars, egress)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         COALESCE($8::jsonb, '{}'), COALESCE($9::jsonb, '[]'))
-RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps
+RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps, used_by
 `
 
 type CreateMCPServerParams struct {
@@ -66,6 +66,7 @@ func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams
 		&i.Egress,
 		&i.TrustHints,
 		&i.Apps,
+		&i.UsedBy,
 	)
 	return i, err
 }
@@ -80,7 +81,7 @@ func (q *Queries) DeleteMCPServer(ctx context.Context, id uuid.UUID) error {
 }
 
 const getMCPServer = `-- name: GetMCPServer :one
-SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps FROM mcp_servers WHERE id = $1
+SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps, used_by FROM mcp_servers WHERE id = $1
 `
 
 func (q *Queries) GetMCPServer(ctx context.Context, id uuid.UUID) (McpServer, error) {
@@ -108,12 +109,13 @@ func (q *Queries) GetMCPServer(ctx context.Context, id uuid.UUID) (McpServer, er
 		&i.Egress,
 		&i.TrustHints,
 		&i.Apps,
+		&i.UsedBy,
 	)
 	return i, err
 }
 
 const listMCPServersByTeam = `-- name: ListMCPServersByTeam :many
-SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps FROM mcp_servers
+SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps, used_by FROM mcp_servers
 WHERE team_id = $1
   AND strpos(lower(name), lower($2::text)) > 0
   AND (NOT $3::bool
@@ -169,6 +171,7 @@ func (q *Queries) ListMCPServersByTeam(ctx context.Context, arg ListMCPServersBy
 			&i.Egress,
 			&i.TrustHints,
 			&i.Apps,
+			&i.UsedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -293,7 +296,7 @@ UPDATE mcp_servers SET
     END,
     updated_at      = now()
 WHERE id = $9
-RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps
+RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps, used_by
 `
 
 type UpdateMCPServerParams struct {
@@ -348,6 +351,7 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		&i.Egress,
 		&i.TrustHints,
 		&i.Apps,
+		&i.UsedBy,
 	)
 	return i, err
 }

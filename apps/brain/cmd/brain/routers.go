@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/agents"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
@@ -79,8 +80,10 @@ type routerDeps struct {
 }
 
 func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server.Router, error) {
+	// What a team keeps to its admins, held by every route that changes a server.
+	kept := access.NewGuard(logger, d.dbStore, d.authorizer)
 	start, callback := mcpoauth.New(logger, d.dbStore, d.oauth, channelSecrets{d.secretStore, d.secretWriter},
-		mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), cfg.PublicURL)
+		mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), cfg.PublicURL, kept)
 	// What a person says through the API, on the dashboard or a device of
 	// theirs, and their yes or no to what an agent asks.
 	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore).
@@ -100,7 +103,8 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		channels.New(logger, d.dbStore, d.authorizer, channelSecrets{d.secretStore, d.secretWriter}, d.registry, cfg.WebhookPublicURL,
 			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore, newModels(cfg)),
 		skills.New(logger, skillStore{d.dbStore}, d.attachments, d.importer),
-		mcpservers.New(logger, mcpStore{d.dbStore}, d.discoverer, d.secretWriter, mcpservers.Ending{Secrets: d.secretStore, Revoker: d.oauth}),
+		mcpservers.New(logger, mcpStore{d.dbStore}, d.discoverer, d.secretWriter, mcpservers.Ending{Secrets: d.secretStore, Revoker: d.oauth}, kept),
+		access.New(logger, d.dbStore),
 		agents.New(logger, agentStore{d.dbStore}, runtime.Loops(), d.authorizer),
 		blueprints.New(logger, blueprintStore{d.dbStore}, d.authorizer, d.attachments,
 			mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), runtime.Loops()),

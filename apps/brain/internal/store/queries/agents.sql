@@ -116,11 +116,15 @@ ORDER BY s.name;
 -- them without connecting a server it may never call. The allow-list holds
 -- the name the server gave, as ListGrantedToolIDs reads it.
 -- A tool only an app may call (its visibility leaves out 'model') is never
--- offered to a run, as the MCP Apps extension asks of a host.
+-- offered to a run, as the MCP Apps extension asks of a host. used_by is who
+-- can use it, its own or its server's.
 -- name: ListGrantedMCPTools :many
-SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource
+SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource,
+       coalesce(a.used_by, s.used_by)::text AS used_by
 FROM agent_mcp_servers g
+JOIN mcp_servers s ON s.id = g.mcp_server_id
 JOIN mcp_tools t ON t.mcp_server_id = g.mcp_server_id
+LEFT JOIN mcp_tool_access a ON a.mcp_server_id = t.mcp_server_id AND a.tool = t.name
 WHERE g.agent_id = $1 AND (g.allow IS NULL OR t.name = ANY (g.allow))
   AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.mcp_server_id, t.name;

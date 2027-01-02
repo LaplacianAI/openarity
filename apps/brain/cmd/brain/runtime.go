@@ -233,8 +233,8 @@ func (w workshop) Team(ctx context.Context, teamID uuid.UUID) (string, error) {
 	return w.ws.Team(ctx, teamID)
 }
 
-func (w workshop) ToolsOf(ctx context.Context, teamID uuid.UUID, url string, authSecret *string) ([]runtime.ServerTool, error) {
-	tools, err := w.ws.ToolsOf(ctx, teamID, url, authSecret)
+func (w workshop) ToolsOf(ctx context.Context, teamID uuid.UUID, person *uuid.UUID, url string, authSecret *string) ([]runtime.ServerTool, error) {
+	tools, err := w.ws.ToolsOf(ctx, teamID, person, url, authSecret)
 	out := make([]runtime.ServerTool, len(tools))
 	for i, t := range tools {
 		out[i] = runtime.ServerTool{Name: t.Name, Description: t.Description}

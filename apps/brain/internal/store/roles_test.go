@@ -48,7 +48,7 @@ func TestSeededPermissions(t *testing.T) {
 			"agent:write", "approval:decide", "approval:read", "approval:self", "channel:read",
 			"channel:write", "improvement:approve", "membership:write", "memory:read", "memory:write",
 			"run:write", "schedule:manage", "schedule:read", "schedule:write", "sender:approve",
-			"session:read_all", "skill:write", "team:settings", "tool:write", "user:read",
+			"session:read_all", "skill:write", "team:settings", "tool:use", "tool:write", "user:read",
 		},
 		// A member who also lets strangers in. Not channel:write: approving a
 		// sender is not the same trust as rewiring the channel it came in on.
@@ -59,7 +59,7 @@ func TestSeededPermissions(t *testing.T) {
 		"approver": {
 			"agent:write", "approval:decide", "approval:read", "approval:self", "channel:read",
 			"improvement:approve", "memory:read", "memory:write", "run:write", "schedule:read",
-			"schedule:write", "sender:approve", "skill:write", "tool:write",
+			"schedule:write", "sender:approve", "skill:write", "tool:use", "tool:write",
 		},
 		// Not team:settings: the model every message runs on is a cost
 		// decision, and the search key is a credential.
@@ -67,11 +67,12 @@ func TestSeededPermissions(t *testing.T) {
 		// and makes schedules of their own; only an admin reaches everyone's.
 		"member": {
 			"agent:write", "approval:read", "approval:self", "memory:read", "memory:write", "run:write",
-			"schedule:read", "schedule:write", "skill:write", "tool:write",
+			"schedule:read", "schedule:write", "skill:write", "tool:use", "tool:write",
 		},
 		// A sender let in from a channel talks to the agents and writes
 		// nothing in the team: no tool, skill or agent, never a schedule, and
-		// none of the team's memory.
+		// none of the team's memory. Not tool:use either: an agent working for
+		// them does without the tools kept for members.
 		"guest": {"run:write"},
 	} {
 		got, err := s.ListRolePermissions(t.Context(), role)

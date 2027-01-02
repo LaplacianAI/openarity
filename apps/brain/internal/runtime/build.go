@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
@@ -50,6 +51,7 @@ type BuildStore interface {
 	GetMemorySession(ctx context.Context, arg db.GetMemorySessionParams) (db.GetMemorySessionRow, error)
 	AttachmentStore
 	HistoryStore
+	AccessStore
 }
 
 type Objects interface {
@@ -222,6 +224,8 @@ type Built struct {
 	behind *lanes
 	// memories is every memory the prompt carries.
 	memories []uuid.UUID
+	// kept is what the agent holds and its person may not use (toolaccess.go).
+	kept keptBack
 }
 
 // Close ends the sessions the run's calls opened. Safe to call twice, and on
@@ -313,6 +317,12 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 
+	// Whose tools they are: a run is given only what its person may use.
+	may, err := access.Of(ctx, b.store, run.TeamID, run.UserID)
+	if err != nil {
+		return Built{}, err
+	}
+
 	// The builder reads the web for servers' docs and a skill's source.
 	web := run.Hub || a.Web || run.Builder
 	// A browser runs a page's scripts and acts on it, so it is a grant of its
@@ -324,6 +334,8 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// so neither has one.
 	work := a.Workspace && (b.workspaces != nil || b.replay) &&
 		settings.SandboxProvider != string(sandbox.None)
+	built.kept.sandbox = work && !may.May(access.Level(settings.SandboxUsedBy))
+	work = work && !built.kept.sandbox
 	// A run, or a delegate of one, answering a person tells them things as
 	// it works, and one that reaches its person, an automation's too, asks
 	// them. Known before the MCP tools, as a server's reply or ask then
@@ -344,7 +356,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	var held catalogue
 	if a.ID != uuid.Nil {
-		held, err = b.tools(ctx, a.ID, l.Narrow,
+		held, err = b.tools(ctx, run, a.ID, may, l.Narrow,
 			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks, show: shows, remember: b.remembers(run, settings), look: run.DeviceID != nil}, gates, &built)
 		if err != nil {
 			built.Close()
@@ -577,6 +589,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	case work:
 		ws = &runWorkspace{deps: *b.workspaces, team: run.TeamID, session: run.SessionID, run: run.ID, root: run.RootRunID}
 		for _, t := range ws.tools() {
+			t = b.stillInRoom(run, t)
 			built.answerable[t.Name] = t
 			gated, refused := gates.gate(t, target{name: t.Name, class: workspaceClass(t.Name)})
 			if refused != nil {
@@ -584,6 +597,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 				continue
 			}
 			built.Spec.Tools = append(built.Spec.Tools, gated)
+		}
+	case built.kept.sandbox:
+		for _, n := range WorkspaceToolNames {
+			built.Unavailable = append(built.Unavailable, Unavailable{Name: n, Reason: notTheirs})
 		}
 	case a.Workspace:
 		reason := "the team has no sandbox, so its agents have no workspace: choose one in Settings"
@@ -622,6 +639,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// A file of the conversation, put into the workspace for its programs:
 	// it writes only the session's own room, as Write does.
 	if put, ok := b.putFileFor(run, ws, work); ok {
+		put = b.stillInRoom(run, put)
 		built.answerable[put.Name] = put
 		gated, refused := gates.gate(put, target{name: put.Name, class: approval.ClassFor(approval.Room, actor)})
 		if refused != nil {
@@ -735,7 +753,7 @@ type catalogue struct {
 	commands map[string]db.McpServer
 }
 
-func (b *Builder) tools(ctx context.Context, agentID uuid.UUID, n *Narrowing, r reservedFor, gates *policy, built *Built) (catalogue, error) {
+func (b *Builder) tools(ctx context.Context, run db.Run, agentID uuid.UUID, may access.Held, n *Narrowing, r reservedFor, gates *policy, built *Built) (catalogue, error) {
 	grants, err := b.store.ListGrantedMCPServers(ctx, agentID)
 	if err != nil {
 		return catalogue{}, fmt.Errorf("reading the agent's MCP servers: %w", err)
@@ -788,9 +806,17 @@ func (b *Builder) tools(ctx context.Context, agentID uuid.UUID, n *Narrowing, r 
 			continue
 		}
 
+		theirs := usableBy(may, offered[s.ID])
+		if kept := built.kept.leftOut(s.Name, offered[s.ID], theirs); kept != nil {
+			built.Unavailable = append(built.Unavailable, *kept)
+		}
+		if len(theirs) == 0 {
+			continue
+		}
+
 		server := built.servers.server(s)
 		group := agent.Group{Name: s.Name}
-		for _, row := range offered[s.ID] {
+		for _, row := range theirs {
 			name := row.Name
 			if !s.Bare {
 				name = s.Name + "__" + row.Name
@@ -816,7 +842,7 @@ func (b *Builder) tools(ctx context.Context, agentID uuid.UUID, n *Narrowing, r 
 				return catalogue{}, fmt.Errorf("the MCP servers %q and %q both offer %q", first, s.Name, name)
 			}
 			owner[name] = s.Name
-			raw, at := limited(server.tool(name, row)), mcpTarget(s, row.Name, row.Annotations)
+			raw, at := b.stillTheirs(run, limited(server.tool(name, row)), s.ID, row.Name), mcpTarget(s, row.Name, row.Annotations)
 			built.answerable[at.name] = raw
 			built.reads[name] = at.class == approval.Read && built.allows(at)
 			t, refused := gates.gate(raw, at)
@@ -831,8 +857,16 @@ func (b *Builder) tools(ctx context.Context, agentID uuid.UUID, n *Narrowing, r 
 		}
 		if len(group.Tools) > 0 {
 			out.groups = append(out.groups, group)
+			// Its room's files are the whole server's: not for someone with
+			// only some of its tools.
 			if s.Url == nil {
-				out.commands[s.Name] = s
+				whole, err := b.mayUseWhole(ctx, run, s.ID)
+				if err != nil {
+					return catalogue{}, fmt.Errorf("reading whether the run's person may use all of %s: %w", s.Name, err)
+				}
+				if whole {
+					out.commands[s.Name] = s
+				}
 			}
 		}
 	}

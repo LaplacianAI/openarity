@@ -33,6 +33,8 @@ tags:
     description: Who the caller is
   - name: teams
     description: Teams and their membership
+  - name: access
+    description: Who can have agents use the team's MCP servers and sandbox
   - name: channels
     description: Where a team's messages arrive from
   - name: devices
@@ -7255,6 +7257,171 @@ paths:
                 type: string
                 examples: ["the secret store is unavailable"]
 
+  /teams/{id}/access:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: getToolAccess
+      tags: [access]
+      summary: Who can use the team's MCP servers and sandbox
+      description: |
+        An agent is given only the tools that the person it works for may
+        use: each MCP server and the sandbox has a level, and a tool may have
+        one of its own. What a person may not use is never given to the
+        agent, so there is nothing to approve; the team's approvals ask about
+        the tools that are left. Web search, the browser and the files of a
+        conversation are everyone's.
+
+        `may` is the levels that one person may use: the caller, or `user_id`.
+      parameters:
+        - name: user_id
+          in: query
+          description: |
+            Whose `may` to answer with, the caller's when left out. Someone
+            else has to be in the team, or it is a 404.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Who can use what
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolAccess"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/access/sandbox:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    put:
+      operationId: setSandboxAccess
+      tags: [access]
+      summary: Set who can use the sandbox
+      description: |
+        Requires `team:settings` in this team. It holds from the next call an
+        agent makes. A command can send data to any public address, so think
+        before it is everyone's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [used_by]
+              properties:
+                used_by:
+                  $ref: "#/components/schemas/AccessLevel"
+      responses:
+        "200":
+          description: Saved, who can use what as it now is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolAccess"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/access/servers/{serverID}:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/ServerID"
+    put:
+      operationId: setServerAccess
+      tags: [access]
+      summary: Set who can use an MCP server
+      description: |
+        Requires `team:settings` in this team, not `tool:write`. It holds
+        from the next call an agent makes. A server kept to `admins`, or with
+        a tool that is, takes `team:settings` to change, discover, sign in to
+        or delete too, and so does naming or writing a secret that reaches
+        it: whoever edits servers could otherwise point it, or its secret, at
+        a place of their own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [used_by]
+              properties:
+                used_by:
+                  $ref: "#/components/schemas/AccessLevel"
+      responses:
+        "200":
+          description: Saved, who can use what as it now is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolAccess"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/access/servers/{serverID}/tools/{tool}:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/ServerID"
+      - name: tool
+        in: path
+        required: true
+        description: The tool's name on its server.
+        schema:
+          type: string
+    put:
+      operationId: setServerToolAccess
+      tags: [access]
+      summary: Set a tool apart from its server, or back with it
+      description: |
+        Requires `team:settings` in this team. The level is kept by the
+        tool's name: a tool its server drops, and has again later, comes back
+        with it, and one its server renames is another tool, as its server
+        is. `used_by` null puts the tool back with its server; left out, it
+        is a 400. A tool the server does not have, and never had set apart,
+        is a 404 either way.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [used_by]
+              properties:
+                used_by:
+                  type: [string, "null"]
+                  enum: [everyone, members, admins, null]
+      responses:
+        "200":
+          description: Saved, who can use what as it now is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolAccess"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /teams/{id}/summary:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -10570,6 +10737,67 @@ components:
             The person's yes, to the dashboard's own question. Absent until
             they have said it; never taken from a page's message.
 
+    AccessLevel:
+      type: string
+      enum: [everyone, members, admins]
+      description: |
+        Who can have agents use something, each level holding those after it:
+        `everyone`, guests too; `members`, whoever holds `tool:use` or
+        `team:settings`; `admins`, whoever holds `team:settings`.
+    ToolAccess:
+      type: object
+      required: [sandbox, servers, may]
+      properties:
+        sandbox:
+          $ref: "#/components/schemas/AccessLevel"
+        servers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServerAccess"
+        may:
+          type: array
+          description: The levels the person asked about may use.
+          items:
+            $ref: "#/components/schemas/AccessLevel"
+    ServerAccess:
+      type: object
+      required: [id, name, used_by, tools, exceptions, secret_also_on]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        used_by:
+          $ref: "#/components/schemas/AccessLevel"
+        tools:
+          type: integer
+          format: int32
+          description: How many tools it has.
+        exceptions:
+          type: array
+          description: The tools with a level of their own.
+          items:
+            $ref: "#/components/schemas/ToolException"
+        secret_also_on:
+          type: array
+          description: |
+            The team's other servers that hold a secret of this one's and are
+            for more people than it, or one of its tools, is. An agent
+            reaches the same account through them, so set those too.
+          items:
+            type: string
+    ToolException:
+      type: object
+      required: [tool, used_by, found]
+      properties:
+        tool:
+          type: string
+        used_by:
+          $ref: "#/components/schemas/AccessLevel"
+        found:
+          type: boolean
+          description: Whether the server still has it. One it dropped keeps its level for when it is back.
     MCPServer:
       type: object
       required: [id, team_id, name, env, auth_kind, bare, created_at, updated_at]
@@ -10649,6 +10877,8 @@ components:
         bare:
           type: boolean
           description: Tools reach the model as `<tool>` rather than `<name>__<tool>`
+        used_by:
+          $ref: "#/components/schemas/AccessLevel"
         trust_hints:
           type: boolean
           description: Whether the server's own read-only and destructive hints are believed when a call is classed for approval. Set with the trust-hints route.

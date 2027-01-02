@@ -19,7 +19,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	apiaccess "github.com/LaplacianAI/openarity/apps/brain/internal/api/access"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
@@ -44,7 +46,7 @@ type fakeStore struct {
 	tools   map[uuid.UUID][]db.McpTool
 
 	readErr, listErr, createErr, updateErr, deleteErr, toolsErr error
-	markErr, upsertErr, pruneErr, failErr                       error
+	markErr, upsertErr, pruneErr, failErr, keptErr              error
 
 	// vault is the secret store the secrets route writes to.
 	vault fakeVault
@@ -110,6 +112,20 @@ func (s *fakeStore) SetServerApps(_ context.Context, arg db.SetServerAppsParams)
 
 // RecordMCPServerDiscoveryFailure keeps the error only on the version that
 // was read, as the real query's guard does.
+// ListAdminsServers is the servers whose level is admins, as the query reads
+// them.
+func (s *fakeStore) ListAdminsServers(_ context.Context, team uuid.UUID) ([]db.ListAdminsServersRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []db.ListAdminsServersRow
+	for _, r := range s.servers {
+		if r.TeamID == team && r.UsedBy == "admins" {
+			out = append(out, db.ListAdminsServersRow{ID: r.ID, Name: r.Name, AuthSecretRef: r.AuthSecretRef, OauthClientSecretRef: r.OauthClientSecretRef, Env: r.Env})
+		}
+	}
+	return out, s.keptErr
+}
+
 func (s *fakeStore) SetServerTrustHints(_ context.Context, arg db.SetServerTrustHintsParams) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -356,13 +372,15 @@ func (s *fakeStore) ListMCPToolsByServer(_ context.Context, id uuid.UUID) ([]db.
 type fakeAuthz struct {
 	allowed bool
 	asked   []authz.Action
+	// member is one who may edit servers, and no team setting.
+	member bool
 }
 
 func (*fakeAuthz) IsSuperAdmin(*auth.User) bool { return false }
 
 func (f *fakeAuthz) Can(_ context.Context, _ *auth.User, a authz.Action, _ authz.Resource) (bool, error) {
 	f.asked = append(f.asked, a)
-	return f.allowed, nil
+	return f.allowed && (!f.member || a != access.Settings), nil
 }
 
 // No route in this package is any_team, so reaching the strictly weaker check
@@ -411,7 +429,7 @@ func callWith(t *testing.T, s *fakeStore, d *fakeDiscoverer, logger *slog.Logger
 	t.Helper()
 
 	mux := http.NewServeMux()
-	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).Register(mux, api.NewGuard(serverRoutes(t), a, liveTeams{}, discardLogger()))
+	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}, apiaccess.NewGuard(logger, s, a)).Register(mux, api.NewGuard(serverRoutes(t), a, liveTeams{}, discardLogger()))
 
 	var in io.Reader = http.NoBody
 	switch b := body.(type) {
@@ -670,7 +688,7 @@ func wantKeys(t *testing.T, what string, got map[string]bool, want ...string) {
 	}
 }
 
-var commonKeys = []string{"id", "team_id", "name", "env", "auth_kind", "connection", "oauth_registration", "bare", "trust_hints", "apps", "discovered_at", "last_discovery_error", "last_discovery_at", "created_at", "updated_at"}
+var commonKeys = []string{"used_by", "id", "team_id", "name", "env", "auth_kind", "connection", "oauth_registration", "bare", "trust_hints", "apps", "discovered_at", "last_discovery_error", "last_discovery_at", "created_at", "updated_at"}
 
 // The wire shape is a contract. A server shows its own transport's fields and
 // never the other's, and discovered_at is present as null until discovery
@@ -1356,3 +1374,61 @@ func TestListRefusesASearchItCannotUse(t *testing.T) {
 type liveTeams struct{}
 
 func (liveTeams) TeamDeleted(context.Context, uuid.UUID) (bool, error) { return false, nil }
+
+// A server kept to admins, and the secret that reaches it, are theirs to
+// change: someone who may only edit servers could otherwise point either at
+// a place of their own.
+func TestAnAdminsServerIsAnAdminsToChange(t *testing.T) {
+	t.Parallel()
+
+	team := uuid.New()
+	secret := "teams/" + team.String() + "/mcp/mail"
+	ref := secret + "#token"
+	changes := map[string]func(id uuid.UUID) (method, path string, body any){
+		"edited": func(id uuid.UUID) (string, string, any) {
+			return http.MethodPut, one(team, id), commandBody(team, "fs")
+		},
+		"deleted":    func(id uuid.UUID) (string, string, any) { return http.MethodDelete, one(team, id), nil },
+		"signed out": func(id uuid.UUID) (string, string, any) { return http.MethodDelete, one(team, id) + "/oauth", nil },
+		"discovered": func(id uuid.UUID) (string, string, any) { return http.MethodPost, one(team, id) + "/discover", nil },
+		"its secret": func(uuid.UUID) (string, string, any) {
+			return http.MethodPut, "/teams/" + team.String() + "/mcp-secrets/mail", map[string]any{"values": map[string]string{"token": "x"}}
+		},
+		"reached anew": func(uuid.UUID) (string, string, any) {
+			return http.MethodPost, "/teams/" + team.String() + "/mcp-servers", map[string]any{"name": "mine", "url": "https://mine.example/mcp", "auth_secret_ref": ref}
+		},
+	}
+	for name, change := range changes {
+		for _, c := range []struct {
+			who     string
+			level   string
+			member  bool
+			refused bool
+		}{{"a member", "admins", true, true}, {"an admin", "admins", false, false}, {"a member, a members' server", "members", true, false}} {
+			row := aURLServer(team, "mail")
+			row.AuthSecretRef, row.UsedBy = &ref, c.level
+			s := newFakeStore(row)
+			method, path, body := change(row.ID)
+			rec := call(t, s, &fakeAuthz{allowed: true, member: c.member}, memberOf(team), method, path, body)
+			if (rec.Code == http.StatusForbidden) != c.refused || (!c.refused && rec.Code >= 300) {
+				t.Errorf("%s by %s answers %d %s", name, c.who, rec.Code, rec.Body)
+			}
+			if kept, ok := s.servers[row.ID]; c.refused && (!ok || kept.Name != "mail" || len(s.servers) != 1 || len(s.vault.writes) != 0) {
+				t.Errorf("%s by %s was refused and made", name, c.who)
+			}
+		}
+	}
+}
+
+// Where whose it is cannot be read, nothing is changed.
+func TestAServerIsNotChangedUnlessItIsKnownWhoseItIs(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "github")
+	s := newFakeStore(row)
+	s.keptErr = errors.New("away")
+	rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(row.TeamID), http.MethodDelete, one(row.TeamID, row.ID), nil)
+	if _, ok := s.servers[row.ID]; rec.Code != http.StatusInternalServerError || !ok {
+		t.Errorf("answers %d, and the server is there: %t", rec.Code, ok)
+	}
+}
