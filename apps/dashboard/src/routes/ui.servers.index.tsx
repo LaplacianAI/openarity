@@ -75,6 +75,7 @@ const OUTCOMES = [
   "expired",
   "denied",
   "refused",
+  "kept-to-admins",
   "failed",
   "unregistered",
 ] as const;
@@ -116,6 +117,11 @@ export function outcomeMessage(outcome: Outcome, name: string): { ok: boolean; t
       return {
         ok: false,
         text: `The sign-in to ${name} came back from somewhere it should not have, so it was refused.`,
+      };
+    case "kept-to-admins":
+      return {
+        ok: false,
+        text: `${name} was kept to admins while you signed in, so nothing changed. An admin can connect it.`,
       };
     case "failed":
       return { ok: false, text: `The sign-in to ${name} could not be finished. Connect again.` };

@@ -36,7 +36,7 @@ INSERT INTO attachments (
     object_key, key_version, media_type, size_bytes, filename
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id
+RETURNING id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id, sent_at
 `
 
 type CreateAttachmentParams struct {
@@ -76,6 +76,7 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 		&i.RunID,
 		&i.Tool,
 		&i.CallID,
+		&i.SentAt,
 	)
 	return i, err
 }
@@ -89,7 +90,7 @@ VALUES (
     $1, $2, $3, $4, $5,
     $6, 1, $7, $8, $9
 )
-RETURNING id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id
+RETURNING id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id, sent_at
 `
 
 type CreateToolAttachmentParams struct {
@@ -134,18 +135,25 @@ func (q *Queries) CreateToolAttachment(ctx context.Context, arg CreateToolAttach
 		&i.RunID,
 		&i.Tool,
 		&i.CallID,
+		&i.SentAt,
 	)
 	return i, err
 }
 
 const getAttachmentInSession = `-- name: GetAttachmentInSession :one
-SELECT id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id FROM attachments
-WHERE id = $1 AND session_id = $2
+SELECT id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id, sent_at FROM attachments
+WHERE id = $1::uuid AND session_id = $2::uuid
+  -- A tool's file is for work on the transcript of the run it was returned
+  -- to, and everyone's once sent. With no reader, a person's own look at the
+  -- conversation, all of them.
+  AND ($3::uuid IS NULL OR message_id IS NOT NULL OR sent_at IS NOT NULL
+       OR same_work(run_id, $3::uuid))
 `
 
 type GetAttachmentInSessionParams struct {
 	ID        uuid.UUID
 	SessionID uuid.UUID
+	Reader    *uuid.UUID
 }
 
 // The bytes route's scope check, done in SQL rather than in Go. The handler
@@ -153,7 +161,7 @@ type GetAttachmentInSessionParams struct {
 // the session here means an attachment from another conversation is a missing
 // row rather than a comparison somebody has to remember to write.
 func (q *Queries) GetAttachmentInSession(ctx context.Context, arg GetAttachmentInSessionParams) (Attachment, error) {
-	row := q.db.QueryRow(ctx, getAttachmentInSession, arg.ID, arg.SessionID)
+	row := q.db.QueryRow(ctx, getAttachmentInSession, arg.ID, arg.SessionID, arg.Reader)
 	var i Attachment
 	err := row.Scan(
 		&i.ID,
@@ -169,12 +177,13 @@ func (q *Queries) GetAttachmentInSession(ctx context.Context, arg GetAttachmentI
 		&i.RunID,
 		&i.Tool,
 		&i.CallID,
+		&i.SentAt,
 	)
 	return i, err
 }
 
 const listAttachmentsByMessage = `-- name: ListAttachmentsByMessage :many
-SELECT id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id FROM attachments
+SELECT id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id, sent_at FROM attachments
 WHERE message_id = $1::uuid
 ORDER BY created_at, id
 `
@@ -202,6 +211,7 @@ func (q *Queries) ListAttachmentsByMessage(ctx context.Context, messageID uuid.U
 			&i.RunID,
 			&i.Tool,
 			&i.CallID,
+			&i.SentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -214,18 +224,24 @@ func (q *Queries) ListAttachmentsByMessage(ctx context.Context, messageID uuid.U
 }
 
 const listAttachmentsBySession = `-- name: ListAttachmentsBySession :many
-SELECT id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id FROM attachments
+SELECT id, message_id, object_key, key_version, media_type, size_bytes, filename, created_at, session_id, team_id, run_id, tool, call_id, sent_at FROM attachments
 WHERE session_id = $1
   AND (NOT $2::bool OR message_id IS NOT NULL)
-  AND (NOT $3::bool
-   OR (created_at, id) < ($4::timestamptz, $5::uuid))
+  -- A tool's file is for work on the transcript of the run it was returned
+  -- to, and everyone's once sent. With no reader, a person's own look at the
+  -- conversation, all of them.
+  AND ($3::uuid IS NULL OR message_id IS NOT NULL OR sent_at IS NOT NULL
+       OR same_work(run_id, $3::uuid))
+  AND (NOT $4::bool
+   OR (created_at, id) < ($5::timestamptz, $6::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type ListAttachmentsBySessionParams struct {
 	SessionID      uuid.UUID
 	PeopleOnly     bool
+	Reader         *uuid.UUID
 	UseCursor      bool
 	AfterCreatedAt time.Time
 	AfterID        uuid.UUID
@@ -248,6 +264,7 @@ func (q *Queries) ListAttachmentsBySession(ctx context.Context, arg ListAttachme
 	rows, err := q.db.Query(ctx, listAttachmentsBySession,
 		arg.SessionID,
 		arg.PeopleOnly,
+		arg.Reader,
 		arg.UseCursor,
 		arg.AfterCreatedAt,
 		arg.AfterID,
@@ -274,6 +291,7 @@ func (q *Queries) ListAttachmentsBySession(ctx context.Context, arg ListAttachme
 			&i.RunID,
 			&i.Tool,
 			&i.CallID,
+			&i.SentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -283,4 +301,14 @@ func (q *Queries) ListAttachmentsBySession(ctx context.Context, arg ListAttachme
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAttachmentSent = `-- name: MarkAttachmentSent :exec
+UPDATE attachments SET sent_at = now() WHERE id = $1::uuid AND sent_at IS NULL
+`
+
+// A tool's file sent to the conversation: everyone's there from now on.
+func (q *Queries) MarkAttachmentSent(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markAttachmentSent, id)
+	return err
 }

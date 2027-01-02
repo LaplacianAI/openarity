@@ -22,6 +22,8 @@ const (
 
 type Reach struct {
 	Agents, Tools, Skills []uuid.UUID
+	// Hidden are tools no path may go through, as it would name them.
+	Hidden []uuid.UUID
 }
 
 type Search struct {
@@ -57,7 +59,7 @@ type pattern struct {
 }
 
 const (
-	allowM = "(g.only IS NULL OR m.name IN g.only)"
+	allowM = "(g.only IS NULL OR m.name IN g.only) AND NOT m.id IN $hidden"
 	allowR = "(g.only IS NULL OR r.name IN g.only)"
 )
 
@@ -122,7 +124,7 @@ func (g *Graph) Search(ctx context.Context, team uuid.UUID, s Search) ([]Hit, er
 		}
 
 		res, err := g.run(ctx, team, true, p.cypher(), map[string]any{
-			"reach": idStrings(s.Reach.of(p.result)), "model": s.Model, "q": s.Vector,
+			"reach": idStrings(s.Reach.of(p.result)), "hidden": idStrings(s.Reach.Hidden), "model": s.Model, "q": s.Vector,
 		})
 		if absent(err) {
 			return nil, nil

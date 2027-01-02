@@ -277,7 +277,8 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 	running := a.store.created[0].ID
 
-	if err := a.deliver(t, delivery("m-2", "it was the nightly one")); err != nil {
+	later := delivery("m-2", "it was the nightly one")
+	if err := a.deliver(t, later); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if len(a.store.created) != 1 || len(a.runs.runs) != 1 {
@@ -285,6 +286,11 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 	if got := a.store.steers[running]; len(got) != 1 || got[0] != "Asha: it was the nightly one" {
 		t.Errorf("steers = %q, want the message with its sender's name", got)
+	}
+	// Looked for, and steered, as its writer: whose access finds the run.
+	who := a.store.agentAsked[len(a.store.agentAsked)-1].Person
+	if who == nil || *who != later.UserID || len(a.store.steeredBy) != 1 || *a.store.steeredBy[0] != *who {
+		t.Errorf("looked for as %v and steered by %v, want its writer", who, a.store.steeredBy)
 	}
 }
 

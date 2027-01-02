@@ -69,6 +69,7 @@ type putFile struct {
 	open    FileOpener
 	logger  *slog.Logger
 	ws      *runWorkspace
+	run     uuid.UUID
 	session uuid.UUID
 	team    uuid.UUID
 	timeout time.Duration // keepTimeout when zero; shorter in a test
@@ -112,7 +113,7 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	if len(a.Path) > maxPath {
 		return "", fmt.Errorf("the path is %d bytes; no file's is", len(a.Path))
 	}
-	row, err := p.store.GetAttachmentInSession(ctx, db.GetAttachmentInSessionParams{ID: id, SessionID: p.session})
+	row, err := p.store.GetAttachmentInSession(ctx, db.GetAttachmentInSessionParams{ID: id, SessionID: p.session, Reader: &p.run})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("there is no file %s in this conversation; %s lists them", id, AttachmentsToolName)
 	}
@@ -206,7 +207,7 @@ func (b *Builder) putFileFor(run db.Run, ws *runWorkspace, work bool) (agent.Too
 		t.Invoke = p.standIn
 		return t, true
 	}
-	p := &putFile{store: b.store, open: b.wsFiles.Opener, logger: b.wsFiles.Logger, ws: ws, session: run.SessionID, team: run.TeamID}
+	p := &putFile{store: b.store, open: b.wsFiles.Opener, logger: b.wsFiles.Logger, ws: ws, run: run.ID, session: run.SessionID, team: run.TeamID}
 	return p.tool(), true
 }
 

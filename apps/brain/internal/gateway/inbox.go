@@ -45,6 +45,7 @@ type Teams interface {
 type Runs interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	ActiveSessionRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error)
+	AgentRunsAtWork(ctx context.Context, arg db.AgentRunsAtWorkParams) ([]uuid.UUID, error)
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)

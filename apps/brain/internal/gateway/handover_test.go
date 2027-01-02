@@ -227,6 +227,61 @@ func TestStopInAChatStopsItsChain(t *testing.T) {
 	}
 }
 
+// A "stop" with no chain to stop goes to all that the agent has at work in the
+// chat, for whomever: work for other access is not told who said it, so what
+// carries on with the word is never theirs. Any other message goes to none of it.
+func TestAStopReachesWorkForOtherAccess(t *testing.T) {
+	t.Parallel()
+	admins, guests := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		text    string
+		own     bool
+		steered map[uuid.UUID]bool // to whether its writer is named
+	}{
+		"with none of their own":    {"stop", false, map[uuid.UUID]bool{admins: false}},
+		"with work of their own":    {"stop", true, map[uuid.UUID]bool{guests: true, admins: false}},
+		"another message":           {"go on", false, nil},
+		"another, with their own":   {"go on", true, map[uuid.UUID]bool{guests: true}},
+		"a stop and something more": {"stop, and show me the mail", false, nil},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", c.text)
+		a.store.allAtWork = []uuid.UUID{admins}
+		if c.own {
+			a.store.allAtWork = append(a.store.allAtWork, guests)
+			if err := a.deliver(t, delivery("m-0", "hi")); err != nil {
+				t.Fatal(err)
+			}
+			a.store.active[a.store.created[0].SessionID] = guests
+			a.store.created = nil
+		}
+		if err := a.deliver(t, d); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(a.store.created); got != map[bool]int{true: 0, false: 1}[len(c.steered) > 0] {
+			t.Errorf("%s: started %d runs", name, got)
+		}
+		named := 0
+		for run, writer := range c.steered {
+			if got := a.store.steers[run]; len(got) != 1 || got[0] != "Asha: "+c.text {
+				t.Errorf("%s: %s was told %q", name, run, got)
+			}
+			if writer {
+				named++
+			}
+		}
+		by := slices.DeleteFunc(slices.Clone(a.store.steeredBy), func(p *uuid.UUID) bool { return p == nil })
+		if len(a.store.steeredBy) != len(c.steered) || len(by) != named {
+			t.Errorf("%s: steered by %v, want %d steers and %d of a known writer", name, a.store.steeredBy, len(c.steered), named)
+		}
+	}
+	a := newAnswering()
+	a.store.allAtWorkErr = errors.New("away")
+	if err := a.deliver(t, delivery("m-1", "stop")); err == nil {
+		t.Error("work that could not be read was taken for none")
+	}
+}
+
 // The names written as mentions are hand_to's first, then the text's, 20
 // at most: a post full of @words never pushes a name it hands to past the
 // cap.

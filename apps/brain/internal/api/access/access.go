@@ -178,7 +178,11 @@ func level(w http.ResponseWriter, r *http.Request, none bool) (*access.Level, bo
 	}
 	var l access.Level
 	if json.Unmarshal(req.UsedBy, &l) != nil || !l.Known() {
-		http.Error(w, "used_by is required: everyone, members or admins", http.StatusBadRequest)
+		says := "used_by is required: everyone, members or admins"
+		if none {
+			says += ", or null to put the tool back with its server"
+		}
+		http.Error(w, says, http.StatusBadRequest)
 		return nil, false
 	}
 	return &l, true
@@ -259,15 +263,16 @@ func (h *handler) saved(w http.ResponseWriter, r *http.Request, teamID uuid.UUID
 }
 
 // secretsAlsoOn is, for each server, the others that hold a secret of its
-// and are for more people than it, or than the strictest of its tools, is.
+// and are, or have a tool that is, for more people than it, or than the
+// strictest of its tools, is.
 // An agent reaches the same account through them: whoever sets a level is
 // told, as two servers may share one on purpose.
 func secretsAlsoOn(servers []db.ListServersUsedByRow, apart []db.ListToolsUsedByRow) (map[uuid.UUID][]string, error) {
-	strictest := map[uuid.UUID]access.Level{}
+	strictest, widest := map[uuid.UUID]access.Level{}, map[uuid.UUID]access.Level{}
 	holds := map[string][]db.ListServersUsedByRow{}
 	secrets := map[uuid.UUID]map[string]bool{}
 	for _, s := range servers {
-		strictest[s.ID] = access.Level(s.UsedBy)
+		strictest[s.ID], widest[s.ID] = access.Level(s.UsedBy), access.Level(s.UsedBy)
 		refs, err := access.Refs(s.AuthSecretRef, s.OauthClientSecretRef, s.Env)
 		if err != nil {
 			return nil, fmt.Errorf("reading what reaches %s: %w", s.Name, err)
@@ -281,15 +286,19 @@ func secretsAlsoOn(servers []db.ListServersUsedByRow, apart []db.ListToolsUsedBy
 		}
 	}
 	for _, t := range apart {
-		if l := access.Level(t.UsedBy); strictest[t.McpServerID].Wider(l) {
+		l := access.Level(t.UsedBy)
+		if strictest[t.McpServerID].Wider(l) {
 			strictest[t.McpServerID] = l
+		}
+		if l.Wider(widest[t.McpServerID]) {
+			widest[t.McpServerID] = l
 		}
 	}
 	out := map[uuid.UUID][]string{}
 	for _, s := range servers {
 		for p := range secrets[s.ID] {
 			for _, other := range holds[p] {
-				if other.ID != s.ID && access.Level(other.UsedBy).Wider(strictest[s.ID]) {
+				if other.ID != s.ID && widest[other.ID].Wider(strictest[s.ID]) {
 					out[s.ID] = append(out[s.ID], other.Name)
 				}
 			}

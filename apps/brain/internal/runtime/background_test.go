@@ -600,7 +600,7 @@ func TestAMessageWakesARunParkedForItsDelegates(t *testing.T) {
 
 	var resumed *db.RequeueAnsweredRow
 	if err := f.store.InTx(t.Context(), func(q *db.Queries) error {
-		if err := gateway.SteerTree(t.Context(), q, f.run, "is the refund done?"); err != nil {
+		if err := gateway.SteerTree(t.Context(), q, f.run, "is the refund done?", nil); err != nil {
 			return err
 		}
 		var err error

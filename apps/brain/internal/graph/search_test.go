@@ -311,6 +311,29 @@ func TestSearchHonoursTheAllowListOnTheHop(t *testing.T) {
 	}
 }
 
+// A tool kept from whoever searches is on no path: an agent found by it would
+// name it, or say by its place that it is there.
+func TestSearchGoesThroughNoHiddenTool(t *testing.T) {
+	t.Parallel()
+	g, team := liveGraph(t, 2)
+
+	clerk, files := embedded(LabelAgent, "clerk", []float32{0, 1}), toolkit("files")
+	open, kept := embedded(LabelTool, "open", []float32{0.6, 0.8}), embedded(LabelTool, "kept", []float32{1, 0})
+	mustPut(t, g, team, clerk, files, open, kept)
+	mustLink(t, g, team, files.Ref, EdgeContains, open.Ref)
+	mustLink(t, g, team, files.Ref, EdgeContains, kept.Ref)
+	mustGrantToolkit(t, g, team, clerk, files, nil)
+
+	for through, hidden := range map[string][]uuid.UUID{"kept": nil, "open": idsOf(kept)} {
+		h := hitNamed(t, mustSearch(t, g, team, Search{
+			Vector: []float32{1, 0}, Kinds: []Kind{KindAgent}, Hops: 2, Reach: Reach{Agents: idsOf(clerk), Hidden: hidden},
+		}), "clerk")
+		if got := h.Path[len(h.Path)-1].Name; got != through {
+			t.Errorf("hiding %d tools: found through %s, want %s", len(hidden), got, through)
+		}
+	}
+}
+
 // From the other end: the tools an agent reaches through its grant, and only
 // those its allow-list keeps, even when the caller may reach both tools.
 func TestSearchFindsAToolThroughTheAgentGrantedIt(t *testing.T) {

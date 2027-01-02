@@ -111,11 +111,25 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	// The run at work for the agent this message is for: another agent's in
 	// the conversation is not this message's to answer, steer or start.
 	var root *uuid.UUID
-	switch active, err := activeRun(ctx, q, ch, s); {
+	switch active, err := activeRun(ctx, q, ch, s, m.UserID); {
 	case err == nil:
 		root = &active
 	case !errors.Is(err, pgx.ErrNoRows):
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
+	}
+
+	// "Stop" is anyone's, so it goes to all of the agent's work here, also
+	// what it does for people who may use more or less than who says it.
+	var others []uuid.UUID
+	writer := &m.UserID
+	if stop {
+		var err error
+		if others, err = othersAtWork(ctx, q, ch, s, root); err != nil {
+			return outcome{}, err
+		}
+		if root == nil && len(others) > 0 {
+			root, others, writer = &others[0], others[1:], nil
+		}
 	}
 
 	// A run that asked its person something is waiting on this: the
@@ -139,8 +153,13 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err != nil {
 			return outcome{}, err
 		}
-		if err := steerTree(ctx, q, active, steer(who, m)+screen, m.OnlyAtWork); err != nil {
+		if err := steerTree(ctx, q, active, steer(who, m)+screen, writer, m.OnlyAtWork); err != nil {
 			return outcome{}, err
+		}
+		for _, other := range others {
+			if err := steerTree(ctx, q, other, steer(who, m), nil, m.OnlyAtWork); err != nil {
+				return outcome{}, err
+			}
 		}
 		if m.Notice {
 			return outcome{steered: active}, nil
@@ -353,15 +372,16 @@ type Steering interface {
 
 // SteerTree leaves a person's message for the run of root's tree doing the
 // work now (store query SteerTree): a delegate at work reads it at its next
-// step, rather than its root after the delegate returns. The caller holds the
-// session's lock.
-func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string) error {
-	return steerTree(ctx, q, root, text, false)
+// step, rather than its root after the delegate returns. person wrote it, nil
+// for nobody. The caller holds the session's lock, and found root at work for
+// that person's access (ActiveAgentRun).
+func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string, person *uuid.UUID) error {
+	return steerTree(ctx, q, root, text, person, false)
 }
 
 // steerTree is SteerTree, and passing that it is for a run at work alone.
-func steerTree(ctx context.Context, q Steering, root uuid.UUID, text string, passing bool) error {
-	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text, Passing: passing}); err != nil {
+func steerTree(ctx context.Context, q Steering, root uuid.UUID, text string, person *uuid.UUID, passing bool) error {
+	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text, Passing: passing, Person: person}); err != nil {
 		return fmt.Errorf("steer the tree of run %s: %w", root, err)
 	}
 	return nil
@@ -422,19 +442,37 @@ func answererOf(ch Channel, s db.Session) answerer {
 
 func (a answerer) nobody() bool { return !a.builder && a.agent == nil }
 
+// othersAtWork is the work a message's agent has in s besides own, for people
+// whose access its writer does not share; none for the builder and for nobody.
+// What is said to one names no writer: a run that carries on with it is for
+// the person the work is for, not for one it is kept from.
+func othersAtWork(ctx context.Context, q Queries, ch Channel, s db.Session, own *uuid.UUID) ([]uuid.UUID, error) {
+	a := answererOf(ch, s)
+	if a.agent == nil {
+		return nil, nil
+	}
+	runs, err := q.AgentRunsAtWork(ctx, db.AgentRunsAtWorkParams{SessionID: s.ID, AgentID: *a.agent})
+	if err != nil {
+		return nil, fmt.Errorf("what agent %s has at work in session %s: %w", *a.agent, s.ID, err)
+	}
+	return slices.DeleteFunc(runs, func(id uuid.UUID) bool { return own != nil && id == *own }), nil
+}
+
 // activeRun is the top-level run at work that a message in s is for: the
 // builder's in a builder's conversation, which has no other; else its
 // agent's own, one writer to its transcript, never another agent's (a
-// sibling bot's in the same chat). pgx.ErrNoRows is none, as it always is
-// for nobody. Read under the session's lock, as ActiveSessionRun says.
-func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.UUID, error) {
+// sibling bot's in the same chat), and never its work for people who may use
+// more or less than person, whose words would steer tools that are not
+// theirs. pgx.ErrNoRows is none, as it always is for nobody. Read under the
+// session's lock, as ActiveSessionRun says.
+func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session, person uuid.UUID) (uuid.UUID, error) {
 	switch a := answererOf(ch, s); {
 	case a.builder:
 		return q.ActiveSessionRun(ctx, s.ID)
 	case a.nobody():
 		return uuid.Nil, pgx.ErrNoRows
 	default:
-		return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: a.agent, TeamID: ch.TeamID})
+		return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: a.agent, TeamID: ch.TeamID, Person: &person})
 	}
 }
 

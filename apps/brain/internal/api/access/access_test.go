@@ -270,6 +270,12 @@ func TestWhatIsRefused(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", name, rec.Code, rec.Body, c.want)
 		}
 	}
+	// What may be null says so, and what may not does not.
+	for path, null := range map[string]bool{mail: false, mail + "/tools/read": true} {
+		if rec, _ := w.call(t, "admin", http.MethodPut, path, `{}`); strings.Contains(rec.Body.String(), "null") != null {
+			t.Errorf("%s is told %q", path, rec.Body)
+		}
+	}
 	var changed int
 	w.scan(t, &changed, `SELECT (SELECT count(*) FROM mcp_servers WHERE used_by <> 'members') + (SELECT count(*) FROM mcp_tool_access)
 		+ (SELECT count(*) FROM team_settings WHERE sandbox_used_by <> 'members')`)
@@ -447,6 +453,15 @@ func TestASecretHeldByAWiderServerIsSaid(t *testing.T) {
 	w.exec(t, `INSERT INTO mcp_tool_access VALUES ($1, 'delete', 'admins')`, w.mail)
 	if got := said(); len(got) != 2 || got["mail"] != "notes" || got["third"] != "mail notes" {
 		t.Errorf("one with a tool kept: %v", got)
+	}
+	// Notes is for admins too now, but for one tool, which opens the account.
+	w.exec(t, `UPDATE mcp_servers SET used_by = 'admins' WHERE id = ANY ($1)`, []uuid.UUID{w.mail, notes})
+	if got := said(); len(got) != 0 {
+		t.Errorf("all kept: %v", got)
+	}
+	w.exec(t, `INSERT INTO mcp_tool_access VALUES ($1, 'read', 'everyone')`, notes)
+	if got := said(); len(got) != 2 || got["mail"] != "notes" || got["third"] != "notes" {
+		t.Errorf("one with a tool opened: %v", got)
 	}
 }
 

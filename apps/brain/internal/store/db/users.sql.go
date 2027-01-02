@@ -32,6 +32,8 @@ WITH messages_ AS (
     UPDATE sessions SET user_id = $1::uuid WHERE user_id = $2::uuid
 ), runs_ AS (
     UPDATE runs SET user_id = $1::uuid WHERE user_id = $2::uuid
+), agent_steers_ AS (
+    UPDATE agent_steers SET user_id = $1::uuid WHERE user_id = $2::uuid
 ), schedules_ AS (
     UPDATE schedules SET created_by = $1::uuid WHERE created_by = $2::uuid
 ), watchers_ AS (

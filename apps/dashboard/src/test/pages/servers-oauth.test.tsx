@@ -517,6 +517,7 @@ describe("back from a sign-in", () => {
     ["denied", false, /declined/],
     ["expired", false, /ten minutes/],
     ["refused", false, /refused/],
+    ["kept-to-admins", false, /An admin can connect it/],
     ["failed", false, /could not be finished/],
     ["unregistered", false, /no longer accepts openarity's registration/],
   ] as const)("tells %s in its own words", (outcome, ok, said) => {

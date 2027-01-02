@@ -51,6 +51,7 @@ type Store interface {
 	// Whether whoever began a sign-in may still end it.
 	access.KeptStore
 	access.Store
+	apiaccess.UserStore
 }
 
 type Discoverer interface {
@@ -324,6 +325,7 @@ const (
 	outcomeExpired      = "expired"
 	outcomeDenied       = "denied"
 	outcomeRefused      = "refused"
+	outcomeKept         = "kept-to-admins"
 	outcomeFailed       = "failed"
 )
 
@@ -381,7 +383,7 @@ func (f *flow) callback(w http.ResponseWriter, r *http.Request) {
 	// A server kept to admins since the sign-in began is theirs to sign in:
 	// it would otherwise be reached with the account of someone who may not
 	// use it.
-	why, err := access.WhyNot(r.Context(), f.store, row.TeamID, &pending.StartedBy, row.ID)
+	why, err := f.guard.WhyNot(r.Context(), f.store, row.TeamID, pending.StartedBy, row.ID)
 	if err != nil {
 		f.logger.Error("mcp oauth: whose the server is to sign in could not be read", "server_id", server, "error", err)
 		f.back(w, r, server, outcomeFailed)
@@ -389,7 +391,7 @@ func (f *flow) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		f.logger.Warn("mcp oauth: the server was kept to admins meanwhile", "server_id", server, "started_by", pending.StartedBy)
-		f.back(w, r, server, outcomeRefused)
+		f.back(w, r, server, outcomeKept)
 		return
 	}
 	client, err := discovery.ClientOf(r.Context(), f.secrets, f.store, row)

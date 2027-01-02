@@ -59,6 +59,7 @@ var defaultFilePoll = filePoll{wait: 20 * time.Second, every: 250 * time.Millise
 // within the conversation, and the reply that posts it to a channel.
 type FileSendStore interface {
 	GetAttachmentInSession(ctx context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error)
+	MarkAttachmentSent(ctx context.Context, id uuid.UUID) error
 	InsertFileReply(ctx context.Context, arg db.InsertFileReplyParams) (int64, error)
 	FileReplyExists(ctx context.Context, arg db.FileReplyExistsParams) (bool, error)
 	GetFileReplyStatus(ctx context.Context, arg db.GetFileReplyStatusParams) (db.GetFileReplyStatusRow, error)
@@ -138,7 +139,7 @@ func (s *sendFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if call == "" || len(call) > maxCallID {
 		return "", errors.New("this call has no id the reply can be kept by, so the file was not sent")
 	}
-	row, err := s.store.GetAttachmentInSession(ctx, db.GetAttachmentInSessionParams{ID: id, SessionID: s.run.SessionID})
+	row, err := s.store.GetAttachmentInSession(ctx, db.GetAttachmentInSessionParams{ID: id, SessionID: s.run.SessionID, Reader: &s.run.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("there is no file %s in this conversation; %s lists them", id, AttachmentsToolName)
 	}
@@ -186,6 +187,11 @@ func (s *sendFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		}
 		s.logger.WarnContext(ctx, "file sent; its file_sent event was not recorded",
 			"run", s.run.ID, "call", call, "err", err.Error())
+	}
+	// In the conversation now, so any of its agents' work may open it. One it
+	// fails to mark opens for this run's alone, as before it was sent.
+	if err := s.store.MarkAttachmentSent(ctx, id); err != nil {
+		s.logger.WarnContext(ctx, "a sent file was not marked as the conversation's", "run", s.run.ID, "file", id, "err", err.Error())
 	}
 	return said, nil
 }

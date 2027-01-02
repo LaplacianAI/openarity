@@ -64,8 +64,12 @@ type inboxStore struct {
 
 	// agentActive is the run at work for an agent in a conversation, beside
 	// the conversation's own in active; agentAsked, each lookup.
-	agentActive map[agentRun]uuid.UUID
-	agentAsked  []db.ActiveAgentRunParams
+	agentActive  map[agentRun]uuid.UUID
+	agentAsked   []db.ActiveAgentRunParams
+	allAtWork    []uuid.UUID
+	allAtWorkErr error
+	// steeredBy is who wrote each steer.
+	steeredBy []*uuid.UUID
 	// named are runs in active of another agent than the one asked for,
 	// which ActiveAgentRun passes over.
 	named map[uuid.UUID]bool
@@ -228,6 +232,11 @@ func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunPara
 	return uuid.Nil, pgx.ErrNoRows
 }
 
+// AgentRunsAtWork is what allAtWork says, whoever it is for.
+func (f *inboxStore) AgentRunsAtWork(context.Context, db.AgentRunsAtWorkParams) ([]uuid.UUID, error) {
+	return slices.Clone(f.allAtWork), f.allAtWorkErr
+}
+
 // SteerTree steers the run of the root's tree at work, as the query does:
 // the one in working, else the root.
 func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (string, error) {
@@ -237,6 +246,7 @@ func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (strin
 	}
 	f.steers[run] = append(slices.Clone(f.steers[run]), arg.Text)
 	f.passing = append(f.passing, arg.Passing)
+	f.steeredBy = append(f.steeredBy, arg.Person)
 	return run.String(), nil
 }
 

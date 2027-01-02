@@ -113,6 +113,34 @@ func TestABusyChatHoldsAFireWithinItsGraceThenStartsItLate(t *testing.T) {
 	}
 }
 
+// An agent at work there for people who may use more or less than the
+// schedule's maker holds nothing up: the fire's work is on another transcript.
+func TestWorkForOtherAccessDoesNotHoldAFire(t *testing.T) {
+	c := newChats(t)
+	v, dm := inDM(t, c, "plan")
+	c.personRun(t, dm, "quill") // on the full transcript
+	c.exec(t, `UPDATE agents SET workspace = true WHERE team_id = $1 AND name = 'quill'`, c.team)
+	c.exec(t, `INSERT INTO team_settings (team_id, sandbox_provider, sandbox_secret_id) VALUES ($1, 'e2b', gen_random_uuid())
+		ON CONFLICT (team_id) DO UPDATE SET sandbox_provider = EXCLUDED.sandbox_provider, sandbox_secret_id = EXCLUDED.sandbox_secret_id`, c.team)
+	c.clock = *v.NextFireAt
+	c.fire(t)
+	if n := c.runs.count(); n != 0 {
+		t.Fatalf("%d runs started beside work for the same access", n)
+	}
+	var held bool
+	if c.scan(t, &held, `SELECT retry_at IS NOT NULL AND consecutive_failures = 0 FROM schedules WHERE id = $1`, v.ID); !held {
+		t.Error("the fire was not held, as it is for work of the same access")
+	}
+	c.exec(t, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, c.team, c.maker)
+	c.clock = c.clock.Add(retryAfter)
+	c.fire(t)
+	var key string
+	c.scan(t, &key, `SELECT transcript FROM runs WHERE id = $1`, c.onlyRun(t, v.ID))
+	if !strings.HasSuffix(key, ":for:everyone") {
+		t.Errorf("the fire's run is on %s, want its maker's own", key)
+	}
+}
+
 // A chat still busy past the fire's grace is skipped, as the last run's
 // conversation always was, and the next time is due as usual.
 func TestABusyChatPastItsGraceSkipsTheFire(t *testing.T) {

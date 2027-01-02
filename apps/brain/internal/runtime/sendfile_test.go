@@ -47,11 +47,21 @@ type fileSends struct {
 	statuses  []db.GetFileReplyStatusRow
 	statusErr error
 	reads     int
+	// sent are the files marked as the conversation's.
+	sent    []uuid.UUID
+	markErr error
 	// onRead is called after each status read, if set.
 	onRead func()
 
 	mu      sync.Mutex
 	replies []db.InsertFileReplyParams
+}
+
+func (s *fileSends) MarkAttachmentSent(_ context.Context, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, id)
+	return s.markErr
 }
 
 func (s *fileSends) GetFileReplyStatus(context.Context, db.GetFileReplyStatusParams) (db.GetFileReplyStatusRow, error) {
@@ -256,6 +266,9 @@ func TestOnTheDashboardAFileSentIsAnEvent(t *testing.T) {
 	if f.sends.written() != 0 || len(f.kicked) != 0 {
 		t.Errorf("replies %+v, kicked %v on the dashboard", f.sends.replies, f.kicked)
 	}
+	if !slices.Equal(f.sends.sent, []uuid.UUID{f.file.ID}) {
+		t.Errorf("marked %v as the conversation's, want the file", f.sends.sent)
+	}
 }
 
 // In a channel the file is also a reply, by the call that sent it, with its
@@ -308,8 +321,8 @@ func TestAFileNotQueuedIsNotSaidToBeSent(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "can no longer be posted to") {
 		t.Fatalf("err = %v, want the file not sent", err)
 	}
-	if len(f.notes)+len(f.kicked) != 0 {
-		t.Errorf("notes %v, kicks %v for a file not sent", f.notes, f.kicked)
+	if len(f.notes)+len(f.kicked)+len(f.sends.sent) != 0 {
+		t.Errorf("notes %v, kicks %v, marked %v for a file not sent", f.notes, f.kicked, f.sends.sent)
 	}
 
 	f = newSendFixture(telegram)

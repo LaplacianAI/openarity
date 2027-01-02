@@ -71,6 +71,7 @@ type AgentSteer struct {
 	Text      string
 	CreatedAt time.Time
 	Passing   bool
+	UserID    *uuid.UUID
 }
 
 type AgentToolNote struct {
@@ -154,6 +155,7 @@ type Attachment struct {
 	RunID      *uuid.UUID
 	Tool       *string
 	CallID     *string
+	SentAt     *time.Time
 }
 
 type Bot struct {

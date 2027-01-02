@@ -35,8 +35,7 @@ func (q *Queries) AppendFinishedEvents(ctx context.Context, ids []uuid.UUID) err
 
 const atWorkWhenSaid = `-- name: AtWorkWhenSaid :one
 WITH said AS (
-    SELECT session_id, received_at,
-           agent_transcript(session_id, $1::uuid, false, $2::bool) AS transcript
+    SELECT session_id, received_at, run_agent($1::uuid, false, $2::bool) AS agent
     FROM messages WHERE id = $3::uuid
 ), work AS (
     SELECT r.id, r.chain_id FROM said JOIN runs r ON r.session_id = said.session_id
@@ -47,7 +46,7 @@ WITH said AS (
 )
 SELECT work.chain_id FROM said CROSS JOIN work
 JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
-WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+WHERE r.session_id = said.session_id AND run_agent(r.agent_id, r.hub, r.builder) = said.agent AND r.created_at <= said.received_at
 ORDER BY r.created_at DESC
 LIMIT 1
 `
@@ -62,7 +61,8 @@ type AtWorkWhenSaidParams struct {
 // on still, for a "stop": the chain their run is in, or NULL for a run with
 // none; where they are done, a chain they did a part of. The newest of these,
 // which is the run they have at work, if any. What began since is not what a
-// stop sent again was about. No row: nothing.
+// stop sent again was about. Whoever it works for: a stop is anyone's. No
+// row: nothing.
 func (q *Queries) AtWorkWhenSaid(ctx context.Context, arg AtWorkWhenSaidParams) (*uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, atWorkWhenSaid, arg.AgentID, arg.Builder, arg.MessageID)
 	var chain_id *uuid.UUID
@@ -722,7 +722,8 @@ SELECT (
         SELECT 1 FROM message_asks a
         WHERE a.message_id = $1::uuid
           AND a.transcript = agent_transcript($2::uuid, $3::uuid,
-                                              false, $4::bool)
+                                              false, $4::bool,
+                                              (SELECT m.user_id FROM messages m WHERE m.id = a.message_id))
     )
     -- legacy-asks: from before message_asks (DECISIONS, message_asks).
     OR EXISTS (
@@ -880,7 +881,8 @@ func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]P
 const recordTaken = `-- name: RecordTaken :exec
 INSERT INTO message_asks (message_id, transcript, consumed_by)
 VALUES ($1::uuid,
-        agent_transcript($2::uuid, $3::uuid, false, $4::bool),
+        agent_transcript($2::uuid, $3::uuid, false, $4::bool,
+                         (SELECT m.user_id FROM messages m WHERE m.id = $1::uuid)),
         $5::uuid)
 ON CONFLICT (message_id, transcript) DO NOTHING
 `
