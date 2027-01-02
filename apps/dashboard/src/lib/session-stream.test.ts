@@ -941,3 +941,21 @@ describe("what a reply handed over", () => {
     expect(handoverSignal(child)).toBe(signals[2]);
   });
 });
+
+describe("fold: a yes that the brain took itself", () => {
+  // A run that is over at once, with no steps: nothing is shown of one that never started.
+  it.each([
+    { start: true, output: "It is on." },
+    { start: false, output: undefined },
+  ])("shows its answer where it says that it started: $start", ({ start, output }) => {
+    const c = all(
+      frames(
+        said("m1", "yes 4821", false),
+        ...(start ? [started("r1")] : []),
+        finished("r1", "It is on."),
+      ),
+    );
+    expect(c.runs.r1?.output).toBe(output);
+    expect(c.order).toHaveLength(start ? 2 : 1);
+  });
+});

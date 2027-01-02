@@ -513,7 +513,7 @@ RETURNING *;
 -- asked_by proposed, and the words for it. Its chat shows it as any answer. It never
 -- started (started_at), which tells it from the runs an agent did, and it keeps no
 -- transcript of that agent's: the agent's next run finds both in its catch-up.
--- name: CreateTakenRun :exec
+-- name: CreateTakenRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, output,
                   status, finished_at, hub, builder, message_id, reply_to_channel, bot_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
@@ -521,7 +521,8 @@ SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.ag
        'succeeded', now(), p.hub, p.builder, m.id, false, p.bot_id
 FROM runs p
 JOIN messages m ON m.id = sqlc.arg('message_id')::uuid AND m.session_id = p.session_id
-WHERE p.id = sqlc.arg('asked_by')::uuid;
+WHERE p.id = sqlc.arg('asked_by')::uuid
+RETURNING agent_name;
 
 -- Where a run's first message sits in its transcript, written before the
 -- message is. Once only: a resumed run keeps the place it was given.

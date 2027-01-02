@@ -171,7 +171,7 @@ until you confirm:
   such as `yes 4821`. It is taken as it comes, also while an agent is at work
   there, which is not disturbed, and the chat is told what came of it:
   "“daily summary” is on. Next: Mon 4 Jan 09:00 (UTC)." The code says which yes it
-  is, as more than one thing may wait. Said aloud, digit by digit, it counts as well.
+  is, as more than one thing may wait. Said aloud in English, digit by digit, it counts as well.
   Where it cannot be done yet, the chat is told why, and the same yes works later
   within its hour. In a group that needs no mention, where the
   bot is given messages without one: on Slack reply in its thread, and on Telegram

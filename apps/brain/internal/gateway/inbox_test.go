@@ -1402,14 +1402,20 @@ func (f *inboxStore) GetApproval(context.Context, db.GetApprovalParams) (db.Appr
 	return db.Approval{}, pgx.ErrNoRows
 }
 
-func (f *inboxStore) CreateTakenRun(_ context.Context, arg db.CreateTakenRunParams) error {
+func (f *inboxStore) CreateTakenRun(_ context.Context, arg db.CreateTakenRunParams) (string, error) {
 	f.over = append(f.over, arg)
-	return nil
+	return "triage", nil
 }
 
 func (f *inboxStore) AppendBrainRunEvent(_ context.Context, arg db.AppendBrainRunEventParams) (int32, error) {
 	f.overSaid = append(f.overSaid, arg)
-	return 1, nil
+	var seq int32
+	for _, e := range f.overSaid {
+		if e.RunID == arg.RunID {
+			seq++
+		}
+	}
+	return seq, nil
 }
 
 // InsertPost writes nothing for an event that is not there, as the query does.

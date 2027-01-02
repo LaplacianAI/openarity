@@ -129,8 +129,9 @@ func TestAYesIsTakenAsItComes(t *testing.T) {
 		if over.AskedBy != asker || over.MessageID != said.Message || over.Output != y.taken.Says {
 			t.Errorf("%s: it is kept as %+v", name, over)
 		}
-		if e, p := a.store.overSaid, a.store.overPost; len(e) != 1 || e[0].RunID != over.ID || e[0].Kind != "finished" || string(e[0].Payload) != `{"status":"succeeded"}` ||
-			len(p) != 1 || p[0] != (db.InsertPostParams{RunID: over.ID, EventSeq: 1, Kind: db.PostAnswer, Text: y.taken.Says}) {
+		if e, p := a.store.overSaid, a.store.overPost; len(e) != 2 || e[0].RunID != over.ID || e[0].Kind != "started" || string(e[0].Payload) != `{"agent":"triage"}` ||
+			e[1].RunID != over.ID || e[1].Kind != "finished" || string(e[1].Payload) != `{"status":"succeeded"}` ||
+			len(p) != 1 || p[0] != (db.InsertPostParams{RunID: over.ID, EventSeq: 2, Kind: db.PostAnswer, Text: y.taken.Says}) {
 			t.Errorf("%s: its events are %+v, and its posts %+v", name, e, p)
 		}
 		if n := len(a.store.taken); n != 1 || a.store.taken[0].RunID != over.ID || a.store.taken[0].MessageID != said.Message {
@@ -200,6 +201,9 @@ func TestAYesThatIsNotTakenIsAMessage(t *testing.T) {
 	for name, set := range map[string]func(*Delivery){
 		"a notice": func(d *Delivery) { d.Notice = true },
 		"a tap":    func(d *Delivery) { d.Choice = &Choice{Surface: "s"} },
+		// Somebody has to read what came with it.
+		"one with a file":               func(d *Delivery) { d.Files = []Stored{{}} },
+		"one with a file that was lost": func(d *Delivery) { d.Missed = []string{"b.png is empty"} },
 	} {
 		a := newAnswering()
 		y := &yesTaker{taken: Taken{Run: uuid.New(), Says: "“summary” is on."}}

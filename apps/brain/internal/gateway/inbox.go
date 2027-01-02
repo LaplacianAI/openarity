@@ -62,8 +62,8 @@ type Runs interface {
 	ActiveSessionChain(ctx context.Context, arg db.ActiveSessionChainParams) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
 	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
-	// These keep what came of a yes that the brain took itself (overAlready).
-	CreateTakenRun(ctx context.Context, arg db.CreateTakenRunParams) error
+	// These keep what came of a yes that the brain took itself (keepTaken).
+	CreateTakenRun(ctx context.Context, arg db.CreateTakenRunParams) (string, error)
 	AppendBrainRunEvent(ctx context.Context, arg db.AppendBrainRunEventParams) (int32, error)
 	InsertPost(ctx context.Context, arg db.InsertPostParams) (int64, error)
 	Superseding

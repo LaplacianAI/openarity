@@ -466,9 +466,13 @@ func approxTokens(n int) string {
 
 func (t *transcript) started(p payload) {
 	t.block()
-	sep := t.paint.muted(" · ")
-	t.line(t.paint.strong(clipRunes(cli.Line(p.Agent), maxValue)) + sep +
-		clipRunes(cli.Line(p.Model), maxValue) + sep + clipRunes(cli.Line(p.Pattern), maxValue))
+	head := t.paint.strong(clipRunes(cli.Line(p.Agent), maxValue))
+	for _, s := range []string{p.Model, p.Pattern} {
+		if s != "" { // a yes that the brain took itself has neither
+			head += t.paint.muted(" · ") + clipRunes(cli.Line(s), maxValue)
+		}
+	}
+	t.line(head)
 	if len(p.Tools) > 0 {
 		t.line(t.paint.muted(t.clip("  tools " + cli.Line(strings.Join(p.Tools, ", ")))))
 	}

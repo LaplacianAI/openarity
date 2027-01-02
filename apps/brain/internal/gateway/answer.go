@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -209,13 +210,16 @@ func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
 	if !ok || from.yeses == nil || c.m.Choice != nil || c.m.Notice {
 		return outcome{}, false, nil
 	}
+	if len(c.m.Files) > 0 || len(c.m.Missed) > 0 { // somebody has to read what came with it
+		return outcome{}, false, nil
+	}
 	got, err := from.yeses.TakeYes(ctx, c.q, Yes{
 		Team: c.ch.TeamID, User: c.m.UserID, Session: c.s.ID, Message: c.message, Bot: c.ch.BotID, Code: code,
 	})
 	if err != nil || got.Run == uuid.Nil {
 		return outcome{}, false, err
 	}
-	run, err := c.overAlready(ctx, got)
+	run, err := c.keepTaken(ctx, got)
 	if err != nil {
 		return outcome{}, true, err
 	}
@@ -229,19 +233,32 @@ func (c chat) takeYes(ctx context.Context, from via) (outcome, bool, error) {
 	return out, true, nil
 }
 
-// overAlready is the run that stands for a yes which the brain took, made and finished at
-// once: its one event, its answer in the conversation, and the message as taken by it.
-func (c chat) overAlready(ctx context.Context, got Taken) (uuid.UUID, error) {
+// keepTaken makes the run that stands for a yes which the brain took, over at once: its
+// start and its end, its answer in the conversation, and the message as taken by it. Who
+// reads a chat live shows nothing of a run that was never told to start.
+func (c chat) keepTaken(ctx context.Context, got Taken) (uuid.UUID, error) {
 	id := uuid.New()
-	if err := c.q.CreateTakenRun(ctx, db.CreateTakenRunParams{ID: id, AskedBy: got.Run, MessageID: c.message, Output: got.Says}); err != nil {
+	name, err := c.q.CreateTakenRun(ctx, db.CreateTakenRunParams{ID: id, AskedBy: got.Run, MessageID: c.message, Output: got.Says})
+	if err != nil {
 		return uuid.Nil, fmt.Errorf("keep what came of a yes: %w", err)
+	}
+	began, err := json.Marshal(map[string]string{"agent": name})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("name the agent that run %s of a yes is by: %w", id, err)
+	}
+	if _, err := c.q.AppendBrainRunEvent(ctx, db.AppendBrainRunEventParams{RunID: id, Kind: "started", Payload: began}); err != nil {
+		return uuid.Nil, fmt.Errorf("start run %s of a yes: %w", id, err)
 	}
 	seq, err := c.q.AppendBrainRunEvent(ctx, db.AppendBrainRunEventParams{RunID: id, Kind: "finished", Payload: []byte(`{"status":"succeeded"}`)})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("finish run %s of a yes: %w", id, err)
 	}
-	if n, err := c.q.InsertPost(ctx, db.InsertPostParams{RunID: id, EventSeq: seq, Kind: db.PostAnswer, Text: got.Says}); err != nil || n == 0 {
-		return uuid.Nil, fmt.Errorf("post what came of a yes, run %s (%d written): %w", id, n, err)
+	n, err := c.q.InsertPost(ctx, db.InsertPostParams{RunID: id, EventSeq: seq, Kind: db.PostAnswer, Text: got.Says})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("post what came of a yes, run %s: %w", id, err)
+	}
+	if n == 0 {
+		return uuid.Nil, fmt.Errorf("what came of a yes, run %s, was not posted", id)
 	}
 	return id, taken(ctx, c.q, c.ch, c.s, c.message, id)
 }

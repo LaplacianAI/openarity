@@ -839,15 +839,23 @@ func TestAYesAtAComputerIsTakenWhileItsAgentWorks(t *testing.T) {
 	resp := m.as(t, m.key, http.MethodPost, "/device/say", said("k-3", "yes "+code))
 	stop := time.AfterFunc(20*time.Second, func() { _ = resp.Body.Close() })
 	var done stream.RunFinished
+	over, begun := "", map[string]string{} // the agent of each
 	for r := stream.NewReader(resp.Body); done.Output == ""; {
 		env, err := r.Next()
 		if err != nil {
 			t.Fatalf("no answer to the yes while it works: %v", err)
 		}
+		if b, ok := env.Event.(stream.RunStarted); ok {
+			begun[env.RunID] = b.Agent
+		}
 		done, _ = env.Event.(stream.RunFinished)
+		over = env.RunID
 	}
 	stop.Stop()
 	_ = resp.Body.Close()
+	if begun[over] == "" {
+		t.Errorf("run %s is over and was never said to begin, so that nobody shows it: %v", over, begun)
+	}
 	if done.Status != stream.StatusSucceeded || !strings.HasPrefix(done.Output, "“summary” is on. Next: ") {
 		t.Errorf("the yes is answered with %+v", done)
 	}
