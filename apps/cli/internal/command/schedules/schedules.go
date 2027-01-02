@@ -414,7 +414,7 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 		Short: "Confirm what an agent proposed or asked of one of your schedules",
 		Long: "An agent's proposal starts, and what it asked of one that runs (a change,\n" +
 			"a delete, a resume or a run now) is done, only once you confirm it. In\n" +
-			"the chat you reply with its code; here you need none.",
+			"the chat you reply yes and its code; here you need none.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			api, team, id, err := one(cmd.Context(), opts, args, false)

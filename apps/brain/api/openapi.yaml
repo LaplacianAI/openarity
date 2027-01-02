@@ -11180,7 +11180,7 @@ components:
           description: |
             Gives the agent the schedule and watch tools in a chat: it may
             propose a schedule or a watcher that runs as the person, which
-            starts only once they reply with the code it gives them, and ask
+            starts only once they reply yes and the code it gives them, and ask
             to change, resume, delete or run now one of their own, which waits
             for the same yes. Only a pause acts at once. It needs the team's
             setting that lets agents schedule, and a person who holds

@@ -76,7 +76,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa schedules pause\|resume <team> <schedule>` | Stop it firing, or start it again |
 | `oa schedules run <team> <schedule>` | Run it now, once, without moving its next time |
 | `oa schedules fires <team> <schedule>` | What each time it fired did, how late its run started when that was 2 minutes or more, and whether the chat it answers in stayed busy |
-| `oa schedules confirm <team> <schedule>` | Confirm what an agent proposed or asked of it; in a chat you reply with its code instead |
+| `oa schedules confirm <team> <schedule>` | Confirm what an agent proposed or asked of it; in a chat you reply `yes` and its code instead |
 | `oa schedules take-over <team> <schedule>` | Take a paused one whose maker left, or may no longer run it or post where it answers (`schedule:manage`) |
 | `oa schedules delete <team> <schedule>` | Delete it; its conversation and runs are kept |
 | `oa schedules places <team>`   | Where a schedule or watcher of yours run by `--agent` may answer, each with the `--target` to pass, or why it cannot be chosen; `--search`, `--kind` |

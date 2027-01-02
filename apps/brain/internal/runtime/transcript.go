@@ -119,7 +119,7 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run, built Built, ea
 	if row.MessageID != nil {
 		if built.takeYes != nil {
 			switch said, err := built.takeYes(ctx); {
-			case err != nil: // its agent can still confirm it, with the tool
+			case err != nil: // an agent that holds the tool can still confirm it
 				e.logger.WarnContext(ctx, "a yes was not taken before its run began", "run", row.ID, "err", err)
 			case said != "":
 				msg.Content = append(msg.Content, textPart("\n\n"+said))

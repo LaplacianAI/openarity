@@ -144,6 +144,45 @@ func TestOnlyAPlainYesIsTaken(t *testing.T) {
 			t.Errorf("it is %s", got)
 		}
 	})
+	t.Run("of an agent that may not propose any more", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		r := w.runOf(w.yes(t, c))
+		r.Ungranted = true
+		got, err := w.service.TakeYes(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		says(t, got, "not acted on", "this agent may not set up schedules")
+		if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+			t.Errorf("it is %s", got)
+		}
+	})
+	t.Run("for one reason, the nearest", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		r := w.runOf(w.yes(t, c))
+		r.Ungranted = true
+		w.exec(t, `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, w.maker)
+		if got, err := w.service.TakeYes(t.Context(), r); err != nil || !strings.Contains(got, "schedule:write") || strings.Contains(got, "this agent") {
+			t.Errorf("it came to %q, %v", got, err)
+		}
+	})
+	t.Run("of a run that no message began", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		o := w.yes(t, c)
+		w.exec(t, `UPDATE runs SET message_id = NULL WHERE id = $1`, o.Run)
+		if got := w.took(t, o); got != "" {
+			t.Errorf("it came to %q", got)
+		}
+		if got := w.statusOf(t, "schedules", "summary"); got != Proposed {
+			t.Errorf("it is %s", got)
+		}
+	})
 	t.Run("after its hour", func(t *testing.T) {
 		w := newWorld(t)
 		c := w.chat(t)

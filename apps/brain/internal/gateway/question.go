@@ -23,8 +23,8 @@ type Questions interface {
 
 // pendingQuestion is the question m answers: its agent's root's, when that
 // agent has a run at work (root), else, in a person's own chat, one their
-// schedules or watchers ask there. false is none.
-func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, bool, error) {
+// schedules or watchers ask there, if it may be theirs (automations). false is none.
+func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID, automations bool) (db.Question, bool, error) {
 	if root != nil {
 		asked, ok, err := foundQuestion(q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
 			SessionID: s.ID, UserID: m.UserID, RootRunID: *root,
@@ -33,7 +33,7 @@ func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m
 			return asked, ok, err
 		}
 	}
-	if s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
+	if !automations || s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
 		return db.Question{}, false, nil
 	}
 	return foundQuestion(q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
@@ -62,9 +62,10 @@ func foundQuestion(asked db.Question, err error) (db.Question, bool, error) {
 // steer and not a run's input, and gives up nothing else the tree waits for.
 // It is left unmarked, neither asking nor a tap's answer, so it stays in the
 // conversation as what they wrote, and no run takes it as its input; the run
-// that asked is noted as having it (taken). false is no question it answers.
-func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID) (outcome, bool, error) {
-	asked, found, err := pendingQuestion(ctx, q, ch, s, m, root)
+// that asked is noted as having it (taken). automations is whether it may answer one of
+// those. false is no question it answers.
+func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID, automations bool) (outcome, bool, error) {
+	asked, found, err := pendingQuestion(ctx, q, ch, s, m, root, automations)
 	if err != nil {
 		return outcome{}, false, fmt.Errorf("questions waiting for %s: %w", m.UserID, err)
 	}
