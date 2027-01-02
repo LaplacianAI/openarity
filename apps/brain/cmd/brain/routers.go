@@ -315,11 +315,11 @@ func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, err
 				return runs.ErrChannelSession
 			}
 			active, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{
-				SessionID: *sessionID, AgentID: agentOf(arg), TeamID: arg.TeamID,
+				SessionID: *sessionID, AgentID: agentOf(arg), TeamID: arg.TeamID, Person: &arg.UserID,
 			})
 			switch {
 			case err == nil:
-				if err := gateway.SteerTree(ctx, q, active, arg.Input); err != nil {
+				if err := gateway.SteerTree(ctx, q, active, arg.Input, &arg.UserID); err != nil {
 					return err
 				}
 				// Queued again if this gave up what it waited for them

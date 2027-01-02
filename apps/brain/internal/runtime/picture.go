@@ -29,6 +29,7 @@ type picturing struct {
 	run    db.Run
 	keep   func(ctx context.Context, f mcp.File) (mcp.Kept, error)
 	queue  func(ctx context.Context, arg db.InsertFileReplyParams) (int64, error)
+	sent   func(ctx context.Context, id uuid.UUID) error
 	kick   func(call string)
 	logger *slog.Logger
 	// draw is chartpng.PNG, or what a test puts in its place.
@@ -77,6 +78,9 @@ func (p *picturing) send(ctx context.Context, call string, chart surface.Chart) 
 	if n > 0 && p.kick != nil {
 		p.kick(call)
 	}
+	if err := p.sent(ctx, id); err != nil {
+		p.logger.WarnContext(ctx, "a sent picture was not marked as the conversation's", "run", p.run.ID, "file", id, "err", err.Error())
+	}
 	return nil
 }
 
@@ -110,7 +114,10 @@ func (b *Builder) pictureFor(ctx context.Context, run db.Run, says *replying, fi
 		draw = b.pictureDraw
 	}
 	keeper := b.files.keeperFor(run)
-	p := &picturing{run: run, keep: keeper.keepQuietly, queue: b.sends.Store.InsertFileReply, logger: b.sends.Logger, draw: draw}
+	p := &picturing{
+		run: run, keep: keeper.keepQuietly, queue: b.sends.Store.InsertFileReply,
+		sent: b.sends.Store.MarkAttachmentSent, logger: b.sends.Logger, draw: draw,
+	}
 	if b.kickFile != nil {
 		p.kick = func(call string) { b.kickFile(run.ID, call) }
 	}

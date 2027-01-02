@@ -208,11 +208,26 @@ the team already has keeps its level. An MCP server named `sandbox` is set by it
 
 When a brain from before levels is upgraded, every server and sandbox becomes its
 team's members'. Guests lose them until an admin opens them. A role that you made
-yourself keeps them if it holds `approval:self`, and otherwise needs `tool:use`.
+yourself keeps them if it holds `approval:self` or `team:settings`, and otherwise
+needs `tool:use`.
 
-In a group, a message to an agent that is busy still joins what it is doing, which
-has the tools of whoever asked for it. Until that changes, keep an agent that holds
-something private out of groups with guests.
+### In a group
+
+An agent keeps its work apart by access. What it looked up for an admin is not in
+view when it answers a guest, and a guest's message never steers work that has an
+admin's tools: each gets an answer of their own, at the same time if need be. People
+with the same access share the agent's work, as do all where it holds nothing that
+is limited. An agent that can give work to others counts what they hold as its own.
+
+What is said in the chat is everyone's: an answer for an admin is posted where a
+guest can read it, and an agent reads what anyone wrote there. The sandbox is one
+workspace for the whole conversation: whoever may use it can read a file that an
+agent wrote there with an admin's tools. Where that matters, set it to `admins` too.
+
+Work done with an admin's tools stays apart when the agent loses them, or when they
+are opened to more people. After the upgrade that brought this, someone who may not
+use all that an agent holds starts afresh with it in each conversation, and nothing
+is deleted.
 
 ## Not built
 

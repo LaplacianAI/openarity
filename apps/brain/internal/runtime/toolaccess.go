@@ -26,6 +26,7 @@ type AccessStore interface {
 	MayUseServerTool(ctx context.Context, arg db.MayUseServerToolParams) (bool, error)
 	MayUseWholeServer(ctx context.Context, arg db.MayUseWholeServerParams) (bool, error)
 	MayUseSandbox(ctx context.Context, arg db.MayUseSandboxParams) (bool, error)
+	NoteHeldLevels(ctx context.Context, runID uuid.UUID) error
 }
 
 const notTheirs = "the person this run is for may not use it"

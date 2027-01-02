@@ -19,7 +19,8 @@ WHERE c.session_id = $1::uuid
         SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
         WHERE a.message_id = $2::uuid AND r.chain_id = c.id
           AND a.transcript = agent_transcript($1::uuid, $3::uuid,
-                                              false, $4::bool)))
+                                              false, $4::bool,
+                                              (SELECT m.user_id FROM messages m WHERE m.id = a.message_id))))
   AND ((c.stopped_at IS NULL
         AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
                                             AND r.status IN ('queued', 'running', 'waiting'))
@@ -236,7 +237,7 @@ INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, us
 SELECT $1::uuid, s.team_id, s.id, $1::uuid, a.id, a.name, from_run.user_id,
        $2::text, $3::bigint, false, false,
        coalesce(from_root.reply_to_channel, false),
-       agent_transcript(s.id, a.id, false, false),
+       agent_transcript(s.id, a.id, false, false, from_run.user_id),
        $4::uuid, $5::uuid, $6::integer, from_run.device_id
 FROM sessions s
 JOIN agents a ON a.id = $7::uuid AND a.team_id = s.team_id

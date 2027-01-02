@@ -429,6 +429,51 @@ func TestAnotherAgentStartsBesideTheOneWorking(t *testing.T) {
 	}
 }
 
+// A guest who writes where the agent works for an admin is not told into that
+// work: theirs starts beside it, and their next words join their own.
+func TestAGuestsStartNeverSteersAnAdminsRun(t *testing.T) {
+	w := newRunWorld(t)
+	if err := w.store.LoadRBAC(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	session := w.teamSession
+	var admin uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `WITH s AS (INSERT INTO mcp_servers (team_id, name, url, used_by) VALUES ($1, 'mail', 'https://mail.example/mcp', 'admins') RETURNING id),
+		g AS (INSERT INTO agent_mcp_servers (agent_id, team_id, mcp_server_id) SELECT $2, $1, id FROM s),
+		u AS (INSERT INTO users (issuer, subject) VALUES ('https://id.test', 'grace') RETURNING id)
+		INSERT INTO team_members (team_id, user_id, role) SELECT $1, id, 'admin' FROM u RETURNING user_id`, w.team, w.agent).Scan(&admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'guest')
+		ON CONFLICT (team_id, user_id) DO UPDATE SET role = 'guest'`, w.team, w.user); err != nil {
+		t.Fatal(err)
+	}
+	start := func(who uuid.UUID) db.Run {
+		t.Helper()
+		r, err := w.store.StartRun(t.Context(), runs.StartArgs{
+			ID: uuid.New(), TeamID: w.team, AgentID: w.agent, UserID: who, SessionID: &session, Input: "go on",
+		})
+		if err != nil {
+			t.Fatalf("StartRun: %v", err)
+		}
+		return r
+	}
+	admins, guests := start(admin), start(w.user)
+	if guests.ID == admins.ID || *guests.Transcript == *admins.Transcript {
+		t.Fatalf("the guest was given the admin's run, or its transcript %s", *admins.Transcript)
+	}
+	if again := start(w.user); again.ID != guests.ID {
+		t.Errorf("the guest's next words went to %s, want their own run %s", again.ID, guests.ID)
+	}
+	var by uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `SELECT user_id FROM agent_steers`).Scan(&by); err != nil || by != w.user {
+		t.Errorf("the steer is %s's, %v; want the guest's", by, err)
+	}
+	if again := start(admin); again.ID != admins.ID {
+		t.Errorf("the admin's next words went to %s, want their own run %s", again.ID, admins.ID)
+	}
+}
+
 // A start whose insert finds its agent's transcript taken after all, as a hub
 // changed between the check and the insert leaves it, answers ErrAgentBusy
 // and writes nothing. The working run is filed under another session here, so

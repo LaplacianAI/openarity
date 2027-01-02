@@ -152,12 +152,16 @@ func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.Tak
 		return uuid.Nil, nil
 	}
 	texts, written := make([]string, len(left)), make([]time.Time, len(left))
+	var person *uuid.UUID // the first who wrote, not run's own
 	for i, l := range left {
 		texts[i], written[i] = l.Text, l.CreatedAt
+		if person == nil {
+			person = l.UserID
+		}
 	}
 	input := strings.Join(texts, "\n")
 	id := uuid.New()
-	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input}); err != nil {
+	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input, UserID: person}); err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
 	}
 	if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: id, FromRun: run.ID, Unread: written}); err != nil {

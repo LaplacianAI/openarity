@@ -267,7 +267,7 @@ SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
        a.token_budget, false, false,
        -- A chat read on its stream has its answer there: nothing to post it to.
        NOT read_live(ch.provider),
-       agent_transcript(ss.id, a.id, false, false),
+       agent_transcript(ss.id, a.id, false, false, sqlc.arg('user_id')::uuid),
        (SELECT b.id FROM bots b
         WHERE b.channel_id = ss.channel_id AND b.agent_id = a.id
           AND (b.id = ss.channel_id

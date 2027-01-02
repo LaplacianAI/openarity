@@ -317,6 +317,13 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 
+	// Before a tool of it is given: what its agent holds may be others' by the
+	// time its work is read on.
+	if !b.replay {
+		if err := b.store.NoteHeldLevels(ctx, run.ID); err != nil {
+			return Built{}, fmt.Errorf("note what run %s is built with: %w", run.ID, err)
+		}
+	}
 	// Whose tools they are: a run is given only what its person may use.
 	may, err := access.Of(ctx, b.store, run.TeamID, run.UserID)
 	if err != nil {
@@ -438,7 +445,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	readable := (b.files != nil && len(held.tools) > 0) || b.keepsRoomFiles(work, held.commands) ||
 		b.putsFiles(work)
 	if !readable {
-		files, err := b.store.ListAttachmentsBySession(ctx, db.ListAttachmentsBySessionParams{SessionID: run.SessionID, PageSize: 1})
+		files, err := b.store.ListAttachmentsBySession(ctx, db.ListAttachmentsBySessionParams{SessionID: run.SessionID, Reader: &run.ID, PageSize: 1})
 		if err != nil {
 			built.Close()
 			return Built{}, fmt.Errorf("reading whether the conversation holds files: %w", err)
@@ -446,7 +453,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		readable = len(files) > 0
 	}
 	if readable {
-		for _, t := range attachmentTools(b.store, run.SessionID) {
+		for _, t := range attachmentTools(b.store, run) {
 			built.reads[t.Name] = true
 			built.Spec.Tools = append(built.Spec.Tools, t)
 		}

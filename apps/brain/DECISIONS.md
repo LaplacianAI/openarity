@@ -810,7 +810,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   stored transcript moves. A hub changed in a conversation starts the new
   agent's own transcript; it reads what it missed through `history`. A
   transcript has one writer, held by the unique index `runs_one_writer`, so
-  one top-level run of an agent works in a session at a time. `POST /runs`
+  one top-level run of an agent works in a session at a time, for each level of
+  access (*An agent's work is kept apart by access*). `POST /runs`
   steers the agent it names when that agent is working there (200 with that
   run), and another agent's run may start beside it; a chat, a schedule or a
   watcher still steers whatever run works in its conversation, so those have
@@ -2128,8 +2129,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - **A level holds those after it, in SQL as well:** `team:settings` is enough for
     the members' level, so a role of a team's own cannot have the more and not the
     less.
-  - **The graph leaves out a tool that is not theirs,** or the agent would look for a
-    way to it. The builder's does not, as it designs the team and calls none of it.
+  - **The graph leaves out a tool that is not theirs,** and any path through one, or
+    the agent would look for a way to it. The builder's does not, as it designs the team and calls none of it.
   - **A server for admins is theirs to change too,** by every route: an edit, a
     blueprint, a sign-in, and a secret that reaches it, named or written. Someone
     with `tool:write` could otherwise point it, or its key, at a place of their own.
@@ -2140,9 +2141,33 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     which the docs say; carrying them would take `team:settings` to apply.
   - **The agent is told with the message,** not in the system prompt, which
     everyone's runs share the cache of.
-  - **Not covered yet:** a message, or work handed on, that joins a run at work for
-    someone who may use more; and an earlier result of theirs, which the same
-    transcript's `read_output` reads back.
+- **An agent's work is kept apart by access** (*user*, 2027-01-02). In a
+  conversation it has a transcript for whoever may use all it holds, and one for
+  members and one for everyone beside it, for those who may not. A guest's run on an
+  admin's transcript is sent what the admin's tools answered, and a guest's message
+  in an admin's run steers their tools. So neither waits for the other, either: to
+  make a guest wait would still leave the results in view.
+  - **`agent_transcript(conversation, agent, hub, builder, person)` is the one place a
+    key is made,** in SQL, inside the statements that need it, as `may_use` is: a run
+    started, and one looked for at work, cannot disagree. A test reads every query
+    for a call that names no person.
+  - **What an agent can give work to holds counts as held,** however far down: its
+    report is in the parent's transcript.
+  - **The full transcript's key did not change,** so nothing an agent knew was lost
+    for those who may use it all. Access that changed since moves someone to another.
+  - **What a transcript was written with stays with it** (`transcript_levels`, noted as
+    each run of its tree is built). By what the agent holds today alone, detaching an
+    admin's server, or opening it, would hand a guest all that it had answered. A
+    brain from before this notes nothing, so an upgrade holds once the last is gone.
+  - **What joins a run joins one of its person's access:** a message, work handed on,
+    and what came too late for a run, which starts one for the first who wrote.
+  - **A tool's file is its work's until it is sent** (`attachments.sent_at`).
+  - **Still everyone's:** what is said in the chat, and the sandbox, which is one
+    workspace for the conversation and all who may use it.
+  - **"Stop" is anyone's,** and goes to all that the agent has at work there. Work for
+    other access is told so in the brain's words, never the writer's, which could
+    carry an order to it, and begins nothing where it comes too late. A request in it
+    waits for the person it was made for: a stop approves and refuses nothing.
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

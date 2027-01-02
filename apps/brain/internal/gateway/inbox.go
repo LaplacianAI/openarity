@@ -45,6 +45,7 @@ type Teams interface {
 type Runs interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	ActiveSessionRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error)
+	AgentRunsAtWork(ctx context.Context, arg db.AgentRunsAtWorkParams) ([]uuid.UUID, error)
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
@@ -317,6 +318,11 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 	for _, run := range out.begun {
 		if err := i.runs.Enqueue(ctx, run); err != nil {
 			i.logger.WarnContext(ctx, "run that a yes began not enqueued; the sweep will start it", "run", run, "err", err)
+		}
+	}
+	for _, run := range out.woken {
+		if err := i.runs.Resume(ctx, run.ID, run.Attempt); err != nil {
+			i.logger.WarnContext(ctx, "run told to stop not resumed; the sweep will start it", "run", run.ID, "err", err)
 		}
 	}
 	switch {

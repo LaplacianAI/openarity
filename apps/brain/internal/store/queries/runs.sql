@@ -4,7 +4,7 @@
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, transcript)
 SELECT sqlc.arg('id')::uuid, a.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        a.id, a.name, sqlc.narg('user_id')::uuid, sqlc.arg('input')::text, a.token_budget,
-       agent_transcript(sqlc.arg('session_id')::uuid, a.id, false, false)
+       agent_transcript(sqlc.arg('session_id')::uuid, a.id, false, false, sqlc.narg('user_id')::uuid)
 FROM agents a
 WHERE a.id = sqlc.arg('agent_id') AND a.team_id = sqlc.arg('team_id')
 RETURNING *;
@@ -16,7 +16,7 @@ RETURNING *;
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, hub, transcript)
 SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        a.id, coalesce(a.name, 'orchestrator'), sqlc.narg('user_id')::uuid, sqlc.arg('input')::text,
-       a.token_budget, true, agent_transcript(sqlc.arg('session_id')::uuid, a.id, true, false)
+       a.token_budget, true, agent_transcript(sqlc.arg('session_id')::uuid, a.id, true, false, sqlc.narg('user_id')::uuid)
 FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
@@ -290,7 +290,7 @@ SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('
        -- A chat read on its stream has its answer there: nothing to post it to.
        NOT read_live(p.provider),
        agent_transcript(sqlc.arg('session_id')::uuid,
-                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
+                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder, sqlc.narg('user_id')::uuid),
        p.bot_id, sqlc.narg('device_id')::uuid
 FROM pick p
 LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
@@ -315,9 +315,11 @@ WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'runnin
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
--- The top-level run one agent has working in this conversation: each agent
--- keeps a transcript of its own here (agent_transcript), and a transcript has
--- one writer. agent_id names the agent, as a channel's message always does.
+-- The top-level run one agent has working in this conversation for people
+-- with person's access: each agent keeps a transcript of its own here, one
+-- for each level of access (agent_transcript), and a transcript has one
+-- writer. Work it has for people who may use more, or less, is not theirs
+-- to steer. agent_id names the agent, as a channel's message always does.
 -- With none it is the hub of team_id, for an API run (POST /runs) that asks
 -- the hub: read as CreateHubRun reads it, the team's chosen agent or else
 -- the built-in orchestrator, in a separate statement, so a hub changed
@@ -334,9 +336,19 @@ WHERE r.session_id = sqlc.arg('session_id')::uuid AND r.parent_run_id IS NULL
                   JOIN agents a
                     ON a.id = s.hub_agent_id AND a.team_id = s.team_id
                   WHERE s.team_id = sqlc.arg('team_id')::uuid)),
-        sqlc.narg('agent_id')::uuid IS NULL, false)
+        sqlc.narg('agent_id')::uuid IS NULL, false, sqlc.narg('person')::uuid)
 ORDER BY r.created_at DESC, r.id DESC
 LIMIT 1;
+
+-- Every top-level run an agent has working in this conversation, whoever it
+-- is for, newest first: what a "stop" there is for, as a stop is anyone's.
+-- Not those of chain, which is stopped as one. Read as ActiveAgentRun is.
+-- name: AgentRunsAtWork :many
+SELECT id FROM runs
+WHERE session_id = sqlc.arg('session_id')::uuid AND agent_id = sqlc.arg('agent_id')::uuid
+  AND parent_run_id IS NULL AND NOT builder AND status IN ('queued', 'running', 'waiting')
+  AND (sqlc.narg('chain')::uuid IS NULL OR chain_id IS DISTINCT FROM sqlc.narg('chain')::uuid)
+ORDER BY created_at DESC, id DESC;
 
 -- A message for a run that is already working, under the transcript its loop
 -- takes steers from before every request: the session's, or a run from before
@@ -361,9 +373,10 @@ SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r WHERE r.i
 -- The dashboard names the run a waiting message is left for by this same
 -- walk (readerOf, session-stream.ts), from the newest working root; a chat
 -- message is left for its agent's (ActiveAgentRun), which is that root in a
--- dashboard conversation, as one agent answers it. Keep the two in step. A
+-- dashboard conversation, as one agent answers one person there. Keep the two in step. A
 -- background delegate is never steered: the walk stops at its parent, which
--- reads the message now, as its own delegate reads only its brief. passing is
+-- reads the message now, as its own delegate reads only its brief. person
+-- wrote it, NULL for nobody. passing is
 -- that it is for a run at work alone: no run is begun for one that is left
 -- unread.
 -- name: SteerTree :one
@@ -375,8 +388,8 @@ WITH RECURSIVE path AS (
     JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running' AND NOT c.background
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
-INSERT INTO agent_steers (session, text, passing)
-SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text'), sqlc.arg('passing')::bool FROM runs r
+INSERT INTO agent_steers (session, text, passing, user_id)
+SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text'), sqlc.arg('passing')::bool, sqlc.narg('person')::uuid FROM runs r
 WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session;
 
@@ -494,15 +507,19 @@ WHERE id = ANY(sqlc.arg('ids')::bigint[])
 WITH gone AS (
     DELETE FROM agent_steers
     WHERE session = (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
-    RETURNING id, text, created_at, passing
+    RETURNING id, text, created_at, passing, user_id
 )
-SELECT text, created_at, passing FROM gone ORDER BY id;
+SELECT text, created_at, passing, user_id FROM gone ORDER BY id;
 
 -- A run started for steers that arrived too late for the run before it: the
 -- same kind of run, the same agent and budget, in the same transcript,
 -- answering where it answered and through the same bot. Copied, not chosen
 -- again, so the steers sent to one agent are that agent's even if its bot
--- was given to another since. So is the computer it may work: words said on
+-- was given to another since. Its person is the first who wrote one of them,
+-- not the run before's, and that run's where nobody is known to have, or
+-- where the one who did has other access by now: this transcript is no longer
+-- theirs to read. Where it is not that person's any more either, the run is on
+-- the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
 -- another, or with no leave for it, say so themselves, and the app does no step
 -- it has no leave for. It is made as the run before it finishes, in that
 -- transaction, so the transcript has no other working run for runs_one_writer
@@ -511,9 +528,19 @@ SELECT text, created_at, passing FROM gone ORDER BY id;
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
-       p.user_id, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder, p.transcript,
+       who.id,
+       sqlc.arg('input')::text, p.token_budget, p.hub, p.builder,
+       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
+                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
+                                       AND w.status IN ('queued', 'running', 'waiting'))
+            THEN p.transcript ELSE own.key END,
        p.reply_to_channel, p.bot_id, p.device_id
 FROM runs p
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, sqlc.narg('user_id')::uuid)
+                THEN coalesce(sqlc.narg('user_id')::uuid, p.user_id) ELSE p.user_id END AS id
+) who
+CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;
 
@@ -816,3 +843,7 @@ SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = sqlc.arg('session')::t
 -- Whether one waits that is more than an app's word of something new (passing).
 -- name: HasWords :one
 SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = sqlc.arg('session')::text AND NOT passing) AS waiting;
+
+-- Whom a run is for, NULL for nobody: what is handed on is for them still.
+-- name: PersonOfRun :one
+SELECT user_id FROM runs WHERE id = sqlc.arg('id')::uuid;

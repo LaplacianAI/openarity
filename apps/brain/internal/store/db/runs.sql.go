@@ -22,7 +22,7 @@ WHERE r.session_id = $1::uuid AND r.parent_run_id IS NULL
                   JOIN agents a
                     ON a.id = s.hub_agent_id AND a.team_id = s.team_id
                   WHERE s.team_id = $3::uuid)),
-        $2::uuid IS NULL, false)
+        $2::uuid IS NULL, false, $4::uuid)
 ORDER BY r.created_at DESC, r.id DESC
 LIMIT 1
 `
@@ -31,11 +31,14 @@ type ActiveAgentRunParams struct {
 	SessionID uuid.UUID
 	AgentID   *uuid.UUID
 	TeamID    uuid.UUID
+	Person    *uuid.UUID
 }
 
-// The top-level run one agent has working in this conversation: each agent
-// keeps a transcript of its own here (agent_transcript), and a transcript has
-// one writer. agent_id names the agent, as a channel's message always does.
+// The top-level run one agent has working in this conversation for people
+// with person's access: each agent keeps a transcript of its own here, one
+// for each level of access (agent_transcript), and a transcript has one
+// writer. Work it has for people who may use more, or less, is not theirs
+// to steer. agent_id names the agent, as a channel's message always does.
 // With none it is the hub of team_id, for an API run (POST /runs) that asks
 // the hub: read as CreateHubRun reads it, the team's chosen agent or else
 // the built-in orchestrator, in a separate statement, so a hub changed
@@ -43,7 +46,12 @@ type ActiveAgentRunParams struct {
 // which runs_one_writer refuses. Read it under the session's lock, as
 // ActiveSessionRun is. No run, no row.
 func (q *Queries) ActiveAgentRun(ctx context.Context, arg ActiveAgentRunParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, activeAgentRun, arg.SessionID, arg.AgentID, arg.TeamID)
+	row := q.db.QueryRow(ctx, activeAgentRun,
+		arg.SessionID,
+		arg.AgentID,
+		arg.TeamID,
+		arg.Person,
+	)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -266,6 +274,43 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 	return i, err
 }
 
+const agentRunsAtWork = `-- name: AgentRunsAtWork :many
+SELECT id FROM runs
+WHERE session_id = $1::uuid AND agent_id = $2::uuid
+  AND parent_run_id IS NULL AND NOT builder AND status IN ('queued', 'running', 'waiting')
+  AND ($3::uuid IS NULL OR chain_id IS DISTINCT FROM $3::uuid)
+ORDER BY created_at DESC, id DESC
+`
+
+type AgentRunsAtWorkParams struct {
+	SessionID uuid.UUID
+	AgentID   uuid.UUID
+	Chain     *uuid.UUID
+}
+
+// Every top-level run an agent has working in this conversation, whoever it
+// is for, newest first: what a "stop" there is for, as a stop is anyone's.
+// Not those of chain, which is stopped as one. Read as ActiveAgentRun is.
+func (q *Queries) AgentRunsAtWork(ctx context.Context, arg AgentRunsAtWorkParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, agentRunsAtWork, arg.SessionID, arg.AgentID, arg.Chain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const annotateSteers = `-- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || $1::text
 WHERE id = ANY($2::bigint[])
@@ -483,7 +528,7 @@ SELECT $1::uuid, p.team_id, $2::uuid, $1::uuid,
        -- A chat read on its stream has its answer there: nothing to post it to.
        NOT read_live(p.provider),
        agent_transcript($2::uuid,
-                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
+                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder, $3::uuid),
        p.bot_id, $6::uuid
 FROM pick p
 LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
@@ -581,30 +626,50 @@ const createFollowUpRun = `-- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
-       p.user_id, $2::text, p.token_budget, p.hub, p.builder, p.transcript,
+       who.id,
+       $2::text, p.token_budget, p.hub, p.builder,
+       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
+                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
+                                       AND w.status IN ('queued', 'running', 'waiting'))
+            THEN p.transcript ELSE own.key END,
        p.reply_to_channel, p.bot_id, p.device_id
 FROM runs p
-WHERE p.id = $3::uuid
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, $3::uuid)
+                THEN coalesce($3::uuid, p.user_id) ELSE p.user_id END AS id
+) who
+CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
+WHERE p.id = $4::uuid
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id
 `
 
 type CreateFollowUpRunParams struct {
-	ID    uuid.UUID
-	Input string
-	After uuid.UUID
+	ID     uuid.UUID
+	Input  string
+	UserID *uuid.UUID
+	After  uuid.UUID
 }
 
 // A run started for steers that arrived too late for the run before it: the
 // same kind of run, the same agent and budget, in the same transcript,
 // answering where it answered and through the same bot. Copied, not chosen
 // again, so the steers sent to one agent are that agent's even if its bot
-// was given to another since. So is the computer it may work: words said on
+// was given to another since. Its person is the first who wrote one of them,
+// not the run before's, and that run's where nobody is known to have, or
+// where the one who did has other access by now: this transcript is no longer
+// theirs to read. Where it is not that person's any more either, the run is on
+// the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
 // another, or with no leave for it, say so themselves, and the app does no step
 // it has no leave for. It is made as the run before it finishes, in that
 // transaction, so the transcript has no other working run for runs_one_writer
 // to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
-	row := q.db.QueryRow(ctx, createFollowUpRun, arg.ID, arg.Input, arg.After)
+	row := q.db.QueryRow(ctx, createFollowUpRun,
+		arg.ID,
+		arg.Input,
+		arg.UserID,
+		arg.After,
+	)
 	var i Run
 	err := row.Scan(
 		&i.ID,
@@ -656,7 +721,7 @@ const createHubRun = `-- name: CreateHubRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, hub, transcript)
 SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
        a.id, coalesce(a.name, 'orchestrator'), $3::uuid, $4::text,
-       a.token_budget, true, agent_transcript($2::uuid, a.id, true, false)
+       a.token_budget, true, agent_transcript($2::uuid, a.id, true, false, $3::uuid)
 FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
@@ -734,7 +799,7 @@ const createRun = `-- name: CreateRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, transcript)
 SELECT $1::uuid, a.team_id, $2::uuid, $1::uuid,
        a.id, a.name, $3::uuid, $4::text, a.token_budget,
-       agent_transcript($2::uuid, a.id, false, false)
+       agent_transcript($2::uuid, a.id, false, false, $3::uuid)
 FROM agents a
 WHERE a.id = $5 AND a.team_id = $6
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id
@@ -1753,6 +1818,18 @@ func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error)
 	return result.RowsAffected(), nil
 }
 
+const personOfRun = `-- name: PersonOfRun :one
+SELECT user_id FROM runs WHERE id = $1::uuid
+`
+
+// Whom a run is for, NULL for nobody: what is handed on is for them still.
+func (q *Queries) PersonOfRun(ctx context.Context, id uuid.UUID) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, personOfRun, id)
+	var user_id *uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const queuePlace = `-- name: QueuePlace :one
 SELECT (SELECT count(*) FROM runs o
         WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
@@ -2192,15 +2269,15 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 
 const steerTree = `-- name: SteerTree :one
 WITH RECURSIVE path AS (
-    SELECT $3::uuid AS id, 0 AS lvl
+    SELECT $4::uuid AS id, 0 AS lvl
   UNION ALL
     SELECT c.id, path.lvl + 1
     FROM path
     JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running' AND NOT c.background
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
-INSERT INTO agent_steers (session, text, passing)
-SELECT run_steer_key(r.transcript, r.id), $1, $2::bool FROM runs r
+INSERT INTO agent_steers (session, text, passing, user_id)
+SELECT run_steer_key(r.transcript, r.id), $1, $2::bool, $3::uuid FROM runs r
 WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session
 `
@@ -2208,6 +2285,7 @@ RETURNING session
 type SteerTreeParams struct {
 	Text    string
 	Passing bool
+	Person  *uuid.UUID
 	RootID  uuid.UUID
 }
 
@@ -2226,13 +2304,19 @@ type SteerTreeParams struct {
 // The dashboard names the run a waiting message is left for by this same
 // walk (readerOf, session-stream.ts), from the newest working root; a chat
 // message is left for its agent's (ActiveAgentRun), which is that root in a
-// dashboard conversation, as one agent answers it. Keep the two in step. A
+// dashboard conversation, as one agent answers one person there. Keep the two in step. A
 // background delegate is never steered: the walk stops at its parent, which
-// reads the message now, as its own delegate reads only its brief. passing is
+// reads the message now, as its own delegate reads only its brief. person
+// wrote it, NULL for nobody. passing is
 // that it is for a run at work alone: no run is begun for one that is left
 // unread.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
-	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.Passing, arg.RootID)
+	row := q.db.QueryRow(ctx, steerTree,
+		arg.Text,
+		arg.Passing,
+		arg.Person,
+		arg.RootID,
+	)
 	var session string
 	err := row.Scan(&session)
 	return session, err
@@ -2242,15 +2326,16 @@ const takeLeftoverSteers = `-- name: TakeLeftoverSteers :many
 WITH gone AS (
     DELETE FROM agent_steers
     WHERE session = (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.id = $1::uuid)
-    RETURNING id, text, created_at, passing
+    RETURNING id, text, created_at, passing, user_id
 )
-SELECT text, created_at, passing FROM gone ORDER BY id
+SELECT text, created_at, passing, user_id FROM gone ORDER BY id
 `
 
 type TakeLeftoverSteersRow struct {
 	Text      string
 	CreatedAt time.Time
 	Passing   bool
+	UserID    *uuid.UUID
 }
 
 // Steers written after the run's last request, which nothing will ever read.
@@ -2266,7 +2351,12 @@ func (q *Queries) TakeLeftoverSteers(ctx context.Context, runID uuid.UUID) ([]Ta
 	var items []TakeLeftoverSteersRow
 	for rows.Next() {
 		var i TakeLeftoverSteersRow
-		if err := rows.Scan(&i.Text, &i.CreatedAt, &i.Passing); err != nil {
+		if err := rows.Scan(
+			&i.Text,
+			&i.CreatedAt,
+			&i.Passing,
+			&i.UserID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

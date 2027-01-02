@@ -48,7 +48,9 @@ type fakeStore struct {
 	catalogue []db.ListGrantedMCPToolsRow
 	toolsErr  error
 	// attached are the attachments of every session, newest first.
-	attached    []db.Attachment
+	attached []db.Attachment
+	// notTheirs are those of work for other access: no run here may read one.
+	notTheirs   map[uuid.UUID]bool
 	attachedErr error
 	// screens are the windows that computers showed, by look and session.
 	screens    map[db.ScreenOfLookParams]string
@@ -139,7 +141,7 @@ func (f *fakeStore) ListAttachmentsBySession(_ context.Context, arg db.ListAttac
 	// As the query does: people_only leaves out a tool's files.
 	f.peopleOnly = f.peopleOnly || arg.PeopleOnly
 	for _, a := range f.attached {
-		if arg.PeopleOnly && a.MessageID == nil {
+		if (arg.PeopleOnly && a.MessageID == nil) || (arg.Reader != nil && f.notTheirs[a.ID]) {
 			continue
 		}
 		if a.SessionID == arg.SessionID && len(out) < int(arg.PageSize) {
@@ -257,7 +259,7 @@ func (f *fakeStore) GetAttachmentInSession(_ context.Context, arg db.GetAttachme
 		return db.Attachment{}, f.attachedErr
 	}
 	for _, a := range f.attached {
-		if a.ID == arg.ID && a.SessionID == arg.SessionID {
+		if a.ID == arg.ID && a.SessionID == arg.SessionID && (arg.Reader == nil || !f.notTheirs[a.ID]) {
 			return a, nil
 		}
 	}

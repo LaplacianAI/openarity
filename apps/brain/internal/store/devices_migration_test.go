@@ -16,15 +16,19 @@ const (
 )
 
 // columnsOfToday lends a database from before them what the brain of today reads
-// of a channel and of a member, and writes of a message, for as long as a test
+// of a channel and of a member, writes of a message, and calls as it starts a
+// run, for as long as a test
 // makes some. What it returns takes that back.
 func columnsOfToday(t *testing.T, s *Store) (later func()) {
 	t.Helper()
 	exec(t, s, `ALTER TABLE channels ADD COLUMN fast_model text`)
 	exec(t, s, `ALTER TABLE messages ADD COLUMN unasked boolean NOT NULL DEFAULT false, ADD COLUMN notice boolean NOT NULL DEFAULT false`)
 	exec(t, s, `ALTER TABLE team_members ADD COLUMN memory_learn boolean NOT NULL DEFAULT true, ADD COLUMN memory_learn_since timestamptz NOT NULL DEFAULT now()`)
+	exec(t, s, `CREATE FUNCTION agent_transcript(c uuid, a uuid, h boolean, b boolean, person uuid) RETURNS text
+		LANGUAGE sql STABLE AS 'SELECT agent_transcript(c, a, h, b)'`)
 	return func() {
 		t.Helper()
+		exec(t, s, `DROP FUNCTION agent_transcript(uuid, uuid, boolean, boolean, uuid)`)
 		exec(t, s, `ALTER TABLE channels DROP COLUMN fast_model`)
 		exec(t, s, `ALTER TABLE messages DROP COLUMN notice, DROP COLUMN unasked`)
 		exec(t, s, `ALTER TABLE team_members DROP COLUMN memory_learn_since, DROP COLUMN memory_learn`)

@@ -501,7 +501,7 @@ func hubReach(s ReachStore, team uuid.UUID, hub *uuid.UUID) ReachSource {
 func theirReach(s ReachStore, team uuid.UUID, person *uuid.UUID, reach ReachSource) ReachSource {
 	return func(ctx context.Context) (graph.Reach, error) {
 		r, err := reach(ctx)
-		if err != nil || len(r.Tools) == 0 {
+		if err != nil {
 			return r, err
 		}
 		kept, err := s.ListToolsKeptFrom(ctx, db.ListToolsKeptFromParams{TeamID: team, Person: person})
@@ -509,6 +509,8 @@ func theirReach(s ReachStore, team uuid.UUID, person *uuid.UUID, reach ReachSour
 			return graph.Reach{}, fmt.Errorf("reading the tools the run's person may not use: %w", err)
 		}
 		r.Tools = slices.DeleteFunc(slices.Clone(r.Tools), func(id uuid.UUID) bool { return slices.Contains(kept, id) })
+		// Nor found through: an agent matched by such a tool would name it.
+		r.Hidden = kept
 		return r, nil
 	}
 }

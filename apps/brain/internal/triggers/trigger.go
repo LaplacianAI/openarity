@@ -359,7 +359,7 @@ func busyInChat(ctx context.Context, q *db.Queries, t trigger, own uuid.UUID, ch
 	} else if err != nil {
 		return gate{}, fmt.Errorf("take the chat the %s answers in: %w", t.noun, err)
 	}
-	if _, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: chat.ID, AgentID: t.agent, TeamID: t.team}); err == nil {
+	if _, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: chat.ID, AgentID: t.agent, TeamID: t.team, Person: t.maker}); err == nil {
 		g.busy = true
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return gate{}, fmt.Errorf("check the %s's agent in its chat: %w", t.noun, err)

@@ -44,6 +44,13 @@ type fakeStore struct {
 	// began the sign-in.
 	admins    map[uuid.UUID]bool
 	accessErr error
+	// subject is whoever began it, and userErr that they cannot be read.
+	subject string
+	userErr error
+}
+
+func (s *fakeStore) GetUser(_ context.Context, id uuid.UUID) (db.User, error) {
+	return db.User{ID: id, Subject: s.subject}, s.userErr
 }
 
 func (s *fakeStore) GetToolAccess(_ context.Context, arg db.GetToolAccessParams) (db.GetToolAccessRow, error) {
@@ -233,7 +240,10 @@ func (r *fakeRefresher) Refresh(context.Context, db.McpServer) ([]discovery.Tool
 // settings, as a member may.
 type allow struct{ yes, noSettings bool }
 
-func (allow) IsSuperAdmin(*auth.User) bool { return false }
+func (allow) IsSuperAdmin(u *auth.User) bool {
+	return u != nil && u.Subject == "named-in-the-environment"
+}
+
 func (a allow) Can(_ context.Context, _ *auth.User, action authz.Action, _ authz.Resource) (bool, error) {
 	return a.yes && (!a.noSettings || action != access.Settings), nil
 }
@@ -629,16 +639,22 @@ func TestSigningInAnAdminsServerIsAnAdmins(t *testing.T) {
 // admin who began it ends it.
 func TestASignInEndsOnlyForWhoMayStillMakeIt(t *testing.T) {
 	for name, c := range map[string]struct {
-		admin bool
-		err   error
-		want  string
+		admin   bool
+		subject string
+		err     error
+		userErr error
+		want    string
 	}{
-		"a member": {false, nil, outcomeRefused}, "an admin": {true, nil, outcomeConnected}, "not known": {true, errors.New("away"), outcomeFailed},
+		"a member":      {false, "ann", nil, nil, outcomeKept},
+		"an admin":      {true, "ann", nil, nil, outcomeConnected},
+		"a super admin": {false, "named-in-the-environment", nil, nil, outcomeConnected},
+		"not known":     {true, "ann", errors.New("away"), nil, outcomeFailed},
+		"nobody known":  {false, "ann", nil, errors.New("away"), outcomeFailed},
 	} {
 		w := newWorld(t)
 		state := w.begun(t)
 		w.edit(func(s *db.McpServer) { s.UsedBy = "admins" })
-		w.store.accessErr, w.store.admins = c.err, map[uuid.UUID]bool{}
+		w.store.accessErr, w.store.userErr, w.store.subject, w.store.admins = c.err, c.userErr, c.subject, map[uuid.UUID]bool{}
 		for _, p := range w.store.pending {
 			w.store.admins[p.StartedBy] = c.admin
 		}
