@@ -111,11 +111,21 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
-	// A yes that names nobody is no word to a run at work, which may be somebody
-	// else's: it answers nothing, steers nothing and gives up no request.
-	// Its writer is told, as they take it for done otherwise.
-	if unnamed && root != nil {
-		out, err := c.tell(ctx, *root, sendYesAgain, ReplyNotice{})
+	// A yes to what this bot proposed is taken by the run that it starts, and none
+	// starts while one is at work, which may be somebody else's: to that one it answers
+	// nothing, steers nothing and gives up no request. Its writer is told, as they take
+	// it for done otherwise. Nothing is posted to a chat that is read live: one that asks
+	// the bot there goes to the run, whose agent can say so.
+	ourYes := unnamed
+	if !unnamed {
+		var err error
+		if ourYes, err = c.yesIsOurs(ctx); err != nil {
+			return outcome{}, err
+		}
+	}
+	if ourYes && root != nil && (unnamed || !from.live) {
+		code, _ := YesCode(m.Text, ch.answering().Trigger)
+		out, err := c.tell(ctx, *root, fmt.Sprintf(sendYesAgain, code), ReplyNotice{})
 		out.unanswered = yesWhileAtWork
 		return out, err
 	}
@@ -123,15 +133,8 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	// A run that asked its person something is waiting on this: the
 	// message is their answer, never a steer that would give it up. It may be one of
 	// their automations', which a yes to what this bot proposed is no answer to.
-	proposed := unnamed
-	if !unnamed {
-		var err error
-		if proposed, err = c.yesIsOurs(ctx); err != nil {
-			return outcome{}, err
-		}
-	}
 	if !m.Notice {
-		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root, !proposed); answered || err != nil {
+		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root, !ourYes); answered || err != nil {
 			return out, err
 		}
 	}
@@ -343,7 +346,7 @@ const (
 )
 
 // sendYesAgain is what the chat is told of such a yes.
-const sendYesAgain = "I am still at work, so that yes is not taken yet. Please send it again once I have answered."
+const sendYesAgain = "I am still at work, so I have not taken that yes. Please send “yes %s” again once I am done."
 
 // mayStart is why the sender may not start runs, or "" when they may: the
 // one check for a typed message and a tap alike.

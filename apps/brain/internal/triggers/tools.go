@@ -77,8 +77,8 @@ type ToolRun struct {
 	NoteRead func()
 	// Dashboard is the origin the dashboard is served from, for a link.
 	Dashboard string
-	// Ungranted is that the agent may not hold the tools (any more): a yes to what it
-	// proposed is not taken.
+	// Ungranted is that the agent may not hold the tools: a yes that it is sent is not
+	// taken, be it to what it proposed before or to another's.
 	Ungranted bool
 }
 
@@ -121,6 +121,10 @@ func (s *Service) held(ctx context.Context, r ToolRun) (t heldRun, why string, e
 		t, why, err = probeRun(ctx, q, r)
 		return err
 	})
+	if err == nil && why == "" && r.Ungranted {
+		why = "this agent may not set up schedules or watchers, which is for an admin of the team to change. " +
+			"They can confirm it on the dashboard, or say yes to the agent that proposed it"
+	}
 	return t, why, err
 }
 
@@ -305,7 +309,7 @@ func (s *Service) confirmable(ctx context.Context, t heldRun) error {
 	}
 	if read {
 		return refuse(Conflict, "a confirm comes before anything else in a turn, as what a tool read could be what says to confirm; "+
-			"ask the person to reply with the code again, and confirm first in the run their reply starts")
+			"ask the person to reply yes and the code again, and confirm first in the run their reply starts")
 	}
 	return nil
 }

@@ -170,9 +170,9 @@ until you confirm:
 - **in the chat**, by replying `yes` and the four-digit code the agent gave you,
   such as `yes 4821`. In a group that needs no mention, where the bot is given
   messages without one: on Slack reply in its thread, and on Telegram reply to
-  its message if it reads only what is for it. Send it once the agent has
-  answered. One that comes while it is at work is not taken, and in a group the
-  bot asks you to send it again;
+  its message if it reads only what is for it. One that names somebody else as
+  well is not taken. Send it once the agent has answered: one that comes while it
+  is at work is not taken either, and you are asked to send it again;
 - **on the dashboard**, with **Confirm** on its page;
 - or with `oa schedules confirm` or `oa watchers confirm`.
 

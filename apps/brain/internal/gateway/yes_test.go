@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -87,19 +88,23 @@ func TestAYesInAGroupGoesToTheBotThatAskedForIt(t *testing.T) {
 }
 
 // Such a yes starts a run and does nothing else. The run at work may be somebody else's, and what it
-// waits for is not what the yes is to. Nor does it answer what an automation asked.
+// waits for is not what the yes is to. Nor does it answer what an automation asked. Its writer is told to
+// send it again, and where the chat cannot be sent that, the agent at work has it, to say so.
 func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		named, atWork, asks, automation bool
-		runs, steers, told              int
+		named, atWork, asks, automation, live bool
+		runs, steers, told, answers           int
 	}{
-		"while it is at work":                          {atWork: true, told: 1},
-		"while its run asks something":                 {atWork: true, asks: true, told: 1},
-		"while an automation asks":                     {automation: true, runs: 1},
-		"named, while it is at work":                   {named: true, atWork: true, steers: 1},
-		"named, while an automation asks":              {named: true, automation: true, runs: 1},
-		"named, while it works and an automation asks": {named: true, atWork: true, automation: true, steers: 1},
+		"while it is at work":             {atWork: true, told: 1},
+		"while its run asks something":    {atWork: true, asks: true, told: 1},
+		"while an automation asks":        {automation: true, runs: 1},
+		"on a page, naming nobody":        {atWork: true, live: true, told: 1}, // the query posts none there
+		"named, while it is at work":      {named: true, atWork: true, told: 1},
+		"named, while its run asks":       {named: true, atWork: true, asks: true, told: 1},
+		"named, while an automation asks": {named: true, automation: true, runs: 1},
+		"named, on a page":                {named: true, atWork: true, automation: true, live: true, steers: 1},
+		"named, on a page that asks":      {named: true, atWork: true, asks: true, live: true, answers: 1},
 	} {
 		a := newAnswering()
 		a.store.yesWaits = true
@@ -122,15 +127,19 @@ func TestAYesToAScheduleIsNoOtherAnswer(t *testing.T) {
 		if c.named {
 			d.Text = "@openarity yes 4821"
 		}
-		if err := a.deliver(t, d); err != nil {
+		send := func() error { return a.deliver(t, d) }
+		if c.live {
+			send = func() error { _, err := a.inbox.DeliverOne(t.Context(), a.ch, d); return err }
+		}
+		if err := send(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		runs, steers := len(a.store.created)-before, len(a.store.steers[root])
-		if runs != c.runs || steers != c.steers || len(a.store.answered) != 0 || len(a.store.superseded) != c.steers {
-			t.Errorf("%s: %d runs, %d steers, %d answers and %d given up; want %d, %d, none and %d",
-				name, runs, steers, len(a.store.answered), len(a.store.superseded), c.runs, c.steers, c.steers)
+		if runs != c.runs || steers != c.steers || len(a.store.answered) != c.answers || len(a.store.superseded) != c.steers {
+			t.Errorf("%s: %d runs, %d steers, %d answers and %d given up; want %d, %d, %d and %d",
+				name, runs, steers, len(a.store.answered), len(a.store.superseded), c.runs, c.steers, c.answers, c.steers)
 		}
-		if got := a.store.notices; len(got) != c.told || c.told == 1 && (got[0].Text != sendYesAgain || got[0].RunID != root) {
+		if got := a.store.notices; len(got) != c.told || c.told == 1 && (!strings.Contains(got[0].Text, "“yes 4821” again") || got[0].RunID != root) {
 			t.Errorf("%s: the chat is told %+v, want %d words", name, got, c.told)
 		}
 	}

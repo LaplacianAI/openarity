@@ -407,7 +407,7 @@ export function AgentForm({
       >
         <SwitchField
           label="Can propose schedules and watchers"
-          description="In a chat it can propose a schedule or a watcher that runs as the person it is talking to, and ask to change, run or delete one of theirs. Nothing starts or changes until that person replies yes with the code it gives them. It offers this only to people who may make schedules, so never to a guest. The hub can either way, unless the team's settings say agents may not."
+          description="In a chat it can propose a schedule or a watcher that runs as the person it is talking to, and ask to change, run or delete one of theirs. Nothing starts or changes until that person replies yes and the code it gives them. It offers this only to people who may make schedules, so never to a guest. The hub can either way, unless the team's settings say agents may not."
           checked={draft.schedule}
           onCheckedChange={(schedule) => set({ schedule })}
         />
