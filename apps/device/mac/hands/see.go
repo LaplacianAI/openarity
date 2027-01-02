@@ -172,6 +172,8 @@ func (*Hands) Mouse(ctx context.Context, app act.App, m act.Mouse) error {
 // covers is why nothing was done at a place, or else at the other, of an app's window: whose lies there. It is for the first thread.
 func covers(app act.App, window C.uint32_t, at, to C.CGPoint) error {
 	switch int(C.see_covers(window, at, to)) {
+	case 0:
+		return act.Covered(act.ByAnyone)
 	case app.PID:
 		return act.Covered(act.ByItself)
 	case os.Getpid(), os.Getppid(): // the app that this runs in

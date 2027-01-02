@@ -1028,15 +1028,19 @@ func TestAPlaceIsScrolledHoweverItLooks(t *testing.T) {
 		then   string
 		wheels int
 		next   act.Next
+		wide   int // how wide the window is made before that, if it is
 	}{
-		"twice":                        {nil, false, false, twice, 2, act.More},
-		"and up again":                 {nil, false, true, other, 2, act.More},
-		"over a text":                  {at(screen.Document, false), false, true, twice, 2, act.More},
-		"over a slider":                {at(screen.Group, true), false, true, twice, 0, act.Failed},
-		"over a slider as it was":      {at(screen.Group, true), false, false, twice, 1, act.Failed},
-		"over a number":                {at(screen.Field, false), false, true, twice, 0, act.Failed},
-		"of which not all was read":    {nil, true, true, twice, 0, act.Failed},
-		"and a click is none of these": {nil, false, true, `click 200,200 "the red ball"`, 1, act.Failed},
+		"twice":                        {nil, false, false, twice, 2, act.More, 0},
+		"and up again":                 {nil, false, true, other, 2, act.More, 0},
+		"over a text":                  {at(screen.Document, false), false, true, twice, 2, act.More, 0},
+		"over a slider":                {at(screen.Group, true), false, true, twice, 0, act.Failed, 0},
+		"over a slider as it was":      {at(screen.Group, true), false, false, twice, 1, act.Failed, 0},
+		"over a number":                {at(screen.Field, false), false, true, twice, 0, act.Failed, 0},
+		"of which not all was read":    {nil, true, true, twice, 0, act.Failed, 0},
+		"of a window made smaller":     {nil, false, false, twice, 0, act.Failed, 200},
+		"of a window made larger":      {nil, false, false, twice, 0, act.Failed, 600},
+		"of one larger than a picture": {nil, false, false, twice, 0, act.Failed, 700},
+		"and a click is none of these": {nil, false, true, `click 200,200 "the red ball"`, 1, act.Failed, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1051,6 +1055,9 @@ func TestAPlaceIsScrolledHoweverItLooks(t *testing.T) {
 				look, mouse := d.Look, d.Mouse
 				d.Look = func() act.Picture { // each page is of another colour
 					p := look()
+					if name == "of one larger than a picture" { // it is as large in that as before
+						p.Image = image.NewRGBA(image.Rect(0, 0, 800, 600))
+					}
 					if page > 0 {
 						draw.Draw(p.Image, p.Image.Bounds(), image.NewUniform(color.RGBA{uint8(60 * page), 0, 200, 255}), image.Point{}, draw.Src) //nolint:gosec // a few pages
 					}
@@ -1067,6 +1074,9 @@ func TestAPlaceIsScrolledHoweverItLooks(t *testing.T) {
 				if c.moved {
 					page++
 				}
+				if c.wide > 0 {
+					d.on.Change(func() { d.W, d.H = c.wide, c.wide*3/4 })
+				}
 				got := d.does(t, twice, c.then)
 				if wheels != c.wheels || got.Next != c.next || c.next == act.Failed && !strings.Contains(got.Text, "does not look as it did") || len(d.Clicks) != 0 {
 					t.Errorf("the wheel was turned %d times, and it ended %d with %q: %q", wheels, got.Next, got.Text, d.on.Did())
@@ -1080,8 +1090,9 @@ func TestAPlaceIsScrolledHoweverItLooks(t *testing.T) {
 func TestWhatLiesOnAPlaceIsTold(t *testing.T) {
 	t.Parallel()
 	for by, want := range map[act.Covering]string{
+		act.ByAnyone:  "on top of that place, so nothing was done: look again",
 		act.ByAnother: "one of another app, so nothing was done: look again",
-		act.ByItself:  "one of the same app, such as a list or a menu that is open, so nothing was done. Choose in that by name",
+		act.ByItself:  "one of the same app, so nothing was done. If it is a list or a menu, choose in it by name",
 		act.ByUs:      "the one in which they talk with you, so nothing was done",
 	} {
 		synctest.Test(t, func(t *testing.T) {

@@ -35,6 +35,9 @@ func long(entries int, more ...screen.Item) (app *pretend.Program, on *string, a
 	return app, on, at
 }
 
+// notAll is said where something may yet be further down.
+const notAll = ", and the rest of the window was not looked through: look again"
+
 // What a step names may stand further down than the window shows. A person scrolls to it, and so
 // does the step. Where it is nowhere, they find the window as they left it.
 func TestAStepGoesDownToWhatItNames(t *testing.T) {
@@ -50,8 +53,8 @@ func TestAStepGoesDownToWhatItNames(t *testing.T) {
 	}{
 		"in sight":            {30, nil, `press "Song 2"`, "Song 2", 0, 0, ""},
 		"further down":        {30, nil, `press "Song 8"`, "Song 8", 6, 2, ""},
-		"nowhere":             {9, nil, `press "Tune"`, "", 0, 5, "“Tune” is not on the screen"},
-		"in one with no end":  {3000, nil, `press "Song 2000"`, "", 0, 10, "“Song 2000” is not on the screen"},
+		"nowhere":             {9, nil, `press "Tune"`, "", 0, 5, "“Tune” is not on the screen, or not as it was: look again"},
+		"in one with no end":  {3000, nil, `press "Song 2000"`, "", 0, 10, "“Song 2000” is not on the screen, or not as it was" + notAll},
 		"greyed out":          {30, []screen.Item{{Kind: screen.Button, Name: "Song 8", W: 90, H: 20}}, `press "Song 8"`, "", 0, 0, "greyed out"},
 		"behind a box":        {30, []screen.Item{item(0, screen.Dialog, "Sure?")}, `press "Song 8"`, "", 0, 0, "a box is in front"},
 		"a number of no list": {30, nil, `press 8`, "", 0, 0, "there is no item 8"},
@@ -88,7 +91,7 @@ func TestWhatIsNowhereIsNotLookedForLong(t *testing.T) {
 		app.Takes = 1200 * time.Millisecond // until it shows that it scrolled
 		began := time.Now()
 		got := run(t, pretend.New(app), &person{}, nil, app.App, "play it", `press "Song 2000"`)
-		if took := time.Since(began); *on != "" || *at != 0 || times != 6 || took > 11*time.Second || got.Next != act.Failed {
+		if took := time.Since(began); *on != "" || *at != 0 || times != 6 || took > 11*time.Second || got.Next != act.Failed || !strings.Contains(got.Text, notAll) {
 			t.Errorf("after %s and %d scrolls it is at %d, pressed %q, and says %+v", took, times, *at, *on, got)
 		}
 	})
@@ -108,6 +111,8 @@ func TestWhatAStepOpenedIsNotScrolledAway(t *testing.T) {
 		"a place is clicked":        {[]string{`click 200,200 "the red ball"`}, `press "Song 8"`, false},
 		"a button is pressed":       {[]string{`press "Song 2"`}, `press "Song 8"`, true},
 		"a field further down":      {[]string{`type "Search" "tune"`}, `type "Note" "loud"`, true},
+		"and a place is pointed at": {[]string{`type "Search" "tune"`, `hover 200,200`}, `press "Song 8"`, false},
+		"and that is scrolled":      {[]string{`click 200,200 "the red ball"`, `scroll down 200,200`}, `press "Song 8"`, false},
 		"something else came after": {[]string{`type "Search" "tune"`, `press "Song 2"`}, `press "Song 8"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -132,7 +137,7 @@ func TestWhatAStepOpenedIsNotScrolledAway(t *testing.T) {
 				d.Write = func(_ screen.Item, s string) { words = s }
 				d.Scroll = func(bool) { times++ }
 				got := d.does(t, slices.Concat(c.first, []string{c.then})...)
-				if (times > 0) != c.scrolls || len(got.Done) < len(c.first) {
+				if (times > 0) != c.scrolls || len(got.Done) < len(c.first) || !c.scrolls && !strings.Contains(got.Text, ", and the rest of the window was not looked through") {
 					t.Errorf("it was scrolled %d times, and did %q: %q", times, got.Done, got.Text)
 				}
 			})

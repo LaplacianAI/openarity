@@ -304,7 +304,8 @@ compiler, and `depguard` refuses the import.
   and seen, and its window is the one in the picture; the step is harmless by the agent's words, by
   what the system knows to be there, and by the small model that sees the place and hears none of the
   words; the place looks as it did, but for what its own step erased, filled or drew over with one
-  colour (`painted`), and where it is only scrolled this is asked of a slider or a number alone; the person has left mouse and keys alone; and then it is done. A
+  colour (`painted`), and a place that is only scrolled is asked this where the wheel may change what stands
+  there (a slider, a field), or not all of the window was read; the person has left mouse and keys alone; and then it is done. A
   system adds a picture of one window, the mouse, and since when nobody touched it.
 - **A model that takes no pictures says that all of them are harmless.** So `Judge.RiskyAt` tries
   each with two whose answers are known, and an error means that the person is asked.

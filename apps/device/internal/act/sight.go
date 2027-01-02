@@ -143,6 +143,12 @@ func (p *pictured) turned(s steps.Step, now Picture) bool {
 	})
 }
 
+// resized is whether the window was made larger or smaller, so that the places of the picture are elsewhere
+// by now. A large one is as large in a picture as before.
+func (p *pictured) resized(now Picture) bool {
+	return p.Image.Bounds() != now.Image.Bounds() || p.W != now.W || p.H != now.H
+}
+
 func clicking(v steps.Verb) bool {
 	return v == steps.Click || v == steps.DoubleClick || v == steps.RightClick
 }
@@ -590,7 +596,7 @@ func (w *Worker) ready(ctx context.Context, was pictured, s steps.Step, since ti
 			return nil, now, err
 		case now.Window != was.Window:
 			return nil, now, errOther
-		case was.turned(s, now), s.Verb != steps.Scroll && differs():
+		case was.resized(now), was.turned(s, now), s.Verb != steps.Scroll && differs():
 			return nil, now, errDifferent
 		}
 		v, err := w.look(ctx)

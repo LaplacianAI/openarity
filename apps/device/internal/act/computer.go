@@ -159,7 +159,8 @@ func (h Held) Error() string { return string(h) }
 type Covering uint8
 
 const (
-	ByAnother Covering = iota // another app's, or nobody knows
+	ByAnyone  Covering = iota // the system does not tell
+	ByAnother                 // another app's
 	ByItself                  // one more of the same app
 	ByUs                      // the one in which they talk with their agents
 )
@@ -167,14 +168,17 @@ const (
 // Covered is that nothing was done at a place, as another window gets what is done there, and what to do about it.
 func Covered(by Covering) Held {
 	const on = "another window lies on top of that place, "
+	const again = "so nothing was done: look again, or do it by name"
 	switch by {
 	case ByItself:
-		return on + "one of the same app, such as a list or a menu that is open, so nothing was done. Choose in that by name or with the keys, or close it with esc"
+		return on + "one of the same app, so nothing was done. If it is a list or a menu, choose in it by name or with the keys, or close it with esc. Else look again"
 	case ByUs:
 		return on + "the one in which they talk with you, so nothing was done. Do it by name or with the keys, or scroll so that it is elsewhere"
 	case ByAnother:
+		return on + "one of another app, " + again
+	case ByAnyone:
 	}
-	return on + "one of another app, so nothing was done: look again, or do it by name"
+	return on + again
 }
 
 func isHeld(err error) bool {
