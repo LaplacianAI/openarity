@@ -75,10 +75,11 @@ type inboxStore struct {
 	notices []db.InsertNoticeParams
 	// pending is the requests waiting in every conversation.
 	pending []db.Approval
-	// yesWaits is what YesWaitsForBot answers, and yesAsked what it was asked.
-	yesWaits bool
-	yesErr   error
-	yesAsked []db.YesWaitsForBotParams
+	// over are the runs that stand for a yes the brain took, with their events and posts.
+	over     []db.CreateTakenRunParams
+	overSaid []db.AppendBrainRunEventParams
+	overPost []db.InsertPostParams
+	noPosts  bool // the event of a post is not there
 	// rival is a tap on the same surface that another transaction commits
 	// while this one runs: the next choice inserted loses to it, and it is
 	// there once that transaction rolls back.
@@ -1401,9 +1402,23 @@ func (f *inboxStore) GetApproval(context.Context, db.GetApprovalParams) (db.Appr
 	return db.Approval{}, pgx.ErrNoRows
 }
 
-func (f *inboxStore) YesWaitsForBot(_ context.Context, arg db.YesWaitsForBotParams) (bool, error) {
-	f.yesAsked = append(f.yesAsked, arg)
-	return f.yesWaits, f.yesErr
+func (f *inboxStore) CreateTakenRun(_ context.Context, arg db.CreateTakenRunParams) error {
+	f.over = append(f.over, arg)
+	return nil
+}
+
+func (f *inboxStore) AppendBrainRunEvent(_ context.Context, arg db.AppendBrainRunEventParams) (int32, error) {
+	f.overSaid = append(f.overSaid, arg)
+	return 1, nil
+}
+
+// InsertPost writes nothing for an event that is not there, as the query does.
+func (f *inboxStore) InsertPost(_ context.Context, arg db.InsertPostParams) (int64, error) {
+	if f.noPosts || !slices.ContainsFunc(f.overSaid, func(e db.AppendBrainRunEventParams) bool { return e.RunID == arg.RunID }) {
+		return 0, nil
+	}
+	f.overPost = append(f.overPost, arg)
+	return 1, nil
 }
 
 func (f *inboxStore) GetOwnApprovalByCode(context.Context, db.GetOwnApprovalByCodeParams) (db.Approval, error) {

@@ -26,9 +26,6 @@ var ScheduleToolNames = []string{"schedule", "watch"}
 type Scheduling interface {
 	// Tools are the tools for r, or why it has none.
 	Tools(ctx context.Context, r SchedulingRun) ([]agent.Tool, string, error)
-	// TakeYes confirms what the message that started r is a yes to, and says for
-	// the agent what came of it; "" is that it is none.
-	TakeYes(ctx context.Context, r SchedulingRun) (string, error)
 	// StandIns are the tools as a replay holds them: named and described,
 	// and never called.
 	StandIns() []agent.Tool
@@ -41,9 +38,6 @@ type SchedulingRun struct {
 	Self *uuid.UUID
 	// Device is the person's computer that the run may work, nil for none.
 	Device *uuid.UUID
-	// Ungranted is that the agent may not schedule: it holds no tools, and a yes to what
-	// it proposed before is not taken.
-	Ungranted bool
 	// Agent finds an agent the run may hand work to, by name.
 	Agent func(ctx context.Context, name string) (uuid.UUID, error)
 	// ReadOutside is whether the run has called a tool other than these
@@ -70,17 +64,9 @@ func (b *Builder) WithScheduling(s Scheduling) *Builder {
 // schedulingFor is the run's schedule and watch tools: only a top-level run
 // a person is there for, of the hub or an agent granted them. The builder's
 // is neither: it is never the hub, and its agent holds no grant. A run a
-// schedule or watcher started gets neither; Scheduling says so. An agent that is
-// granted them no more is told why a yes to what it proposed is not taken.
+// schedule or watcher started gets neither; Scheduling says so.
 func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, built *Built) error {
-	if b.scheduling == nil || !isTopLevel(run) || run.UserID == nil || run.Builder {
-		return nil
-	}
-	if !run.Hub && !a.Schedule {
-		if !b.replay {
-			r := SchedulingRun{Team: run.TeamID, User: *run.UserID, Run: run.ID, Session: run.SessionID, Ungranted: true}
-			built.takeYes = func(ctx context.Context) (string, error) { return b.scheduling.TakeYes(ctx, r) }
-		}
+	if b.scheduling == nil || !isTopLevel(run) || run.UserID == nil || (!run.Hub && !a.Schedule) {
 		return nil
 	}
 	if b.replay {
@@ -104,8 +90,6 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 	if err != nil {
 		return fmt.Errorf("reading whether the run may schedule: %w", err)
 	}
-	// Also where it has none, as a yes that is not taken is told why.
-	built.takeYes = func(ctx context.Context) (string, error) { return b.scheduling.TakeYes(ctx, r) }
 	if why != "" {
 		for _, n := range ScheduleToolNames {
 			built.Unavailable = append(built.Unavailable, Unavailable{Name: n, Reason: why})

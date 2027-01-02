@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // lostMac is a computer the world's user linked, and words said on it that
@@ -779,5 +784,86 @@ func TestTheRegistryAndTheRowsAgreeOnWhatIsReadLive(t *testing.T) {
 	}
 	if !reg.ReadLive(db.DeviceProvider) {
 		t.Error("the app is not read live")
+	}
+}
+
+// A yes to what an agent proposed is taken at once, also while that agent works. The app shows the answer as
+// any other, though no run made it, and the agent reads what came of it the next time it is asked.
+func TestAYesAtAComputerIsTakenWhileItsAgentWorks(t *testing.T) {
+	llm := newScriptedLLM(t)
+	busy, working := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var last atomic.Value // the last request that asks whether it is on
+	llm.script = func(request string, results int) (content, tool, args string) {
+		switch {
+		case strings.Contains(request, "Is it on?"):
+			last.Store(request)
+			return "It is.", "", ""
+		case strings.Contains(request, "Write the report"):
+			once.Do(func() { close(working) })
+			<-busy
+			return "The report is done.", "", ""
+		case results == 0:
+			return "", "schedule", `{"action":"create","name":"summary","objective":"Summarise.","every":"1h"}`
+		}
+		return "Reply yes and the code.", "", ""
+	}
+	m := linkMac(t, newBrain(t, llm))
+	if _, err := m.raw.Exec(t.Context(), `UPDATE agents SET schedule = true WHERE team_id = $1 AND name = 'triage'`, m.team); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t)
+
+	m.hear(t, "/device/say", said("k-1", "Summarise each hour."), 60*time.Second)
+	var code string
+	if err := m.raw.QueryRow(t.Context(), `SELECT yes_code FROM schedules WHERE team_id = $1 AND name = 'summary' AND status = 'proposed'`, m.team).Scan(&code); err != nil {
+		t.Fatalf("what it proposed: %v", err)
+	}
+
+	report := make(chan struct{})
+	go func() {
+		defer close(report)
+		resp := m.as(t, m.key, http.MethodPost, "/device/say", said("k-2", "Write the report."))
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
+	free := sync.OnceFunc(func() { close(busy); <-report })
+	defer free()
+	select {
+	case <-working:
+	case <-time.After(60 * time.Second):
+		t.Fatal("it never began on the report")
+	}
+
+	// Read up to the end of that answer: the chat goes on with the report.
+	resp := m.as(t, m.key, http.MethodPost, "/device/say", said("k-3", "yes "+code))
+	stop := time.AfterFunc(20*time.Second, func() { _ = resp.Body.Close() })
+	var done stream.RunFinished
+	for r := stream.NewReader(resp.Body); done.Output == ""; {
+		env, err := r.Next()
+		if err != nil {
+			t.Fatalf("no answer to the yes while it works: %v", err)
+		}
+		done, _ = env.Event.(stream.RunFinished)
+	}
+	stop.Stop()
+	_ = resp.Body.Close()
+	if done.Status != stream.StatusSucceeded || !strings.HasPrefix(done.Output, "“summary” is on. Next: ") {
+		t.Errorf("the yes is answered with %+v", done)
+	}
+	if n := m.count(t, `SELECT count(*) FROM schedules WHERE name = 'summary' AND status = 'active'`); n != 1 {
+		t.Error("the schedule is not on")
+	}
+	if n := m.count(t, `SELECT count(*) FROM runs WHERE status = 'running'`); n != 1 {
+		t.Errorf("%d runs are at work, want the one on the report", n)
+	}
+	free()
+
+	m.hear(t, "/device/say", said("k-4", "Is it on?"), 60*time.Second)
+	if request, _ := last.Load().(string); !strings.Contains(request, "yes "+code) || !strings.Contains(request, "is on. Next: ") {
+		t.Errorf("its agent does not read what came of the yes: %.3000s", request)
+	}
+	if n := m.count(t, `SELECT count(*) FROM runs WHERE started_at IS NULL AND status = 'succeeded'`); n != 1 {
+		t.Errorf("%d runs stand for a yes, want one", n)
 	}
 }
