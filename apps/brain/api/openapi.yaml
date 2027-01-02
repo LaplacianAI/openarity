@@ -9242,7 +9242,8 @@ components:
         still:
           type: string
           enum: [working, asking]
-          description: Why the answer is yet to come. It is sent alone, and left out with the answer.
+          description: |
+            Why the answer is yet to come. It is sent with no more than a problem, and left out with the answer.
         done:
           type: array
           maxItems: 200
@@ -9251,7 +9252,9 @@ components:
             type: string
         problem:
           type: string
-          description: Why the steps stopped before the last of them, if they did, at most 2 KiB
+          description: |
+            Why the steps stopped before the last of them, if they did, at most 2 KiB. With `still`, what of
+            the person's holds them up, if anything does, in words that answer how the work goes
         screen:
           type: [string, "null"]
           description: |

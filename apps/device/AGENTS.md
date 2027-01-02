@@ -41,6 +41,7 @@ apps/device/
       rules.go     what may be done without a question, all of it, and how it is read from a name: of buttons, keys, files, fields and addresses; what counts as a yes, what is never touched
       worker.go    Worker: goes through the lines, finds an item as it is now, waits for what a step brought, follows a file into its app; Look, what an agent is shown
       press.go     deed, one thing done to an app; press, open, menu, keys, scroll
+      painted.go   what a step erased, filled or drew over, which is known without a new look
       sight.go     what has no name, by a picture: Picture, Mouse, and the five checks before a click
       going.go     going, all that goes along with a deed: words, who gets them, files, how it is set
       ask.go       the question written from that; agree, the one way something is done after a yes
@@ -302,7 +303,8 @@ compiler, and `depguard` refuses the import.
   (`act/sight.go`). Five checks come before each click there, on every system: the app may be used
   and seen, and its window is the one in the picture; the step is harmless by the agent's words, by
   what the system knows to be there, and by the small model that sees the place and hears none of the
-  words; the place looks as it did; the person has left mouse and keys alone; and then it is done. A
+  words; the place looks as it did, but for what its own step erased, filled or drew over with one
+  colour (`painted`); the person has left mouse and keys alone; and then it is done. A
   system adds a picture of one window, the mouse, and since when nobody touched it.
 - **A model that takes no pictures says that all of them are harmless.** So `Judge.RiskyAt` tries
   each with two whose answers are known, and an error means that the person is asked.

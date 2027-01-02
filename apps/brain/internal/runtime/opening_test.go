@@ -45,7 +45,7 @@ func TestRequestTokensCoverThePromptsBesideTheLoop(t *testing.T) {
 
 	for name, framing := range map[string]string{
 		"opening":     openSystem + openPrompt("", nil),
-		"side answer": asideSystem + asidePrompt("", nil, nil),
+		"side answer": asideSystem + asidePrompt("", nil, "x", nil),
 	} {
 		if got := len(framing) / bytesPerToken; got > requestTokens {
 			t.Errorf("the %s's system and framing are %d tokens, over the %d counted", name, got, requestTokens)

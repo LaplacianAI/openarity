@@ -38,6 +38,8 @@ type brain struct {
 	names map[string]string // whose each is, where a test wants that told
 	looks map[string]*waited
 	beats []string // what the computer said to looks before it answered
+	held  []string // and what of the person's held it up, with each
+	no    int      // with which status it refuses a word of that, if it does
 	stops []string
 	// unasked is the runs that no words of theirs led to, and silent that the server does not tell which those are.
 	unasked map[string]bool
@@ -319,14 +321,17 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case len(a.Done) > 200, slices.ContainsFunc(a.Done, func(s string) bool { return bad(s, 2<<10) }), bad(a.Problem, 2<<10),
-		a.Screen != nil && bad(*a.Screen, 64<<10), a.Still != "" && (a.Done != nil || a.Problem != "" || a.Screen != nil):
+		a.Screen != nil && bad(*a.Screen, 64<<10), a.Still != "" && (a.Done != nil || a.Screen != nil):
 		return errors.New("the brain refuses that answer")
 	case w == nil || w.run != a.Run || b.runs[a.Run].state != "":
 		return errors.New("no run at work on this computer waits for that look")
 	case w.answer != nil:
 		return nil
 	case a.Still != "":
-		b.beats = append(b.beats, string(a.Still))
+		if b.no != 0 && a.Problem != "" {
+			return &agents.RefusedError{Status: b.no, Why: "still comes alone"}
+		}
+		b.beats, b.held = append(b.beats, string(a.Still)), append(b.held, a.Problem)
 		w.still, w.at = a.Still, time.Now()
 	case b.deafTo > 0:
 		b.deafTo--

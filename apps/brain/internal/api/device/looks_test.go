@@ -39,7 +39,7 @@ func TestAComputerAnswersALook(t *testing.T) {
 		return got.body
 	}
 	say("c1", `,"still":"working"`, 204)
-	say("c1", `,"still":"asking"`, 204)
+	say("c1", `,"still":"asking","problem":"a question waits for them"`, 204)
 	answer := `,"done":["Pressed “Reply”","They said yes. Pressed “Send”"],"problem":"“Close” is greyed out","screen":"App: Mail."`
 	say("c1", answer, 204)
 	say("c1", answer, 204)
@@ -55,7 +55,7 @@ func TestAComputerAnswersALook(t *testing.T) {
 		if got.State != state || got.RunID != run || got.Look != "c1" || got.DeviceID != f.row.Device.ID || got.Done == nil {
 			t.Errorf("%d: %+v, want %s of this device for its run's look", i, got, state)
 		}
-		if state != db.LookAnswered && (len(got.Done) > 0 || got.Problem != "" || got.Screen != nil) {
+		if state != db.LookAnswered && (len(got.Done) > 0 || got.Screen != nil || (got.Problem == "a question waits for them") != (state == db.LookAsking)) {
 			t.Errorf("%s came with an answer: %+v", state, got)
 		}
 	}
@@ -141,10 +141,10 @@ func TestWhatIsNoAnswerToALookIsRefused(t *testing.T) {
 		"more than anything needs": {strings.Repeat(" ", maxAnswer), 400, "invalid"},
 		"a line as long as may be": {`,` + lines(1, strings.Repeat("a", 2<<10)), 204, ""},
 		"still something else":     {`,"still":"answered"`, 400, "still"},
-		"still, with what is done": {`,"still":"working","done":["Pressed a"]`, 400, "alone"},
-		"still, with a problem":    {`,"still":"asking","problem":"no"`, 400, "alone"},
-		"still, with a window":     {`,"still":"working","screen":""`, 400, "alone"},
-		"still, with a picture":    {`,"still":"working","picture":"` + base64.StdEncoding.EncodeToString(aPicture(t, 8, 8, 0)) + `"`, 400, "alone"},
+		"still, with what is done": {`,"still":"working","done":["Pressed a"]`, 400, "no more than a problem"},
+		"still, and too much said": {`,"still":"asking","problem":"` + strings.Repeat("a", maxLine+1) + `"`, 400, "at most"},
+		"still, with a window":     {`,"still":"working","screen":""`, 400, "no more than a problem"},
+		"still, with a picture":    {`,"still":"working","picture":"` + base64.StdEncoding.EncodeToString(aPicture(t, 8, 8, 0)) + `"`, 400, "no more than a problem"},
 		"too much window":          {`,"screen":"` + strings.Repeat("a", 64<<10+1) + `"`, 400, "64 KiB"},
 		"a NUL in the window":      {`,"screen":"a\u0000b"`, 400, "NUL"},
 		"too many lines":           {`,` + lines(201, "Pressed a"), 400, "200 lines"},

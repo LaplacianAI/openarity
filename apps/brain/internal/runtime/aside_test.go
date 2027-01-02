@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -37,6 +39,18 @@ type asideRows struct {
 	posted    []db.InsertSaidReplyParams
 	readErr   error
 	countErr  error
+	held      string // what of the person's holds the work up
+	heldErr   error
+}
+
+func (r *asideRows) WhatHoldsUp(_ context.Context, root uuid.UUID) (string, error) {
+	if r.heldErr != nil || root == uuid.Nil {
+		return "", r.heldErr
+	}
+	if r.held == "" {
+		return "", pgx.ErrNoRows
+	}
+	return r.held, nil
 }
 
 func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
@@ -226,6 +240,34 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	}
 	if len(f.model.requests()) != 1 || f.rows.afters[len(f.rows.afters)-1] != 7 {
 		t.Errorf("the steer was answered again; read after %v", f.rows.afters)
+	}
+}
+
+// A person who asks how it goes, while it waits for them on their computer, is told that and not that it goes
+// on. Where nobody can tell whether it does, they are answered a moment later.
+func TestASideAnswerKnowsThatItWaitsForThem(t *testing.T) {
+	t.Parallel()
+	const waits, held = "Right now it stands still and waits for the person", `they use the mouse: it goes on once they are in "Paint"`
+	for name, c := range map[string]struct {
+		held string
+		err  error
+		want bool
+	}{"it waits": {held: held, want: true}, "it goes on": {}, "nobody can tell": {err: errors.New("gone")}} {
+		f := newAside(t, newScripted(answer(sideAnswer, 40, 9)))
+		f.rows.held, f.rows.heldErr = c.held, c.err
+		if err := f.a.tick(t.Context()); !errors.Is(err, c.err) {
+			t.Errorf("%s: %v", name, err)
+		}
+		reqs := f.model.requests()
+		if len(reqs) != 1 && c.err == nil || len(reqs) != 0 && c.err != nil {
+			t.Fatalf("%s: %d requests", name, len(reqs))
+		}
+		if c.err != nil {
+			continue
+		}
+		if asked := lastUser(reqs[0].Messages); strings.Contains(asked, waits) != c.want || strings.Contains(asked, strconv.Quote(held)) != c.want {
+			t.Errorf("%s: the request reads %q", name, asked)
+		}
 	}
 }
 

@@ -58,6 +58,41 @@ func (a app) answers(t *testing.T, run, device uuid.UUID, call, state string, do
 	return err == nil
 }
 
+// What holds up the steps of a run, or of one it began, is known while the computer says so, and no longer.
+func TestWhatHoldsARunUpIsKnownWhileItDoes(t *testing.T) {
+	t.Parallel()
+	a := newApp(t, queryStore(t), "held")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	a.looks(t, run.ID, "c1")
+	holds := func(when, want string) {
+		t.Helper()
+		got, err := a.s.WhatHoldsUp(t.Context(), run.RootRunID)
+		if want == "" {
+			wantNoRow(t, err, when)
+		} else if err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", when, got, err, want)
+		}
+	}
+	says := func(state, problem string) {
+		t.Helper()
+		if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "c1", State: state, Done: []string{}, Problem: problem}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds("nothing was said yet", "")
+	says(db.LookWorking, "")
+	holds("its steps go on", "")
+	says(db.LookWorking, "they have the mouse")
+	holds("they have the mouse", "they have the mouse")
+	exec(t, a.s, `UPDATE looks SET at = now() - interval '31 seconds' WHERE run_id = $1`, run.ID)
+	holds("it said no more", "")
+	says(db.LookAsking, "they are asked")
+	holds("they are asked", "they are asked")
+	says(db.LookAnswered, "that button is gone")
+	holds("it is answered", "")
+}
+
 // A look is answered by the one computer the run works, for a call the run
 // made, while it is at work, and once. A second answer would put another
 // window in front of the agent than the one its next steps are for.

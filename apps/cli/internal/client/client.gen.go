@@ -4982,7 +4982,8 @@ type LookAnswerRequest struct {
 	// Picture A picture of it, as in `computer`, where the look asked for one or it has no names
 	Picture *openapi_types.File `json:"picture,omitempty" yaml:"picture,omitempty"`
 
-	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB
+	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB. With `still`, what of
+	// the person's holds them up, if anything does, in words that answer how the work goes
 	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
 	RunID   openapi_types.UUID `json:"run_id" yaml:"run_id"`
 
@@ -4990,11 +4991,11 @@ type LookAnswerRequest struct {
 	// app may stand before it, such as what came and went there since the last look, with the times
 	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 
-	// Still Why the answer is yet to come. It is sent alone, and left out with the answer.
+	// Still Why the answer is yet to come. It is sent with no more than a problem, and left out with the answer.
 	Still *LookAnswerRequestStill `json:"still,omitempty" yaml:"still,omitempty"`
 }
 
-// LookAnswerRequestStill Why the answer is yet to come. It is sent alone, and left out with the answer.
+// LookAnswerRequestStill Why the answer is yet to come. It is sent with no more than a problem, and left out with the answer.
 type LookAnswerRequestStill string
 
 // LookMoment defines model for LookMoment.

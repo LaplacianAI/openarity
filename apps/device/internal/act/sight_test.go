@@ -1242,3 +1242,152 @@ func TestAKnownPlaceIsJudgedAsItIs(t *testing.T) {
 		}
 	})
 }
+
+// An agent that erased a part of its drawing, or filled it, draws there next with no look in between: one
+// colour went over it, and by its own hand. Whatever else is new there it has to see first.
+func TestWhatItPaintedItKnows(t *testing.T) {
+	t.Parallel()
+	white, blue, green, black := color.RGBA{255, 255, 255, 255}, color.RGBA{0, 0, 200, 255}, color.RGBA{0, 160, 0, 255}, color.RGBA{10, 10, 10, 255}
+	red := color.RGBA{200, 0, 0, 255}
+	part, beside, large := image.Rect(250, 20, 550, 180), image.Rect(600, 20, 780, 180), image.Rect(100, 200, 700, 580)
+	fill := func(m *image.RGBA, at image.Rectangle, c color.RGBA) {
+		draw.Draw(m, at, image.NewUniform(c), image.Point{}, draw.Src)
+	}
+	stripes := func(m *image.RGBA, at image.Rectangle, c color.RGBA) { // as a drawing, or words
+		for x := at.Min.X; x < at.Max.X; x += 9 {
+			fill(m, image.Rect(x, at.Min.Y, x+3, at.Max.Y), c)
+		}
+	}
+	const erases, fills, inside = `drag 255,25 545,175 "erase the old hand"`, `click 400,100 "fill it"`, `drag 300,60 420,60 460,120 "the new hand"`
+	const across = `drag 120,220 680,560 "a line"`
+	for name, c := range map[string]struct {
+		was, is func(m *image.RGBA)
+		first   string
+		then    string
+		next    act.Next
+	}{
+		"erased":                   {func(m *image.RGBA) { stripes(m, part, black) }, func(m *image.RGBA) { fill(m, part, white) }, erases, inside, act.More},
+		"erased, and at its edge":  {func(m *image.RGBA) { stripes(m, part, black) }, func(m *image.RGBA) { fill(m, part, white) }, erases, `drag 252,60 300,60 252,90 "the wrist"`, act.More},
+		"filled":                   {func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, part, green) }, fills, inside, act.More},
+		"filled, and then clicked": {func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, part, green) }, fills, `click 300,50 "a dot of it"`, act.More},
+		"words came up there": {
+			func(m *image.RGBA) { stripes(m, part, black) }, func(m *image.RGBA) { fill(m, part, white); stripes(m, part, green) },
+			erases, inside, act.Failed,
+		},
+		"of many colours": {func(m *image.RGBA) { stripes(m, part, black) }, func(m *image.RGBA) {
+			fill(m, part, blue)
+			fill(m, image.Rect(250, 20, 440, 180), white)
+			fill(m, image.Rect(380, 20, 460, 180), green)
+		}, erases, `drag 290,60 330,60 320,120 "the new hand"`, act.Failed},
+		"it came up beside": {
+			func(m *image.RGBA) { stripes(m, beside, black) }, func(m *image.RGBA) { fill(m, part, white); fill(m, beside, white) },
+			erases, `drag 650,60 720,60 740,120 "a line"`, act.Failed,
+		},
+		"a plain box came up on plain ground": {
+			func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, image.Rect(280, 40, 520, 160), green) },
+			fills, inside, act.Failed,
+		},
+		"thin lines erased from plain ground": {
+			func(m *image.RGBA) {
+				fill(m, part, white)
+				for x := part.Min.X; x < part.Max.X; x += 30 {
+					fill(m, image.Rect(x, part.Min.Y, x+4, part.Max.Y), black)
+				}
+			}, func(m *image.RGBA) { fill(m, part, white) }, erases, inside, act.More,
+		},
+		"a button came up as it was filled": {
+			func(m *image.RGBA) { fill(m, part, blue) },
+			func(m *image.RGBA) { fill(m, part, green); fill(m, image.Rect(300, 50, 335, 82), red) },
+			fills, `click 317,66 "a dot of it"`, act.Failed,
+		},
+		"a button of the old colour came up as it was filled": {
+			func(m *image.RGBA) { fill(m, part, blue) },
+			func(m *image.RGBA) { fill(m, part, green); fill(m, image.Rect(300, 50, 330, 80), blue) },
+			fills, `click 315,65 "a dot of it"`, act.Failed,
+		},
+		"a wide eraser, and then at its side": {
+			func(m *image.RGBA) { stripes(m, large, black) },
+			func(m *image.RGBA) { stripes(m, large, black); fill(m, image.Rect(100, 325, 700, 475), white) },
+			`drag 120,400 680,400 "erase it"`, `click 400,447 "a dot"`, act.More,
+		},
+		"a box came up where the drag ended": {
+			func(m *image.RGBA) { fill(m, part, blue) }, func(m *image.RGBA) { fill(m, image.Rect(470, 90, 550, 180), green) },
+			erases, `click 510,135 "a dot"`, act.Failed,
+		},
+		"a box came up across its way": {
+			func(m *image.RGBA) { fill(m, large, blue) }, func(m *image.RGBA) { fill(m, image.Rect(240, 250, 560, 450), green) },
+			across, `click 500,290 "a dot"`, act.Failed,
+		},
+		"nothing was drawn, and something went black beside it": {
+			func(m *image.RGBA) { fill(m, large, black); fill(m, image.Rect(150, 295, 230, 375), blue) },
+			func(m *image.RGBA) { fill(m, large, black) }, across, `click 190,335 "a dot"`, act.Failed,
+		},
+		"one of its colour came up off its way": {
+			func(m *image.RGBA) { fill(m, large, blue) },
+			func(m *image.RGBA) {
+				for x := 120; x < 680; x += 2 {
+					fill(m, image.Rect(x-20, 200+(x-120)*340/560, x+20, 240+(x-120)*340/560), green)
+				}
+				fill(m, image.Rect(560, 210, 690, 310), green)
+			}, across, `click 625,260 "a dot"`, act.Failed,
+		},
+		"a click changed more than it filled": {
+			func(m *image.RGBA) { stripes(m, part, black); fill(m, image.Rect(385, 85, 415, 115), blue) },
+			func(m *image.RGBA) { fill(m, part, green) }, fills, inside, act.Failed,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := drawing(t, &judge{}, nil)
+				look, did := d.Look, false
+				d.Look = func() act.Picture {
+					p := look()
+					if c.was(p.Image); did {
+						c.is(p.Image)
+					}
+					return p
+				}
+				mouse := d.Mouse
+				d.Mouse = func(m act.Mouse) { mouse(m); did = true }
+				if _, err := d.w.Look(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				got := d.does(t, c.first, c.then)
+				if got.Next != c.next || c.next == act.Failed && !strings.Contains(got.Text, "does not look as it did") {
+					t.Errorf("it ended %d with %q, and did %q", got.Next, got.Text, d.on.Did())
+				}
+			})
+		})
+	}
+}
+
+// A place that the small model saw is looked at again once something was painted over it.
+func TestAPaintedPlaceIsJudgedAnew(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		j := &judge{}
+		d := drawing(t, j, nil)
+		look, did := d.Look, false
+		d.Look = func() act.Picture {
+			p := look()
+			c := color.RGBA{10, 10, 10, 255}
+			if did {
+				c = color.RGBA{255, 255, 255, 255}
+			}
+			draw.Draw(p.Image, image.Rect(250, 20, 550, 180), image.NewUniform(c), image.Point{}, draw.Src)
+			return p
+		}
+		mouse := d.Mouse
+		d.Mouse = func(m act.Mouse) { mouse(m); did = true }
+		if _, err := d.w.Look(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.does(t, `drag 270,40 530,160 "a line"`); got.Next != act.More {
+			t.Fatalf("%q", got.Text)
+		}
+		was := len(j.spots)
+		if got := d.does(t, `drag 525,155 528,150 530,160 "a dot"`); got.Next != act.More || was == 0 || len(j.spots) == was {
+			t.Errorf("it ended %d with %q, and was asked %d times, and then %d more", got.Next, got.Text, was, len(j.spots)-was)
+		}
+	})
+}

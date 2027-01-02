@@ -71,12 +71,16 @@ var (
 )
 
 const (
-	restsFor = 2 * time.Second // the mouse and the keys, once they had them
-	waitsFor = 5 * time.Minute // for that
-	spotSide = 48              // dots of the picture around a place that has to look the same
-	spotWide = 320             // and that they, or the small model, are shown of it
-	spotHigh = 200
-	fewNames = 3 // a window with fewer tells nothing
+	restsFor  = 2 * time.Second // the mouse and the keys, once they had them
+	waitsFor  = 5 * time.Minute // for that
+	spotSide  = 48              // dots of the picture around a place that has to look the same
+	otherDot  = 40              // how far apart two colours are, of 255, that are not the same
+	likeDot   = 24              // and at most where they are
+	brushSide = 72              // dots to each side of a drag that its brush may have painted
+	mostVotes = 300             // of the dots along a drag, how many are tried for the colour of its paint
+	spotWide  = 320             // and that they, or the small model, are shown of it
+	spotHigh  = 200
+	fewNames  = 3 // a window with fewer tells nothing
 	// viewsMost is how many pictures from before are kept to compare with, of up to 6.5 MB each.
 	viewsMost = 6
 	fewDots   = 5 // of a thousand: a button that is marked changes no more of a window, and what comes up does
@@ -357,7 +361,7 @@ func same(was, now Picture, t steps.Target) bool {
 		for c := range 3 {
 			d = max(d, int(math.Abs(float64(a.Pix[i+c])-float64(b.Pix[i+c]))))
 		}
-		if d > 40 {
+		if d > otherDot {
 			other++
 		}
 	}
@@ -463,29 +467,23 @@ func (w *Worker) leaves(ctx context.Context, s steps.Step) {
 		return // the next step tells what is wrong
 	}
 	w.after = &now
-	if s.Way == "" && changed(w.shown.Picture, now) > fewDots {
-		return
-	}
 	// What looks different now has to be looked at anew, though it be by what was drawn there.
 	w.shown.looked = slices.DeleteFunc(w.shown.looked, func(was image.Point) bool {
 		return !same(w.shown.Picture, now, steps.Target{Point: true, X: float64(was.X), Y: float64(was.Y)})
 	})
+	many := changed(w.shown.Picture, now) > fewDots
+	w.shown.painted(s, now)
+	if s.Way == "" && many {
+		return
+	}
 	lines, wide := [][]steps.Target{{s.On}}, spotSide // so that the one beside a button is in it
 	if s.Verb == steps.Drag {
 		lines, wide = s.Lines(), spotSide/2
 	}
-	for _, line := range lines { // close by it alone: what came up elsewhere nobody has seen
-		for i, to := range line {
-			from := line[max(0, i-1)]
-			n := 1 + int(math.Hypot(to.X-from.X, to.Y-from.Y))/(spotSide/4)
-			for k := range n + 1 {
-				by := float64(k) / float64(n)
-				x, y := int(from.X+(to.X-from.X)*by), int(from.Y+(to.Y-from.Y)*by)
-				at := image.Rect(x-wide, y-wide, x+wide, y+wide).Intersect(now.Image.Bounds())
-				draw.Draw(w.shown.Image, at, now.Image, at.Min, draw.Src)
-			}
-		}
-	}
+	along(lines, func(x, y int) { // close by it alone: what came up elsewhere nobody has seen
+		at := image.Rect(x-wide, y-wide, x+wide, y+wide).Intersect(now.Image.Bounds())
+		draw.Draw(w.shown.Image, at, now.Image, at.Min, draw.Src)
+	})
 }
 
 // showing is what of the picture is around some places, with a ring at each: one part below the other,

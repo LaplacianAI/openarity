@@ -121,7 +121,8 @@ type Shell struct {
 	alone   aloneAs       // what is known of both
 	turned  chan struct{} // closed as now.Left changes, and another one then
 
-	inLine atomic.Int32 // how many wait for their turn to ask them something
+	waitsSince time.Time    // since when an agent waits for them to leave the computer to it, under mu
+	inLine     atomic.Int32 // how many wait for their turn to ask them something
 
 	withdrawn chan struct{} // closed as they quit, and another one then, under mu
 	leaving   int           // how many quits are not done yet, under mu

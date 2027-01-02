@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,7 +130,12 @@ func TestTheyHaveTheMouse(t *testing.T) {
 		_ = r.sees()
 		r.writes("1", "Done.\n")
 	})
-	a := starts(t, s, func(o *Options) { o.Hands, o.Judge = on, harmless{} })
+	var mu sync.Mutex
+	took := map[string]time.Duration{}
+	a := starts(t, s, func(o *Options) {
+		o.Hands, o.Judge = on, harmless{}
+		o.Took = func(what string, d time.Duration) { mu.Lock(); defer mu.Unlock(); took[what] = d }
+	})
 	a.does(Does{Do: DoSay, Text: "Click the red ball"})
 	a.does(Does{Do: DoAnswer, Ask: a.asked("Let agents use Blender?").ID, Yes: true, MS: 900})
 	began := time.Now()
@@ -141,4 +147,9 @@ func TestTheyHaveTheMouse(t *testing.T) {
 		t.Errorf("it goes on after %s", took)
 	}
 	a.until("it is over", func(now Shows) bool { return !now.Busy && says("Done.")(now) })
+	mu.Lock()
+	defer mu.Unlock()
+	if _, begun := took["it waits until they leave the computer to it"]; !begun || took["it waited for that"] < time.Second {
+		t.Errorf("the log has %v", took)
+	}
 }
