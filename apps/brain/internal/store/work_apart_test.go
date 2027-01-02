@@ -203,60 +203,32 @@ func TestWhatCameTooLateIsForWhoWroteIt(t *testing.T) {
 	}
 }
 
-// Words that came too late from one who has other access by then start the
-// run's own person's: its transcript is no longer theirs to read.
-func TestWhatCameTooLateFromOneWithOtherAccessIsNotForThem(t *testing.T) {
-	t.Parallel()
-	s := queryStore(t)
+// Conversations from before levels were kept are noted with what their agents
+// held at the upgrade, so a server opened after it shows nobody what it
+// answered before, though the agent never ran again.
+func TestTranscriptsFromBeforeAreNotedWithWhatTheirAgentsHold(t *testing.T) {
+	s := migrationStore(t)
+	if _, err := s.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
 	a := newApart(t, s)
-	exec(t, s, `UPDATE agents SET workspace = true WHERE id = $1`, a.agent)
+	exec(t, s, `INSERT INTO agent_mcp_servers (agent_id, team_id, mcp_server_id) VALUES ($1, $2, $3)`, a.agent, a.team, a.mail)
+	open := a
+	open.agent = insertAgent(t, s, a.team, "open")
 	r := a.run(t, s, "admin")
-	claim(t, s, r.ID, "w1")
-	if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: "and this", Person: a.people["member"]}); err != nil {
-		t.Fatal(err)
+	settle(t, s, r.ID)
+	settle(t, s, open.run(t, s, "admin").ID)
+	exec(t, s, `DELETE FROM transcript_levels`)
+	downTo(t, s, 20270102130000)
+	if _, err := s.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate again: %v", err)
 	}
-	exec(t, s, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, a.team, a.people["member"])
-	_, next, err := s.FinishRunWithEvent(t.Context(), db.FinishRunParams{ID: r.ID, Worker: "w1", Status: "succeeded"}, db.AppendRunEventParams{RunID: r.ID, Worker: "w1", Kind: "finished", Payload: []byte(`{}`)})
-	if err != nil || next == uuid.Nil {
-		t.Fatalf("no run followed: %v", err)
+	if got := scalar[string](t, s, `SELECT string_agg(transcript || ' ' || level, ',') FROM transcript_levels`); got != *r.Transcript+" admins" {
+		t.Errorf("noted %q, want the admin's server alone", got)
 	}
-	if got, err := s.GetRun(t.Context(), next); err != nil || *got.UserID != *a.people["admin"] {
-		t.Errorf("it is for %v, %v; want the admin", got.UserID, err)
-	}
-}
-
-// Nor is it the run's own person's once their access changed: what follows is
-// on the transcript they have now, or, as only one works on that at a time,
-// where the run before was.
-func TestWhatFollowsARunWhosePersonHasOtherAccessIsOnTheirs(t *testing.T) {
-	t.Parallel()
-	for name, busy := range map[string]bool{"free": false, "at work": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := queryStore(t)
-			a := newApart(t, s)
-			exec(t, s, `UPDATE agents SET workspace = true WHERE id = $1`, a.agent)
-			if busy {
-				a.run(t, s, "guest")
-			}
-			r := a.run(t, s, "member")
-			claim(t, s, r.ID, "w1")
-			if _, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: r.ID, Text: "and this", Person: a.people["member"]}); err != nil {
-				t.Fatal(err)
-			}
-			exec(t, s, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, a.team, a.people["member"])
-			_, next, err := s.FinishRunWithEvent(t.Context(), db.FinishRunParams{ID: r.ID, Worker: "w1", Status: "succeeded"}, db.AppendRunEventParams{RunID: r.ID, Worker: "w1", Kind: "finished", Payload: []byte(`{}`)})
-			if err != nil || next == uuid.Nil {
-				t.Fatalf("no run followed: %v", err)
-			}
-			want := transcriptKey(a.session, a.agent.String()) + ":for:everyone"
-			if busy {
-				want = *r.Transcript
-			}
-			if got, err := s.GetRun(t.Context(), next); err != nil || *got.UserID != *a.people["member"] || *got.Transcript != want {
-				t.Errorf("it is for %v on %s, %v; want the member on %s", got.UserID, *got.Transcript, err, want)
-			}
-		})
+	exec(t, s, `UPDATE mcp_servers SET used_by = 'everyone' WHERE id = $1`, a.mail)
+	if got := a.run(t, s, "guest"); *got.Transcript == *r.Transcript {
+		t.Error("a guest reads on in what an admin's server answered")
 	}
 }
 
@@ -418,7 +390,7 @@ func TestEveryTranscriptKeyNamesItsPerson(t *testing.T) {
 		"ActiveAgentRun":      "sqlc.narg('person')::uuid",
 		"ActiveSessionChain":  writer,
 		"MessageAsksAnswerer": writer,
-		"CreateFollowUpRun":   theirs + " and who.id",
+		"MoveLateWords":       "coalesce(s.user_id, p.user_id) and coalesce(m.user_id, p.user_id)",
 		"RecordTaken":         "(SELECT m.user_id FROM messages m WHERE m.id = sqlc.arg('message_id')::uuid)",
 		"DeviceMessageAsked":  "m.user_id",
 		"DeviceTalksWith":     "said.user_id",

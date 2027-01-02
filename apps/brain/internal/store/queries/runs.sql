@@ -511,36 +511,107 @@ WITH gone AS (
 )
 SELECT text, created_at, passing, user_id FROM gone ORDER BY id;
 
+-- Holds whoever a root's end may start a run for, its own person and those who
+-- wrote what its tree never read, before its session, in the order of their ids,
+-- as a bind locks the users it moves between (holds).
+-- name: HoldLateWriters :many
+SELECT u.id FROM users u
+WHERE u.id IN (SELECT r.user_id FROM runs r WHERE r.id = sqlc.arg('root_id')::uuid
+               UNION
+               SELECT s.user_id FROM runs r JOIN agent_steers s ON s.session = run_steer_key(r.transcript, r.id)
+               WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+ORDER BY u.id
+FOR KEY SHARE;
+
+-- When the first of what a run never read was written: what its reply may quote
+-- is from before. No row is nothing unread.
+-- name: FirstUnread :one
+SELECT s.created_at FROM runs r JOIN agent_steers s ON s.session = run_steer_key(r.transcript, r.id)
+WHERE r.id = sqlc.arg('run_id')::uuid
+ORDER BY s.created_at
+LIMIT 1;
+
+-- What people who have left the team since wrote to a run too late is answered
+-- by nobody: dropped, with the messages behind it, for the caller to end. Work
+-- that was handed on for them goes on, as it does where it begins a run: an
+-- agent asked for that (PassHandoversOn says how its steer is known).
+-- name: DropStrangersWords :many
+WITH p AS (
+    SELECT r.id, r.team_id, run_steer_key(r.transcript, r.id) AS key FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid
+), strangers AS (
+    SELECT DISTINCT u.id FROM p JOIN agent_steers s ON s.session = p.key JOIN users u ON u.id = s.user_id
+    WHERE NOT u.is_super_admin
+      AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = p.team_id AND tm.user_id = u.id)
+), dropped AS (
+    DELETE FROM agent_steers s USING p, strangers x WHERE s.session = p.key AND s.user_id = x.id
+      AND NOT EXISTS (SELECT 1 FROM handovers h WHERE h.run_id = p.id AND h.done_at = s.created_at)
+)
+SELECT m.id FROM p JOIN message_asks a ON a.transcript = p.key AND a.consumed_by IS NULL
+JOIN messages m ON m.id = a.message_id JOIN strangers x ON x.id = m.user_id;
+
+-- What came too late for a run, from each who wrote it and by their access now:
+-- the words of anyone whose transcript is another by now go to that one, with the
+-- messages behind them, and never to one that somebody else's access opens. Those
+-- of nobody known are the run's person's. They keep when they were written, by
+-- which a hand-over's are known, but for a run there that is being cancelled, as
+-- its cancel would drop them (DeleteTreeSteers) and they were never sent to it.
+-- A row is a transcript, when what went there was written, and the run at work
+-- on it, if there is one (runs_one_writer).
+-- name: MoveLateWords :many
+WITH p AS (
+    SELECT * FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid AND r.transcript IS NOT NULL
+), going AS (
+    SELECT late.id, late.created_at, late.key, w.id AS busy, w.cancel_requested_at IS NOT NULL AS stopping
+    FROM (SELECT s.id, s.created_at, p.transcript,
+                 agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, coalesce(s.user_id, p.user_id)) AS key
+          FROM p JOIN agent_steers s ON s.session = p.transcript AND NOT s.passing) late
+    LEFT JOIN runs w ON w.transcript = late.key AND w.parent_run_id IS NULL AND w.status IN ('queued', 'running', 'waiting')
+    WHERE late.key <> late.transcript
+), moved AS (
+    UPDATE agent_steers s SET session = g.key, created_at = CASE WHEN g.stopping THEN clock_timestamp() ELSE s.created_at END
+    FROM going g WHERE s.id = g.id
+), asked AS (
+    UPDATE message_asks a SET transcript = t.key
+    FROM (SELECT m.id, p.transcript,
+                 agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, coalesce(m.user_id, p.user_id)) AS key
+          FROM p JOIN message_asks w ON w.transcript = p.transcript AND w.consumed_by IS NULL
+          JOIN messages m ON m.id = w.message_id) t
+    WHERE a.message_id = t.id AND a.transcript = t.transcript AND t.key <> t.transcript
+      AND NOT EXISTS (SELECT 1 FROM message_asks b WHERE b.message_id = a.message_id AND b.transcript = t.key)
+)
+SELECT g.key::text AS transcript, w.id AS busy, array_agg(g.created_at ORDER BY g.id)::timestamptz[] AS written
+FROM going g LEFT JOIN runs w ON w.id = g.busy
+GROUP BY g.key, w.id
+ORDER BY min(g.id);
+
+-- The steers kept under a transcript where no run is at work, taken as
+-- TakeLeftoverSteers takes a run's.
+-- name: TakeSteersOf :many
+WITH gone AS (
+    DELETE FROM agent_steers WHERE session = sqlc.arg('transcript')::text
+    RETURNING id, text, created_at, passing, user_id
+)
+SELECT text, created_at, passing, user_id FROM gone ORDER BY id;
+
 -- A run started for steers that arrived too late for the run before it: the
--- same kind of run, the same agent and budget, in the same transcript,
--- answering where it answered and through the same bot. Copied, not chosen
--- again, so the steers sent to one agent are that agent's even if its bot
--- was given to another since. Its person is the first who wrote one of them,
--- not the run before's, and that run's where nobody is known to have, or
--- where the one who did has other access by now: this transcript is no longer
--- theirs to read. Where it is not that person's any more either, the run is on
--- the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
--- another, or with no leave for it, say so themselves, and the app does no step
--- it has no leave for. It is made as the run before it finishes, in that
--- transaction, so the transcript has no other working run for runs_one_writer
--- to refuse it over.
+-- same kind of run, the same agent and budget, answering where it answered and
+-- through the same bot, on the transcript those steers are kept under, for the
+-- first who wrote one of them, or the run's person where nobody is known to have.
+-- Copied, not chosen again, so the steers sent to one agent are that
+-- agent's even if its bot was given to another since. The computer it may work
+-- is the one before's, for the same person: words said on another, or with no
+-- leave for it, say so themselves, and the app does no step it has no leave for.
+-- It is made as the
+-- run before it finishes, in that transaction, so the transcript has no other
+-- working run for runs_one_writer to refuse it over.
 -- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
-       who.id,
-       sqlc.arg('input')::text, p.token_budget, p.hub, p.builder,
-       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
-                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
-                                       AND w.status IN ('queued', 'running', 'waiting'))
-            THEN p.transcript ELSE own.key END,
-       p.reply_to_channel, p.bot_id, p.device_id
+       sqlc.narg('user_id')::uuid, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder,
+       sqlc.narg('transcript')::text, p.reply_to_channel, p.bot_id,
+       CASE WHEN p.user_id IS NOT DISTINCT FROM sqlc.narg('user_id')::uuid THEN p.device_id END
 FROM runs p
-CROSS JOIN LATERAL (
-    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, sqlc.narg('user_id')::uuid)
-                THEN coalesce(sqlc.narg('user_id')::uuid, p.user_id) ELSE p.user_id END AS id
-) who
-CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;
 

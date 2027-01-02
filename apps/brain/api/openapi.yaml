@@ -10402,7 +10402,7 @@ components:
     SessionEventAnswered:
       type: object
       description: |
-        The data of an `answered` frame on a session's stream. How a question ended: `answered`, by the person's message the conversation already holds; `expired`, nobody answering within the team's approval time; or `cancelled`, the run ending first.
+        The data of an `answered` frame on a session's stream. How a question ended: `answered`, by the person's message the conversation already holds; `expired`, nobody answering within the team's approval time; or `cancelled`, by a "stop" or the run ending first.
       required: [question_id, status]
       properties:
         at:

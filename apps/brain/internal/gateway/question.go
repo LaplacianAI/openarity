@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,17 +26,23 @@ type Questions interface {
 // pendingQuestion is the question m answers: its agent's root's, when that
 // agent has a run at work for its writer's access (root), else what it asks
 // of people with less, else, in a person's own chat, one their schedules or
-// watchers ask there. false is none. A tap and a "stop" answer only what was
-// asked of whoever they are from: neither is a teammate's answer.
+// watchers ask there. false is none. A tap answers only what was asked of
+// whoever it is from: it is no teammate's answer.
 func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, bool, error) {
 	if a := answererOf(ch, s); root != nil || a.agent != nil {
 		asked, ok, err := foundQuestion(q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
-			SessionID: s.ID, UserID: m.UserID, RootRunID: root, AgentID: a.agent, TheirsOnly: m.Choice != nil || saysStop(ch, m),
+			SessionID: s.ID, UserID: m.UserID, RootRunID: root, AgentID: a.agent, TheirsOnly: m.Choice != nil,
 		}))
 		if ok || err != nil {
 			return asked, ok, err
 		}
 	}
+	return automationQuestion(ctx, q, ch, s, m)
+}
+
+// automationQuestion is the oldest question that a schedule or a watcher of
+// m's writer asks them in this chat of theirs. false is none.
+func automationQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (db.Question, bool, error) {
 	if s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
 		return db.Question{}, false, nil
 	}
@@ -115,12 +122,12 @@ func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m 
 	case err != nil:
 		return outcome{}, false, fmt.Errorf("queue run %s again: %w", answered.RootRunID, err)
 	}
-	return outcome{steered: answered.RootRunID, answers: true, resumed: &row}, true, nil
+	return outcome{steered: answered.RootRunID, answers: true, requeued: []db.RequeueAnsweredRow{row}}, true, nil
 }
 
-// stopRun has a run that was told "stop" read it: what its tree asks of others
-// than who says it ends with no answer, and Supersede gives up what it would
-// for any message of theirs. The run is returned if that queued it again.
+// stopRun has a run that was told "stop" read it: what its tree asks ends with
+// no answer, and Supersede gives up what it would for any message of by's. The
+// run is returned if that queued it again.
 func stopRun(ctx context.Context, q Queries, run, by uuid.UUID, via string) (*db.RequeueAnsweredRow, error) {
 	ended, err := q.StopTreeQuestions(ctx, db.StopTreeQuestionsParams{RootRunID: run, UserID: by})
 	if err != nil {
@@ -143,4 +150,32 @@ func stopRun(ctx context.Context, q Queries, run, by uuid.UUID, via string) (*db
 		return nil, fmt.Errorf("queue run %s again: %w", run, err)
 	}
 	return &row, nil
+}
+
+// stopAsking ends what the writer's schedules and watchers ask them in this
+// chat, as a "stop" there is no answer to those either. Their runs are in
+// conversations of their own, each taken as answerQuestion takes one.
+func stopAsking(ctx context.Context, c chat, from via) ([]uuid.UUID, []db.RequeueAnsweredRow, error) {
+	var told []uuid.UUID
+	var requeued []db.RequeueAnsweredRow
+	for {
+		asked, ok, err := automationQuestion(ctx, c.q, c.ch, c.s, c.m)
+		if err != nil {
+			return nil, nil, fmt.Errorf("what the automations of %s ask: %w", c.m.UserID, err)
+		}
+		if !ok || slices.Contains(told, asked.RootRunID) {
+			return told, requeued, nil
+		}
+		if _, err := c.q.LockRunSession(ctx, asked.RootRunID); err != nil {
+			return nil, nil, fmt.Errorf("lock the session of run %s: %w", asked.RootRunID, err)
+		}
+		again, err := stopRun(ctx, c.q, asked.RootRunID, c.m.UserID, from.name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if again != nil {
+			requeued = append(requeued, *again)
+		}
+		told = append(told, asked.RootRunID)
+	}
 }

@@ -224,6 +224,10 @@ guest can read it, and an agent reads what anyone wrote there. The sandbox is on
 workspace for the whole conversation: whoever may use it can read a file that an
 agent wrote there with an admin's tools. Where that matters, set it to `admins` too.
 
+Someone whose role changes while an agent works is answered by the role they have now,
+also for what they wrote before it. What someone wrote who has left the team since is
+not answered, and work that one agent handed to another for them goes on.
+
 Work done with an admin's tools stays apart when the agent loses them, or when they
 are opened to more people. After the upgrade that brought this, someone who may not
 use all that an agent holds starts afresh with it in each conversation, and nothing

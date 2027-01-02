@@ -453,7 +453,7 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	row, err := c.q.RequeueAnswered(ctx, decided.RootRunID)
 	switch {
 	case err == nil:
-		out.resumed = &row
+		out.requeued = append(out.requeued, row)
 	case !errors.Is(err, pgx.ErrNoRows):
 		return outcome{}, fmt.Errorf("queue run %s again: %w", decided.RootRunID, err)
 	}

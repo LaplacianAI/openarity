@@ -454,7 +454,8 @@ type PendingSessionQuestionParams struct {
 // user's there answers: one asked of them, or of somebody whose work they may
 // reach (run_open_to). A question from a schedule or a watcher is its owner's
 // alone, and so is any for a message that is no teammate's answer (theirs_only):
-// a tap, and a "stop", which ends the question instead (StopTreeQuestions). Read
+// a tap. A "stop" is looked up for no question here: it ends them
+// (StopTreeQuestions). Read
 // without a lock: it is answered under its root's session, as the sweep
 // expires it, so the two never deadlock. root_run_id is the run at work that
 // the message is for: its agent's (ActiveAgentRun), or the builder's
@@ -531,7 +532,7 @@ const stopTreeQuestions = `-- name: StopTreeQuestions :many
 UPDATE questions q SET status = 'cancelled', ended_at = now()
 FROM runs r
 WHERE q.root_run_id = $1::uuid AND r.id = q.run_id AND q.status = 'pending'
-  AND r.user_id IS DISTINCT FROM $2::uuid AND NOT run_fired(q.root_run_id)
+  AND (NOT run_fired(q.root_run_id) OR r.user_id = $2::uuid)
 RETURNING q.id
 `
 
@@ -540,9 +541,9 @@ type StopTreeQuestionsParams struct {
 	UserID    uuid.UUID
 }
 
-// A "stop" from somebody else than the person asked ends what a run's tree
-// asks, answering nothing: it is anyone's word, and no answer of theirs. What a
-// schedule or a watcher asks is its owner's, and stands.
+// A "stop" ends all that a run's tree asks, answering nothing: it is anyone's
+// word, the person asked included. What a schedule or a watcher asks is its
+// owner's, and ends by theirs alone.
 func (q *Queries) StopTreeQuestions(ctx context.Context, arg StopTreeQuestionsParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, stopTreeQuestions, arg.RootRunID, arg.UserID)
 	if err != nil {
@@ -567,7 +568,7 @@ const whoAnswers = `-- name: WhoAnswers :one
 SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to,
        named_in(s.id, r.user_id)::text AS asked_of, coalesce(b.trigger_word, '')::text AS trigger_word
 FROM runs r JOIN sessions s ON s.id = r.session_id
-LEFT JOIN bots b ON b.id = r.bot_id
+LEFT JOIN bots b ON b.id = coalesce(r.bot_id, s.channel_id)
 WHERE r.id = $1::uuid
 `
 
@@ -582,7 +583,8 @@ type WhoAnswersRow struct {
 // Who can answer what a run's tree asks, and how, for its waiting message to
 // say: whether several people are in the conversation, whether a schedule or a
 // watcher asks, whose owner (asked_of) alone answers, else the level it is open
-// to, and the word its bot is called by, if it has one.
+// to, and the word its bot is called by, if it has one: the bot that its answer
+// goes through, a channel's first where the run names none (ClaimReplies).
 func (q *Queries) WhoAnswers(ctx context.Context, rootRunID uuid.UUID) (WhoAnswersRow, error) {
 	row := q.db.QueryRow(ctx, whoAnswers, rootRunID)
 	var i WhoAnswersRow

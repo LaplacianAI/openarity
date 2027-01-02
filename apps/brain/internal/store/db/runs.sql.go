@@ -626,48 +626,39 @@ const createFollowUpRun = `-- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
-       who.id,
-       $2::text, p.token_budget, p.hub, p.builder,
-       CASE WHEN p.transcript IS NULL OR own.key IS NULL OR EXISTS (
-                SELECT 1 FROM runs w WHERE w.transcript = own.key AND w.parent_run_id IS NULL
-                                       AND w.status IN ('queued', 'running', 'waiting'))
-            THEN p.transcript ELSE own.key END,
-       p.reply_to_channel, p.bot_id, p.device_id
+       $2::uuid, $3::text, p.token_budget, p.hub, p.builder,
+       $4::text, p.reply_to_channel, p.bot_id,
+       CASE WHEN p.user_id IS NOT DISTINCT FROM $2::uuid THEN p.device_id END
 FROM runs p
-CROSS JOIN LATERAL (
-    SELECT CASE WHEN p.transcript = agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, $3::uuid)
-                THEN coalesce($3::uuid, p.user_id) ELSE p.user_id END AS id
-) who
-CROSS JOIN LATERAL (SELECT agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, who.id) AS key) own
-WHERE p.id = $4::uuid
+WHERE p.id = $5::uuid
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id
 `
 
 type CreateFollowUpRunParams struct {
-	ID     uuid.UUID
-	Input  string
-	UserID *uuid.UUID
-	After  uuid.UUID
+	ID         uuid.UUID
+	UserID     *uuid.UUID
+	Input      string
+	Transcript *string
+	After      uuid.UUID
 }
 
 // A run started for steers that arrived too late for the run before it: the
-// same kind of run, the same agent and budget, in the same transcript,
-// answering where it answered and through the same bot. Copied, not chosen
-// again, so the steers sent to one agent are that agent's even if its bot
-// was given to another since. Its person is the first who wrote one of them,
-// not the run before's, and that run's where nobody is known to have, or
-// where the one who did has other access by now: this transcript is no longer
-// theirs to read. Where it is not that person's any more either, the run is on
-// the one they have now, unless that has a run at work (runs_one_writer). The computer it may work is the one before's: words said on
-// another, or with no leave for it, say so themselves, and the app does no step
-// it has no leave for. It is made as the run before it finishes, in that
-// transaction, so the transcript has no other working run for runs_one_writer
-// to refuse it over.
+// same kind of run, the same agent and budget, answering where it answered and
+// through the same bot, on the transcript those steers are kept under, for the
+// first who wrote one of them, or the run's person where nobody is known to have.
+// Copied, not chosen again, so the steers sent to one agent are that
+// agent's even if its bot was given to another since. The computer it may work
+// is the one before's, for the same person: words said on another, or with no
+// leave for it, say so themselves, and the app does no step it has no leave for.
+// It is made as the
+// run before it finishes, in that transaction, so the transcript has no other
+// working run for runs_one_writer to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createFollowUpRun,
 		arg.ID,
-		arg.Input,
 		arg.UserID,
+		arg.Input,
+		arg.Transcript,
 		arg.After,
 	)
 	var i Run
@@ -929,6 +920,45 @@ func (q *Queries) DeleteTreeSteers(ctx context.Context, arg DeleteTreeSteersPara
 	return err
 }
 
+const dropStrangersWords = `-- name: DropStrangersWords :many
+WITH p AS (
+    SELECT r.id, r.team_id, run_steer_key(r.transcript, r.id) AS key FROM runs r WHERE r.id = $1::uuid
+), strangers AS (
+    SELECT DISTINCT u.id FROM p JOIN agent_steers s ON s.session = p.key JOIN users u ON u.id = s.user_id
+    WHERE NOT u.is_super_admin
+      AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = p.team_id AND tm.user_id = u.id)
+), dropped AS (
+    DELETE FROM agent_steers s USING p, strangers x WHERE s.session = p.key AND s.user_id = x.id
+      AND NOT EXISTS (SELECT 1 FROM handovers h WHERE h.run_id = p.id AND h.done_at = s.created_at)
+)
+SELECT m.id FROM p JOIN message_asks a ON a.transcript = p.key AND a.consumed_by IS NULL
+JOIN messages m ON m.id = a.message_id JOIN strangers x ON x.id = m.user_id
+`
+
+// What people who have left the team since wrote to a run too late is answered
+// by nobody: dropped, with the messages behind it, for the caller to end. Work
+// that was handed on for them goes on, as it does where it begins a run: an
+// agent asked for that (PassHandoversOn says how its steer is known).
+func (q *Queries) DropStrangersWords(ctx context.Context, runID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, dropStrangersWords, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishRun = `-- name: FinishRun :execrows
 UPDATE runs SET
     status      = $1::text,
@@ -958,6 +988,22 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const firstUnread = `-- name: FirstUnread :one
+SELECT s.created_at FROM runs r JOIN agent_steers s ON s.session = run_steer_key(r.transcript, r.id)
+WHERE r.id = $1::uuid
+ORDER BY s.created_at
+LIMIT 1
+`
+
+// When the first of what a run never read was written: what its reply may quote
+// is from before. No row is nothing unread.
+func (q *Queries) FirstUnread(ctx context.Context, runID uuid.UUID) (time.Time, error) {
+	row := q.db.QueryRow(ctx, firstUnread, runID)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
 }
 
 const getRun = `-- name: GetRun :one
@@ -1169,6 +1215,39 @@ func (q *Queries) HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (*ti
 	var cancel_requested_at *time.Time
 	err := row.Scan(&cancel_requested_at)
 	return cancel_requested_at, err
+}
+
+const holdLateWriters = `-- name: HoldLateWriters :many
+SELECT u.id FROM users u
+WHERE u.id IN (SELECT r.user_id FROM runs r WHERE r.id = $1::uuid
+               UNION
+               SELECT s.user_id FROM runs r JOIN agent_steers s ON s.session = run_steer_key(r.transcript, r.id)
+               WHERE r.root_run_id = $1::uuid)
+ORDER BY u.id
+FOR KEY SHARE
+`
+
+// Holds whoever a root's end may start a run for, its own person and those who
+// wrote what its tree never read, before its session, in the order of their ids,
+// as a bind locks the users it moves between (holds).
+func (q *Queries) HoldLateWriters(ctx context.Context, rootID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, holdLateWriters, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const idleSessionOf = `-- name: IdleSessionOf :one
@@ -1724,6 +1803,68 @@ func (q *Queries) MemberMay(ctx context.Context, arg MemberMayParams) (bool, err
 	var may bool
 	err := row.Scan(&may)
 	return may, err
+}
+
+const moveLateWords = `-- name: MoveLateWords :many
+WITH p AS (
+    SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id FROM runs r WHERE r.id = $1::uuid AND r.transcript IS NOT NULL
+), going AS (
+    SELECT late.id, late.created_at, late.key, w.id AS busy, w.cancel_requested_at IS NOT NULL AS stopping
+    FROM (SELECT s.id, s.created_at, p.transcript,
+                 agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, coalesce(s.user_id, p.user_id)) AS key
+          FROM p JOIN agent_steers s ON s.session = p.transcript AND NOT s.passing) late
+    LEFT JOIN runs w ON w.transcript = late.key AND w.parent_run_id IS NULL AND w.status IN ('queued', 'running', 'waiting')
+    WHERE late.key <> late.transcript
+), moved AS (
+    UPDATE agent_steers s SET session = g.key, created_at = CASE WHEN g.stopping THEN clock_timestamp() ELSE s.created_at END
+    FROM going g WHERE s.id = g.id
+), asked AS (
+    UPDATE message_asks a SET transcript = t.key
+    FROM (SELECT m.id, p.transcript,
+                 agent_transcript(p.session_id, p.agent_id, p.hub, p.builder, coalesce(m.user_id, p.user_id)) AS key
+          FROM p JOIN message_asks w ON w.transcript = p.transcript AND w.consumed_by IS NULL
+          JOIN messages m ON m.id = w.message_id) t
+    WHERE a.message_id = t.id AND a.transcript = t.transcript AND t.key <> t.transcript
+      AND NOT EXISTS (SELECT 1 FROM message_asks b WHERE b.message_id = a.message_id AND b.transcript = t.key)
+)
+SELECT g.key::text AS transcript, w.id AS busy, array_agg(g.created_at ORDER BY g.id)::timestamptz[] AS written
+FROM going g LEFT JOIN runs w ON w.id = g.busy
+GROUP BY g.key, w.id
+ORDER BY min(g.id)
+`
+
+type MoveLateWordsRow struct {
+	Transcript string
+	Busy       *uuid.UUID
+	Written    []time.Time
+}
+
+// What came too late for a run, from each who wrote it and by their access now:
+// the words of anyone whose transcript is another by now go to that one, with the
+// messages behind them, and never to one that somebody else's access opens. Those
+// of nobody known are the run's person's. They keep when they were written, by
+// which a hand-over's are known, but for a run there that is being cancelled, as
+// its cancel would drop them (DeleteTreeSteers) and they were never sent to it.
+// A row is a transcript, when what went there was written, and the run at work
+// on it, if there is one (runs_one_writer).
+func (q *Queries) MoveLateWords(ctx context.Context, runID uuid.UUID) ([]MoveLateWordsRow, error) {
+	rows, err := q.db.Query(ctx, moveLateWords, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MoveLateWordsRow
+	for rows.Next() {
+		var i MoveLateWordsRow
+		if err := rows.Scan(&i.Transcript, &i.Busy, &i.Written); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const parkChild = `-- name: ParkChild :execrows
@@ -2397,6 +2538,48 @@ func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) (
 	for rows.Next() {
 		var i TakeOverStaleRunsRow
 		if err := rows.Scan(&i.ID, &i.Attempt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const takeSteersOf = `-- name: TakeSteersOf :many
+WITH gone AS (
+    DELETE FROM agent_steers WHERE session = $1::text
+    RETURNING id, text, created_at, passing, user_id
+)
+SELECT text, created_at, passing, user_id FROM gone ORDER BY id
+`
+
+type TakeSteersOfRow struct {
+	Text      string
+	CreatedAt time.Time
+	Passing   bool
+	UserID    *uuid.UUID
+}
+
+// The steers kept under a transcript where no run is at work, taken as
+// TakeLeftoverSteers takes a run's.
+func (q *Queries) TakeSteersOf(ctx context.Context, transcript string) ([]TakeSteersOfRow, error) {
+	rows, err := q.db.Query(ctx, takeSteersOf, transcript)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TakeSteersOfRow
+	for rows.Next() {
+		var i TakeSteersOfRow
+		if err := rows.Scan(
+			&i.Text,
+			&i.CreatedAt,
+			&i.Passing,
+			&i.UserID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

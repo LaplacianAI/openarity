@@ -93,12 +93,15 @@ func TestTheOneAskedAnswersAndAScheduleAsksItsOwner(t *testing.T) {
 	if got, err := s.StopTreeQuestions(t.Context(), db.StopTreeQuestionsParams{RootRunID: r.ID, UserID: *a.people["admin"]}); err != nil || len(got) != 0 {
 		t.Errorf("a stop ended %v of a schedule's, %v", got, err)
 	}
+	if got, err := s.StopTreeQuestions(t.Context(), db.StopTreeQuestionsParams{RootRunID: r.ID, UserID: *a.people["member"]}); err != nil || len(got) != 1 {
+		t.Errorf("its owner's stop ended %v, %v", got, err)
+	}
 }
 
-// A stop ends what an agent asks of somebody else, whoever says it, with no
-// answer; what it asks of them is theirs to answer with the word. The run is
-// told so, and it counts as asked.
-func TestAStopEndsWhatIsAskedOfAnother(t *testing.T) {
+// A stop ends all that a run asks, whoever says it, the one asked included,
+// with no answer, and nothing that other work asks. The run is told so, and
+// each counts as asked.
+func TestAStopEndsAllThatARunAsks(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	a := newApart(t, s)
@@ -106,7 +109,7 @@ func TestAStopEndsWhatIsAskedOfAnother(t *testing.T) {
 	r, guests := a.run(t, s, "admin"), a.run(t, s, "guest")
 	claim(t, s, r.ID, "w1")
 	claim(t, s, guests.ID, "w2")
-	q := ask(t, s, r.ID, "c1", "Which tag?")
+	ask(t, s, r.ID, "c1", "Which tag?")
 	ask(t, s, guests.ID, "c2", "Which colour?")
 	stop := func(who string) []uuid.UUID {
 		t.Helper()
@@ -116,17 +119,19 @@ func TestAStopEndsWhatIsAskedOfAnother(t *testing.T) {
 		}
 		return got
 	}
-	if got := stop("admin"); len(got) != 0 {
-		t.Errorf("the one asked ended %v", got)
-	}
-	if got := stop("guest"); len(got) != 1 || got[0] != q.ID {
+	if got := stop("guest"); len(got) != 1 {
 		t.Errorf("a guest ended %v, want the admin's question", got)
 	}
+	ask(t, s, r.ID, "c3", "Which branch?")
+	ask(t, s, r.ID, "c4", "Which day?")
+	if got := stop("admin"); len(got) != 2 {
+		t.Errorf("the one asked ended %v, want both", got)
+	}
 	told, err := s.ListUntoldQuestions(t.Context(), r.ID)
-	if err != nil || len(told) != 1 || told[0].Question.Status != "cancelled" || told[0].Question.Answer != nil || told[0].ByOther {
+	if err != nil || len(told) != 3 || told[0].Question.Status != "cancelled" || told[0].Question.Answer != nil || told[0].ByOther {
 		t.Errorf("told %+v, %v", told, err)
 	}
-	if n, err := s.CountRunQuestions(t.Context(), db.CountRunQuestionsParams{RunID: r.ID, CallID: "z"}); err != nil || n != 1 {
+	if n, err := s.CountRunQuestions(t.Context(), db.CountRunQuestionsParams{RunID: r.ID, CallID: "z"}); err != nil || n != 3 {
 		t.Errorf("%d counted, %v", n, err)
 	}
 }
@@ -156,6 +161,15 @@ func TestWhatWorkWasWrittenWithSaysWhoAnswers(t *testing.T) {
 		UPDATE runs SET bot_id = (SELECT id FROM b) WHERE id = $2`, a.team, r.ID, a.agent)
 	if got := a.openTo(t, s, r.ID).TriggerWord; got != "bill!" {
 		t.Errorf("called by %q, want bill!", got)
+	}
+	// A run that names no bot answers through its channel's first, whose id is
+	// the channel's.
+	exec(t, s, `WITH c AS (INSERT INTO channels (id, team_id, provider, name) VALUES ($3, $1, 'telegram', 'first') RETURNING id),
+		b AS (INSERT INTO bots (id, team_id, channel_id, agent_id, name, trigger_word) SELECT id, $1, id, $2, 'ann', 'ann!' FROM c),
+		u AS (UPDATE runs SET bot_id = NULL WHERE id = $4)
+		UPDATE sessions SET channel_id = $3, provider_ref = '42' WHERE id = $5`, a.team, a.agent, uuid.New(), r.ID, a.session)
+	if got := a.openTo(t, s, r.ID).TriggerWord; got != "ann!" {
+		t.Errorf("called by %q where the run names no bot, want ann!", got)
 	}
 }
 
