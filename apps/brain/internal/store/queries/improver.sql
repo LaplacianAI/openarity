@@ -71,6 +71,7 @@ ORDER BY x.team_id, x.id;
 -- name: ListAgentRecentRuns :many
 SELECT id FROM runs
 WHERE agent_id = sqlc.arg(agent_id) AND status IN ('succeeded', 'failed', 'cancelled')
+  AND NOT (status = 'succeeded' AND started_at IS NULL) -- the brain's own answer (CreateTakenRun)
 ORDER BY finished_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 

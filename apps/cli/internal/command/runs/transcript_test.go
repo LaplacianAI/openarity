@@ -376,6 +376,16 @@ func TestAResumedRunSaysSoAndKeepsOneHeader(t *testing.T) {
 	}
 }
 
+// A yes that the brain took itself is a run by an agent and no model's work.
+func TestARunOfNoModelIsHeadedByItsAgentAlone(t *testing.T) {
+	clitest.Routes(t, eventsRoute(http.StatusOK, frameOf("1", "started", `{"agent":"triage"}`)+frameOf("", "end", `{"status":"succeeded"}`)))
+
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if head, _, _ := strings.Cut(out, "\n"); head != "triage" {
+		t.Errorf("out =\n%s", out)
+	}
+}
+
 // --- the renderer on its own ---
 
 func plain() paint {

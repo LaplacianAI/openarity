@@ -203,10 +203,6 @@ func (s scheduling) Tools(ctx context.Context, r runtime.SchedulingRun) ([]agent
 	return s.service.Tools(ctx, s.toolRun(r))
 }
 
-func (s scheduling) TakeYes(ctx context.Context, r runtime.SchedulingRun) (string, error) {
-	return s.service.TakeYes(ctx, s.toolRun(r))
-}
-
 func (s scheduling) toolRun(r runtime.SchedulingRun) triggers.ToolRun {
 	return triggers.ToolRun{
 		Team: r.Team, User: r.User, Run: r.Run, Session: r.Session, Self: r.Self, Device: r.Device,
@@ -215,7 +211,6 @@ func (s scheduling) toolRun(r runtime.SchedulingRun) triggers.ToolRun {
 			return id, agentRefusal(err)
 		},
 		ReadOutside: r.ReadOutside, NoteRead: r.NoteRead, Dashboard: s.dashboard,
-		Ungranted: r.Ungranted,
 	}
 }
 

@@ -244,6 +244,7 @@ LEFT JOIN posts lp ON lp.id = (
 LEFT JOIN runs lr ON lr.id = (
     SELECT id FROM runs
     WHERE session_id = s.id AND id = root_run_id
+      AND NOT (status = 'succeeded' AND started_at IS NULL) -- the brain's own answer (CreateTakenRun)
     ORDER BY created_at DESC, id DESC
     LIMIT 1)
 LEFT JOIN runs fr ON fr.id = (
@@ -376,6 +377,7 @@ LEFT JOIN posts lp ON lp.id = (
 LEFT JOIN runs lr ON lr.id = (
     SELECT id FROM runs
     WHERE session_id = s.id AND id = root_run_id
+      AND NOT (status = 'succeeded' AND started_at IS NULL) -- the brain's own answer (CreateTakenRun)
     ORDER BY created_at DESC, id DESC
     LIMIT 1)
 LEFT JOIN runs fr ON fr.id = (

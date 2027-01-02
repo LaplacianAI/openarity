@@ -117,14 +117,6 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run, built Built, ea
 		Pinned:  true,
 	}
 	if row.MessageID != nil {
-		if built.takeYes != nil {
-			switch said, err := built.takeYes(ctx); {
-			case err != nil: // an agent that holds the tool can still confirm it
-				e.logger.WarnContext(ctx, "a yes was not taken before its run began", "run", row.ID, "err", err)
-			case said != "":
-				msg.Content = append(msg.Content, textPart("\n\n"+said))
-			}
-		}
 		files, err := e.store.ListAttachmentsByMessage(ctx, *row.MessageID)
 		if err != nil {
 			return agent.Message{}, fmt.Errorf("reading the files sent with run %s: %w", row.ID, err)

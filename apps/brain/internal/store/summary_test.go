@@ -25,6 +25,9 @@ func runIn(t *testing.T, s *Store, teamID, session, agent uuid.UUID, status stri
 
 	id := mustInsertRun(t, s, inState(run{id: uuid.New(), team: teamID, session: session, agent: &agent}, status))
 	age(t, s, id, "created_at", hoursAgo*3600)
+	if status != "queued" {
+		age(t, s, id, "started_at", hoursAgo*3600)
+	}
 	return id
 }
 

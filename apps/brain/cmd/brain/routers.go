@@ -83,7 +83,8 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), cfg.PublicURL)
 	// What a person says through the API, on the dashboard or a device of
 	// theirs, and their yes or no to what an agent asks.
-	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore)
+	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore).
+		TakingYeses(yeses{triggers.NewService(d.dbStore, d.starter, logger)})
 	decide := decider{store: d.dbStore, resumer: d.starter}
 	changes := proposals.NewDecider(d.dbStore, d.attachments, runtime.Loops())
 	// A schedule's place is looked up on its platform with the channel's own

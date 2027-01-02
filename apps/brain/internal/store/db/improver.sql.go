@@ -415,6 +415,7 @@ func (q *Queries) ListAgentProposalRecord(ctx context.Context, arg ListAgentProp
 const listAgentRecentRuns = `-- name: ListAgentRecentRuns :many
 SELECT id FROM runs
 WHERE agent_id = $1 AND status IN ('succeeded', 'failed', 'cancelled')
+  AND NOT (status = 'succeeded' AND started_at IS NULL) -- the brain's own answer (CreateTakenRun)
 ORDER BY finished_at DESC, id DESC
 LIMIT $2
 `

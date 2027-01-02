@@ -16,6 +16,7 @@ WITH visible_runs AS (
     SELECT r.status FROM runs r
     WHERE r.team_id = $1
       AND r.id = r.root_run_id
+      AND NOT (r.status = 'succeeded' AND r.started_at IS NULL) -- the brain's own answer (CreateTakenRun)
       AND r.created_at >= now() - interval '24 hours'
       AND EXISTS (
         SELECT 1 FROM sessions s

@@ -64,14 +64,42 @@ func typed(text, trigger string) (Decision, string, bool) {
 
 // YesCode is the code of a message that is a yes to what an agent proposed on a
 // schedule or a watcher, and nothing else: "yes 4821", with the channel's word and
-// any mention taken out. A request's code may be four digits as well, and is looked
-// for first.
+// any mention taken out. Who says it aloud may be heard in words: "yes, four eight two
+// one". A request's code may be four digits as well, and is looked for first.
 func YesCode(text, trigger string) (string, bool) {
-	d, code, ok := yesOrNo(text, trigger)
+	d, code, ok := yesOrNo(InDigits(text), trigger)
 	if !ok || d != Approve || len(code) != YesCodeDigits || strings.Trim(code, "0123456789") != "" {
 		return "", false
 	}
 	return code, true
+}
+
+// spokenDigits are the digits as they are said.
+var spokenDigits = map[string]string{
+	"zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+	"five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+}
+
+// InDigits is text with a code that ends it and was said aloud, digit by digit, as one
+// word. Any other text stays as it is: fewer digits, or words after them, are no code.
+func InDigits(text string) string {
+	words := strings.Fields(text)
+	if len(words) < YesCodeDigits {
+		return text
+	}
+	from, code := len(words)-YesCodeDigits, ""
+	for _, w := range words[from:] {
+		bare := strings.ToLower(strings.Trim(w, ".,!?:;"))
+		digit, ok := spokenDigits[bare]
+		if !ok && len(bare) == 1 && bare[0] >= '0' && bare[0] <= '9' {
+			digit, ok = bare, true
+		}
+		if !ok {
+			return text
+		}
+		code += digit
+	}
+	return strings.Join(append(words[:from:from], code), " ")
 }
 
 // YesCodeDigits is how long such a code is: short to type, and unlikely to be in a
