@@ -3,7 +3,7 @@
 # (cmd/openarity, Go), the engines of the small models, and what macOS wants to know of all
 # of it. It needs no Xcode, only the Command Line Tools and cmake.
 #
-#   mac/scripts/build.sh [version]    makes mac/build/Openarity.app
+#   mac/scripts/build.sh [version]    makes mac/build/Openarity.app, which dmg.sh puts on a disk image
 #
 # It is for Macs with an Apple chip, on whatever Mac it is built. ARCH=x86_64 is for an
 # Intel Mac, to try it there, and has no engine but one that is given.
@@ -134,6 +134,17 @@ if [ "$arch" = "$(uname -m)" ]; then # each starts, with all it needs
 fi
 sed "s/VERSION/$version/" app/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
+# Who gets the app gets the licences of all that is in it.
+cp ../../../LICENSE "$app/Contents/Resources/Openarity LICENSE"
+head -1 licences/engines.txt | grep -q "llama.cpp $llama and whisper.cpp $whisper\.$" || { echo "licences/engines.txt is of other engines than these" >&2; exit 1; }
+cp licences/engines.txt "$app/Contents/Resources/llama.cpp and whisper.cpp parts LICENSES"
+{
+	printf 'Go\n\n' && cat "$(go env GOROOT)/LICENSE"
+	for part in $(go version -m "$app/Contents/Helpers/openarity" | awk '$1 == "dep" { print $2 }'); do
+		case $part in github.com/LaplacianAI/*) continue ;; esac # as the app itself
+		printf '\n\n%s\n\n' "$part" && cat "$(go list -m -f '{{.Dir}}' "$part")/LICENSE"
+	done
+} >"$app/Contents/Resources/Go LICENSES"
 codesign --force --sign - "$app/Contents/Helpers/openarity"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"

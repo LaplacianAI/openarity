@@ -1,0 +1,18 @@
+Openarity for Mac, beta
+
+You need a Mac with an Apple chip, macOS 14 or later, and a team on an Openarity server
+whose admin switched the app on.
+
+To install it, drag Openarity onto Applications, and open it from there.
+
+The first time, macOS says that it could not check the app, as Apple has not checked this beta.
+To open it all the same:
+
+  macOS 15 or later   Press Done. Open System Settings, Privacy & Security, scroll down to
+                      "Openarity was blocked", and press Open Anyway.
+  macOS 14            Hold Control, click the app, choose Open, and then Open again.
+
+Only do this with a file from https://github.com/LaplacianAI/openarity/releases
+
+After an update it may not click or type. macOS forgets its permission then: in System Settings,
+Privacy & Security, Accessibility, remove Openarity and add it again.

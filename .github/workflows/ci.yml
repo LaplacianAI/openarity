@@ -714,7 +714,7 @@ jobs:
 
       - name: The app is put together
         run: |
-          make app
+          make dmg # the app, and the image that release-app.yml gives people
           ditto -c -k --keepParent mac/build/Openarity.app mac/build/Openarity.zip
 
       # So that a change can be tried without building it. Nobody has signed it: a

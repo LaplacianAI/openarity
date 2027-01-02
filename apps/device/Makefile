@@ -78,9 +78,16 @@ mac-screen:
 window:
 	swift test --package-path mac/app
 
+# The app's version, as in 1.2.3-beta.4. macOS is told the numbers alone.
+VERSION ?= 0.0.0
+
 ## app: put the Mac's app together: mac/build/Openarity.app
 app:
-	mac/scripts/build.sh
+	mac/scripts/build.sh $(firstword $(subst -, ,$(VERSION)))
+
+## dmg: put the app on a disk image, as people get it: mac/build/Openarity-VERSION.dmg
+dmg: app
+	mac/scripts/dmg.sh $(VERSION)
 
 ## cover: run tests with coverage and fail below the minimum
 cover:
@@ -108,4 +115,4 @@ clean:
 	rm -f $(COVER_PROFILE) $(COVER_HTML)
 	$(GO) clean -testcache
 
-.PHONY: help tools tidy-check fmt fmt-check vet lint systems test mac mac-screen window app cover cover-html vuln check clean
+.PHONY: help tools tidy-check fmt fmt-check vet lint systems test mac mac-screen window app dmg cover cover-html vuln check clean
