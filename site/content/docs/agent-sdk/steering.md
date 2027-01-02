@@ -172,7 +172,9 @@ pattern cooperation this design exists to avoid.
 ## Asking a run to finish
 
 `run.WrapUp(text)` is a steer with one difference: from the moment it is asked,
-every tool refuses with its text, so the model's next turn is an answer. Its
+every tool refuses with its text, so the model's next turn is an answer. One that
+calls a tool all the same may only answer from the request after
+(`Request.NoCalls`), so a run near `MaxSteps` ends with what it found. Its
 text reaches the model as the caller's words, not prefixed as the user's, and it
 is not announced as a `SteerEvent`. Asking twice keeps the first, and asking a
 finished run returns `ErrRunFinished`. A budget is where it is for: see

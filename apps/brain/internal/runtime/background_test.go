@@ -931,7 +931,7 @@ func TestARunInTheBackgroundIsNotGivenAsk(t *testing.T) {
 		t.Errorf("the root is in the background (%+v, %v)", waits, err)
 	}
 	_, ok, why := (&Builder{questions: fakeQuestions{}, noteSeq: func(context.Context, uuid.UUID, string, string, any) (int32, error) { return 0, nil }}).
-		askFor(child, Lineage{}, db.GetReplyReachRow{Asks: true}, time.Hour, agent.PatternReAct, true)
+		askFor(child, Lineage{}, db.GetReplyReachRow{Asks: true}, time.Hour, agent.PatternReAct, true, nil)
 	if ok || why == nil || why.Name != AskToolName {
 		t.Errorf("askFor in the background: given %v, unavailable %+v; want not given, and why", ok, why)
 	}

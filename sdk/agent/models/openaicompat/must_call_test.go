@@ -212,3 +212,44 @@ func countRequests(n *int) option.RequestOption {
 		return next(r)
 	})
 }
+
+// A turn that may call nothing says so beside its tools, which are still
+// sent; one with no tools says nothing, and the tool a pattern must have
+// called goes first. A model that refuses to be told is asked again.
+func TestATurnThatMayCallNothingSaysSo(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		change  func(*agent.Request)
+		refuses bool
+		want    []any
+	}{
+		"no calls":         {func(r *agent.Request) { r.MustCall = "" }, false, []any{"none"}},
+		"no tools to call": {func(r *agent.Request) { r.MustCall, r.Tools = "", nil }, false, []any{nil}},
+		"a tool it must":   {func(*agent.Request) {}, false, []any{named}},
+		"refused":          {func(r *agent.Request) { r.MustCall = "" }, true, []any{"none", nil}},
+	} {
+		for _, streamed := range []bool{false, true} {
+			srv := &choosing{refuses: c.refuses}
+			req := critiqueRequest()
+			req.NoCalls = true
+			c.change(&req)
+			var err error
+			if streamed {
+				var s agent.Stream
+				if s, err = srv.serve(t, sse(t, chunk(map[string]any{"content": "done"}, ""), chunk(map[string]any{}, "stop"))).Stream(t.Context(), req); err == nil {
+					drain(t, s)
+					s.Close()
+				}
+			} else {
+				_, err = srv.serve(t, answer(t, completion("done", nil, "stop"))).Complete(t.Context(), req)
+			}
+			if err != nil {
+				t.Fatalf("%s, streamed %t: %v", name, streamed, err)
+			}
+			if got := srv.seen(); !sameChoice(got, c.want) {
+				t.Errorf("%s, streamed %t: tool_choice %v, want %v", name, streamed, got, c.want)
+			}
+		}
+	}
+}

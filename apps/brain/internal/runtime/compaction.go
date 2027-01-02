@@ -61,6 +61,8 @@ type compactedPayload struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// wrapUpPayload's Reason is budget, time, steps, stuck or asked. The CLI
+// (command/runs), the dashboard (wrapUpWords) and openapi.yaml name each.
 type wrapUpPayload struct {
 	Reason string `json:"reason"`
 	Left   int64  `json:"left,omitempty"`

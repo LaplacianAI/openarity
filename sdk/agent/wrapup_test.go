@@ -106,7 +106,7 @@ func TestAWrapUpAskedTwiceKeepsTheFirst(t *testing.T) {
 	if got, _ := box.refusal(); got != "first" {
 		t.Fatalf("refusal = %q, want the first", got)
 	}
-	_, carried := box.take(1)
+	_, carried, _ := box.take(1)
 	if len(carried) != 1 || carried[0].text != "first" {
 		t.Fatalf("carried %+v, want only the first", carried)
 	}
@@ -259,7 +259,7 @@ func TestNotesGivenAtOnceAreEachSentOnce(t *testing.T) {
 		box.take(at) // the loop's requests, while the notes arrive
 	}
 	wg.Wait()
-	_, carried := box.take(50)
+	_, carried, _ := box.take(50)
 	seen := map[string]int{}
 	for _, s := range carried {
 		seen[s.text]++
@@ -303,5 +303,46 @@ func TestAnEmptyNoteFromTheCallerIsNotSent(t *testing.T) {
 	}
 	if err := run.Note(""); !errors.Is(err, ErrRunFinished) {
 		t.Errorf("Note(\"\") after the run = %v; want ErrRunFinished", err)
+	}
+}
+
+// The request that carries the wrap-up leaves the model its tools, to answer
+// or not; the one after is made only because it called one all the same, and
+// may only answer. Nothing before a wrap-up, and no note, says so.
+func TestAModelThatGoesOnCallingMayOnlyAnswer(t *testing.T) {
+	box := &steerBox{}
+	client, inner := steering(box, nil)
+	ask := func() bool {
+		t.Helper()
+		if _, err := client.Complete(t.Context(), Request{Messages: []Message{say(RoleUser, "review it")}}); err != nil {
+			t.Fatal(err)
+		}
+		sent := inner.requests()
+		return sent[len(sent)-1].NoCalls
+	}
+	if err := box.note("a note"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if ask() {
+			t.Error("a run nobody asked to wrap up may not call")
+		}
+	}
+	if err := box.wrap(wrapText); err != nil {
+		t.Fatal(err)
+	}
+	if ask() {
+		t.Error("the model may not call before it has read the wrap-up")
+	}
+	for range 2 {
+		if !ask() {
+			t.Error("it went on calling, and still may")
+		}
+	}
+	if _, err := client.Stream(t.Context(), Request{Messages: []Message{say(RoleUser, "review it")}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := inner.requests(); !sent[len(sent)-1].NoCalls {
+		t.Error("a streamed request may still call")
 	}
 }

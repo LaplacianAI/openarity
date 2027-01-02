@@ -421,6 +421,19 @@ func TestAServerTheAgentDoesNotHoldIsRefusedNamingThoseItDoes(t *testing.T) {
 	}
 }
 
+// No server has memories, so a made-up one does not stop a search for them
+// alone: a model that fills every field still finds what it was told.
+func TestAServerIsLeftWhereOnlyMemoriesAreAskedFor(t *testing.T) {
+	for kinds, refused := range map[string]bool{`["memories"]`: false, `["agents","skills"]`: true, `["memories","agents"]`: true} {
+		f := newGraphFixture()
+		f.owners = memoryOwners{on: true, agent: &f.agent}
+		_, err := f.invoke(t, `{"query":"company name","kinds":`+kinds+`,"server":"current"}`)
+		if (err != nil) != refused {
+			t.Errorf("%s: %v, want refused %t", kinds, err, refused)
+		}
+	}
+}
+
 // A server's name is trimmed as the query is, and an empty one is no server:
 // the whole reach is searched.
 func TestAServerIsTrimmedAndAnEmptyOneNarrowsNothing(t *testing.T) {

@@ -98,7 +98,8 @@ func (run *Run) Steer(text string) error { return run.box.add(text) }
 
 // WrapUp asks the run to finish: text reaches the model on its next request,
 // as the caller's words rather than the user's, and from now on every tool
-// refuses with it. Asking twice keeps the first.
+// refuses with it. A model that calls one all the same may only answer from
+// the request after (Request.NoCalls). Asking twice keeps the first.
 func (run *Run) WrapUp(text string) error { return run.box.wrap(text) }
 
 // Note sends text to the model with its next request, word for word, as the

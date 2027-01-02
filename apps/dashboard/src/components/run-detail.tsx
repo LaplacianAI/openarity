@@ -1013,6 +1013,8 @@ export function wrapUpWords(reason: string): string {
       return "steps nearly used up";
     case "stuck":
       return "it got no further";
+    case "asked":
+      return "its question waits for an answer";
     default:
       return "asked to finish";
   }

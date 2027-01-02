@@ -341,7 +341,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	built.servers.apps = b.appsFor(run, saying)
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
-	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil)
+	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil, saying)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)
 	}

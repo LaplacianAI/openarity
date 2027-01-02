@@ -209,3 +209,21 @@ func TestARunStoppedAtItsLastStepKeepsWhatItHad(t *testing.T) {
 		t.Fatalf("output = %v; a run stopped at its last step keeps what it had", r.Output)
 	}
 }
+
+// A model told to answer that goes on calling is made to: its last request
+// lets it call nothing, so the work it did is not lost with the run.
+func TestARunThatGoesOnCallingAtItsLastStepsMayOnlyAnswer(t *testing.T) {
+	look := func(id string) turn { return callTool(id, GraphToolName, `{"query":"bugs"}`) }
+	f := newExecFixture(t, newScripted(look("c1"), look("c2"), look("c3"), look("c4"), look("c5"), look("c6"), answer("two bugs, in send.go", 1, 1)))
+	f.mustExec(t, `UPDATE agents SET max_steps = 7 WHERE id = $1`, f.agent)
+
+	f.mustExecute(t)
+
+	if r := f.row(t); r.Status != "succeeded" || deref(r.Output) != "two bugs, in send.go" {
+		t.Errorf("%s, %q", r.Status, deref(r.Output))
+	}
+	reqs := f.model.requests()
+	if last := len(reqs) - 1; !reqs[last].NoCalls || len(reqs[last].Tools) == 0 || reqs[0].NoCalls {
+		t.Errorf("of %d requests, the first may not call %t and the last %t", len(reqs), reqs[0].NoCalls, reqs[last].NoCalls)
+	}
+}

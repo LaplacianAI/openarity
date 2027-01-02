@@ -778,6 +778,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   land a step late; a run of fewer than four steps is never asked, as it
   would lose its tools almost at once. One that still calls tools to the end
   fails at `MaxSteps` and keeps what it had, as one stopped at its budget does.
+- **A run told to finish that goes on calling may only answer.** From the
+  request after the one that carried the wrap-up, the model is told it may call
+  nothing (`Request.NoCalls`, `tool_choice: none`; the tools are still sent).
+  Refusing every call was not enough: on staging a delegate spent its last steps
+  on refused calls and failed with nothing, after 1.3 million tokens. A provider
+  that caches by the tools' settings may read the history afresh for it, once:
+  the wrap-up keeps room for one answer's reserve, and the calls cost more.
+- **Once a run has asked its person something, `reply` is not sent.** Its turn
+  ends with the question, which says it waits; one said so six times in half a
+  minute. It is told to end its turn, and a second reply ends it (`askedWrapUp`).
+  A reply that hands work to somebody is still sent.
 - **Compaction is the SDK's; the brain sets its thresholds and records it.**
   Past `compaction_messages`, or when the next request would read
   `min(most, max(budget/10, least))` tokens, the team's
@@ -3179,8 +3190,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     and never said a line. A prompt line and a note can only ask.
   - *What.* A root a person's message started makes one request of its own
     beside its loop once the loop has started (`aside.open`, `opening.go`):
-    no tools, its own 300 tokens (a model that reasons spends some before
-    it writes), 15 s, from the task and the conversation's last six
+    no tools, the agent's `max_tokens` (a model that reasons spends some
+    before it writes, and the run's budget must have room for them), 15 s, from the task and the conversation's last six
     messages, asking for one line worded as a plan ("I'll start by…"), as
     the loop may change it. The line is clipped to one line of 300 bytes,
     said and posted as reply says it under the call `opening`, and is the

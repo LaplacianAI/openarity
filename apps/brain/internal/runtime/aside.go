@@ -314,7 +314,7 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 	}
 	last := ids[len(ids)-1]
 	text, done, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
-		a.model.MaxTokens, asideTimeout, "side answer")
+		asideTimeout, "side answer")
 	if done {
 		// Answered or given up from here, never asked again: a request that
 		// came back is paid for, whatever it says.
@@ -358,15 +358,13 @@ func (a *aside) cost() int64 {
 // request is done with, never to be asked again: it came back, paid for,
 // whatever it says, or ran out of its timeout and is given up. what names
 // it in errors.
-func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, timeout time.Duration,
+func (a *aside) ask(ctx context.Context, system, prompt string, timeout time.Duration,
 	what string,
 ) (text string, done bool, err error) {
-	model := a.model
-	model.MaxTokens = maxTokens
 	asking, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resp, err := a.client.Complete(asking, agent.Request{
-		Model:    model,
+		Model:    a.model,
 		System:   []agent.Content{{Type: agent.ContentText, Text: system}},
 		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: prompt}}}},
 	})
@@ -382,7 +380,7 @@ func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, t
 		}
 		return "", false, fmt.Errorf("asking the model for the %s: %w", what, err)
 	}
-	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
+	if err := a.spend(ctx, agent.UsageEvent{Model: a.model.Name, Usage: resp.Usage}); err != nil {
 		return "", true, fmt.Errorf("counting the %s's tokens: %w", what, err)
 	}
 	if resp.Finish == agent.FinishLength {

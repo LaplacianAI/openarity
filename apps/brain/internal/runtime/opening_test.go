@@ -74,8 +74,8 @@ func TestTheOpeningIsSaidPostedAndNotedToTheLoop(t *testing.T) {
 		t.Fatalf("%d requests, want 1", len(reqs))
 	}
 	req := reqs[0]
-	if len(req.Tools) != 0 || req.Model.MaxTokens != openMaxTokens {
-		t.Errorf("tools %d, max tokens %d; want none and %d", len(req.Tools), req.Model.MaxTokens, openMaxTokens)
+	if len(req.Tools) != 0 || req.Model.MaxTokens != f.a.model.MaxTokens {
+		t.Errorf("tools %d, max tokens %d; want none and %d", len(req.Tools), req.Model.MaxTokens, f.a.model.MaxTokens)
 	}
 	keepsToWhatItKnows(t, req, "Say nothing about which tools or access you have or lack",
 		"name no action you cannot be sure you can take")
@@ -151,7 +151,7 @@ func TestWhatSendsNoOpening(t *testing.T) {
 		{name: "heard already", turn: answer(openingText, 1, 1), heard: func() bool { return true }},
 		{name: "the tree has said something", turn: answer(openingText, 1, 1), setup: func(f *asideFixture) { f.rows.said = 1 }},
 		{name: "wrapping up", turn: answer(openingText, 1, 1), setup: func(f *asideFixture) { f.a.lines.wrapped.Store(true) }},
-		{name: "too little budget", turn: answer(openingText, 1, 1), setup: func(f *asideFixture) { f.a.lines = newSoftLines(openCost-1, 0, 0) }},
+		{name: "too little budget", turn: answer(openingText, 1, 1), setup: func(f *asideFixture) { f.a.lines = newSoftLines(f.a.openCost()-1, 0, 0) }},
 		{name: "the model fails", turn: turn{err: errors.New("model down")}, asks: true, failing: true},
 		{name: "cut off", turn: turn{resp: agent.Response{
 			Message: agent.Message{Role: agent.RoleAssistant, Content: []agent.Content{{Type: agent.ContentText, Text: "I'll start"}}},
@@ -195,9 +195,12 @@ func TestWhatSendsNoOpening(t *testing.T) {
 // Exactly openCost left is enough to open.
 func TestAnOpeningNeedsOpenCostLeft(t *testing.T) {
 	f := newAside(t, newScripted(answer(openingText, 1, 1)))
-	f.a.lines = newSoftLines(openCost, 0, 0)
-	if left := f.a.lines.left.Load(); left != openCost {
-		t.Fatalf("left %d, want %d", left, openCost)
+	if f.a.openCost() != openRead+int64(f.a.model.MaxTokens) {
+		t.Fatalf("it is counted as %d, without all it may write", f.a.openCost())
+	}
+	f.a.lines = newSoftLines(f.a.openCost(), 0, 0)
+	if left := f.a.lines.left.Load(); left != f.a.openCost() {
+		t.Fatalf("left %d, want %d", left, f.a.openCost())
 	}
 	if err := f.a.open(t.Context(), "task", notHeard); err != nil || len(f.said) != 1 {
 		t.Errorf("err %v, said %+v; want it opened", err, f.said)

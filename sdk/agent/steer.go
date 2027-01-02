@@ -33,6 +33,9 @@ type steerBox struct {
 	wrapUp   string
 	wrapped  bool
 	wrapText string
+	// told is that a request has carried the wrap-up: the model has read it,
+	// and the next one it makes may only answer.
+	told bool
 
 	// notes wait for the next request, as a wrap-up does; unlike a
 	// wrap-up, they leave every tool working.
@@ -103,10 +106,16 @@ func (b *steerBox) fill(steers, notes []string) {
 	}
 }
 
-func (b *steerBox) take(at int) (fresh []string, carried []steer) {
+// take is what a request at at carries, and whether the model may only
+// answer it: a request after the one that carried the wrap-up is most often a
+// model that called a tool all the same, and would go on to the run's last
+// step and leave nothing. Where a steer or an answer cut short made it, an
+// answer is still all that is left to give.
+func (b *steerBox) take(at int) (fresh []string, carried []steer, answerNow bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	answerNow = b.told
 	fresh = b.pending
 	b.pending = nil
 	for _, text := range fresh {
@@ -118,9 +127,9 @@ func (b *steerBox) take(at int) (fresh []string, carried []steer) {
 	b.notes = nil
 	if b.wrapUp != "" {
 		b.carried = append(b.carried, steer{text: b.wrapUp, at: at, verbatim: true})
-		b.wrapUp = ""
+		b.wrapUp, b.told = "", true
 	}
-	return fresh, slices.Clone(b.carried)
+	return fresh, slices.Clone(b.carried), answerNow
 }
 
 func (b *steerBox) applied() []steer {
@@ -168,36 +177,36 @@ type steeringClient struct {
 }
 
 func (c *steeringClient) Complete(ctx context.Context, req Request) (Response, error) {
-	msgs, err := c.apply(ctx, req.Messages)
+	req, err := c.apply(ctx, req)
 	if err != nil {
 		return Response{}, err
 	}
-	req.Messages = msgs
 	return c.inner.Complete(ctx, req)
 }
 
 func (c *steeringClient) Stream(ctx context.Context, req Request) (Stream, error) {
-	msgs, err := c.apply(ctx, req.Messages)
+	req, err := c.apply(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	req.Messages = msgs
 	return c.inner.Stream(ctx, req)
 }
 
-func (c *steeringClient) apply(ctx context.Context, msgs []Message) ([]Message, error) {
+func (c *steeringClient) apply(ctx context.Context, req Request) (Request, error) {
 	if err := c.collect(ctx); err != nil {
-		return nil, err
+		return Request{}, err
 	}
 
-	fresh, carried := c.box.take(len(msgs))
+	fresh, carried, answerNow := c.box.take(len(req.Messages))
 
 	for _, text := range fresh {
 		if c.emit != nil {
 			c.emit(SteerEvent{Text: text})
 		}
 	}
-	return recordSteers(msgs, carried), nil
+	req.Messages = recordSteers(req.Messages, carried)
+	req.NoCalls = req.NoCalls || answerNow
+	return req, nil
 }
 
 // collect takes what the session holds for the run, its steers and then its
