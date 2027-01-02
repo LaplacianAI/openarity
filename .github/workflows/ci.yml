@@ -668,7 +668,7 @@ jobs:
     # others, and gives a job up that finds none in 15 minutes. What is tested is
     # the same on both.
     runs-on: macos-15-intel
-    timeout-minutes: 40 # with engines that are built anew
+    timeout-minutes: 60 # with engines that are built anew
     defaults:
       run:
         working-directory: apps/device
@@ -705,7 +705,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
-            apps/device/mac/app/.build/llama-*.tar.gz
+            apps/device/mac/app/.build/llama-*/llama-server
+            apps/device/mac/app/.build/llama-*/LICENSE
             apps/device/mac/app/.build/whisper-*/build/bin/whisper-server
             apps/device/mac/app/.build/whisper-*/LICENSE
             apps/device/mac/app/.build/audio-*/audiocpp-server
@@ -714,7 +715,7 @@ jobs:
 
       - name: The app is put together
         run: |
-          make app
+          make dmg # the app, and the image that release-app.yml gives people
           ditto -c -k --keepParent mac/build/Openarity.app mac/build/Openarity.zip
 
       # So that a change can be tried without building it. Nobody has signed it: a

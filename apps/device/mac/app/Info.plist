@@ -15,7 +15,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>VERSION</string>
 	<key>CFBundleVersion</key>
-	<string>VERSION</string>
+	<string>BUILD</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<!-- It lives in the menu bar and in its bubble, and has no place in the Dock. -->

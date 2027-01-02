@@ -112,8 +112,14 @@ func isTerminal(f *os.File) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
+// released is the version that build.sh was given, if any.
+var released string
+
 // version is the app's, as it was built.
 func version() string {
+	if released != "" && released != "0.0.0" {
+		return released
+	}
 	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" && b.Main.Version != "(devel)" {
 		return b.Main.Version[:min(len(b.Main.Version), 40)]
 	}

@@ -433,6 +433,21 @@ compiler, and `depguard` refuses the import.
 - **The lines come from a model and the items from other programs.** Either may
   be nonsense, so neither may make this fail: no panic, no endless loop.
 
+## Releasing
+
+An annotated tag `app/vX.Y.Z-beta.N` on a commit of main whose CI passed, with the notes below its first
+line and an empty one (`git tag -a --cleanup=whitespace`, or a heading in them is taken for a comment), has `release-app.yml` build the Mac's disk image and put it in a draft of a release. Look at the
+draft, install what is in it, and publish it by hand: nobody else sees it before that. What is published is
+never changed. Tag another version.
+
+- Nobody has signed the app, so macOS holds it back until its person allows it (`mac/scripts/open.txt`), and
+  each version is a beta. With a Developer ID it would be signed and notarized between `make app` and the image.
+- `mac/licences/engines.txt` has what is built into the engines beside their own sources. `build.sh` goes no
+  further once their version is another: look through that one's vendor folder first, and through the files
+  under `ggml/` (`grep -rhi copyright ggml/src ggml/include`), as some have a copyright of their own.
+- llama.cpp is built with no web page. Its own build has one, with parts and logos that the app would have to
+  have a licence for, and that nobody sees.
+
 ## Known limits
 
 - **An entry at an end of its list, or the only one,** is known by its eight
@@ -506,6 +521,7 @@ make check    # everything CI runs that needs no Mac; needs nothing running
 make systems  # build the shared part for every system
 make window   # on a Mac: test the window
 make app      # on a Mac: put the app together, in mac/build
+make dmg VERSION=1.2.3-beta.4   # and on a disk image, as people get it
 swift run --package-path mac/app Drawn pictures   # every screen as a picture, in mac/app
 DEVICE_TEST_ENGINE=…/llama-server DEVICE_TEST_MODEL=…/qev-0.8b-Q8_0.gguf go test ./internal/local -run TestTheModelItself -v   # the real small model, on a Mac that does nothing else
 make mac      # test the Mac's part on a Mac; no window is seen
