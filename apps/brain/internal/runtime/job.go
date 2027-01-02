@@ -181,6 +181,16 @@ func (*Job) schedule() dbos.ScheduleSpec {
 	}
 }
 
+// Start sweeps once as the worker starts (worker.Starter): the runs the
+// worker before it left as it stopped are carried on now, not at the next
+// minute.
+func (j *Job) Start(d dbos.Context) error {
+	if _, err := dbos.RunWorkflow(d, j.sweep, dbos.ScheduledWorkflowInput{ScheduledTime: time.Now()}); err != nil {
+		return fmt.Errorf("sweeping as the worker starts: %w", err)
+	}
+	return nil
+}
+
 // Drain stops the delegates running in the background here and waits for
 // them, for at most within, so their last writes land before the process
 // ends: false is one still stopping. The worker calls it once its workflows

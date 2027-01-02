@@ -1504,6 +1504,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   `running` and returns no answer, so the parent is resumed elsewhere rather
   than told its child failed. `ours()` is the list of causes that are the
   brain's.
+- **A worker that stops lets go of its runs, and one that starts looks for
+  them.** A dead worker is known by its silence (`staleAfter`, 90 s), and the
+  sweep comes round each minute, so a deploy used to cost each run at work
+  minutes in which its person heard nothing: on staging, 118 times in a week,
+  282 s on average. A stopping worker is not a dead one. Once a run's loop,
+  recorder and heartbeat have ended, `letGo` sets its heartbeat to that much
+  silence, a delegate's too, so what finds a dead worker's runs finds them at
+  once. The next worker sweeps as it starts (`worker.Starter`). One killed
+  outright is still found by its silence.
 - **A resumed run carries on the children its worker left, and reaps the
   rest.** It replaces decision A, which reaped every running child and had
   the model ask again: a deploy restarted a review's delegates from nothing,

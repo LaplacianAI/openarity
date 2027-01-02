@@ -85,6 +85,11 @@ func (j *blockingJob) run(ctx dbos.Context, in string) (string, error) {
 // ends, whichever is first.
 func startWorker(t *testing.T, dsn string, job *blockingJob) (stop func()) {
 	t.Helper()
+	return startWorkerOf(t, dsn, job)
+}
+
+func startWorkerOf(t *testing.T, dsn string, job Job) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- New(dsn, discardLogger(), job).Run(ctx) }()

@@ -1083,6 +1083,29 @@ func (q *Queries) IdleSessionOf(ctx context.Context, id uuid.UUID) (IdleSessionO
 	return i, err
 }
 
+const letGoOfRun = `-- name: LetGoOfRun :execrows
+UPDATE runs SET heartbeat_at = now() - make_interval(secs => $1::float8)
+WHERE id = $2::uuid AND worker = $3::text AND status = 'running'
+`
+
+type LetGoOfRunParams struct {
+	StaleSeconds float64
+	ID           uuid.UUID
+	Worker       string
+}
+
+// A run its worker leaves as it stops, held as one it was silent on for
+// stale_seconds already: what finds a dead worker's run (TakeOverStaleRuns,
+// ListOrphanedChildren) finds it at once, rather than after the silence that
+// would tell it from a live one's.
+func (q *Queries) LetGoOfRun(ctx context.Context, arg LetGoOfRunParams) (int64, error) {
+	result, err := q.db.Exec(ctx, letGoOfRun, arg.StaleSeconds, arg.ID, arg.Worker)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listOrphanedChildren = `-- name: ListOrphanedChildren :many
 SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id FROM runs
 WHERE parent_run_id = $1::uuid AND status = 'running'

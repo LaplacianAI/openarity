@@ -335,6 +335,27 @@ func TestTheSweepResumesAStalledRun(t *testing.T) {
 	}
 }
 
+// A deploy stops a worker in the middle of a run and starts another, which
+// carries the run on as it starts: with no silence to wait out and no minute
+// to come round.
+func TestAStartingWorkerCarriesOnWhatTheOneBeforeItLeft(t *testing.T) {
+	f := newJobFixture(t, interruptedScript())
+	f.killMidRun(t)
+	// As killMidRun leaves it but for the silence: worker-a let go of it.
+	f.mustExec(t, `UPDATE runs SET heartbeat_at = now() WHERE id = $1`, f.run)
+	if n, err := f.store.LetGoOfRun(t.Context(), db.LetGoOfRunParams{ID: f.run, Worker: "worker-a", StaleSeconds: staleAfter.Seconds()}); err != nil || n != 1 {
+		t.Fatalf("LetGoOfRun: %d, %v", n, err)
+	}
+
+	bd, b, _ := f.worker(t, "worker-b")
+	if err := b.Start(bd); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if r := f.waitForStatus(t, f.run, "succeeded"); deref(r.Output) != "done" || deref(r.Worker) != "worker-b" {
+		t.Errorf("output %q on %s, want done on worker-b", deref(r.Output), deref(r.Worker))
+	}
+}
+
 // A run that answers someone at their computer is taken over in its own queue.
 // In the other it might wait behind four long jobs.
 func TestTheSweepResumesALiveRunInItsOwnQueue(t *testing.T) {
