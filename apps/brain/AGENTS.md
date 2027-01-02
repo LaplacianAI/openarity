@@ -161,6 +161,7 @@ apps/brain/
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one request of its own (no tools, up to its agent's max_tokens, 30 s)
     computer.go        a person's computer, worked by a run where they let it: what its agent is told of it, and look(), which waits for that computer's answer
+    rounds.go          looks at that computer that come to nothing, over and over, and waits for what does not come: counted, and after a few the run is asked to say where it stands
     stepping.go        the steps for that computer told from the words of an answer, as it comes and once it is whole: a fast model's, and those of an older chat, as an agent gives its own to look
     written.go         the steps that an agent wrote in the answers of an older chat, shown to it in the look beside them
     idle.go            the looks that did nothing, left out of what the agent is shown
