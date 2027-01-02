@@ -2075,8 +2075,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   name, rather than posted by the tool: a delegate's question and its
   parent's waiting line would otherwise be two messages (*user*,
   2026-11-28). The person's next message answers the oldest question
-  still waiting, so quoting one does not pick it; the person is the run's
-  (`runs.user_id`), so in a group nobody else's message answers it. In a person's own chat
+  still waiting, so quoting one does not pick it. **In a group, whoever may
+  reach the work that asks may answer** (*user*, 2027-01-02; `run_open_to`, *An
+  agent's work is kept apart by access*): who has the same access, or more where
+  the agent has no other work for them. It was the run's person alone, and a
+  teammate's answer was put aside while the chat said "Reply here to answer" to
+  everybody. What they wrote may be no answer ("any news?"), so the run is told
+  who answered and whom it had asked, and may ask again, uncounted. The message
+  says who can answer. One who cannot has a run of their own, which is told of the
+  question and says so to them if they meant to answer it. In a person's own chat
   with no question of its own, their message answers the oldest question a
   schedule or watcher of theirs asks there, as those runs are in
   conversations of their own (*user*, 2026-11-28); nobody else's message

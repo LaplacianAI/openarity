@@ -1170,8 +1170,12 @@ bot    Published the v1.0.0 notes to the changelog.
 
 Your answer is not a steer: it gives up nothing else the run waits for, such
 as an approval. With two questions waiting, each message answers the next, in
-the order they were asked. A run asks the person it runs for: in a group,
-another member's message is not an answer, and goes on as any message would.
+the order they were asked. In a group, a teammate can answer too, and the
+message says who can: anyone on the team, members and admins, or admins, by what
+the agent's work there may use
+([Who can use it](mcp-servers.md#who-can-use-it)). The agent is told who
+answered, and asks again if it was no answer. Anyone else who tries is told who
+can, and the question waits on.
 A schedule's or a watcher's run asks too, in the chat it posts to, and only
 its owner's message there answers it. One that posts to its own
 conversation on the dashboard asks nothing: nobody writes there, so it

@@ -105,7 +105,7 @@ func TestAConversationsAgentComesBeforeTheChannels(t *testing.T) {
 
 // A question waits for the root of the agent the message is for: one asked
 // by another agent's run is not this message's answer, and with no run at
-// work for this agent none is looked up at all.
+// work for this agent and its writer, only what this agent asks is looked up.
 func TestAMessageAnswersOnlyItsAgentsQuestion(t *testing.T) {
 	t.Parallel()
 
@@ -125,7 +125,12 @@ func TestAMessageAnswersOnlyItsAgentsQuestion(t *testing.T) {
 	if err := a.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
-	if len(a.store.answered) != 0 || len(a.store.sessionAsked) != 0 {
+	for _, asked := range a.store.sessionAsked {
+		if asked.RootRunID != nil || asked.AgentID == nil || *asked.AgentID != agent {
+			t.Errorf("looked up %+v, want this agent's alone", asked)
+		}
+	}
+	if len(a.store.answered) != 0 {
 		t.Errorf("answered %+v after asking %+v, want another agent's question left alone",
 			a.store.answered, a.store.sessionAsked)
 	}
@@ -137,7 +142,7 @@ func TestAMessageAnswersOnlyItsAgentsQuestion(t *testing.T) {
 	if err := a.deliver(t, delivery("m-3", "v1.0.1")); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
-	if got := a.store.sessionAsked; len(got) != 1 || got[0].RootRunID != mine {
+	if got := a.store.sessionAsked; got[len(got)-1].RootRunID == nil || *got[len(got)-1].RootRunID != mine {
 		t.Errorf("looked up %+v, want the agent's root", got)
 	}
 	if got := a.store.answered; len(got) != 1 || got[0].ID != a.store.sessionQuestion.ID {

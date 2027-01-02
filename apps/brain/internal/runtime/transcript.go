@@ -120,6 +120,12 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run, built Built, ea
 		msg.Content = append(msg.Content, textPart("\n\n"+kept))
 	}
 	if row.MessageID != nil {
+		switch asks, err := e.questionNotTheirs(ctx, row.ID); {
+		case err != nil: // the chat says who can answer as well
+			e.logger.WarnContext(ctx, "a run was not told of a question its person cannot answer", "run", row.ID, "err", err)
+		case asks != "":
+			msg.Content = append(msg.Content, textPart("\n\n"+asks))
+		}
 		files, err := e.store.ListAttachmentsByMessage(ctx, *row.MessageID)
 		if err != nil {
 			return agent.Message{}, fmt.Errorf("reading the files sent with run %s: %w", row.ID, err)

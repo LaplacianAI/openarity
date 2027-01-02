@@ -128,20 +128,20 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	older := ask(t, s, root.ID, "c1", "First?")
 	ask(t, s, root.ID, "c2", "Second?")
 	pending := func(user uuid.UUID) (db.Question, error) {
-		return s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{SessionID: c.session.ID, UserID: user, RootRunID: root.ID})
+		return s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{SessionID: c.session.ID, UserID: user, RootRunID: &root.ID})
 	}
 	if got, err := pending(c.user); err != nil || got.ID != older.ID {
 		t.Errorf("PendingSessionQuestion = %v, %v; want the oldest", got.ID, err)
 	}
-	// In a group, a run asks the person it runs for: another member's
-	// message in the same conversation answers nothing.
-	if _, err := pending(insertUser(t, s, testIssuer, "ask-which-member")); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("another member answers the run's question: %v", err)
+	// So does anybody whose message reaches the same work
+	// (TestWhoMayAnswerWhatAnAgentAsks).
+	if got, err := pending(insertUser(t, s, testIssuer, "ask-which-member")); err != nil || got.ID != older.ID {
+		t.Errorf("a teammate's answers %v, %v; want the same", got.ID, err)
 	}
-	// Nor is it a message for another agent's run in the conversation: the
+	// It is no message for another agent's run in the conversation: the
 	// root named is the one at work for the agent the message is for.
 	if _, err := s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{
-		SessionID: c.session.ID, UserID: c.user, RootRunID: uuid.New(),
+		SessionID: c.session.ID, UserID: c.user, RootRunID: new(uuid.New()),
 	}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("a message for another agent's run answers this run's question: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestAQuestionExpiresAndATreeEndingCancelsIt(t *testing.T) {
 		t.Errorf("%d expired events", n)
 	}
 	told, err := s.ListUntoldQuestions(t.Context(), root)
-	if err != nil || len(told) != 1 || told[0].Status != "expired" {
+	if err != nil || len(told) != 1 || told[0].Question.Status != "expired" {
 		t.Errorf("ListUntoldQuestions = %+v, %v", told, err)
 	}
 

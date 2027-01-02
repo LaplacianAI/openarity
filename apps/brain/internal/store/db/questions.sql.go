@@ -106,7 +106,9 @@ func (q *Queries) CancelTreeQuestions(ctx context.Context, rootRunID uuid.UUID) 
 }
 
 const countRunQuestions = `-- name: CountRunQuestions :one
-SELECT count(*) FROM questions WHERE run_id = $1::uuid AND call_id <> $2::text
+SELECT count(*) FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.run_id = $1::uuid AND q.call_id <> $2::text
+  AND (q.answered_by IS NULL OR q.answered_by IS NOT DISTINCT FROM r.user_id)
 `
 
 type CountRunQuestionsParams struct {
@@ -116,7 +118,9 @@ type CountRunQuestionsParams struct {
 
 // How often a run has asked besides this call, for ask's limit: read under
 // the run's session, so two calls at once never both pass it, and a call
-// asked again is never refused by its own question.
+// asked again is never refused by its own question. One that somebody else
+// answered than the person asked is not counted: what they wrote may have
+// been no answer, and the run told to ask again.
 func (q *Queries) CountRunQuestions(ctx context.Context, arg CountRunQuestionsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countRunQuestions, arg.RunID, arg.CallID)
 	var count int64
@@ -309,38 +313,51 @@ func (q *Queries) ListTreePendingQuestions(ctx context.Context, rootRunID uuid.U
 }
 
 const listUntoldQuestions = `-- name: ListUntoldQuestions :many
-SELECT id, team_id, run_id, root_run_id, session_id, call_id, question, status, answer, answered_by, message_id, expires_at, created_at, ended_at, told_at FROM questions
-WHERE run_id = $1 AND status <> 'pending' AND told_at IS NULL
-ORDER BY created_at, id
+SELECT q.id, q.team_id, q.run_id, q.root_run_id, q.session_id, q.call_id, q.question, q.status, q.answer, q.answered_by, q.message_id, q.expires_at, q.created_at, q.ended_at, q.told_at, (q.answered_by IS NOT NULL AND q.answered_by IS DISTINCT FROM r.user_id)::bool AS by_other,
+       named_in(q.session_id, q.answered_by)::text AS answerer, named_in(q.session_id, r.user_id)::text AS asked_of
+FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.run_id = $1 AND q.status <> 'pending' AND q.told_at IS NULL
+ORDER BY q.created_at, q.id
 `
 
+type ListUntoldQuestionsRow struct {
+	Question Question
+	ByOther  bool
+	Answerer string
+	AskedOf  string
+}
+
 // What a resumed run is told: its questions that were answered or went
-// unanswered since it asked.
-func (q *Queries) ListUntoldQuestions(ctx context.Context, runID uuid.UUID) ([]Question, error) {
+// unanswered since it asked; and of one that somebody else answered than the
+// person asked, both their names.
+func (q *Queries) ListUntoldQuestions(ctx context.Context, runID uuid.UUID) ([]ListUntoldQuestionsRow, error) {
 	rows, err := q.db.Query(ctx, listUntoldQuestions, runID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Question
+	var items []ListUntoldQuestionsRow
 	for rows.Next() {
-		var i Question
+		var i ListUntoldQuestionsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.TeamID,
-			&i.RunID,
-			&i.RootRunID,
-			&i.SessionID,
-			&i.CallID,
-			&i.Question,
-			&i.Status,
-			&i.Answer,
-			&i.AnsweredBy,
-			&i.MessageID,
-			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.EndedAt,
-			&i.ToldAt,
+			&i.Question.ID,
+			&i.Question.TeamID,
+			&i.Question.RunID,
+			&i.Question.RootRunID,
+			&i.Question.SessionID,
+			&i.Question.CallID,
+			&i.Question.Question,
+			&i.Question.Status,
+			&i.Question.Answer,
+			&i.Question.AnsweredBy,
+			&i.Question.MessageID,
+			&i.Question.ExpiresAt,
+			&i.Question.CreatedAt,
+			&i.Question.EndedAt,
+			&i.Question.ToldAt,
+			&i.ByOther,
+			&i.Answerer,
+			&i.AskedOf,
 		); err != nil {
 			return nil, err
 		}
@@ -413,30 +430,46 @@ func (q *Queries) PendingAutomationQuestion(ctx context.Context, arg PendingAuto
 const pendingSessionQuestion = `-- name: PendingSessionQuestion :one
 SELECT q.id, q.team_id, q.run_id, q.root_run_id, q.session_id, q.call_id, q.question, q.status, q.answer, q.answered_by, q.message_id, q.expires_at, q.created_at, q.ended_at, q.told_at FROM questions q
 JOIN runs r ON r.id = q.run_id
-WHERE q.session_id = $1::uuid AND r.user_id = $2::uuid
-  AND q.root_run_id = $3::uuid
+JOIN runs root ON root.id = q.root_run_id
+WHERE q.session_id = $1::uuid
+  AND CASE WHEN $2::uuid IS NULL THEN root.agent_id = $3::uuid
+           ELSE root.id = $2::uuid END
   AND q.status = 'pending' AND q.expires_at > now()
+  AND (r.user_id = $4::uuid
+       OR (NOT run_fired(root.id)
+           AND ($5::bool OR may_use(run_open_to(root.id), root.team_id, $4::uuid))))
 ORDER BY q.created_at, q.id
 LIMIT 1
 `
 
 type PendingSessionQuestionParams struct {
 	SessionID uuid.UUID
+	RootRunID *uuid.UUID
+	AgentID   *uuid.UUID
 	UserID    uuid.UUID
-	RootRunID uuid.UUID
+	Anyone    bool
 }
 
-// The oldest question still waiting in a conversation for user, which their
-// next message there answers: a run asks the person it runs for, so in a
-// group nobody else's message answers it. A run whose person was deleted
-// asks nobody, and its question only expires. Read without a lock: it is
-// answered under its root's session, as the sweep expires it, so the two
-// never deadlock. root_run_id is the run at work that the message is for:
-// its agent's (ActiveAgentRun), or the builder's (ActiveSessionRun). Another agent's question in the conversation is not this
-// message's to answer. A question waits only while its root does, so an
-// agent with no run at work has none.
+// The oldest question still waiting in a conversation that a message of
+// user's there answers: one asked of them, or of somebody whose work they may
+// reach (run_open_to). A question from a schedule or a watcher is its owner's
+// alone. anyone is for a "stop", which is anyone's word to any work. Read
+// without a lock: it is answered under its root's session, as the sweep
+// expires it, so the two never deadlock. root_run_id is the run at work that
+// the message is for: its agent's (ActiveAgentRun), or the builder's
+// (ActiveSessionRun). With none, it is whatever agent_id has waiting here:
+// work for people who may use less, which the writer may reach as well, as
+// the agent has no other for them. Another agent's question in the
+// conversation is not this message's to answer. A question waits only while
+// its root does, so an agent with no run at work has none.
 func (q *Queries) PendingSessionQuestion(ctx context.Context, arg PendingSessionQuestionParams) (Question, error) {
-	row := q.db.QueryRow(ctx, pendingSessionQuestion, arg.SessionID, arg.UserID, arg.RootRunID)
+	row := q.db.QueryRow(ctx, pendingSessionQuestion,
+		arg.SessionID,
+		arg.RootRunID,
+		arg.AgentID,
+		arg.UserID,
+		arg.Anyone,
+	)
 	var i Question
 	err := row.Scan(
 		&i.ID,
@@ -455,5 +488,62 @@ func (q *Queries) PendingSessionQuestion(ctx context.Context, arg PendingSession
 		&i.EndedAt,
 		&i.ToldAt,
 	)
+	return i, err
+}
+
+const questionNotTheirs = `-- name: QuestionNotTheirs :one
+SELECT q.question, run_open_to(root.id)::text AS open_to, named_in(q.session_id, r.user_id)::text AS asked_of,
+       named_in(q.session_id, me.user_id)::text AS writer
+FROM runs me
+JOIN runs root ON root.session_id = me.session_id AND root.agent_id = me.agent_id AND root.id <> me.id
+JOIN questions q ON q.root_run_id = root.id AND q.status = 'pending' AND q.expires_at > now()
+JOIN runs r ON r.id = q.run_id
+WHERE me.id = $1::uuid AND me.message_id IS NOT NULL
+  AND NOT run_fired(root.id) AND NOT may_use(run_open_to(root.id), me.team_id, me.user_id)
+ORDER BY q.created_at DESC, q.id DESC
+LIMIT 1
+`
+
+type QuestionNotTheirsRow struct {
+	Question string
+	OpenTo   string
+	AskedOf  string
+	Writer   string
+}
+
+// The question a run's own agent waits on in the same conversation that the
+// run's person may not answer, the newest: their message began this run, and
+// may have been meant as the answer. No row: none, or nobody wrote.
+func (q *Queries) QuestionNotTheirs(ctx context.Context, runID uuid.UUID) (QuestionNotTheirsRow, error) {
+	row := q.db.QueryRow(ctx, questionNotTheirs, runID)
+	var i QuestionNotTheirsRow
+	err := row.Scan(
+		&i.Question,
+		&i.OpenTo,
+		&i.AskedOf,
+		&i.Writer,
+	)
+	return i, err
+}
+
+const whoAnswers = `-- name: WhoAnswers :one
+SELECT (s.kind IN ('group', 'thread'))::bool AS shared, run_fired(r.id)::bool AS fired, run_open_to(r.id)::text AS open_to
+FROM runs r JOIN sessions s ON s.id = r.session_id
+WHERE r.id = $1::uuid
+`
+
+type WhoAnswersRow struct {
+	Shared bool
+	Fired  bool
+	OpenTo string
+}
+
+// Who can answer what a run's tree asks, for its waiting message to say:
+// whether several people are in the conversation, whether a schedule or a
+// watcher asks, whose owner alone answers, and else the level it is open to.
+func (q *Queries) WhoAnswers(ctx context.Context, rootRunID uuid.UUID) (WhoAnswersRow, error) {
+	row := q.db.QueryRow(ctx, whoAnswers, rootRunID)
+	var i WhoAnswersRow
+	err := row.Scan(&i.Shared, &i.Fired, &i.OpenTo)
 	return i, err
 }

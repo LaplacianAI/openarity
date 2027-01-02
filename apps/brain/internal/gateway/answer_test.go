@@ -512,6 +512,56 @@ func TestWritingToARunThatWaitsForRoomEndsTheWait(t *testing.T) {
 	}
 }
 
+// What an agent asks of people who may use less is answered by one who may use
+// more and has no work of theirs there, rather than starting some; a message
+// for work of their own, or one that says yes to something else, is not.
+func TestAMessageAnswersWorkItsWriterMayReach(t *testing.T) {
+	t.Parallel()
+	asked := db.Question{ID: uuid.New(), RunID: uuid.New(), RootRunID: uuid.New(), Question: "Which tag?", Status: "pending"}
+
+	a := newAnswering()
+	a.store.openQuestion = &asked
+	if err := a.deliver(t, delivery("m-1", "v1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.answered) != 1 || a.store.answered[0].ID != asked.ID || len(a.store.created) != 0 {
+		t.Errorf("answered %+v and started %d runs, want the question answered alone", a.store.answered, len(a.store.created))
+	}
+
+	own := newAnswering()
+	if err := own.deliver(t, delivery("m-1", "release it")); err != nil {
+		t.Fatal(err)
+	}
+	own.store.openQuestion = &asked
+	if err := own.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	if len(own.store.answered) != 0 || len(own.store.steers[own.store.created[0].ID]) != 1 {
+		t.Errorf("answered %+v, want what they wrote for their own work", own.store.answered)
+	}
+}
+
+// A "stop" is anyone's word to work that waits on a question; no other
+// message says it is.
+func TestOnlyAStopAnswersForAnyone(t *testing.T) {
+	t.Parallel()
+	admins := uuid.New()
+	for text, anyone := range map[string]bool{"stop": true, "v1.0.0": false} {
+		a := newAnswering()
+		a.store.allAtWork = []uuid.UUID{admins}
+		a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: admins, Status: "pending"}
+		if err := a.deliver(t, delivery("m-1", text)); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.store.sessionAsked; len(got) != 1 || got[0].Anyone != anyone {
+			t.Errorf("%q looked for %+v, want anyone's %t", text, got, anyone)
+		}
+		if got := len(a.store.answered) == 1; got != anyone {
+			t.Errorf("%q answered the admin's question: %t", text, got)
+		}
+	}
+}
+
 // A message to a run that asked its person something is their answer: kept
 // on the question, not a steer, giving up nothing else the tree waits for,
 // and the run queued again once nothing else waits.
@@ -537,7 +587,7 @@ func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
 		got[0].AnsweredBy == nil || got[0].MessageID == nil {
 		t.Fatalf("answered %+v, want the question answered with the message", got)
 	}
-	// Asked for its sender's question only: in a group, nobody else's.
+	// Looked for as its sender, whose access says what they may answer.
 	if got := a.store.sessionAsked; len(got) == 0 || got[len(got)-1].UserID != answering.UserID ||
 		*a.store.answered[0].AnsweredBy != answering.UserID {
 		t.Errorf("looked up %+v, want the sender's question", got)
