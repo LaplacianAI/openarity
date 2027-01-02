@@ -3,6 +3,7 @@
  * answer reached the person on the channel.
  */
 import type { Reply, Run } from "@/api/types";
+import { isLive } from "@/lib/build";
 
 /**
  * What became of a run's answer to its channel, as one line under it: sent,
@@ -54,4 +55,16 @@ export function replyLine(reply: Reply | null | undefined): ReplyLine | null {
 /** Whether any of these runs still has a reply on its way, so the page keeps reading. */
 export function awaitsReply(runs: Run[]): boolean {
   return runs.some((r) => r.reply?.status === "pending");
+}
+
+/**
+ * How soon a conversation's runs, newest first, are worth reading again: soon
+ * while any of them works, later while an older one waits for somebody, which
+ * can be hours, or a reply is on its way. The newest may be over and an older
+ * one at work still, as with a yes that was taken while it works.
+ */
+export function readAgain(runs: Run[]): "soon" | "later" | null {
+  const live = runs.filter(isLive);
+  if (live.some((r) => r.status !== "waiting" || r === runs[0])) return "soon";
+  return live.length > 0 || awaitsReply(runs) ? "later" : null;
 }

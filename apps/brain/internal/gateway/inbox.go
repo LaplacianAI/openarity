@@ -128,6 +128,9 @@ type Inbox struct {
 	yeses Yeses
 }
 
+// savedWithin is how long what a yes left to do may take, as its delivery waits for it.
+const savedWithin = 10 * time.Second
+
 // Yeses takes a plain yes to what a bot proposed on a schedule or a watcher as its message
 // is stored, and in that transaction (triggers.TakeMessage).
 type Yeses interface {
@@ -143,11 +146,13 @@ type Yes struct {
 }
 
 // Taken is what came of a yes: the run that asked for it, uuid.Nil where nothing waits on
-// its code there, what the chat is told, and the runs that it began.
+// its code there, what the chat is told, and the runs that it began. Saved, where there is
+// one, does what is left to do once all of it is saved, and never where it is not.
 type Taken struct {
 	Run   uuid.UUID
 	Says  string
 	Begun []uuid.UUID
+	Saved func(ctx context.Context)
 }
 
 // TakingYeses has a plain yes taken through y as it comes, whatever is at work.
@@ -314,6 +319,11 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		default:
 			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
 		}
+	}
+	if out.saved != nil { // nobody does it later, so whoever sent the yes may be gone
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), savedWithin)
+		out.saved(ctx)
+		done()
 	}
 	for _, run := range out.begun {
 		if err := i.runs.Enqueue(ctx, run); err != nil {

@@ -34,7 +34,7 @@ const (
 // how many in a row, and the last few things that it did for nothing. Two or three that take
 // turns come round again as one does that is done over.
 type rounds struct {
-	all    int
+	row    int
 	failed []tried
 }
 
@@ -73,14 +73,14 @@ func (c *computer) round(idle bool, done []string, problem string) string {
 	switch {
 	case idle, same:
 	case nothing: // for the first time: it may yet find another way
-		c.rounds.all = 0
+		c.rounds.row = 0
 		return ""
 	default:
 		c.rounds = rounds{}
 		return ""
 	}
-	c.rounds.all++
-	if c.rounds.all >= roundsEnd && c.end != nil && c.end(fmt.Sprintf(stuckEnds, c.rounds.all)) || idle {
+	c.rounds.row++
+	if c.rounds.row >= roundsEnd && c.end != nil && c.end(fmt.Sprintf(stuckEnds, c.rounds.row)) || idle {
 		return "" // told to finish, or to act
 	}
 	return sameAgain
@@ -149,14 +149,15 @@ func (c *computer) waited(ctx context.Context, done []string, problem string) st
 }
 
 // told is the texts of what the run takes before its next request. A word of the
-// person's begins the count of waits anew, and so does what their app has work go on
-// with. Its word of something new on the screen (passing) does not: a clock may be that.
+// person's begins the counts of its waits and its rounds anew, and so does what their app
+// has work go on with: what came to nothing before may be just what they want now. Its word
+// of something new on the screen (passing) does not: a clock may be that.
 func (c *computer) told(taken []db.TakeSteersUnlessCancelledRow) []string {
 	var texts []string
 	for _, one := range taken {
 		texts = append(texts, one.Text)
 		if c != nil && !one.Passing {
-			c.waits = waits{}
+			c.waits, c.rounds = waits{}, rounds{}
 		}
 	}
 	return texts

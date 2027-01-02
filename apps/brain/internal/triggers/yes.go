@@ -19,7 +19,7 @@ import (
 //
 // It is the confirm of the tools, by the same rules, but for one: the run that asked need
 // not have finished (laterMessage). The runs that a yes begins are the caller's to hand
-// over, once q is committed.
+// over, and Saved to call, once q is committed.
 func (s *Service) TakeMessage(ctx context.Context, q *db.Queries, y gateway.Yes) (gateway.Taken, error) {
 	asks, err := q.AsksForYes(ctx, db.AsksForYesParams{TeamID: y.Team, Maker: y.User, Code: y.Code, SessionID: y.Session, BotID: y.Bot})
 	if err != nil {
@@ -34,8 +34,8 @@ func (s *Service) TakeMessage(ctx context.Context, q *db.Queries, y gateway.Yes)
 		t.Says = unchangedSays + "two things wait on that code. Confirm the one you mean on the dashboard."
 		return t, nil
 	}
-	begun := begins{}
-	in := s.within(q, &begun)
+	begun, gone := begins{}, []*db.Watcher(nil)
+	in := s.within(q, &begun, &gone)
 	if t.Says, err = in.mayNot(ctx, q, y, a.Granted); err != nil || t.Says != "" {
 		return t, err
 	}
@@ -47,6 +47,13 @@ func (s *Service) TakeMessage(ctx context.Context, q *db.Queries, y gateway.Yes)
 		return gateway.Taken{}, err
 	}
 	t.Begun = begun
+	if len(gone) > 0 {
+		t.Saved = func(ctx context.Context) {
+			for _, w := range gone {
+				s.destroySecret(ctx, w)
+			}
+		}
+	}
 	return t, nil
 }
 
@@ -110,6 +117,9 @@ func (s *Service) confirmSays(ctx context.Context, who Who, o Origin, watches bo
 		}
 		return nil
 	})
+	if err != nil && s.gone != nil {
+		*s.gone = nil // what it deleted is there again
+	}
 	var refused *Error
 	switch {
 	case errors.As(err, &refused):

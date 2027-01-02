@@ -93,8 +93,8 @@ func TestARunThatGoesRoundComesToAnEnd(t *testing.T) {
 	for range roundsEnd + 1 {
 		c.round(true, nil, "")
 	}
-	if c.rounds.all != roundsEnd+1 {
-		t.Errorf("after %d rounds it counts %d", roundsEnd+1, c.rounds.all)
+	if c.rounds.row != roundsEnd+1 {
+		t.Errorf("after %d rounds it counts %d", roundsEnd+1, c.rounds.row)
 	}
 }
 
@@ -178,9 +178,9 @@ func TestARunThatWaitsComesToAnEnd(t *testing.T) {
 	}
 }
 
-// What a run reads before its next request begins the count of its waits anew where its person said it, and
+// What a run reads before its next request begins the counts of its waits and its rounds anew where its person said it, and
 // not where their app told of something new by itself.
-func TestTheirWordsBeginTheWaitsAnew(t *testing.T) {
+func TestTheirWordsBeginTheCountsAnew(t *testing.T) {
 	t.Parallel()
 	theirs, own := db.TakeSteersUnlessCancelledRow{Text: "and the second one"}, db.TakeSteersUnlessCancelledRow{Text: "something is new", Passing: true}
 	for name, c := range map[string]struct {
@@ -188,10 +188,10 @@ func TestTheirWordsBeginTheWaitsAnew(t *testing.T) {
 		anew  bool
 	}{"none": {}, "the app's own": {taken: []db.TakeSteersUnlessCancelledRow{own}}, "theirs": {[]db.TakeSteersUnlessCancelledRow{theirs}, true}, "both": {[]db.TakeSteersUnlessCancelledRow{theirs, own}, true}} {
 		c2 := aComputer(&sayings{})
-		c2.waits = waits{all: 5, empty: 2}
+		c2.waits, c2.rounds = waits{all: 5, empty: 2}, rounds{row: 3, failed: []tried{{steps: []string{"press 1"}}}}
 		texts := c2.told(c.taken)
-		if (c2.waits == waits{}) != c.anew || len(texts) != len(c.taken) {
-			t.Errorf("%s: it counts %+v, and is told %q", name, c2.waits, texts)
+		if (c2.waits == waits{}) != c.anew || (c2.rounds.row == 0 && c2.rounds.failed == nil) != c.anew || len(texts) != len(c.taken) {
+			t.Errorf("%s: it counts %+v and %+v, and is told %q", name, c2.waits, c2.rounds, texts)
 		}
 	}
 	// A run with no computer reads them all the same.
