@@ -106,20 +106,24 @@ func TestWhatAStepOpenedIsNotScrolledAway(t *testing.T) {
 		then    string
 		scrolls bool
 	}{
-		"words are typed":           {[]string{`type "Search" "tune"`}, `press "Song 8"`, false},
-		"words are added":           {[]string{`add "Search" "tune"`}, `press "Song 8"`, false},
-		"a place is clicked":        {[]string{`click 200,200 "the red ball"`}, `press "Song 8"`, false},
-		"a button is pressed":       {[]string{`press "Song 2"`}, `press "Song 8"`, true},
-		"a field further down":      {[]string{`type "Search" "tune"`}, `type "Note" "loud"`, true},
-		"and a place is pointed at": {[]string{`type "Search" "tune"`, `hover 200,200`}, `press "Song 8"`, false},
-		"and that is scrolled":      {[]string{`click 200,200 "the red ball"`, `scroll down 200,200`}, `press "Song 8"`, false},
-		"something else came after": {[]string{`type "Search" "tune"`, `press "Song 2"`}, `press "Song 8"`, true},
+		"words are typed":              {[]string{`type "Search" "tune"`}, `press "Song 8"`, false},
+		"words are added":              {[]string{`add "Search" "tune"`}, `press "Song 8"`, false},
+		"a place is clicked":           {[]string{`click 200,200 "the red ball"`}, `press "Song 8"`, false},
+		"a button is pressed":          {[]string{`press "Song 2"`}, `press "Song 8"`, true},
+		"a field further down":         {[]string{`type "Search" "tune"`}, `type "Note" "loud"`, true},
+		"and a place is pointed at":    {[]string{`type "Search" "tune"`, `hover 200,200`}, `press "Song 8"`, false},
+		"and that is scrolled":         {[]string{`click 200,200 "the red ball"`, `scroll down 200,200`}, `press "Song 8"`, false},
+		"the whole window is scrolled": {[]string{`type "Search" "tune"`, `scroll down`}, `press "Song 8"`, true},
+		"something else came after":    {[]string{`type "Search" "tune"`, `press "Song 2"`}, `press "Song 8"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				d := drawing(t, nil, nil)
-				words, on, times := "", "", 0
+				words, on, times, own := "", "", 0, 0
+				if slices.Contains(c.first, "scroll down") {
+					own = 1 // what is looked for is further down than that
+				}
 				d.Draw = func() []screen.Item {
 					out := []screen.Item{
 						{Kind: screen.Window, Name: d.Title, Parent: -1, X: d.X, Y: d.Y, W: float64(d.W), H: float64(d.H), Enabled: true},
@@ -127,7 +131,7 @@ func TestWhatAStepOpenedIsNotScrolledAway(t *testing.T) {
 						{Kind: screen.Button, Name: "Song 2", X: 60, Y: float64(90 - times), W: 90, H: 20, Enabled: true},
 						{Kind: screen.Text, Value: "Now on: " + on, X: 60, Y: 200, W: 90, H: 20, Enabled: true},
 					}
-					if times > 0 {
+					if times > own {
 						out = append(out, screen.Item{Kind: screen.Button, Name: "Song 8", X: 60, Y: 120, W: 90, H: 20, Enabled: true},
 							screen.Item{Kind: screen.Field, Name: "Note", X: 60, Y: 150, W: 90, H: 20, Enabled: true})
 					}
@@ -137,7 +141,7 @@ func TestWhatAStepOpenedIsNotScrolledAway(t *testing.T) {
 				d.Write = func(_ screen.Item, s string) { words = s }
 				d.Scroll = func(bool) { times++ }
 				got := d.does(t, slices.Concat(c.first, []string{c.then})...)
-				if (times > 0) != c.scrolls || len(got.Done) < len(c.first) || !c.scrolls && !strings.Contains(got.Text, ", and the rest of the window was not looked through") {
+				if (times > own) != c.scrolls || len(got.Done) < len(c.first) || !c.scrolls && !strings.Contains(got.Text, ", and the rest of the window was not looked through") {
 					t.Errorf("it was scrolled %d times, and did %q: %q", times, got.Done, got.Text)
 				}
 			})

@@ -21,9 +21,9 @@ type since struct {
 
 // hangsAfter is whether a step may open a list or a menu that is gone once its window scrolls: words are typed, and a
 // place is clicked. What is named next is in that, or nowhere.
-// A scroll in it, or a place that is pointed at, leaves it as it is.
+// A scroll at a place, which may be in it, or a place that is pointed at leaves it as it is.
 func (b since) hangsAfter(s steps.Step) bool {
-	return s.Verb == steps.Type || s.Verb == steps.Add || clicking(s.Verb) || b.hangs && (s.Verb == steps.Scroll || s.Verb == steps.Hover)
+	return s.Verb == steps.Type || s.Verb == steps.Add || clicking(s.Verb) || b.hangs && (s.Verb == steps.Scroll && s.On.Point || s.Verb == steps.Hover)
 }
 
 // mayBeHere is whether the cursor is where it is meant to be. That is so in the field that the last
