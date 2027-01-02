@@ -70,11 +70,11 @@ func (w *Worker) write(ctx context.Context, v screen.View, field screen.Item, s 
 	if err != nil {
 		return err
 	}
-	return w.writes(ctx, v, field, s, hint)
+	return w.writeOver(ctx, v, field, s, hint)
 }
 
-// writes is write where it is known whether the field shows its hint alone.
-func (w *Worker) writes(ctx context.Context, v screen.View, field screen.Item, s string, hint bool) error {
+// writeOver is write where it is known whether the field shows its hint alone.
+func (w *Worker) writeOver(ctx context.Context, v screen.View, field screen.Item, s string, hint bool) error {
 	if !hint && words.Same(text(field), s) {
 		return nil
 	}
@@ -148,7 +148,7 @@ func (w *Worker) add(ctx context.Context, v screen.View, field screen.Item, s st
 	if hint, err := w.hintAlone(ctx, field); err != nil {
 		return err
 	} else if hint {
-		return w.writes(ctx, v, field, s, hint)
+		return w.writeOver(ctx, v, field, s, true)
 	}
 	if s = onlyNew(text(field), s); strings.TrimSpace(s) == "" {
 		return errors.New("that is in there already")
@@ -190,8 +190,15 @@ func (w *Worker) fill(ctx context.Context, v screen.View, field screen.Item, f f
 	if err != nil {
 		return err
 	}
-	same := f.hint && words.Same(text(field), s) // it shows these words either way
-	if !got.changed && got.then == nil && !same {
+	arrived := got.changed || got.then != nil
+	if !arrived && f.hint && words.Same(text(field), s) { // it shows these words either way, so the box itself is asked
+		hint, err := w.hintAlone(ctx, field)
+		if err != nil {
+			return fmt.Errorf("whether the words are in %s is not known: %w", quote(field.Label()), err)
+		}
+		arrived = !hint
+	}
+	if !arrived {
 		if s == "" {
 			return fmt.Errorf("nothing was deleted in %s", quote(field.Label()))
 		}
