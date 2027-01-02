@@ -1372,12 +1372,12 @@ func TestAPaintedPlaceIsJudgedAnew(t *testing.T) {
 		if _, err := d.w.Look(t.Context(), false); err != nil {
 			t.Fatal(err)
 		}
-		if got := d.does(t, `drag 270,40 530,160 "erase it"`); got.Next != act.More {
+		if got := d.does(t, `drag 270,40 530,160 "a line"`); got.Next != act.More {
 			t.Fatalf("%q", got.Text)
 		}
 		was := len(j.spots)
-		if got := d.does(t, `drag 525,155 528,150 530,160 "a dot"`); got.Next != act.More || len(j.spots) == was {
-			t.Errorf("it ended %d with %q, and was asked %d times more", got.Next, got.Text, len(j.spots)-was)
+		if got := d.does(t, `drag 525,155 528,150 530,160 "a dot"`); got.Next != act.More || was == 0 || len(j.spots) == was {
+			t.Errorf("it ended %d with %q, and was asked %d times, and then %d more", got.Next, got.Text, was, len(j.spots)-was)
 		}
 	})
 }
