@@ -323,6 +323,49 @@ func TestAServerThatWasThereForAWhileIsNotLost(t *testing.T) {
 	}
 }
 
+// A server that is back is told of by its first sign of life, though nothing new came in the chat, and told of
+// once. So it is where another stream than the one that lost it gives that.
+func TestAServerThatIsBackIsToldOf(t *testing.T) {
+	t.Parallel()
+
+	down, following := says(503, "down"), func(w http.ResponseWriter, r *http.Request) {
+		streams(false, ": following\n\n")(w, r)
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte(": keep-alive\n\n"))
+	}
+	b := newBrain(t, down, down, down, following, streams(false, ": following\n\n", started), down, down, down, streams(false, ": following\n\n", ends(5)))
+	c := b.client()
+	c.steady = 40 * time.Millisecond
+	var told []string
+	c.Lost = func(error) { told = append(told, "lost") }
+	c.Back = func() { told = append(told, fmt.Sprintf("back at %d", len(b.seen()))) }
+	for e, err := range c.Listen(t.Context(), 4) {
+		if err != nil || e.Seq == 5 {
+			break
+		}
+	}
+	if want := []string{"lost", "back at 4"}; !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
+	given, stop := context.WithCancel(t.Context())
+	c.again = func(try int) time.Duration {
+		if try == 2 {
+			stop() // who said it gives it up while nobody is there
+		}
+		return time.Millisecond
+	}
+	if _, err := heard(c.Say(given, Words{Key: NewKey(), Text: "why?"}, 5)); err == nil {
+		t.Error("it was not given up")
+	}
+	c.again = func(int) time.Duration { return time.Millisecond }
+	if _, err := heard(c.Listen(t.Context(), 5)); err != nil {
+		t.Error(err)
+	}
+	if want := []string{"lost", "back at 4", "lost", "back at 9"}; !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
+}
+
 // They were asked something in the middle of an answer. The rest of it is asked
 // for with the same words under the same key, and whose it is is known.
 func TestTheRestOfAnAnswerIsHeardAfterAnEvent(t *testing.T) {

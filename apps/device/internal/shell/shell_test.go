@@ -912,6 +912,20 @@ func TestStopIsForAllThatGoesOn(t *testing.T) {
 	}
 }
 
+// The server restarts while nobody says anything. Once it is back they see that, though nothing
+// new came in the chat.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAServerThatIsBackIsSeenWithNothingSaid(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := starts(t, s, nil)
+	s.change(func() { s.away = true })
+	s.CloseClientConnections()
+	a.until("it is away", func(now Shows) bool { return now.Lost })
+	s.change(func() { s.away = false })
+	a.until("it is back", func(now Shows) bool { return !now.Lost })
+}
+
 // Their computer is linked, and the server was not reached since this app began. What they
 // say is kept until it is, and until they have it sent.
 //

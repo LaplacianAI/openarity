@@ -20,7 +20,7 @@ public struct BubbleView: View {
 			case .unlinked: Pill(model: model, says: "Link this Mac", icon: "link")
 			case .down: Told(model: model, icon: "exclamationmark.triangle", title: "Openarity stopped", text: "Something keeps going wrong. What it was is in the log.", button: "Start again") { model.core.start() }
 			case let .lost(kept):
-				Told(model: model, icon: "wifi.slash", title: "Your team can’t be reached",
+				Told(model: model, icon: "wifi.slash", title: model.core.shows.lost ? "Your team can’t be reached" : "That was not sent yet",
 				     text: kept.isEmpty ? "It is tried again by itself." : "“\(kept)” is kept.", button: kept.isEmpty ? nil : "Try again") { model.core.does(Does(.again)) }
 			case let .waits(waits): Theirs(model: model, waits: waits)
 			case let .talk(talk, busy): Talk(model: model, talk: talk, busy: busy)

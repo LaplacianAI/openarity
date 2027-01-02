@@ -368,6 +368,9 @@ func (h *Hands) Blank(ctx context.Context, app act.App, field screen.Item) (blan
 			return err
 		}
 		marked, err := markAll(app, el)
+		if err == nil && !inFront(app) { // they went elsewhere meanwhile, where nothing is marked by keys
+			return behind(app)
+		}
 		blank = err == nil && strings.TrimSpace(marked) == "" // an empty line can be
 		return err
 	})

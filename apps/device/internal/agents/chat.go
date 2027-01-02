@@ -232,8 +232,8 @@ func (c *Client) joined(ctx context.Context, after int64, most int, open func(ct
 			case try > most:
 				yield(Event{}, fmt.Errorf("given up: %w", cutErr(err)))
 				return
-			case try == 2 && c.Lost != nil: // once may be a server that restarts
-				c.Lost(cutErr(err))
+			case try > 1: // once may be a server that restarts
+				c.isAway(cutErr(err))
 			}
 			if pause(ctx, c.again(try)) != nil {
 				yield(Event{}, ctx.Err())
@@ -284,6 +284,7 @@ func (c *Client) hear(ctx context.Context, after int64, open func(context.Contex
 	r := stream.NewReader(awake{resp.Body, func() {
 		silent.Reset(c.quiet)
 		alive = time.Since(opened)
+		c.isBack()
 	}})
 	for {
 		env, err := r.Next()

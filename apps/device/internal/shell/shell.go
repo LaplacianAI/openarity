@@ -308,6 +308,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 	defer over()
 	c := agents.New(l.Server, l.Key)
 	c.Lost = func(error) { s.change(func() { s.now.Lost = true }) }
+	c.Back = func() { s.change(func() { s.now.Lost = false }) }
 	s.choices.goFor(l.Server + " " + l.Team)
 	s.change(func() {
 		s.early, s.now.Linked, s.now.Apps = false, &Linked{Server: l.Server, Team: l.Team}, s.choices.apps()

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -23,8 +24,13 @@ import (
 // Client is this computer, linked to one team on one server.
 type Client struct {
 	// Lost, when set, is told that the server is not there, and why. It is
-	// tried again all the same.
+	// tried again all the same. Back is told once it is there again, also
+	// where nothing new came in the chat.
 	Lost func(error)
+	Back func()
+
+	mu   sync.Mutex // held while either is told, so that the last one told is how it is
+	away bool
 
 	server, key string
 	http        *http.Client
@@ -55,6 +61,26 @@ func client() *http.Client {
 		// A key goes to the server it is for, and to nowhere that names.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// isAway is that the server is not there, which is told once until it is back.
+func (c *Client) isAway(why error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.away && c.Lost != nil {
+		c.Lost(why)
+	}
+	c.away = true
+}
+
+// isBack is that a stream gave a sign of life, whichever one it was that had none.
+func (c *Client) isBack() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.away && c.Back != nil {
+		c.Back()
+	}
+	c.away = false
 }
 
 // Server is the address a person gives a server by, as the app keeps it. It has
